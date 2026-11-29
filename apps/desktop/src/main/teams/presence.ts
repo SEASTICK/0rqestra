@@ -9,6 +9,8 @@
 // This runs in the main process and is free of Electron so it is unit-tested. Presence is only
 // about being online: it never touches anyone's work.
 
+import { aggregate, type FriendState, type MyStatus } from "./friend-status";
+
 export interface SocketLike {
   send(data: string): void;
   close(): void;
@@ -39,9 +41,10 @@ export interface ProjectPresence {
 
 export type PresenceSnapshot = Record<string, ProjectPresence>;
 
-// Friends' presence (…_friends_presence.sql): who of my accepted friends is online now. "off": not
-// watching (signed out or no friends). Only meaningful as a list when connection is "live".
-export interface FriendsPresence { connection: ConnectionState | "off"; online: string[]; problem: string | null }
+// Friends' presence (…_friends_presence.sql): each accepted friend's status now. "off": not watching
+// (signed out or no friends). statuses lists friends with a live session (Online, Idle or Away); a
+// friend not in it is Offline. Only meaningful when connection is "live".
+export interface FriendsPresence { connection: ConnectionState | "off"; online: string[]; statuses: Record<string, FriendState>; problem: string | null }
 
 type Timer = unknown;
 
@@ -107,6 +110,8 @@ export class PresenceHub {
   private targets: PresenceTarget[] = [];
   private inboxUser: string | null = null;
   private friendsTarget: { selfId: string; friendIds: string[] } | null = null;
+  // My own status for friends (friend-status.ts), published on my friends topic.
+  private myStatus: MyStatus = { state: "online", manual: false };
   private lastFriends = "";
   private active = true;
   private ref = 0;
@@ -141,6 +146,20 @@ export class PresenceHub {
     if (userId === this.inboxUser) return;
     this.inboxUser = userId;
     this.sync();
+  }
+
+  // My status for friends changed (activity in the window, or Away set by hand): publish it again.
+  setFriendStatus(status: MyStatus): void {
+    if (status.state === this.myStatus.state && status.manual === this.myStatus.manual) return;
+    this.myStatus = { ...status };
+    for (const ch of this.channels.values()) {
+      if (ch.projectId === FRIENDS && ch.isSelf && ch.tracked && this.open && ch.state === "joined") this.push(ch.topic, "presence", { type: "presence", event: "track", payload: this.friendPayload() }, ch.joinRef);
+    }
+  }
+
+  // Only the status goes to friends (and the session key, so several devices count separately).
+  private friendPayload(): { session: string; state: FriendState; manual: boolean } {
+    return { session: this.deps.sessionKey, state: this.myStatus.state, manual: this.myStatus.manual };
   }
 
   // The signed-in user and their accepted friends: each publishes presence on their own topic, and
@@ -392,6 +411,15 @@ export class PresenceHub {
 
   private syncTrack(ch: Channel): void {
     if (ch.kind !== "presence" || !ch.isSelf || !this.open || ch.state !== "joined") return;
+    // Friends see Online, Idle or Away from activity inside 0rqestra, so the friends topic stays
+    // tracked while connected; the computer-wide idle check below is for the Team Bridge.
+    if (ch.projectId === FRIENDS) {
+      if (!ch.tracked) {
+        this.push(ch.topic, "presence", { type: "presence", event: "track", payload: this.friendPayload() }, ch.joinRef);
+        ch.tracked = true;
+      }
+      return;
+    }
     if (this.active && !ch.tracked) {
       this.push(ch.topic, "presence", { type: "presence", event: "track", payload: { session: this.deps.sessionKey } }, ch.joinRef);
       ch.tracked = true;
@@ -499,7 +527,7 @@ export class PresenceHub {
   // Friends' presence, from the same Presence protocol as the Team Bridge: a friend is online while
   // at least one of their sessions has presence on their topic (inactive sessions untrack).
   friendsSnapshot(): FriendsPresence {
-    if (!this.friendsTarget) return { connection: "off", online: [], problem: null };
+    if (!this.friendsTarget) return { connection: "off", online: [], statuses: {}, problem: null };
     const chans = [...this.channels.values()].filter((c) => c.projectId === FRIENDS);
     const unavailable = this.downSince !== null && this.now() - this.downSince >= UNAVAILABLE_AFTER_MS;
     const selfDenied = chans.find((c) => c.isSelf && c.state === "denied");
@@ -510,9 +538,18 @@ export class PresenceHub {
     else if (this.open && usable.length > 0 && usable.every((c) => c.state === "joined" && c.synced)) connection = "live";
     else if (unavailable) connection = "unavailable";
     else connection = this.everLive ? "reconnecting" : "connecting";
+    const statuses: Record<string, FriendState> = {};
+    if (connection === "live") {
+      for (const c of usable) {
+        if (c.isSelf) continue;
+        const state = aggregate([...c.presence.values()].flat());
+        if (state) statuses[c.memberId] = state;
+      }
+    }
     return {
       connection,
-      online: connection === "live" ? usable.filter((c) => !c.isSelf && [...c.presence.values()].some((metas) => metas.length > 0)).map((c) => c.memberId).sort() : [],
+      online: Object.keys(statuses).sort(),
+      statuses,
       problem: connection === "unavailable" ? (selfDenied ? "The 0rqestra server does not offer friends' status yet." : "Status unavailable: the connection to the 0rqestra server is down.") : null,
     };
   }

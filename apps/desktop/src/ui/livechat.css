@@ -912,7 +912,15 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .fr-status i{width:8px;height:8px;border-radius:50%;background:currentColor}
 .fr-status-online{color:light-dark(#1d5c3e,#9fd3b2)}
 .fr-status-online i{background:light-dark(#4caf74,#7fd49f);box-shadow:0 0 0 2px var(--orq-green-soft)}
-.fr-status-offline,.fr-status-checking{color:var(--shell-muted)}
+.fr-status-idle{color:light-dark(#7a5a00,#f0cf6b)}
+.fr-status-idle i{background:light-dark(#d9a400,#f0c44c)}
+.fr-status-away{color:light-dark(#9a4a12,#f4a46a)}
+.fr-status-away i{background:light-dark(#e07020,#f28c3c)}
+.fr-status-offline{color:var(--shell-muted)}
+.fr-status-offline i{background:light-dark(#9a9a9a,#7c7c7c)}
+/* Loading or unavailable: a hollow dot, so it never reads as Offline. */
+.fr-status-checking{color:var(--shell-muted);font-style:italic}
+.fr-status-checking i,.fr-status-unavailable i{background:transparent;border:1.5px solid currentColor;width:6px;height:6px}
 .fr-status-unavailable{color:light-dark(#6b4a10,#e3c98f)}
 .fr-avatar-sm{width:26px;height:26px;font-size:10.5px}
 .modal:has(.share-dialog){width:min(560px,calc(100vw - 24px));max-width:none;padding:0}
@@ -961,3 +969,4 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .backup-mode{display:flex;flex-wrap:wrap;gap:12px;font-size:12.5px}
 .backup-mode input{accent-color:var(--orq-green)}
 .task-switch{margin:6px 0 2px;padding:6px 10px;border-radius:8px;font-size:12.5px;background:var(--orq-green-soft);color:var(--orq-green-soft-text)}
+.profile-status{display:flex;margin:4px 0 0 0;font-style:normal}

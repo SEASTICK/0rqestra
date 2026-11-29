@@ -46,7 +46,7 @@ function useDismiss(open, onClose, ref) {
   }, [open, onClose, ref]);
 }
 
-export function ProfileMenu({ name, version, updates, theme, onTheme, onSettings, onHelp, account = null, accountAvailable = false, onSignOut, onSignIn, usage = null, lowUsage = false, onAccounts, onFriends, friendsWaiting = 0 }) {
+export function ProfileMenu({ name, version, updates, theme, onTheme, onSettings, onHelp, account = null, accountAvailable = false, onSignOut, onSignIn, usage = null, lowUsage = false, onAccounts, onFriends, friendsWaiting = 0, myStatus = null, onSetAway = null }) {
   const [open, setOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
@@ -61,8 +61,11 @@ export function ProfileMenu({ name, version, updates, theme, onTheme, onSettings
       {open && (
         <div className="profile-menu" role="menu" aria-label="Profile">
           <div className="profile-menu-head">
-            {account ? <><strong>{account.name}</strong><span>{account.email}</span></> : <><strong>{name}</strong><span>{accountAvailable ? 'Not signed in · local projects only' : 'Personal · on this device'}</span></>}
+            {account ? <><strong>{account.name}</strong><span>{account.email}</span>{myStatus && <span className={`fr-status fr-status-${myStatus.state} profile-status`}><i aria-hidden="true"/>{myStatus.state === 'away' ? (myStatus.manual ? 'Away (set by you)' : 'Away') : myStatus.state === 'idle' ? 'Idle' : 'Online'} · as friends see you</span>}</> : <><strong>{name}</strong><span>{accountAvailable ? 'Not signed in · local projects only' : 'Personal · on this device'}</span></>}
           </div>
+          {account && onSetAway && (myStatus?.manual
+            ? <button role="menuitem" className="profile-item" onClick={run(() => onSetAway(false))}><ShellIcon name="refresh"/> Back to automatic</button>
+            : <button role="menuitem" className="profile-item" onClick={run(() => onSetAway(true))}><ShellIcon name="user"/> Set me away</button>)}
           {accountAvailable && (account
             ? <button role="menuitem" className="profile-item" onClick={run(onSignOut)}><ShellIcon name="user"/> Sign out</button>
             : <button role="menuitem" className="profile-item" onClick={run(onSignIn)}><ShellIcon name="user"/> Sign in or create account</button>)}

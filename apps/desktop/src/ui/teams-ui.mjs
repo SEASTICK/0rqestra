@@ -367,14 +367,17 @@ export function friendsTabCounts(view) {
 export const FRIENDS_TWO_COLUMNS_AT = 760;
 export const friendsLayout = (width) => (width >= FRIENDS_TWO_COLUMNS_AT ? 'two' : 'one');
 
-// A friend's online status from friends' presence: 'online', 'offline', 'unavailable' (my app cannot
-// reach the server, or it has no friends' status) or 'checking' (connecting). Always with text.
+// A friend's status from friends' presence: 'online', 'idle', 'away' or 'offline', or, while my own
+// connection is not live, 'checking' (loading) or 'unavailable', so a connection problem never makes
+// every friend look Offline. Always with text.
+export const FRIEND_STATUS_TEXT = { online: 'Online', idle: 'Idle', away: 'Away', offline: 'Offline' };
 export function friendStatus(view, userId) {
   const p = view?.friendsPresence;
-  if (!p || p.connection === 'off') return { state: 'checking', text: '' };
+  if (!p || p.connection === 'off') return { state: 'checking', text: 'Status loading…' };
   if (p.connection === 'unavailable') return { state: 'unavailable', text: 'Status unavailable' };
-  if (p.connection !== 'live') return { state: 'checking', text: p.connection === 'reconnecting' ? 'Reconnecting…' : 'Checking…' };
-  return (p.online || []).includes(userId) ? { state: 'online', text: 'Online' } : { state: 'offline', text: 'Offline' };
+  if (p.connection !== 'live') return { state: 'checking', text: p.connection === 'reconnecting' ? 'Reconnecting…' : 'Status loading…' };
+  const state = p.statuses?.[userId] || ((p.online || []).includes(userId) ? 'online' : 'offline');
+  return { state, text: FRIEND_STATUS_TEXT[state] || 'Offline' };
 }
 
 // The "Add friend or team…" dialog for one local project: whether it is shared yet, who has access,

@@ -1347,11 +1347,11 @@ describe("usernames, friends and team invitations", () => {
     await b.service.respondFriend(b.service.view().friends[0]!.requestId, true);
     await a.service.refreshSocial();
     expect(a.friendTargets.at(-1)).toEqual([annId, [bobId]]);
-    a.service.setFriendsPresence({ connection: "live", online: [bobId], problem: null });
-    expect(a.service.view().friendsPresence).toEqual({ connection: "live", online: [bobId], problem: null });
+    a.service.setFriendsPresence({ connection: "live", online: [bobId], statuses: { [bobId]: "idle" }, problem: null });
+    expect(a.service.view().friendsPresence).toEqual({ connection: "live", online: [bobId], statuses: { [bobId]: "idle" }, problem: null });
     const v = await a.service.signOut();
     expect(a.friendTargets.at(-1)).toEqual([null, []]);
-    expect(v.friendsPresence).toEqual({ connection: "off", online: [], problem: null });
+    expect(v.friendsPresence).toEqual({ connection: "off", online: [], statuses: {}, problem: null });
   });
 
   it("says when the server cannot be reached, and clears it when it answers again", async () => {

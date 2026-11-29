@@ -6,6 +6,7 @@ import { remoteMatching, resolveIdentity, type RemoteChoice } from "./repo-ident
 import { SupabaseApi, SupabaseError, type AuthSession, type FetchLike } from "./supabase-api";
 import type { ConfigResult } from "./teams-config";
 import type { FriendsPresence, PresenceSnapshot, PresenceTarget } from "./presence";
+import type { MyStatus } from "./friend-status";
 import { teamNowText } from "./team-now";
 import { pathsOverlap } from "./reservations";
 
@@ -110,6 +111,8 @@ export interface TeamsView {
   presence: PresenceSnapshot;
   // Friends' online status (accepted friends only), from the presence hub.
   friendsPresence: FriendsPresence;
+  // My own status as friends see it (automatic from activity in 0rqestra, or Away set by hand).
+  myStatus: MyStatus;
   // When the active briefs were last read from the server (ms), per shared project (phase 3).
   briefsAt: Record<string, number>;
   // This computer's own briefs per shared project, with their sync state (phase 3).
@@ -305,7 +308,8 @@ export class TeamsService {
   private lastTargets = "";
   private lastInbox: string | null | undefined = undefined;
   private lastFriendTargets = "";
-  private friendsPresence: FriendsPresence = { connection: "off", online: [], problem: null };
+  private friendsPresence: FriendsPresence = { connection: "off", online: [], statuses: {}, problem: null };
+  private myStatus: MyStatus = { state: "online", manual: false };
   private readonly now: () => number;
 
   constructor(private readonly deps: TeamsDeps) {
@@ -357,7 +361,8 @@ export class TeamsService {
       teams: status === "signed_in" ? this.teams : [],
       loadProblem: status === "signed_in" ? this.loadProblem : null,
       presence: status === "signed_in" ? this.presence : {},
-      friendsPresence: status === "signed_in" ? this.friendsPresence : { connection: "off", online: [], problem: null },
+      friendsPresence: status === "signed_in" ? this.friendsPresence : { connection: "off", online: [], statuses: {}, problem: null },
+      myStatus: this.myStatus,
       briefsAt: status === "signed_in" ? this.briefsAt : {},
       localBriefs: status === "signed_in" && this.deps.localBriefs
         ? Object.fromEntries(this.teams.flatMap((t) => t.projects).map((p) => [p.id, this.deps.localBriefs!(p.id)]))
@@ -765,6 +770,12 @@ export class TeamsService {
     if (this.session) this.changed();
   }
 
+  setMyStatus(status: MyStatus): void {
+    if (status.state === this.myStatus.state && status.manual === this.myStatus.manual) return;
+    this.myStatus = { ...status };
+    this.changed();
+  }
+
   // Friends' online status from the presence hub.
   setFriendsPresence(presence: FriendsPresence): void {
     if (JSON.stringify(presence) === JSON.stringify(this.friendsPresence)) return;
@@ -850,7 +861,7 @@ export class TeamsService {
     this.resetAccountData();
     this.teams = [];
     this.presence = {};
-    this.friendsPresence = { connection: "off", online: [], problem: null };
+    this.friendsPresence = { connection: "off", online: [], statuses: {}, problem: null };
     this.briefsAt = {};
     this.chat = {};
     this.checklist = {};
@@ -911,7 +922,7 @@ export class TeamsService {
     this.teams = [];
     this.loadProblem = null;
     this.presence = {};
-    this.friendsPresence = { connection: "off", online: [], problem: null };
+    this.friendsPresence = { connection: "off", online: [], statuses: {}, problem: null };
     this.briefsAt = {};
     this.chat = {};
     this.checklist = {};

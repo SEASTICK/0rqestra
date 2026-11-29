@@ -6,6 +6,7 @@ import { toolEnvironment } from "../providers/tool-env";
 import type { Plan } from "../team/plan";
 import type { TeamEvent } from "../team/runner";
 import { ActivityMonitor } from "./activity";
+import { FriendActivity } from "./friend-status";
 import { BriefPublisher, fileOutbox } from "./briefs";
 import { CatchUpLog, parseKept } from "./catch-up-log";
 import { ReservationCoordinator, type Gate } from "./reservations";
@@ -77,8 +78,35 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       onFriends: (presence) => service.setFriendsPresence(presence),
     });
     hub.setActive(activity.isActive());
+    hub.setFriendStatus(friendActivity.current());
     return hub;
   };
+  // My status for friends: activity inside 0rqestra's window (reported by the window), or Away set by
+  // hand, which is kept on this computer until going back to automatic.
+  const awayFile = path.join(dir(), "friend-status.json");
+  const savedAway = (() => {
+    try {
+      return (JSON.parse(fs.readFileSync(awayFile, "utf8")) as { manualAway?: unknown }).manualAway === true;
+    } catch {
+      return false;
+    }
+  })();
+  const friendActivity = new FriendActivity({
+    manualAway: savedAway,
+    onChange: (status) => {
+      hub?.setFriendStatus(status);
+      service.setMyStatus(status);
+    },
+    onManual: (on) => {
+      try {
+        fs.mkdirSync(path.dirname(awayFile), { recursive: true });
+        fs.writeFileSync(awayFile, JSON.stringify({ manualAway: on }));
+      } catch {
+        /* kept for this session only */
+      }
+    },
+  });
+  const stopFriendTicks = friendActivity.start();
   const activity = new ActivityMonitor({ idleSeconds: () => powerMonitor.getSystemIdleTime(), onChange: (active) => hub?.setActive(active) });
   const publisher: BriefPublisher = new BriefPublisher({
     ...fileOutbox(path.join(dir(), "briefs.json")),
@@ -126,6 +154,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("teams:event", { view });
     },
   });
+  service.setMyStatus(friendActivity.current());
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
   };
@@ -335,6 +364,17 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return service.teammateWork(projectId, userId);
   });
+  // Input in the window (throttled there): resets an automatic Idle or Away to Online.
+  ipcMain.handle("teams:activity", (event) => {
+    guard(event);
+    friendActivity.record();
+    return true;
+  });
+  ipcMain.handle("teams:set-away", (event, on: unknown) => {
+    guard(event);
+    friendActivity.setManualAway(on === true);
+    return service.view();
+  });
   ipcMain.handle("teams:open-checkout", async (event, sharedProjectId: unknown) => {
     guard(event);
     const folder = service.linkedFolder(sharedProjectId);
@@ -365,6 +405,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     clearInterval(socialTimer);
     clearInterval(tokenTimer);
     clearInterval(briefsTimer);
+    stopFriendTicks();
     activity.stop();
     // Closing the connection tells teammates right away that this session is gone.
     hub?.stop();

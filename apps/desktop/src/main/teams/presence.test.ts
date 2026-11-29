@@ -399,7 +399,7 @@ describe("friends' presence", () => {
     const annTopic = `realtime:${friendPresenceTopic(ANN)}`;
     expect(s.joins().map((j) => j.topic).sort()).toEqual([friendPresenceTopic(ANN), friendPresenceTopic(BOB), friendPresenceTopic(ME)].map((t) => `realtime:${t}`).sort());
     s.acceptJoins({ [annTopic]: { k1: meta("a1"), k2: meta("a2") } });
-    expect(h.hub.friendsSnapshot()).toEqual({ connection: "live", online: [ANN], problem: null });
+    expect(h.hub.friendsSnapshot()).toMatchObject({ connection: "live", online: [ANN], statuses: { [ANN]: "online" }, problem: null });
     // My own presence is published on my topic only.
     expect(s.sent.some((m) => m.topic === `realtime:${friendPresenceTopic(ME)}` && m.event === "presence")).toBe(true);
     expect(s.sent.some((m) => m.topic === annTopic && m.event === "presence")).toBe(false);
@@ -408,10 +408,10 @@ describe("friends' presence", () => {
     expect(h.hub.friendsSnapshot().online).toEqual([ANN]);
     s.serverSends({ topic: annTopic, event: "presence_diff", payload: { joins: {}, leaves: { k2: meta("a2") } }, ref: null, join_ref: s.joinRefOf(friendPresenceTopic(ANN)) });
     expect(h.hub.friendsSnapshot().online).toEqual([]);
-    expect(friends.at(-1)).toEqual({ connection: "live", online: [], problem: null });
+    expect(friends.at(-1)).toEqual({ connection: "live", online: [], statuses: {}, problem: null });
   });
 
-  it("goes offline for friends when inactive, and back when active again", async () => {
+  it("publishes my state (and only my state) on my topic, keeps it while the computer is idle elsewhere, and updates it", async () => {
     const h = harness();
     h.hub.setFriends(ME, [ANN]);
     const s = h.sockets[0]!;
@@ -419,10 +419,36 @@ describe("friends' presence", () => {
     await h.flush();
     s.acceptJoins();
     const mine = `realtime:${friendPresenceTopic(ME)}`;
+    const tracks = () => s.sent.filter((m) => m.topic === mine && m.event === "presence").map((m) => m.payload as { event: string; payload?: Record<string, unknown> });
+    expect(tracks()).toEqual([{ type: "presence", event: "track", payload: { session: "session-me", state: "online", manual: false } }]);
+    // The Team Bridge's computer-wide idle check does not take my friends status away.
     h.hub.setActive(false);
-    expect(s.sent.filter((m) => m.topic === mine && m.event === "presence").map((m) => (m.payload as { event: string }).event)).toEqual(["track", "untrack"]);
-    h.hub.setActive(true);
-    expect(s.sent.filter((m) => m.topic === mine && m.event === "presence").map((m) => (m.payload as { event: string }).event)).toEqual(["track", "untrack", "track"]);
+    expect(tracks()).toHaveLength(1);
+    h.hub.setFriendStatus({ state: "idle", manual: false });
+    h.hub.setFriendStatus({ state: "idle", manual: false });
+    h.hub.setFriendStatus({ state: "away", manual: true });
+    expect(tracks().map((t) => [t.event, t.payload?.state, t.payload?.manual])).toEqual([["track", "online", false], ["track", "idle", false], ["track", "away", true]]);
+  });
+
+  it("shows each friend as Online, Idle or Away from their most active session, and Offline when the last session expires", async () => {
+    const BOB = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+    const h = harness();
+    h.hub.setFriends(ME, [ANN, BOB]);
+    const s = h.sockets[0]!;
+    s.onopen?.();
+    await h.flush();
+    const annTopic = `realtime:${friendPresenceTopic(ANN)}`;
+    const m = (ref: string, state: string, manual = false) => ({ metas: [{ phx_ref: ref, session: ref, state, manual }] });
+    s.acceptJoins({ [annTopic]: { laptop: m("l1", "idle"), desktop: m("d1", "away") }, [`realtime:${friendPresenceTopic(BOB)}`]: { k: m("b1", "online", false) } });
+    expect(h.hub.friendsSnapshot().statuses).toEqual({ [ANN]: "idle", [BOB]: "online" });
+    // Ann becomes active on her laptop: Online. Then she sets herself Away by hand on the desktop: Away.
+    s.serverSends({ topic: annTopic, event: "presence_diff", payload: { joins: { laptop: m("l2", "online") }, leaves: { laptop: m("l1", "idle") } }, ref: null, join_ref: s.joinRefOf(friendPresenceTopic(ANN)) });
+    expect(h.hub.friendsSnapshot().statuses[ANN]).toBe("online");
+    s.serverSends({ topic: annTopic, event: "presence_diff", payload: { joins: { desktop: m("d2", "away", true) }, leaves: { desktop: m("d1", "away") } }, ref: null, join_ref: s.joinRefOf(friendPresenceTopic(ANN)) });
+    expect(h.hub.friendsSnapshot().statuses[ANN]).toBe("away");
+    // Her sessions end (sign-out, app closed, or the server's heartbeat expiry after a crash or sleep): Offline.
+    s.serverSends({ topic: annTopic, event: "presence_diff", payload: { joins: {}, leaves: { laptop: m("l2", "online"), desktop: m("d2", "away", true) } }, ref: null, join_ref: s.joinRefOf(friendPresenceTopic(ANN)) });
+    expect(h.hub.friendsSnapshot().statuses).toEqual({ [BOB]: "online" });
   });
 
   it("says status is unavailable when the server refuses my topic or the connection stays down, and stops on sign-out", async () => {
@@ -437,7 +463,7 @@ describe("friends' presence", () => {
     s.acceptJoins();
     expect(h.hub.friendsSnapshot().connection).toBe("unavailable");
     h.hub.setFriends(null);
-    expect(h.hub.friendsSnapshot()).toEqual({ connection: "off", online: [], problem: null });
+    expect(h.hub.friendsSnapshot()).toEqual({ connection: "off", online: [], statuses: {}, problem: null });
     expect(s.closed).toBe(true);
   });
 
@@ -456,6 +482,6 @@ describe("friends' presence", () => {
     s2.onopen?.();
     await h.flush();
     s2.acceptJoins({ [`realtime:${friendPresenceTopic(ANN)}`]: { k: meta("a") } });
-    expect(h.hub.friendsSnapshot()).toEqual({ connection: "live", online: [ANN], problem: null });
+    expect(h.hub.friendsSnapshot()).toMatchObject({ connection: "live", online: [ANN], statuses: { [ANN]: "online" }, problem: null });
   });
 });

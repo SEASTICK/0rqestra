@@ -290,12 +290,18 @@ describe('friends page layout', () => {
 });
 
 describe('friends status and sharing a project', () => {
-  it('shows online, offline, unavailable and checking in words', () => {
-    const live = { friendsPresence: { connection: 'live', online: ['b'] } };
+  it('shows online, idle, away, offline, loading and unavailable in words', () => {
+    const live = { friendsPresence: { connection: 'live', online: ['b', 'c', 'd'], statuses: { b: 'online', c: 'idle', d: 'away' } } };
     expect(friendStatus(live, 'b')).toEqual({ state: 'online', text: 'Online' });
-    expect(friendStatus(live, 'c')).toEqual({ state: 'offline', text: 'Offline' });
-    expect(friendStatus({ friendsPresence: { connection: 'unavailable', online: [] } }, 'b').text).toBe('Status unavailable');
-    expect(friendStatus({ friendsPresence: { connection: 'reconnecting', online: ['b'] } }, 'b')).toEqual({ state: 'checking', text: 'Reconnecting…' });
+    expect(friendStatus(live, 'c')).toEqual({ state: 'idle', text: 'Idle' });
+    expect(friendStatus(live, 'd')).toEqual({ state: 'away', text: 'Away' });
+    expect(friendStatus(live, 'e')).toEqual({ state: 'offline', text: 'Offline' });
+    // Without statuses (an older main process): online list only.
+    expect(friendStatus({ friendsPresence: { connection: 'live', online: ['b'] } }, 'b').state).toBe('online');
+    // A connection problem never shows friends as Offline.
+    expect(friendStatus({ friendsPresence: { connection: 'unavailable', online: [], statuses: {} } }, 'b').text).toBe('Status unavailable');
+    expect(friendStatus({ friendsPresence: { connection: 'reconnecting', online: ['b'], statuses: {} } }, 'b')).toEqual({ state: 'checking', text: 'Reconnecting…' });
+    expect(friendStatus({ friendsPresence: { connection: 'connecting', online: [], statuses: {} } }, 'b')).toEqual({ state: 'checking', text: 'Status loading…' });
     expect(friendStatus({}, 'b').state).toBe('checking');
   });
 

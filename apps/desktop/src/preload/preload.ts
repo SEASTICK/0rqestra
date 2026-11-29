@@ -123,6 +123,9 @@ contextBridge.exposeInMainWorld("orqestra", {
     inviteFriend: (teamId: string, userId: string) => ipcRenderer.invoke("teams:invite-friend", String(teamId), String(userId)),
     respondTeamInvite: (inviteId: string, accept: boolean) => ipcRenderer.invoke("teams:respond-team-invite", String(inviteId), accept === true),
     revokeTeamInvite: (inviteId: string) => ipcRenderer.invoke("teams:revoke-team-invite", String(inviteId)),
+    // My status for friends: activity in this window, and Away set by hand ("Set me away" / "Back to automatic").
+    activity: () => ipcRenderer.invoke("teams:activity"),
+    setAway: (on: boolean) => ipcRenderer.invoke("teams:set-away", on === true),
     startProjectTogether: (input: { friendUserId: string; sharedProjectId?: string; localProjectId?: string; selectionId?: string; name?: string; remote?: string | null }) =>
       ipcRenderer.invoke("teams:start-project-together", {
         friendUserId: String(input?.friendUserId ?? ""),
