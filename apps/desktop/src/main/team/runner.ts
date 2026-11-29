@@ -39,6 +39,9 @@ export type TaskStatus = "waiting" | "working" | "waiting_context" | "reviewing"
 
 // Rounds of context requests one task may make before it is shown as blocked (Stage 2).
 export const MAX_CONTEXT_ROUNDS = 2;
+export const MAX_COMPUTER_ROUNDS = 8;
+// "<granted folder id>/path": folder ids are made by main/access (newId("f")).
+const GRANTED_REF = /^f[0-9a-z]{6,}(\/|$)/i;
 
 export type TeamEvent =
   | { type: "run-started"; tasks: { id: string; title: string; role: string; agentId: string; agentName: string; deliverables: string[] }[] }
@@ -544,8 +547,10 @@ export class TeamRun {
     const waiting = needs.map((n) => n.ref).join("; ");
     this.ledger.contextRequests += needs.length;
     this.set(task, "waiting_context", worker.id, 0, `Waiting for context: ${waiting}`);
-    if (round > MAX_CONTEXT_ROUNDS) {
-      return this.escalate(task, `Still missing after ${MAX_CONTEXT_ROUNDS} rounds of questions: ${waiting}`);
+    // Reading a real codebase takes more looks than asking an earlier task.
+    const maxRounds = this.o.computer ? MAX_COMPUTER_ROUNDS : MAX_CONTEXT_ROUNDS;
+    if (round > maxRounds) {
+      return this.escalate(task, `Still missing after ${maxRounds} rounds of questions: ${waiting}`);
     }
     const briefs = new Map([...this.outputs].flatMap(([id, out]) => (out.brief ? [[id, out.brief] as const] : [])));
     const blockers: string[] = [];
@@ -560,11 +565,20 @@ export class TeamRun {
         resolved.provided.push(await this.computerNeed(task, worker, need));
         continue;
       }
+      // A file asked for inside a granted folder ("<folder id>/path") is a computer read, whatever kind
+      // the agent wrote: agents often call it a file.
+      if (this.o.computer && need.kind === "file" && GRANTED_REF.test(need.ref)) {
+        resolved.provided.push(await this.computerNeed(task, worker, { ...need, kind: "computer" }));
+        continue;
+      }
       const r = resolveNeed(plan, task, need, workspace, briefs, this.limits.contextChars);
       if (r.kind === "provided") resolved.provided.push(`You asked for ${r.label}${need.why ? ` (${need.why})` : ""}:\n${r.content}`);
       else if (r.kind === "refused") {
         resolved.provided.push(`Not given: ${r.message}`);
         this.notices.push(`Task ${task.id} asked for something outside its scope: ${r.message}`);
+      } else if (r.kind === "escalate" && this.o.computer && need.kind !== "decision") {
+        // With computer access the agent can look it up itself instead of waiting for the user.
+        resolved.provided.push(`Not given: ${r.message}. No earlier task has it. Find it yourself: list and read the granted folders with needs of kind "computer" (see Computer access above), then continue.`);
       } else if (r.kind === "escalate") blockers.push(r.message);
       else {
         // The earlier task's agent answers the one question, from its own task and brief.

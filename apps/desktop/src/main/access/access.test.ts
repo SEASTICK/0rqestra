@@ -253,6 +253,21 @@ describe("computer access in a team run", () => {
     expect(service.pendingFiles("p1")).toMatchObject([{ path: "out.ts", agentName: "Bob" }]);
   });
 
+  it("reads a granted folder even when the agent calls it a file, and lets it look up what no earlier task knows", async () => {
+    const { service, folder } = setup();
+    const codex = new Scripted("codex", [
+      () => `<orqestra-need>[{"kind":"file","ref":"${folder.id}/src"},{"kind":"finding","ref":"Where is app.ts used?"}]</orqestra-need>`,
+      () => 'Done.\n<orqestra-file path="out.ts">\nexport const out = 1;\n</orqestra-file>',
+    ]);
+    const agents = parseAgents([{ id: "bu", name: "Bob", role: "Builder", priority: 1, tool: "codex", model: null, effort: null, agentKey: "builder" }]);
+    const plan = parsePlan({ goal: "g", tasks: [{ id: "t1", title: "Out", role: "Builder", goal: "Write out.ts.", dependsOn: [], deliverables: ["out.ts"] }] }, ["Builder"]);
+    const events: TeamEvent[] = [];
+    await new TeamRun({ plan, agents, adapters: { codex, claude: codex }, workspace, cwd: dir, emit: (e) => void events.push(e), computer: service.gateFor("p1", "r1") }).start();
+    expect(codex.requests[1]).toContain("app.ts");
+    expect(codex.requests[1]).toContain("Find it yourself");
+    expect(events.some((e) => e.type === "task" && (e as { status?: string }).status === "blocked")).toBe(false);
+  });
+
   it("refuses a worker without access, and says so in its next prompt", async () => {
     const { service, folder } = setup();
     const codex = new Scripted("codex", [

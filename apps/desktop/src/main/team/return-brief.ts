@@ -97,7 +97,7 @@ export function parseNeeds(text: string): ContextNeed[] {
     return [];
   }
   const list = Array.isArray(value) ? value : [value];
-  return list.slice(0, 3).map((v: unknown) => {
+  return list.slice(0, 6).map((v: unknown) => {
     const n = (v ?? {}) as Record<string, unknown>;
     const kind = (["file", "finding", "decision", "question", "computer", "check"] as const).find((k) => k === n.kind) ?? "question";
     return { kind, ref: oneLine(n.ref, 300), task: typeof n.task === "string" && TASK_ID.test(n.task) ? n.task : null, why: oneLine(n.why, 300) };
@@ -156,6 +156,6 @@ export function answerFormat(dependents: { id: string; title: string }[]): strin
   return [
     `End with a brief (leave out empty lists): ${brief}`,
     ...(dependents.length ? [`Tasks that use your result: ${dependents.map((d) => `${d.id} (${d.title})`).join(", ")}. Tag each finding with the ids it matters for, or "all".`] : []),
-    'Missing something this task needs? Instead of files, answer only: <orqestra-need>[{"kind": "file|finding|decision|question", "ref": "...", "task": "t1 (for a question)", "why": "..."}]</orqestra-need>',
+    'Missing something this task needs? Instead of files, answer only: <orqestra-need>[{"kind": "file|finding|decision|question", "ref": "...", "task": "t1 (for a question)", "why": "..."}]</orqestra-need> (with Computer access, also kind "computer" for "<folder id>/path" and "check").',
   ].join("\n");
 }

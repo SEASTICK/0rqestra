@@ -301,3 +301,25 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .environment-chip strong{font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .environment-muted{color:light-dark(#757575,#858585);overflow-wrap:anywhere}
 .environment-edit{margin-left:auto;font-size:12px;text-decoration:underline;color:light-dark(#545454,#a5a5a5)}
+
+/* Dialogs never scroll sideways: long words wrap and children may shrink. */
+.modal{overflow-x:hidden}
+.modal input,.modal textarea,.modal select{min-width:0}
+.modal p,.modal li,.modal h2{overflow-wrap:anywhere}
+.environment-chip{cursor:pointer;font:inherit;color:inherit}
+.environment-chip:hover,.environment-add:hover{background:light-dark(#f2f2f2,#3a3a3a)}
+.environment-level{background:none;border:0;padding:0;font:inherit;cursor:pointer}
+.environment-add{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border:1px dashed light-dark(#d0d0d0,#4a4a4a);border-radius:8px;background:none;font:inherit;font-size:12px;color:light-dark(#545454,#a5a5a5)}
+.chat-state{display:inline-block;flex:0 0 auto;width:9px;height:9px;border-radius:50%;margin:0 6px 0 2px;vertical-align:middle}
+.chat-busy{width:11px;height:11px;border:1.6px solid light-dark(#c9c9c9,#555);border-top-color:light-dark(#333,#ddd);animation:chat-spin .8s linear infinite}
+.chat-unread{background:#3b82f6}
+@keyframes chat-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.chat-busy{animation-duration:2.4s}}
+
+/* Run and plan cards: short lines first, details behind Show more. */
+.team-goal,.plan-head>strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.team-note-short{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.team-note-full{display:block;overflow-wrap:anywhere}
+.show-more{background:none;border:0;padding:2px 0;font:inherit;font-size:12px;color:light-dark(#6b6b6b,#9a9a9a);text-decoration:underline;cursor:pointer;align-self:flex-start}
+.show-more-body{display:flex;flex-direction:column;gap:4px;margin-top:4px}
+.team-task-main,.plan-task{min-width:0}
