@@ -9,7 +9,8 @@ import { BRIEF_STATUS_TEXT, NODE_H, NODE_W, STATUS_TEXT, ago, bridgeLayout, brie
 export function overlayBoxes(graph, linked, view) {
   if (!linked) return [];
   const manager = graph.nodes.find((n) => n.role === 'Manager');
-  const layout = bridgeLayout(manager, linked.team.members.length);
+  const people = personBoxes(view, linked);
+  const layout = bridgeLayout(manager, people.length, linked.saved || {}, people.map((p) => p.userId));
   return layout ? [layout.bridge, ...layout.teammates] : [];
 }
 
@@ -17,26 +18,40 @@ function edgePath(ax, ay, bx, by) {
   const mid = (ax + bx) / 2;
   return `M ${ax} ${ay} C ${mid} ${ay}, ${mid} ${by}, ${bx} ${by}`;
 }
+// From the top of the lower box to the bottom of the box above it.
+function upPath(ax, ay, bx, by) {
+  const mid = (ay + by) / 2;
+  return `M ${ax} ${ay} C ${ax} ${mid}, ${bx} ${mid}, ${bx} ${by}`;
+}
+// A line between two boxes: sideways when the second is beside the first, upwards when it sits above.
+function link(a, b) {
+  return b.y + NODE_H <= a.y ? upPath(a.x + NODE_W / 2, a.y, b.x + NODE_W / 2, b.y + NODE_H) : edgePath(a.x + NODE_W, a.y + NODE_H / 2, b.x, b.y + NODE_H / 2);
+}
 
-export function TeamOverlay({ graph, linked, view, onOpen, managerAt, Icon, unread = 0 }) {
+export function TeamOverlay({ graph, linked, view, onOpen, managerAt, team, Icon, unread = 0 }) {
   if (!linked) return null;
   const original = graph.nodes.find((n) => n.role === 'Manager');
   if (!original) return null;
   const manager = managerAt ? managerAt(original) : original;
   // Everyone in the project, you included, hangs on the bridge with the work they run now.
   const people = personBoxes(view, linked);
-  const layout = bridgeLayout(manager, people.length);
+  const raw = bridgeLayout(manager, people.length, linked.saved || {}, people.map((p) => p.userId));
+  // A box being dragged follows the pointer.
+  const place = (key, pos) => (team ? team.at(key, pos) : pos);
+  const layout = { bridge: place('bridge', raw.bridge), teammates: raw.teammates.map((t, i) => place(people[i].userId, t)) };
   const { bridge } = layout;
   const midY = (n) => n.y + NODE_H / 2;
-  const open = (e) => { e.stopPropagation(); onOpen(); };
+  // A click opens the Team Bridge; dragging a box moves it (the position is kept for this project).
+  const open = (e) => { e.stopPropagation(); if (team?.wasDragged()) return; onOpen(); };
+  const grab = (key, pos) => (team ? { onPointerDown: (e) => { e.stopPropagation(); team.down(e, key, pos); }, onPointerMove: team.move, onPointerUp: (e) => { e.stopPropagation(); team.up(); } } : { onPointerDown: (e) => e.stopPropagation() });
   return (
     <>
       <svg className="edges team-edges" width="5000" height="4000" aria-hidden="true">
-        <path className="edge-line team-edge" d={edgePath(manager.x + NODE_W, midY(manager), bridge.x, midY(bridge))}/>
-        {layout.teammates.map((t, i) => <path key={i} className="edge-line team-edge" d={edgePath(bridge.x + NODE_W, midY(bridge), t.x, midY(t))}/>)}
+        <path className="edge-line team-edge" d={link(manager, bridge)}/>
+        {layout.teammates.map((t, i) => <path key={i} className="edge-line team-edge" d={link(bridge, t)}/>)}
       </svg>
       <div className="agent-node team-node team-bridge-node" style={{ left: bridge.x, top: bridge.y }} role="button" tabIndex={0} aria-label={`Team Bridge for ${linked.team.name}. Open project context.`}
-        onPointerDown={(e) => e.stopPropagation()} onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') open(e); }}>
+        {...grab('bridge', bridge)} onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') open(e); }}>
         <div className="node-heading"><span className="node-avatar team-bridge-avatar"><Icon name="link" size={19}/></span><div><span className="node-role">Team Bridge</span><strong>{linked.team.name}</strong></div></div>
         <div className="node-model">github.com/{repoName(linked.project.repo)}{linked.project.briefs?.length ? ` · ${linked.project.briefs.length} active` : ''}</div>
         {unread > 0 && <div className="team-unread" aria-label={`${unread} new team ${unread === 1 ? 'message' : 'messages'}`}>{unread} new {unread === 1 ? 'message' : 'messages'}</div>}
@@ -47,7 +62,7 @@ export function TeamOverlay({ graph, linked, view, onOpen, managerAt, Icon, unre
         return (
           <div key={p.userId} className={`agent-node team-node team-person-node ${p.you ? 'is-you' : 'team-remote-node'}`} style={{ left: at.x, top: at.y }} role="button" tabIndex={0}
             aria-label={`${p.you ? 'You' : p.name}, ${STATUS_TEXT[p.status] || p.status}. ${p.work.length ? `Working on ${p.work.map((w) => w.title).join(', ')}` : 'No active work'}. Open the Team Bridge.`}
-            onPointerDown={(e) => e.stopPropagation()} onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') open(e); }}>
+            {...grab(p.userId, at)} onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') open(e); }}>
             <div className="node-heading"><span className="node-avatar team-person-avatar">{p.name.slice(0, 1).toUpperCase()}</span><div><span className="node-role">{p.you ? 'You' : 'Teammate'}{p.owner ? ' · owner' : ''}</span><strong>@{p.name}</strong></div></div>
             <ul className="team-person-work">
               {p.work.length === 0 && <li className="team-person-idle">No team run right now</li>}
