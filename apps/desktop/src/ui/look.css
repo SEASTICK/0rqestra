@@ -327,3 +327,12 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .profile-avatar.has-picture{padding:0;overflow:hidden}
 .profile-avatar img{width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block}
 .profile-avatar{position:relative}
+.nav-friends{display:flex;flex-direction:column;gap:2px;margin:2px 0 6px 10px}
+.nav-friend{display:flex;align-items:center;gap:8px;width:100%;padding:5px 8px;border:0;background:none;border-radius:7px;font:inherit;font-size:13px;text-align:left;color:inherit;cursor:pointer}
+.nav-friend:hover,.nav-friend.is-active{background:light-dark(#ececec,#383838)}
+.nav-friend-avatar{position:relative;flex:0 0 22px;width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:600;background:light-dark(#e4e4e4,#444)}
+.nav-friend-dot{position:absolute;right:-1px;bottom:-1px;width:8px;height:8px;border-radius:50%;border:2px solid light-dark(#f6f6f6,#272727);background:light-dark(#b5b5b5,#6a6a6a)}
+.nav-friend-dot.is-online{background:#22c55e}
+.nav-friend-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.share-role{font:inherit;font-size:12px;padding:3px 6px;border-radius:7px;border:1px solid light-dark(#dcdcdc,#4a4a4a);background:light-dark(#fff,#303030);color:inherit;margin-left:auto}
+.access-button{margin-right:4px}

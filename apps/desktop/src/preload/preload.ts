@@ -139,6 +139,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     unlink: (sharedProjectId: string) => ipcRenderer.invoke("teams:unlink", String(sharedProjectId)),
     removeMember: (teamId: string, userId: string) => ipcRenderer.invoke("teams:remove-member", String(teamId), String(userId)),
     leaveTeam: (teamId: string) => ipcRenderer.invoke("teams:leave-team", String(teamId)),
+    setMemberRole: (teamId: string, userId: string, role: string) => ipcRenderer.invoke("teams:set-member-role", String(teamId), String(userId), String(role)),
     transferOwnership: (teamId: string, userId: string) => ipcRenderer.invoke("teams:transfer-ownership", String(teamId), String(userId)),
     deleteTeam: (teamId: string) => ipcRenderer.invoke("teams:delete-team", String(teamId)),
     removeSharedProject: (sharedProjectId: string) => ipcRenderer.invoke("teams:remove-shared-project", String(sharedProjectId)),

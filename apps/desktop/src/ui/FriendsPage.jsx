@@ -265,13 +265,15 @@ function FriendDetail({ api, friend, view, projects, onCreateProject, onOpenProj
 
 const TABS = [['friends', 'Friends'], ['requests', 'Requests'], ['invites', 'Project invites']];
 
-export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, projects = [], onCreateProject, onOpenProject }) {
+export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, projects = [], onCreateProject, onOpenProject, focus = null }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.teams : null;
   const onView = (v) => { if (v && typeof v === 'object' && v.status) setView(v); };
   const [pending, run] = useAction(notify);
   const [tab, setTab] = useState('friends');
-  const [selectedId, setSelectedId] = useState(null);
-  const [detailOpen, setDetailOpen] = useState(false);
+  const [selectedId, setSelectedId] = useState(focus);
+  const [detailOpen, setDetailOpen] = useState(Boolean(focus));
+  // A friend clicked in the sidebar opens here.
+  useEffect(() => { if (focus) { setTab('friends'); setSelectedId(focus); setDetailOpen(true); } }, [focus]);
   const [starting, setStarting] = useState(false);
   const [adding, setAdding] = useState(false);
   const [copied, setCopied] = useState(false);

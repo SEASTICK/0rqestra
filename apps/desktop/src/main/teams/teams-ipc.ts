@@ -315,6 +315,10 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return service.leaveTeam(teamId);
   });
+  ipcMain.handle("teams:set-member-role", (event, teamId: unknown, userId: unknown, role: unknown) => {
+    guard(event);
+    return service.setMemberRole(teamId, userId, role);
+  });
   ipcMain.handle("teams:transfer-ownership", (event, teamId: unknown, userId: unknown) => {
     guard(event);
     return service.transferOwnership(teamId, userId);
