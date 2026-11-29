@@ -325,6 +325,9 @@ describe('friends status and sharing a project', () => {
     expect(unshared.linked).toBeNull();
     expect(unshared.friends.every((f) => f.reason === null)).toBe(true);
     expect(unshared.teams.map((t) => t.name)).toEqual(['Shop team', 'Big']);
+  });
+});
+
 import { arrangeAbove as arrangeAboveFn, bridgeLayout as bridgeLayoutFn, NODE_H as H, NODE_W as W, TEAM_GAP as GAP } from './teams-ui.mjs';
 describe('team boxes above the Manager', () => {
   it('puts the bridge right above the Manager and everyone in a row above it, centred', () => {
