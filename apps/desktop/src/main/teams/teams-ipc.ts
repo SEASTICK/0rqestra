@@ -37,6 +37,12 @@ export interface TeamsWiring {
   beforeStart: (info: { runId: string; localProjectId: string; plan: Plan }) => Promise<Gate>;
 }
 
+// The folders a local project already works in (Computer access), set once access is wired in main.ts.
+let projectFolders: (localProjectId: string) => string[] = () => [];
+export function setProjectFolders(fn: (localProjectId: string) => string[]): void {
+  projectFolders = fn;
+}
+
 export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null): TeamsWiring {
   const dir = () => path.join(app.getPath("userData"), "teams");
   const config = () =>
@@ -271,6 +277,21 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     const folder = result.filePaths[0];
     if (result.canceled || result.filePaths.length !== 1 || !folder) return null;
     return service.inspectFolder(folder);
+  });
+  // The project's own git checkout, from the folders it already works in: no folder dialog. Null when
+  // none of them is a git repository with a GitHub remote.
+  ipcMain.handle("teams:project-checkout", async (event, localProjectId: unknown) => {
+    guard(event);
+    if (typeof localProjectId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(localProjectId)) return null;
+    for (const folder of projectFolders(localProjectId)) {
+      try {
+        const s = await service.inspectFolder(folder);
+        if (s?.repo || s?.needsRemoteChoice) return s;
+      } catch {
+        // not a git checkout: try the next folder
+      }
+    }
+    return null;
   });
   // Re-describes an already chosen folder with a specific remote (when its remotes disagree).
   ipcMain.handle("teams:choose-remote", (event, selectionId: unknown, remote: unknown) => {

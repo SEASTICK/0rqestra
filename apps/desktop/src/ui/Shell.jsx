@@ -46,7 +46,19 @@ function useDismiss(open, onClose, ref) {
   }, [open, onClose, ref]);
 }
 
-export function ProfileMenu({ name, version, updates, theme, onTheme, onSettings, onHelp, account = null, accountAvailable = false, onSignOut, onSignIn, usage = null, lowUsage = false, onAccounts, onFriends, friendsWaiting = 0 }) {
+// A picture the person chooses, cut to a centred square of 128 px and kept as a small JPEG.
+export async function squareAvatar(file, size = 128) {
+  if (!/^image\//.test(file.type) || file.size > 15_000_000) throw new Error('Choose a picture (PNG, JPEG, WebP or GIF).');
+  const bitmap = await createImageBitmap(file);
+  const side = Math.min(bitmap.width, bitmap.height);
+  const canvas = document.createElement('canvas');
+  canvas.width = size; canvas.height = size;
+  canvas.getContext('2d').drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, size, size);
+  return canvas.toDataURL('image/jpeg', 0.85);
+}
+
+export function ProfileMenu({ name, version, updates, theme, onTheme, onSettings, onHelp, account = null, accountAvailable = false, onSignOut, onSignIn, usage = null, lowUsage = false, onAccounts, onFriends, friendsWaiting = 0, avatar = null, onAvatar }) {
+  const fileRef = useRef(null);
   const [open, setOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
@@ -70,6 +82,8 @@ export function ProfileMenu({ name, version, updates, theme, onTheme, onSettings
           {usage && usageOpen && <div className="profile-usage">{usage}</div>}
           {onAccounts && <button role="menuitem" className="profile-item" onClick={run(onAccounts)}><ShellIcon name="user"/> AI accounts</button>}
           {onFriends && <button role="menuitem" className="profile-item" onClick={run(onFriends)}><ShellIcon name="user"/> Friends {friendsWaiting > 0 && <span className="nav-badge" aria-label={`${friendsWaiting} waiting for your answer`}>{friendsWaiting}</span>}</button>}
+          {onAvatar && <button role="menuitem" className="profile-item" onClick={() => fileRef.current?.click()}><ShellIcon name="user"/> {avatar ? 'Change profile picture' : 'Add profile picture'}</button>}
+          {onAvatar && avatar && <button role="menuitem" className="profile-item" onClick={run(() => onAvatar(null))}><ShellIcon name="user"/> Remove profile picture</button>}
           <button role="menuitem" className="profile-item" onClick={run(() => onSettings('general'))}><ShellIcon name="settings"/> Settings</button>
           <div className="profile-separator"/>
           <button role="menuitem" className="profile-item" aria-expanded={themeOpen} onClick={() => setThemeOpen(!themeOpen)}><ShellIcon name={THEME_ICON[theme]}/> Appearance <span className="profile-value">{THEME_LABEL[theme]} <ShellIcon name="chevron" size={13}/></span></button>
@@ -86,8 +100,9 @@ export function ProfileMenu({ name, version, updates, theme, onTheme, onSettings
           <button role="menuitem" className="profile-item" onClick={run(() => onSettings('about'))}><ShellIcon name="info"/> About 0rqestra <span className="profile-value">{version ? `Version ${version}` : 'Preview'}</span></button>
         </div>
       )}
+      {onAvatar && <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void squareAvatar(f).then((url) => { onAvatar(url); close(); }).catch(() => {}); }}/>}
       <button className={`profile-button ${open ? 'is-open' : ''}`} aria-haspopup="menu" aria-expanded={open} onClick={() => (open ? close() : setOpen(true))}>
-        <span className="profile-avatar">{((account ? account.name : name).trim().replace(/^@/, '')[0] || '0').toUpperCase()}{ready && <i className="profile-dot" title="Update ready"/>}{!ready && friendsWaiting > 0 && <i className="profile-dot" title="A friend waits for your answer"/>}</span>
+        <span className={`profile-avatar ${avatar ? 'has-picture' : ''}`}>{avatar ? <img src={avatar} alt=""/> : null}{avatar ? null : ((account ? account.name : name).trim().replace(/^@/, '')[0] || '0').toUpperCase()}{ready && <i className="profile-dot" title="Update ready"/>}{!ready && friendsWaiting > 0 && <i className="profile-dot" title="A friend waits for your answer"/>}</span>
         <span className="profile-text"><strong>{account ? account.name : name}</strong><span>{ready ? 'Update ready' : account ? account.email : 'Personal'}</span></span>
         <span className="profile-more" aria-hidden="true">···</span>
       </button>

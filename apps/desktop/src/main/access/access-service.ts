@@ -111,6 +111,11 @@ export class AccessService {
     this.onEvent(event);
   }
 
+  // The folders granted to a project (Teams reads the git repository from them).
+  folderPaths(projectId: string): string[] {
+    return this.store.project(projectId).folders.map((f) => f.path);
+  }
+
   recent(projectId: string): AccessEvent[] {
     return [...(this.log.get(projectId) ?? [])].reverse();
   }
