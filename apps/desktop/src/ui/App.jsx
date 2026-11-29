@@ -321,7 +321,20 @@ function App() {
   const chatScroll=useRef(null);const stick=useRef(true);const [atBottom,setAtBottom]=useState(true);
   function onChatScroll(){const el=chatScroll.current;if(!el)return;const near=el.scrollHeight-el.scrollTop-el.clientHeight<80;stick.current=near;if(near!==atBottom)setAtBottom(near);}
   function toBottom(smooth){const el=chatScroll.current;if(!el)return;stick.current=true;setAtBottom(true);el.scrollTo({top:el.scrollHeight,behavior:smooth?'smooth':'auto'});}
-  useEffect(()=>{stick.current=true;setAtBottom(true);requestAnimationFrame(()=>toBottom(false));},[project.id,project.chatId]);
+  // Entering a chat (or coming back to it from the tree or another page) lands on the newest message. Cards and
+  // images that finish laying out afterwards keep it there until the person scrolls up themselves.
+  useEffect(()=>{
+    stick.current=true;setAtBottom(true);
+    const jump=()=>{const el=chatScroll.current;if(el&&stick.current)el.scrollTop=el.scrollHeight;};
+    requestAnimationFrame(()=>toBottom(false));
+    const timers=[60,250,700].map(ms=>setTimeout(jump,ms));
+    const inner=chatScroll.current?.firstElementChild;
+    const watcher=typeof ResizeObserver!=='undefined'&&inner?new ResizeObserver(jump):null;
+    watcher?.observe(inner);
+    const mutations=typeof MutationObserver!=='undefined'&&chatScroll.current?new MutationObserver(jump):null;
+    mutations?.observe(chatScroll.current,{childList:true,subtree:true});
+    return()=>{timers.forEach(clearTimeout);watcher?.disconnect();mutations?.disconnect();};
+  },[project.id,project.chatId,page,view]);
   useEffect(()=>{if(project.messages.at(-1)?.kind==='user')stick.current=true;if(stick.current){const el=chatScroll.current;if(el)el.scrollTop=el.scrollHeight;}},[project.messages.length,project.messages.at(-1)?.text?.length,project.messages.at(-1)?.status]);
   // Called by the main process before installing an update (main/update/index.ts). Saves the
   // projects and refuses while a run is active, saying what must finish or stop first.
