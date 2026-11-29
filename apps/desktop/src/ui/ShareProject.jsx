@@ -38,8 +38,8 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
 
   if (!api || !options) {
     return <div className="share-dialog">
-      <h2 id="dialog-title">Add friend or team</h2>
-      <p className="fr-muted">Sign in to your 0rqestra account (profile menu) to invite friends or share this project with a team.</p>
+      <h2 id="dialog-title">Access to “{project.name}”</h2>
+      <p className="fr-muted">Only you have this project. Sign in to your 0rqestra account (profile menu) to share it with friends and choose what each of them may do.</p>
       <div className="share-actions"><button type="button" className="fr-secondary" onClick={onClose}>Close</button></div>
     </div>;
   }

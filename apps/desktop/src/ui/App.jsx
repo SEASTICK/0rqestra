@@ -325,7 +325,7 @@ function App() {
   // The chat follows a reply as it is written only while you are at the bottom; scrolled up, it stays put
   // and "Jump to latest" brings you back. Sending a message always goes to the bottom.
   const chatScroll=useRef(null);const stick=useRef(true);const [atBottom,setAtBottom]=useState(true);
-  function onChatScroll(){const el=chatScroll.current;if(!el)return;const near=el.scrollHeight-el.scrollTop-el.clientHeight<80;stick.current=near;if(near!==atBottom)setAtBottom(near);}
+  const lastChatH=useRef(0);function onChatScroll(){const el=chatScroll.current;if(!el)return;/* The pane changing size moves the scroll position without the person scrolling: keep following then. */if(el.clientHeight!==lastChatH.current){lastChatH.current=el.clientHeight;if(stick.current){el.scrollTop=el.scrollHeight;return;}}const near=el.scrollHeight-el.scrollTop-el.clientHeight<80;stick.current=near;if(near!==atBottom)setAtBottom(near);}
   function toBottom(smooth){const el=chatScroll.current;if(!el)return;stick.current=true;setAtBottom(true);el.scrollTo({top:el.scrollHeight,behavior:smooth?'smooth':'auto'});}
   // Entering a chat (or coming back to it from the tree or another page) lands on the newest message. Cards and
   // images that finish laying out afterwards keep it there until the person scrolls up themselves.
@@ -338,6 +338,8 @@ function App() {
     const inner=chatScroll.current?.firstElementChild;
     const watcher=typeof ResizeObserver!=='undefined'&&inner?new ResizeObserver(jump):null;
     watcher?.observe(inner);
+    // The window or pane getting smaller keeps the newest message in view too.
+    if(watcher&&chatScroll.current)watcher.observe(chatScroll.current);
     const mutations=typeof MutationObserver!=='undefined'&&chatScroll.current?new MutationObserver(jump):null;
     mutations?.observe(chatScroll.current,{childList:true,subtree:true});
     return()=>{timers.forEach(clearTimeout);watcher?.disconnect();mutations?.disconnect();};
