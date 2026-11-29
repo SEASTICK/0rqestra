@@ -779,7 +779,9 @@ export function usageRows(statuses, now = Date.now()) {
     name: TOOL_NAME[s.provider] || s.name,
     at: s.limitsAt || null,
     windows: (s.limits || []).map((l) => {
-      const left = Math.max(0, Math.min(100, Math.round(100 - Number(l.usedPercent))));
+      // A window whose reset time has passed has started over: all of it is left again.
+      const restarted = typeof l.resetsAt === 'number' && l.resetsAt > 0 && l.resetsAt * 1000 <= now;
+      const left = restarted ? 100 : Math.max(0, Math.min(100, Math.round(100 - Number(l.usedPercent))));
       const resets = typeof l.resetsAt === 'number' && l.resetsAt * 1000 > now ? l.resetsAt * 1000 : null;
       return { name: WINDOW_NAME(l), left, resets };
     }).sort((a, b) => (a.name === '5 hours' ? -1 : b.name === '5 hours' ? 1 : 0)),

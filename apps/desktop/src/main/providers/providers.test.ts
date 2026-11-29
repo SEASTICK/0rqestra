@@ -271,6 +271,12 @@ describe("Claude Code usage windows", () => {
       { label: "5-hour limit", usedPercent: 50, windowMinutes: 300, resetsAt: null },
       { label: "7-day limit", usedPercent: 120, windowMinutes: 10080, resetsAt: 9 },
     ]);
+    // Current Claude Code: the limiting window at the top, and every window under unifiedWindows.
+    const unified = limitsFromClaude({ status: "allowed", rateLimitType: "five_hour", utilization: 0.08, resetsAt: 100, unifiedWindows: { five_hour: { utilization: 0.08, resetsAt: 100, status: "allowed" }, seven_day: { utilization: 0.31, resetsAt: 200 }, seven_day_overage_included: { utilization: 0.5, resetsAt: 300 } } });
+    expect([...unified.values()]).toEqual([
+      { label: "5-hour limit", usedPercent: 8, windowMinutes: 300, resetsAt: 100 },
+      { label: "7-day limit", usedPercent: 31, windowMinutes: 10080, resetsAt: 200 },
+    ]);
     expect([...limitsFromClaude({ rateLimitType: "seven_day", utilization: 0.07 }).values()]).toEqual([{ label: "7-day limit", usedPercent: 7, windowMinutes: 10080, resetsAt: null }]);
     expect([...limitsFromClaude({ rateLimitType: "five_hour", utilization: 42 }).values()][0]!.usedPercent).toBe(42);
     expect(limitsFromClaude({ status: "allowed" }).size).toBe(0);

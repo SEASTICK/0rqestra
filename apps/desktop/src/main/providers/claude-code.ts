@@ -98,7 +98,8 @@ export function limitsFromClaude(info: unknown, known: Map<string, RateLimit> = 
     next.set(kind, { label: w.label, usedPercent: Math.round(usedPercent * 10) / 10, windowMinutes: w.minutes, resetsAt: typeof v.resetsAt === "number" ? v.resetsAt : null });
   };
   const i = info as Record<string, unknown>;
-  for (const holder of [i, i.windows, i.rateLimits]) {
+  // unifiedWindows: every window at once (current Claude Code), read from the subscription's own headers.
+  for (const holder of [i, i.unifiedWindows, i.windows, i.rateLimits]) {
     if (!holder || typeof holder !== "object") continue;
     for (const kind of Object.keys(CLAUDE_WINDOWS)) record(kind, (holder as Record<string, unknown>)[kind]);
   }
