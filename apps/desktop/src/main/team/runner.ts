@@ -578,7 +578,7 @@ export class TeamRun {
         this.notices.push(`Task ${task.id} asked for something outside its scope: ${r.message}`);
       } else if (r.kind === "escalate" && this.o.computer && need.kind !== "decision") {
         // With computer access the agent can look it up itself instead of waiting for the user.
-        resolved.provided.push(`Not given: ${r.message}. No earlier task has it. Find it yourself: list and read the granted folders with needs of kind "computer" (see Computer access above), then continue.`);
+        resolved.provided.push(`Not given: ${r.message}. No earlier task has it. Find it yourself: list and read the granted folders with needs of kind "computer", then continue.`);
       } else if (r.kind === "escalate") blockers.push(r.message);
       else {
         // The earlier task's agent answers the one question, from its own task and brief.
