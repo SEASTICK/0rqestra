@@ -135,7 +135,8 @@ export function realGhRun(find: () => ToolBinary | null = () => findGh(), env: (
 
 // The release workflows in a checkout: .github/workflows files that can be started by hand
 // (workflow_dispatch) and whose name says release or publish. Read from the files, no network.
-export interface ReleaseWorkflow { file: string; name: string }
+// approves: the workflow takes approved_by_starter, so starting it from the app counts as the approval.
+export interface ReleaseWorkflow { file: string; name: string; approves?: boolean }
 export function releaseWorkflows(folder: string): ReleaseWorkflow[] {
   const dir = path.join(folder, ".github", "workflows");
   let files: string[];
@@ -154,7 +155,7 @@ export function releaseWorkflows(folder: string): ReleaseWorkflow[] {
     }
     if (!/^\s*workflow_dispatch\s*:/m.test(text)) continue;
     const name = /^name:\s*["']?(.+?)["']?\s*$/m.exec(text)?.[1]?.trim() || file;
-    if (/release|publish/i.test(`${name} ${file}`)) out.push({ file, name: name.slice(0, 80) });
+    if (/release|publish/i.test(`${name} ${file}`)) out.push({ file, name: name.slice(0, 80), ...(/^\s*approved_by_starter\s*:/m.test(text) ? { approves: true } : {}) });
   }
   return out;
 }
@@ -218,7 +219,8 @@ export class GithubClient {
     if (!wf) throw new Error("That release workflow is not in this project.");
     const branch = currentBranch(folder);
     if (!branch) throw new Error("The folder is not on a branch, so there is nothing to publish from.");
-    const r = await this.run(["workflow", "run", wf.file, "--ref", branch], { cwd: folder, timeoutMs: 60_000 });
+    // The person confirmed in the app: for a workflow that supports it, that is the approval too.
+    const r = await this.run(["workflow", "run", wf.file, "--ref", branch, ...(wf.approves ? ["-f", "approved_by_starter=true"] : [])], { cwd: folder, timeoutMs: 60_000 });
     if (r.code !== 0) {
       const why = `${r.stderr} ${r.error ?? ""}`.trim();
       throw new Error(/not logged|auth login|authentication/i.test(why) ? "GitHub CLI is not signed in. Sign in with gh auth login first." : /not installed/i.test(why) ? "GitHub CLI (gh) is not installed." : `GitHub did not start the release: ${why.slice(0, 300) || `exit ${r.code}`}`);

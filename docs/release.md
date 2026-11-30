@@ -4,6 +4,11 @@ The model is the one used for Trader_go and Vinstly Desktop. 0rqestra is built f
 (x64) and macOS (universal: Apple Silicon and Intel), and both are listed in the same
 `latest.json`.
 
+**From the app:** in the 0rqestra project, **Publish release** on the Environment row starts the same workflow with
+`gh`. When an approver (SEASTICK or edwinfighter42-star) starts it there and confirms, that counts as the approval
+(`approved_by_starter`), so no approval issue is opened. Started any other way, or by someone else, the issue is still
+required.
+
 **Nothing is published on push.** Everything is started by hand on GitHub:
 **Actions → Publish 0rqestra release → Run workflow**. The workflow must be on `main` to be
 started.

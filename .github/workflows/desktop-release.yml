@@ -17,6 +17,11 @@ on:
         default: stable
         type: choice
         options: [stable, test]
+      approved_by_starter:
+        description: "Set by the app's Publish release button: the approver who starts the run has already confirmed, so no approval issue is opened. Only counts when the one who starts it is an approver."
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -194,7 +199,8 @@ jobs:
     # Test runs skip this job. GitHub does not allow "required reviewers" in private repositories on
     # the free plan, so approval happens in an issue that only the listed users can decide.
     needs: [version, build-windows, build-macos]
-    if: ${{ needs.version.outputs.channel == 'stable' }}
+    # Skipped when an approver started the run from the app and confirmed there (approved_by_starter).
+    if: ${{ needs.version.outputs.channel == 'stable' && !(github.event_name == 'workflow_dispatch' && inputs.approved_by_starter && contains(fromJSON('["SEASTICK","edwinfighter42-star"]'), github.actor)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
     permissions:

@@ -11,7 +11,7 @@ const repo = () => {
   fs.mkdirSync(path.join(dir, ".github", "workflows"), { recursive: true });
   fs.mkdirSync(path.join(dir, ".git"));
   fs.writeFileSync(path.join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
-  fs.writeFileSync(path.join(dir, ".github", "workflows", "desktop-release.yml"), "name: Publish 0rqestra release\non:\n  workflow_dispatch:\n    inputs: {}\n");
+  fs.writeFileSync(path.join(dir, ".github", "workflows", "desktop-release.yml"), "name: Publish 0rqestra release\non:\n  workflow_dispatch:\n    inputs:\n      approved_by_starter:\n        type: boolean\n");
   fs.writeFileSync(path.join(dir, ".github", "workflows", "ci.yml"), "name: CI\non:\n  push:\n  workflow_dispatch:\n");
   fs.writeFileSync(path.join(dir, ".github", "workflows", "auto-release.yml"), "name: Release on tag\non:\n  push:\n    tags: ['v*']\n");
   return dir;
@@ -20,7 +20,7 @@ const repo = () => {
 describe("Publish release", () => {
   it("finds the release workflows a person can start, and the branch", () => {
     const folder = repo();
-    expect(releaseWorkflows(folder)).toEqual([{ file: "desktop-release.yml", name: "Publish 0rqestra release" }]);
+    expect(releaseWorkflows(folder)).toEqual([{ file: "desktop-release.yml", name: "Publish 0rqestra release", approves: true }]);
     expect(currentBranch(folder)).toBe("main");
     fs.writeFileSync(path.join(folder, ".git", "HEAD"), "0123456789abcdef\n");
     expect(currentBranch(folder)).toBeNull();
@@ -37,7 +37,7 @@ describe("Publish release", () => {
     const gh = new GithubClient(run as never);
     const r = await gh.runRelease(folder, "desktop-release.yml");
     expect(r).toEqual({ name: "Publish 0rqestra release", branch: "main", url: "https://github.com/SEASTICK/0rqestra/actions/runs/1" });
-    expect(calls[0]).toEqual(["workflow", "run", "desktop-release.yml", "--ref", "main"]);
+    expect(calls[0]).toEqual(["workflow", "run", "desktop-release.yml", "--ref", "main", "-f", "approved_by_starter=true"]);
     await expect(gh.runRelease(folder, "ci.yml")).rejects.toThrow(/not in this project/);
     await expect(gh.runRelease(folder, "../x.yml")).rejects.toThrow(/not in this project/);
   }, 15_000);
