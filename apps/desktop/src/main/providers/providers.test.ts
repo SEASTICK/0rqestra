@@ -11,6 +11,7 @@ describe("working directly", () => {
     expect(workStep("Grep", { pattern: "useState" }, "/repo")).toBe('› Searched for "useState"');
     expect(workStep("Write", { file_path: "/elsewhere/x.md" }, "/repo")).toBe("› Wrote x.md");
     expect(workStep(undefined, {}, "/repo")).toBeNull();
+    expect(workStep("Bash", { command: "npm   test" }, "/repo")).toBe("› Ran npm test");
   });
 });
 import { CodexAdapter } from "./codex.js";
@@ -134,6 +135,13 @@ describe("Claude Code adapter", () => {
     expect(work[work.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
     expect(work.slice(work.indexOf("--disallowedTools") + 1, work.indexOf("--disallowedTools") + 6)).toEqual(["Agent", "Bash", "WebFetch", "WebSearch", "mcp__*"]);
     expect(Number(work[work.indexOf("--max-turns") + 1])).toBeGreaterThan(1);
+    // Commands on: the shell is added and allowed, but pushing, sudo, downloads and history rewrites stay denied.
+    const cmd = claudeArgs("s", null, true, true);
+    expect(cmd[cmd.indexOf("--tools") + 1]).toBe("Read,Edit,Write,Glob,Grep,Bash");
+    expect(cmd[cmd.indexOf("--allowedTools") + 1]).toBe("Bash");
+    for (const rule of ["Bash(git push:*)", "Bash(sudo:*)", "Bash(curl:*)", "Bash(git reset --hard:*)", "Bash(npm publish:*)"]) expect(cmd).toContain(rule);
+    expect(cmd.slice(cmd.indexOf("--disallowedTools"))).not.toContain("Bash");
+    expect(work).not.toContain("--allowedTools");
   });
 
   it("streams a reply and reports usage", async () => {

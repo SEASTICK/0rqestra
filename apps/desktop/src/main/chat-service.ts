@@ -29,6 +29,8 @@ export interface SendPayload {
   memory?: string[];
   // Work directly in the project's folder (the project's own switch); main finds and checks the folder.
   direct?: boolean;
+  // With direct: it may also run commands in the folder (the project's second switch).
+  directCommands?: boolean;
 }
 
 export function parseSend(value: unknown): SendPayload {
@@ -57,7 +59,7 @@ export function parseSend(value: unknown): SendPayload {
   if (!Array.isArray(attachments) || attachments.length > MAX_PER_MESSAGE || !attachments.every((a) => typeof a === "string")) throw new Error("Invalid attachments.");
   const memory = v.memory ?? [];
   if (!Array.isArray(memory) || memory.length > MAX_MEMORY || !memory.every((m) => typeof m === "string" && m.trim() && m.length <= 300)) throw new Error("Invalid project memory.");
-  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ProviderId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(v.direct === true ? { direct: true } : {}) };
+  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ProviderId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}) } : {}) };
 }
 
 export const AUTO = "auto";
@@ -254,9 +256,9 @@ export class ChatService {
     if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Manage and allow changes for the project's folder.");
     if (this.statusCache && !ready.includes("claude")) throw new Error("Working directly uses Claude Code. Connect it with your Claude subscription in AI accounts.");
     const model = payload.provider === "claude" && payload.model !== AUTO ? payload.model : null;
-    emit(payload.requestId, { type: "routed", provider: "claude", model, reason: `works directly in ${path.basename(folder)}` });
+    emit(payload.requestId, { type: "routed", provider: "claude", model, reason: `works directly in ${path.basename(folder)}${payload.directCommands ? " and runs commands there" : ""}` });
     const handle = adapterOf(this.adapters, "claude").chat({
-      provider: "claude", model, effort: null, history: payload.history, text: payload.text, cwd: this.cwd(), workFolder: folder,
+      provider: "claude", model, effort: null, history: payload.history, text: payload.text, cwd: this.cwd(), workFolder: folder, ...(payload.directCommands ? { workCommands: true } : {}),
       ...(attachments.length ? { attachments } : {}), ...(payload.memory?.length ? { memory: payload.memory } : {}),
     });
     this.running.set(payload.requestId, { projectId: payload.projectId, handle });

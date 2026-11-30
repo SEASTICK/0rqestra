@@ -240,7 +240,7 @@ const lastPart = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).po
 
 // A strip under the project title, like Claude's Environment: the folder or repository this project
 // works in on this computer, so it is clear at a glance what the agents can see.
-export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDirect }) {
+export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDirect, commands = false, onCommands }) {
   const { api, view, busy, run } = useAccess(project.id);
   if (!api) return null;
   const folders = view?.folders || [];
@@ -258,6 +258,14 @@ export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDi
         <input type="checkbox" role="switch" checked={direct} onChange={(e) => onDirect(e.target.checked)}/>
         <span className="environment-switch" aria-hidden="true"/>
         Work directly
+      </label>}
+      {direct && onCommands && folders.some((f) => f.write) && <label className={`environment-direct ${commands ? 'is-on is-strong' : ''}`} title="When on, Claude Code may also run commands in this folder: tests, type checks, builds. Pushing, publishing, sudo, downloads and rewriting git history stay blocked.">
+        <input type="checkbox" role="switch" checked={commands} onChange={(e) => {
+          if (e.target.checked && !window.confirm('Let Claude Code run commands in this folder on your computer?\n\nIt can run tests, type checks and builds and fix what fails, like a developer in a terminal. It cannot push, publish, use sudo, download or rewrite git history, and it gets no API keys. Commands can still change or delete files in the folder, so keep your work committed.')) return;
+          onCommands(e.target.checked);
+        }}/>
+        <span className="environment-switch" aria-hidden="true"/>
+        Run commands
       </label>}
       {direct && !folders.some((f) => f.write) && view && <span className="environment-muted">Allow changes for a folder to work directly.</span>}
       <button type="button" className="environment-add" disabled={busy} onClick={() => run((a) => a.addFolder(project.id))}><Icon name="plus" size={13}/> Add repository…</button>

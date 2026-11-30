@@ -344,3 +344,5 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .environment-direct.is-on .environment-switch{background:#3b82f6}
 .environment-direct.is-on .environment-switch::after{transform:translateX(11px)}
 .environment-direct:focus-within{outline:2px solid #3b82f6;outline-offset:2px}
+.environment-direct.is-strong{border-color:#d97706;color:light-dark(#b45309,#fbbf24)}
+.environment-direct.is-strong .environment-switch{background:#d97706}

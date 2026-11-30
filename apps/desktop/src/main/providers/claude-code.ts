@@ -62,8 +62,15 @@ export function claudeAuthMethod(status: AuthStatus | null): AuthMethod | null {
 // no sub-agents). Edits are accepted without a prompt because the person turned this on for the project.
 export const WORK_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep"];
 export const WORK_MAX_TURNS = 80;
+// With commands on, these are still refused: publishing, rewriting history, admin rights and downloads.
+// (Deny rules win over the allow rule in Claude Code.) The person runs those themselves.
+export const WORK_DENIED_COMMANDS = [
+  "Bash(git push:*)", "Bash(git reset --hard:*)", "Bash(git clean:*)", "Bash(git checkout --:*)", "Bash(git rebase:*)",
+  "Bash(sudo:*)", "Bash(su:*)", "Bash(curl:*)", "Bash(wget:*)", "Bash(ssh:*)", "Bash(scp:*)",
+  "Bash(npm publish:*)", "Bash(gh:*)", "Bash(rm -rf /:*)", "Bash(rm -rf ~:*)",
+];
 
-export function claudeArgs(settingsFile: string, model: string | null, work = false): string[] {
+export function claudeArgs(settingsFile: string, model: string | null, work = false, commands = false): string[] {
   if (work) {
     return [
       "-p",
@@ -75,8 +82,9 @@ export function claudeArgs(settingsFile: string, model: string | null, work = fa
       "--setting-sources", "user",
       "--settings", settingsFile,
       "--strict-mcp-config",
-      "--tools", WORK_TOOLS.join(","),
-      "--disallowedTools", "Agent", "Bash", "WebFetch", "WebSearch", "mcp__*",
+      "--tools", [...WORK_TOOLS, ...(commands ? ["Bash"] : [])].join(","),
+      ...(commands ? ["--allowedTools", "Bash"] : []),
+      "--disallowedTools", "Agent", ...(commands ? WORK_DENIED_COMMANDS : ["Bash"]), "WebFetch", "WebSearch", "mcp__*",
       "--permission-mode", "acceptEdits",
       "--permission-prompts", "none",
       "--max-turns", String(WORK_MAX_TURNS),
@@ -115,18 +123,21 @@ export function workStep(name: unknown, input: Record<string, unknown> | undefin
     case "Edit": case "MultiEdit": return `› Edited ${where}`;
     case "Write": return `› Wrote ${where}`;
     case "Glob": return `› Looked for ${pattern || "files"}`;
+    case "Bash": return `› Ran ${typeof input?.command === "string" ? input.command.replace(/\s+/g, " ").slice(0, 100) : "a command"}`;
     case "Grep": return `› Searched for "${pattern}"${where && where !== "." ? ` in ${where}` : ""}`;
     default: return typeof name === "string" ? `› ${name.slice(0, 40)}` : null;
   }
 }
 
 // The instructions for working directly: like a developer in the person's own checkout.
-export function workPrompt(history: ChatTurn[], text: string, memory: string[]): string {
+export function workPrompt(history: ChatTurn[], text: string, memory: string[], commands = false): string {
   const earlier = history.slice(-12).map((t) => `${t.role === "user" ? "User" : "You"}: ${t.text.slice(0, 2000)}`).join("\n\n");
   return [
     "You work directly in the user's project folder (your working directory), like a developer in their checkout. The user asks in the app 0rqestra.",
     "Do what they ask: read the code you need, then make the changes with your edit tools. Keep changes focused and in the project's own style.",
-    "You cannot run commands, tests or git here, and you have no web access. Say what the user should run to check the change.",
+    commands
+      ? "You may run commands in this folder: read the project's own scripts, run its tests, type checks and builds, and fix what fails. Do not push, publish, install anything globally, delete things outside this folder, or rewrite git history; say what the user should do instead. You have no web access."
+      : "You cannot run commands, tests or git here, and you have no web access. Say what the user should run to check the change.",
     "Never write secrets (keys, tokens, passwords) into files.",
     "When you are done, answer in the user's language: a few short lines on what you changed and why, and anything you could not do or check.",
     ...(memory.length ? [`What you remember about this project:\n${memory.map((m) => `- ${m}`).join("\n")}`] : []),
@@ -276,7 +287,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     }
 
     const child = spawnTool({
-      bin, prefixArgs: this.options.prefixArgs, args: claudeArgs(this.settingsFile(), request.model, Boolean(request.workFolder)), cwd: request.workFolder ?? request.cwd, env: this.env(),
+      bin, prefixArgs: this.options.prefixArgs, args: claudeArgs(this.settingsFile(), request.model, Boolean(request.workFolder), Boolean(request.workFolder && request.workCommands)), cwd: request.workFolder ?? request.cwd, env: this.env(),
     });
     let finished = false;
     let sawDelta = false;
@@ -391,7 +402,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       }
     });
 
-    const prompt = request.workFolder ? workPrompt(request.history, request.text, request.memory ?? []) : request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? []);
+    const prompt = request.workFolder ? workPrompt(request.history, request.text, request.memory ?? [], Boolean(request.workCommands)) : request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? []);
     child.stdin?.on("error", () => {});
     child.stdin?.write(`${JSON.stringify({ type: "user", message: { role: "user", content: claudeContent(prompt, request.attachments ?? []) } })}\n`);
   }

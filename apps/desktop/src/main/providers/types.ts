@@ -33,6 +33,8 @@ export interface ChatRequest {
   // Work directly: the project's own folder (granted with changes allowed). The tool reads and edits
   // files there itself, as Claude Code does in a terminal; it runs no commands. Main checks the folder.
   workFolder?: string;
+  // With workFolder: it may also run commands there (tests, builds), like a developer in a terminal.
+  workCommands?: boolean;
 }
 
 export interface TeamMember {
