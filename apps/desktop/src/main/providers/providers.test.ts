@@ -103,6 +103,9 @@ describe("prompt", () => {
 
   it("adds the team and the plan format only when the window sends a team", () => {
     expect(buildPrompt([], "hi")).not.toContain("<orqestra-plan>");
+    // In a project the Manager points to Work directly and Use Chrome for websites, instead of asking for logins.
+    expect(buildPrompt([], "Hämta filerna från Canvas", [])).toContain("Use Chrome");
+    expect(buildPrompt([], "hi")).not.toContain("Use Chrome");
     const prompt = buildPrompt([], "build me an app", [{ name: "Code builder", role: "Builder", ready: true }, { name: "The architect", role: "Planner", ready: false }]);
     expect(prompt).toContain("<orqestra-plan>");
     expect(prompt).toContain("- Builder: Code builder (can work)");

@@ -190,6 +190,17 @@ const NO_TEAM = [
 ].join("\n");
 const GENERAL_RULE = "This is Ask anything: answer directly. Keep code short; for a whole app, site or larger program, suggest starting a project, where a team builds it.";
 
+// When the person asks for something that needs their signed-in websites (Canvas, a school portal) or their own
+// folder, the app can do it in "Work directly" mode; the Manager itself cannot browse.
+export const DIRECT_HELP = [
+  "You cannot open websites yourself, and your team cannot either. But this app can: on the project's Environment row the",
+  "user turns on \"Work directly\" (Claude Code works in the project's folder), \"Run commands\" and \"Use Chrome\" (it uses the",
+  "user's own Chrome through the Claude in Chrome extension, where they are already signed in, for example to Canvas).",
+  "When the user asks you to fetch something from a website, a portal or Canvas, do not ask for logins or addresses: tell",
+  "them in one or two sentences to turn on those three switches (the project needs a folder that allows changes:",
+  "New project → Work in a folder, or Environment → Add repository…) and send the same message again.",
+].join("\n");
+
 export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember[], teamNow?: string | null, mode: "auto" | "plan" = "auto", memory: string[] = []): string {
   const kept: string[] = [];
   let used = 0;
@@ -200,6 +211,8 @@ export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember
     used += line.length;
   }
   const parts = [PREAMBLE];
+  // The Manager knows how the app reaches websites and the person's folder, so it points there instead of refusing.
+  if (team) parts.push(DIRECT_HELP);
   // A project (team given, even an empty one) builds with its team; Ask anything (no team) only answers.
   parts.push(team ? BUILD_RULE : GENERAL_RULE);
   if (team && team.length) {
