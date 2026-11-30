@@ -393,3 +393,49 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .project-menu-list.project-menu-fixed{z-index:300;overflow-y:auto;overflow-x:hidden;transform:none}
 .project-menu-list.project-menu-fixed>button{display:flex;align-items:center;gap:9px;width:100%;white-space:normal;text-align:left;min-width:0}
 .nav-scroll{overflow-x:hidden}
+
+/* Work directly: steps folded like Claude Code ("Ran 3 commands ›"). */
+.work-steps{margin:10px 0;font-family:var(--font-ui, system-ui, sans-serif)}
+.work-steps>summary{display:inline-flex;align-items:center;gap:6px;cursor:pointer;list-style:none;font-size:13.5px;color:light-dark(#6b6b6b,#9a9a9a);padding:2px 0;user-select:none}
+.work-steps>summary::-webkit-details-marker{display:none}
+.work-steps>summary:hover{color:light-dark(#333,#d0d0d0)}
+.work-steps-chevron{display:inline-block;transition:transform .15s;font-size:15px}
+.work-steps[open] .work-steps-chevron{transform:rotate(90deg)}
+.work-steps ul{list-style:none;margin:6px 0 2px;padding:6px 0 6px 12px;border-left:2px solid light-dark(#e2e2e2,#3e3e3e);display:flex;flex-direction:column;gap:4px}
+.work-steps li{font-size:12.5px;color:light-dark(#545454,#a5a5a5);overflow-wrap:anywhere;min-width:0}
+.work-step-verb{color:light-dark(#333,#c8c8c8);font-weight:550}
+.work-steps code{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+/* The sidebar's spinner turns calmly. */
+.chat-busy{animation-duration:1.6s}
+
+/* Friends, Discord-style: tabs beside the title, a search, a counted list, rows with a status dot. */
+.fr-header-discord .fr-header-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.fr-title{display:inline-flex;align-items:center;gap:8px}
+.fr-title h1{font-size:17px;margin:0}
+.fr-sep{opacity:.4}
+.fr-header-discord .fr-tabs{display:flex;align-items:center;gap:6px;border:0;margin:0;padding:0}
+.fr-header-discord .fr-tab{border:0;border-radius:7px;padding:5px 12px;font-size:14px;font-weight:550;background:none;color:light-dark(#5a5a5a,#b5b5b5)}
+.fr-header-discord .fr-tab:hover{background:light-dark(#ececec,#3a3a3a);color:inherit}
+.fr-header-discord .fr-tab.is-on{background:light-dark(#e2e2e2,#444);color:light-dark(#111,#f2f2f2)}
+.fr-header-discord .fr-tab::after{display:none}
+.fr-add-tab{border:0;border-radius:7px;padding:5px 12px;font:inherit;font-size:14px;font-weight:600;background:#5865f2;color:#fff;cursor:pointer}
+.fr-add-tab:hover{background:#4752c4}
+.fr-header-discord .fr-header-actions{margin-left:auto;display:flex;align-items:center;gap:8px}
+.fr-search{display:flex;align-items:center;gap:8px;margin:4px 0 14px;padding:9px 12px;border:1px solid light-dark(#dcdcdc,#454545);border-radius:9px;background:light-dark(#fff,#2b2b2b);color:light-dark(#777,#999)}
+.fr-search input{flex:1;min-width:0;border:0;background:none;font:inherit;font-size:14px;color:light-dark(#111,#eee);outline:none}
+.fr-list-heading{font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:light-dark(#666,#a0a0a0);margin:0 0 6px}
+.fr-list-discord{gap:0}
+.fr-list-discord .fr-row{border:0;border-top:1px solid light-dark(#ececec,#3a3a3a);border-radius:9px;background:none;padding:2px 6px}
+.fr-list-discord .fr-row:first-child{border-top-color:transparent}
+.fr-list-discord .fr-row:hover,.fr-list-discord .fr-row.is-selected{background:light-dark(#f1f1f1,#3a3a3a);border-top-color:transparent}
+.fr-list-discord .fr-row:hover+.fr-row{border-top-color:transparent}
+.fr-list-discord .fr-row-main{padding:10px 4px;gap:12px}
+.fr-list-discord .fr-who strong{font-size:15px}
+.fr-list-discord .fr-who small{font-size:12.5px;color:light-dark(#6b6b6b,#a0a0a0)}
+.fr-avatar{position:relative}
+.fr-dot{position:absolute;right:-2px;bottom:-2px;width:12px;height:12px;border-radius:50%;border:3px solid light-dark(#fefefe,#2f2f2f);background:#80848e}
+.fr-dot-online{background:#23a55a}
+.fr-round{width:36px;height:36px;border-radius:50%;border:0;display:inline-flex;align-items:center;justify-content:center;background:light-dark(#ececec,#2b2b2b);color:light-dark(#555,#b5b5b5);cursor:pointer}
+.fr-round:hover{color:light-dark(#111,#fff);background:light-dark(#e2e2e2,#252525)}
+.fr-list-discord .fr-row-actions{gap:10px}
+.fr-list-discord .fr-row-actions .fr-menu>button{width:36px;height:36px;border-radius:50%;background:light-dark(#ececec,#2b2b2b)}

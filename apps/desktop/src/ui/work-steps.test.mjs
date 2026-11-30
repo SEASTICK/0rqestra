@@ -1,0 +1,22 @@
+import { describe, expect, it } from 'vitest';
+import { liveLabel, splitSteps, stepsLabel } from './work-steps.mjs';
+
+describe('work steps in a reply', () => {
+  it('folds each run of steps between the prose', () => {
+    const s = splitSteps('Jag kollar menyn.\n\n› Ran `git status`\n\n› Read `src/App.jsx`\n\n› Edited `look.css`\n\nKlart: menyn är rättad.');
+    expect(s.map((x) => x.kind)).toEqual(['text', 'steps', 'text']);
+    expect(s[1].steps).toEqual([{ verb: 'Ran', detail: 'git status' }, { verb: 'Read', detail: 'src/App.jsx' }, { verb: 'Edited', detail: 'look.css' }]);
+    expect(stepsLabel(s[1].steps)).toBe('Ran 1 command, read 1 file, edited 1 file');
+  });
+  it('also reads older replies with the steps on one line', () => {
+    const s = splitSteps('› Ran git status -sb | head -3 › Searched for "nav" in apps › Ran cd x && sed -n 1p a');
+    expect(s).toHaveLength(1);
+    expect(s[0].steps.map((x) => x.verb)).toEqual(['Ran', 'Searched for', 'Ran']);
+    expect(stepsLabel(s[0].steps)).toBe('Ran 2 commands, searched 1 time');
+  });
+  it('leaves an ordinary reply alone, and says what is happening now', () => {
+    expect(splitSteps('Hej › där')).toEqual([{ kind: 'text', text: 'Hej › där' }]);
+    expect(liveLabel({ verb: 'Edited' })).toBe('Editing files');
+    expect(liveLabel({ verb: 'Ran' })).toBe('Running a command');
+  });
+});

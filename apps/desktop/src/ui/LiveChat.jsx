@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Working } from './Activity.jsx';
 import { Markdown } from './Markdown.jsx';
+import { liveLabel, splitSteps, stepsLabel } from './work-steps.mjs';
 import { parseRemember } from './live-chat.mjs';
 import { answersFor, FAILURE_HELP, parsePlan, parsePlanRequest, parseQuestion, readyProviders, usageLine, visibleText } from './live-chat.mjs';
 
@@ -68,6 +69,16 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts }) {
   );
 }
 
+// One run of steps: a quiet line that opens to the list of what it ran, read and changed.
+function WorkSteps({ steps }) {
+  return (
+    <details className="work-steps">
+      <summary><span>{stepsLabel(steps)}</span><span className="work-steps-chevron" aria-hidden="true">›</span></summary>
+      <ul>{steps.map((s, i) => <li key={i}><span className="work-step-verb">{s.verb}</span> {s.detail && <code>{s.detail}</code>}</li>)}</ul>
+    </details>
+  );
+}
+
 export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, onShare, who = 'Manager' }) {
   // "Auto" shows which model it chose once the tool says so.
   const modelName = m.model && m.model !== 'default' && m.model !== 'auto' ? m.model : null;
@@ -90,10 +101,15 @@ export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPl
   return (
     <div className={`message message-manager message-live message-${m.status}`}>
       <div className="message-body md-body">
-        <Markdown text={body} />
-        {m.status === 'streaming' && body && <span className="live-caret" aria-hidden="true"/>}
+        {(() => {
+          // Work directly: steps fold into one line each, like Claude Code ("Ran 3 commands ›").
+          const segments = splitSteps(body);
+          if (!segments.some((s) => s.kind === 'steps')) return <Markdown text={body} />;
+          return segments.map((s, i) => (s.kind === 'text' ? <Markdown key={i} text={s.text} /> : <WorkSteps key={i} steps={s.steps} />));
+        })()}
+        {m.status === 'streaming' && body && splitSteps(body).at(-1)?.kind !== 'steps' && <span className="live-caret" aria-hidden="true"/>}
       </div>
-      {m.status === 'streaming' && <Working label={m.text ? 'Writing' : 'Thinking'} since={m.startedAt} className="reply-working" />}
+      {m.status === 'streaming' && <Working label={(() => { const last = splitSteps(body).at(-1); return last?.kind === 'steps' ? liveLabel(last.steps.at(-1)) : m.text ? 'Writing' : 'Thinking'; })()} since={m.startedAt} className="reply-working" />}
       {m.status === 'stopped' && <div className="live-note">Stopped.</div>}
       {m.status === 'failed' && (
         <div className="live-note live-error" role="alert">

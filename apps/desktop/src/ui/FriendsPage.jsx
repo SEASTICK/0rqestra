@@ -160,8 +160,8 @@ function MoreMenu({ label, items }) {
   );
 }
 
-function Avatar({ person, size = 'md' }) {
-  return <span className={`fr-avatar fr-avatar-${size}`} aria-hidden="true">{initialsOf(person)}</span>;
+function Avatar({ person, size = 'md', status = null }) {
+  return <span className={`fr-avatar fr-avatar-${size}`} aria-hidden="true">{initialsOf(person)}{status && <i className={`fr-dot fr-dot-${status}`}/>}</span>;
 }
 
 function Who({ person, view = null }) {
@@ -263,17 +263,19 @@ function FriendDetail({ api, friend, view, projects, onCreateProject, onOpenProj
   );
 }
 
-const TABS = [['friends', 'Friends'], ['requests', 'Requests'], ['invites', 'Project invites']];
+// Like Discord: Online and All list your friends; Pending holds friend requests and project invitations.
+const TABS = [['online', 'Online'], ['all', 'All'], ['pending', 'Pending']];
 
 export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, projects = [], onCreateProject, onOpenProject, focus = null }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.teams : null;
   const onView = (v) => { if (v && typeof v === 'object' && v.status) setView(v); };
   const [pending, run] = useAction(notify);
-  const [tab, setTab] = useState('friends');
+  const [tab, setTab] = useState('all');
+  const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState(focus);
   const [detailOpen, setDetailOpen] = useState(Boolean(focus));
   // A friend clicked in the sidebar opens here.
-  useEffect(() => { if (focus) { setTab('friends'); setSelectedId(focus); setDetailOpen(true); } }, [focus]);
+  useEffect(() => { if (focus) { setTab('all'); setSelectedId(focus); setDetailOpen(true); } }, [focus]);
   const [starting, setStarting] = useState(false);
   const [adding, setAdding] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -323,51 +325,65 @@ export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, pr
   const showDetail = selected && (layout === 'two' || detailOpen);
   return (
     <section className={`fr-page fr-${layout}`} aria-label="Friends" ref={root}>
-      <header className="fr-header">
+      <header className="fr-header fr-header-discord">
         <div className="fr-header-row">
-          <h1>Friends</h1>
-          <span className="fr-me">
-            <span className="fr-handle" title="Your username">@{view.username}</span>
-            <button type="button" className="fr-secondary fr-small" onClick={copy} aria-live="polite">{copied ? 'Copied' : 'Copy'}</button>
-          </span>
+          <span className="fr-title"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-5.5 6.5-5.5s6.5 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.6c2.2.5 3.5 2.2 3.5 5.4"/></svg><h1>Friends</h1></span>
+          <span className="fr-sep" aria-hidden="true">•</span>
+          <div className="fr-tabs" role="tablist" aria-label="Friends sections" onKeyDown={tabKeys}>
+            {TABS.map(([id, label]) => (
+              <button key={id} id={`fr-tab-${id}`} type="button" role="tab" aria-selected={tab === id} aria-controls={`fr-panel-${id}`} tabIndex={tab === id ? 0 : -1} className={`fr-tab ${tab === id ? 'is-on' : ''}`} onClick={() => setTab(id)}>
+                {label}{id === 'pending' && counts.requests + counts.invites > 0 && <span className="fr-count" aria-label={`${counts.requests + counts.invites} waiting for you`}>{counts.requests + counts.invites}</span>}
+              </button>
+            ))}
+            <button type="button" className="fr-add-tab" onClick={() => setAdding(true)}>Add Friend</button>
+          </div>
           <span className="fr-header-actions">
-            <button type="button" className="fr-primary" onClick={() => setAdding(true)}>+ Add friend</button>
+            <span className="fr-me" title="Your username: friends add you with it">
+              <span className="fr-handle">@{view.username}</span>
+              <button type="button" className="fr-secondary fr-small" onClick={copy} aria-live="polite">{copied ? 'Copied' : 'Copy'}</button>
+            </span>
             <MoreMenu label="More" items={[{ label: 'Teams', onSelect: onTeams }, { label: 'Back to projects', onSelect: onBack }]}/>
           </span>
-        </div>
-        <div className="fr-tabs" role="tablist" aria-label="Friends sections" onKeyDown={tabKeys}>
-          {TABS.map(([id, label]) => (
-            <button key={id} id={`fr-tab-${id}`} type="button" role="tab" aria-selected={tab === id} aria-controls={`fr-panel-${id}`} tabIndex={tab === id ? 0 : -1} className={`fr-tab ${tab === id ? 'is-on' : ''}`} onClick={() => setTab(id)}>
-              {label}{counts[id] > 0 && <span className="fr-count" aria-label={`${counts[id]} waiting for you`}>{counts[id]}</span>}
-            </button>
-          ))}
         </div>
         {view.serverProblem && <div className="setup-error" role="alert"><span>Could not reach the 0rqestra server: {view.serverProblem}</span></div>}
       </header>
 
-      {tab === 'friends' && (
-        <div className="fr-body" id="fr-panel-friends" role="tabpanel" aria-labelledby="fr-tab-friends">
-          {showList && (
-            <div className="fr-list-col">
-              {groups.friends.length === 0 ? <div className="fr-empty"><p>No friends yet.</p><button type="button" className="fr-primary" onClick={() => setAdding(true)}>+ Add friend</button></div> : (
-                <ul className="fr-list" aria-label="Your friends">
-                  {groups.friends.map((f) => (
-                    <li key={f.requestId} className={`fr-row ${showDetail && selected?.userId === f.userId ? 'is-selected' : ''}`}>
-                      <button type="button" className="fr-row-main" aria-current={showDetail && selected?.userId === f.userId ? 'true' : undefined} onClick={() => select(f)}>
-                        <Avatar person={f}/><Who person={f} view={view}/>
-                        {projectInvitesWith(view, f.userId, 'outgoing').length > 0 && <span className="fr-badge fr-badge-warn">Invitation pending</span>}
-                        {projectsTogether(view, f.userId).length > 0 && <span className="fr-badge fr-badge-good">{projectsTogether(view, f.userId).length} shared</span>}
-                      </button>
-                      <span className="fr-row-actions">
-                        <button type="button" className="fr-primary fr-small" onClick={() => select(f, true)}>Start a project together</button>
-                        <MoreMenu label={`More for ${friendLabel(f).name}`} items={[{ label: 'Remove friend', danger: true, onSelect: () => remove(f) }]}/>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
+      {(tab === 'online' || tab === 'all') && (
+        <div className="fr-body" id={`fr-panel-${tab}`} role="tabpanel" aria-labelledby={`fr-tab-${tab}`}>
+          {showList && (() => {
+            const q = query.trim().toLowerCase();
+            const list = groups.friends.filter((f) => (tab === 'all' || friendStatus(view, f.userId).state === 'online') && (!q || `${friendLabel(f).name} ${f.username}`.toLowerCase().includes(q)));
+            return (
+              <div className="fr-list-col">
+                {groups.friends.length === 0 ? <div className="fr-empty"><p>No friends yet. Add one with their username.</p><button type="button" className="fr-primary" onClick={() => setAdding(true)}>Add Friend</button></div> : <>
+                  <label className="fr-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" aria-label="Search friends"/></label>
+                  <h3 className="fr-list-heading">{tab === 'online' ? 'Online' : 'All friends'} — {list.length}</h3>
+                  {list.length === 0 ? <p className="fr-muted">{q ? 'No friend matches.' : 'No friend is online right now.'}</p> : (
+                    <ul className="fr-list fr-list-discord" aria-label="Your friends">
+                      {list.map((f) => {
+                        const st = friendStatus(view, f.userId);
+                        const shared = projectsTogether(view, f.userId).length;
+                        const waiting = projectInvitesWith(view, f.userId, 'outgoing').length;
+                        const line = [st.text || 'Offline', shared ? `${shared} shared ${shared === 1 ? 'project' : 'projects'}` : null, waiting ? 'invitation pending' : null].filter(Boolean).join(' · ');
+                        return (
+                          <li key={f.requestId} className={`fr-row ${showDetail && selected?.userId === f.userId ? 'is-selected' : ''}`}>
+                            <button type="button" className="fr-row-main" aria-current={showDetail && selected?.userId === f.userId ? 'true' : undefined} onClick={() => select(f)}>
+                              <Avatar person={f} status={st.state}/>
+                              <span className="fr-who"><strong>{friendLabel(f).name}</strong><small>{line}</small></span>
+                            </button>
+                            <span className="fr-row-actions">
+                              <button type="button" className="fr-round" title="Start a project together" aria-label={`Start a project together with ${friendLabel(f).name}`} onClick={() => select(f, true)}><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3C6.5 3 2 6.9 2 11.7c0 2.4 1.1 4.6 3 6.2L4.3 21l3.6-1.8c1.2.4 2.6.6 4.1.6 5.5 0 10-3.9 10-8.6S17.5 3 12 3z"/></svg></button>
+                              <MoreMenu label={`More for ${friendLabel(f).name}`} items={[{ label: 'Start a project together', onSelect: () => select(f, true) }, { label: 'Remove friend', danger: true, onSelect: () => remove(f) }]}/>
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </>}
+              </div>
+            );
+          })()}
           {showDetail && (
             <FriendDetail key={selected.userId} api={api} friend={selected} view={view} projects={projects} onCreateProject={onCreateProject} onOpenProject={onOpenProject} notify={notify} onView={onView}
               starting={starting} setStarting={setStarting} onRemove={() => remove(selected)} onBack={layout === 'one' ? () => setDetailOpen(false) : null}/>
@@ -375,8 +391,8 @@ export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, pr
         </div>
       )}
 
-      {tab === 'requests' && (
-        <div className="fr-body fr-single" id="fr-panel-requests" role="tabpanel" aria-labelledby="fr-tab-requests">
+      {tab === 'pending' && (
+        <div className="fr-body fr-single" id="fr-panel-pending" role="tabpanel" aria-labelledby="fr-tab-pending">
           <div className="fr-block">
             <h3>Incoming</h3>
             {groups.incoming.length === 0 ? <p className="fr-muted">No requests waiting for your answer.</p> : (
@@ -412,11 +428,7 @@ export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, pr
               </ul>
             )}
           </div>
-        </div>
-      )}
 
-      {tab === 'invites' && (
-        <div className="fr-body fr-single" id="fr-panel-invites" role="tabpanel" aria-labelledby="fr-tab-invites">
           <div className="fr-block">
             <h3>Invitations to you</h3>
             {incomingProjectInvites(view).length === 0 ? <p className="fr-muted">No project invitations waiting for your answer.</p> : (
@@ -429,7 +441,7 @@ export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, pr
                         const r = await api.respondProjectInvite(i.id, true);
                         onView(r.view);
                         notify?.(`You joined ${i.projectName}.`);
-                        setTab('friends'); setSelectedId(i.userId); setStarting(false); setDetailOpen(true);
+                        setTab('all'); setSelectedId(i.userId); setStarting(false); setDetailOpen(true);
                       })}>Accept</button>
                       <button type="button" className="fr-secondary fr-small" disabled={pending} onClick={() => run(async () => { const r = await api.respondProjectInvite(i.id, false); onView(r.view); })}>Decline</button>
                     </span>
