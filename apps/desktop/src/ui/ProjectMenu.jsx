@@ -21,6 +21,7 @@ export function ProjectMenu({ project, link, Icon, onAction }) {
       <button type="button" className="icon-button project-menu-button" aria-label={`More for ${project.name}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>⋯</button>
       {open && (
         <div className="profile-menu project-menu-list" role="menu" aria-label={`${project.name} menu`}>
+          <button type="button" role="menuitem" onClick={pick('pin')}><Icon name="pin" size={14}/> {project.pinned ? 'Unpin' : 'Pin'}</button>
           <button type="button" role="menuitem" onClick={pick('rename')}><Icon name="settings" size={14}/> Rename</button>
           <button type="button" role="menuitem" onClick={pick('open')}><Icon name="folder" size={14}/> Open folder</button>
           <button type="button" role="menuitem" onClick={pick('access')}><Icon name="link" size={14}/> Computer access</button>

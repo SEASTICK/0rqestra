@@ -346,3 +346,29 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .environment-direct:focus-within{outline:2px solid #3b82f6;outline-offset:2px}
 .environment-direct.is-strong{border-color:#d97706;color:light-dark(#b45309,#fbbf24)}
 .environment-direct.is-strong .environment-switch{background:#d97706}
+
+/* Sidebar, Codex-style: plain rows, Pinned / Projects / Recent, a pin that shows on hover. */
+.nav-search{display:flex;align-items:center;gap:6px;margin:4px 6px 10px;padding:6px 8px;border:1px solid light-dark(#dedede,#454545);border-radius:9px;background:light-dark(#fff,#2b2b2b)}
+.nav-search input{flex:1;min-width:0;border:0;background:none;font:inherit;font-size:13px;color:inherit;outline:none}
+.nav-search .icon-button{width:22px;height:22px}
+.nav-section-toggle{display:flex;align-items:center;gap:6px;width:100%;background:none;border:0;padding:0;cursor:pointer;color:inherit;justify-content:flex-start}
+.nav-chevron{transition:transform .15s;transform:rotate(0deg);opacity:.7}
+.nav-chevron.is-open{transform:rotate(90deg)}
+.nav-chat,.nav-project{position:relative}
+.nav-chat{display:flex;align-items:center;border-radius:8px}
+.nav-chat-open{display:flex;align-items:center;gap:6px;flex:1;min-width:0}
+.nav-chat-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.nav-row-pin{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;border:0;background:none;color:light-dark(#7a7a7a,#8a8a8a);opacity:0;flex:0 0 auto;cursor:pointer}
+.nav-row-pin.is-pinned{opacity:.75}
+.nav-chat:hover .nav-row-pin,.nav-project>.nav-row-pin:focus-visible,.nav-project:hover>.nav-row-pin,.nav-row-pin:focus-visible{opacity:1}
+.nav-row-pin:hover{background:light-dark(#e6e6e6,#3a3a3a);color:inherit}
+.nav-project{display:flex;flex-wrap:wrap;align-items:center}
+.nav-project>.project-button{flex:1;min-width:0}
+.nav-project>.project-children{flex-basis:100%}
+.nav-project .project-color{display:none}
+.nav-pinned{margin-bottom:4px}
+.nav-search-button{margin-left:auto}
+/* The project's ⋯ sits in the row's flow beside the pin, not on top of it. */
+.nav-project>.project-menu{position:relative;flex:0 0 auto}
+.nav-project>.project-menu>.project-menu-button{position:static;opacity:.55}
+.nav-project:hover>.project-menu>.project-menu-button{opacity:1}
