@@ -5,7 +5,7 @@ import { zoomAt, wheelCamera } from './camera.mjs';
 import { AGREED_ROLES, isAgreedRole, canConnect, nextPriority, priorityConflict } from './tree-rules.mjs';
 import {useUpdates,UpdateDialog} from './UpdateDialog.jsx';
 import {prepareForUpdate} from './update-gate.mjs';
-import {PROJECTS_KEY,readStored} from './storage-keys.mjs';
+import {PROJECTS_KEY,keepUnreadable,readStored} from './storage-keys.mjs';
 import {DEMO_REMOVED_KEY,cleanDemoStorage,migrateProject,withAgentKey} from './migrate-demo.mjs';
 import {ProfileMenu,SettingsDialog,HelpDialog,UpdateIntro} from './Shell.jsx';
 import {readTheme,applyTheme} from './theme.mjs';
@@ -116,9 +116,14 @@ const makeProject = (name) => ({id:id(),name,graph:initialGraph(),messages:[],on
 // Saved projects are kept. Anything left from the removed Demo mode is cleaned up once
 // (migrate-demo.mjs); `demoWasRemoved` tells the window to explain that once.
 let demoWasRemoved=false;
+// A save that could not be read is copied aside (keepUnreadable) before the fresh workspace is
+// saved over it. If even the copy fails, saving stays off so the damaged save is not overwritten.
+let unreadableKeptAs=null;let saveBlocked=false;
 function loadWorkspace() {
-  let stored=null;
-  try { const v=JSON.parse(readStored(localStorage,PROJECTS_KEY)); if(Array.isArray(v) && v.length && v.every(p=>typeof p.id==='string' && typeof p.name==='string' && Array.isArray(p.graph?.nodes) && Array.isArray(p.graph?.edges) && Array.isArray(p.messages))) stored=v; } catch { /* Unavailable or unreadable storage: a fresh workspace. */ }
+  let stored=null;let raw=null;
+  try { raw=readStored(localStorage,PROJECTS_KEY); } catch { /* Unavailable storage: a fresh workspace. */ }
+  try { const v=JSON.parse(raw); if(Array.isArray(v) && v.length && v.every(p=>typeof p.id==='string' && typeof p.name==='string' && Array.isArray(p.graph?.nodes) && Array.isArray(p.graph?.edges) && Array.isArray(p.messages))) stored=v; } catch { /* Unreadable: handled below. */ }
+  if(!stored&&raw&&raw!=='[]'){try{unreadableKeptAs=keepUnreadable(localStorage,raw);}catch{unreadableKeptAs=null;}saveBlocked=!unreadableKeptAs;}
   try { if(cleanDemoStorage(localStorage,stored||[])&&!localStorage.getItem(DEMO_REMOVED_KEY)){demoWasRemoved=true;localStorage.setItem(DEMO_REMOVED_KEY,'1');} } catch { /* nothing to clean */ }
   if(stored) return ensureGeneral(stored.map(p=>migrateProject({...p,messages:settleInterrupted(p.messages)})));
   return ensureGeneral([makeProject('My first project')]);
@@ -322,7 +327,10 @@ function App() {
     window.orqestra.chat.send({requestId,projectId,provider:target.provider,model:target.model,effort:target.effort,history:[],text:statusPrompt(name,data,presence),team:[]}).catch(error=>{endReply(requestId,projectId);updateReply(projectId,messageId,{type:'failed',reason:'provider_error',message:String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,''),text:''});});
   }
   const chatEnd=useRef(null);
-  useEffect(()=>{try {localStorage.setItem(PROJECTS_KEY,JSON.stringify(projects));setSaved(true);}catch {setSaved(false);}},[projects]);
+  useEffect(()=>{if(saveBlocked){setSaved(false);return;}try {localStorage.setItem(PROJECTS_KEY,JSON.stringify(projects));setSaved(true);}catch {setSaved(false);}},[projects]);
+  const [saveNoticeHidden,setSaveNoticeHidden]=useState(false);
+  const [unreadableNotice,setUnreadableNotice]=useState(()=>unreadableKeptAs);
+  useEffect(()=>{if(saved)setSaveNoticeHidden(false);},[saved]);
   useEffect(()=>{if(!toast)return;const timer=setTimeout(()=>setToast(''),4500);return()=>clearTimeout(timer);},[toast]);
   // The chat follows a reply as it is written only while you are at the bottom; scrolled up, it stays put
   // and "Jump to latest" brings you back. Sending a message always goes to the bottom.
@@ -610,6 +618,8 @@ function App() {
     {gate==='loading'&&<AccountLoading/>}
     {(gate==='welcome'||gate==='username')&&window.orqestra?.teams&&<AccountWelcome api={window.orqestra.teams} view={teamsView} onView={setTeamsView} onContinueLocal={continueLocal} onDismissEnded={()=>setDismissedEnd(true)} onSignOut={signOutAccount}/>}
     {bootDone&&launch?.kind==='update'&&<UpdateIntro version={appInfo?.appVersion} previous={launch.previous} onDone={()=>setLaunch(l=>({...l,kind:'start'}))}/>}
+    {!saved&&!saveNoticeHidden&&<div className="save-alert" role="alert"><span><strong>Your latest changes are not saved.</strong> {saveBlocked?'Your earlier projects could not be read or copied, so 0rqestra will not save over them. Restart the app; if this stays, free up disk space.':'Storage on this computer is full. Changes are kept until you close 0rqestra; remove old chats or large images and they are saved again.'}</span><button type="button" aria-label="Hide this notice" onClick={()=>setSaveNoticeHidden(true)}><Icon name="close" size={13}/></button></div>}
+    {unreadableNotice&&<div className="save-alert" role="alert"><span><strong>Your earlier projects could not be read.</strong> A copy was kept on this computer ({unreadableNotice}) and a fresh workspace was started.</span><button type="button" aria-label="Hide this notice" onClick={()=>setUnreadableNotice(null)}><Icon name="close" size={13}/></button></div>}
     {toast&&<div className="toast" role="status"><Icon name="check" size={15}/>{toast}<button aria-label="Dismiss notification" onClick={()=>setToast('')}><Icon name="close" size={13}/></button></div>}
   </div>;
 }
