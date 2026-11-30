@@ -115,6 +115,12 @@ export function claudeArgs(settingsFile: string, model: string | null, work = fa
   ];
 }
 
+// Inline code in the chat's Markdown, so a command or path is shown as written (no italics from * or _).
+export const code = (text: string): string => `\`${text.replace(/`/g, "'")}\``;
+
+// One step's line, on its own paragraph so the chat shows each step on its own row.
+export const stepPiece = (sofar: string, line: string): string => `${sofar && !sofar.endsWith("\n\n") ? (sofar.endsWith("\n") ? "\n" : "\n\n") : ""}${line}\n\n`;
+
 // One short line for a step Claude Code takes while working directly, with the path relative to the folder.
 export function workStep(name: unknown, input: Record<string, unknown> | undefined, folder: string): string | null {
   const raw = typeof input?.file_path === "string" ? input.file_path : typeof input?.path === "string" ? input.path : "";
@@ -122,12 +128,12 @@ export function workStep(name: unknown, input: Record<string, unknown> | undefin
   const where = rel && !rel.startsWith("..") ? rel : raw ? path.basename(raw) : "";
   const pattern = typeof input?.pattern === "string" ? input.pattern.slice(0, 60) : "";
   switch (name) {
-    case "Read": return `› Read ${where}`;
-    case "Edit": case "MultiEdit": return `› Edited ${where}`;
-    case "Write": return `› Wrote ${where}`;
-    case "Glob": return `› Looked for ${pattern || "files"}`;
-    case "Bash": return `› Ran ${typeof input?.command === "string" ? input.command.replace(/\s+/g, " ").slice(0, 100) : "a command"}`;
-    case "Grep": return `› Searched for "${pattern}"${where && where !== "." ? ` in ${where}` : ""}`;
+    case "Read": return `› Read ${code(where)}`;
+    case "Edit": case "MultiEdit": return `› Edited ${code(where)}`;
+    case "Write": return `› Wrote ${code(where)}`;
+    case "Glob": return `› Looked for ${pattern ? code(pattern) : "files"}`;
+    case "Bash": return `› Ran ${typeof input?.command === "string" ? code(input.command.replace(/\s+/g, " ").slice(0, 100)) : "a command"}`;
+    case "Grep": return `› Searched for ${code(pattern)}${where && where !== "." ? ` in ${code(where)}` : ""}`;
     default: return typeof name === "string" ? `› ${name.slice(0, 40)}` : null;
   }
 }
@@ -380,7 +386,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
             if (!line) continue;
             lastOutput = Date.now();
             sawDelta = true;
-            const piece = `${text && !text.endsWith("\n") ? "\n" : ""}${line}\n`;
+            const piece = stepPiece(text, line);
             text += piece;
             queue.push({ type: "delta", text: piece });
           }

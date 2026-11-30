@@ -2,16 +2,21 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ClaudeCodeAdapter, claudeArgs, isClaudeSubscription, workStep } from "./claude-code.js";
+import { ClaudeCodeAdapter, claudeArgs, isClaudeSubscription, stepPiece, workStep } from "./claude-code.js";
 
 describe("working directly", () => {
   it("turns each step into one short line, with the path inside the folder", () => {
-    expect(workStep("Edit", { file_path: "/repo/src/app.ts" }, "/repo")).toBe("› Edited src/app.ts");
-    expect(workStep("Read", { file_path: "src/a.ts" }, "/repo")).toBe("› Read src/a.ts");
-    expect(workStep("Grep", { pattern: "useState" }, "/repo")).toBe('› Searched for "useState"');
-    expect(workStep("Write", { file_path: "/elsewhere/x.md" }, "/repo")).toBe("› Wrote x.md");
+    expect(workStep("Edit", { file_path: "/repo/src/app.ts" }, "/repo")).toBe("› Edited `src/app.ts`");
+    expect(workStep("Read", { file_path: "src/a.ts" }, "/repo")).toBe("› Read `src/a.ts`");
+    expect(workStep("Grep", { pattern: "useState" }, "/repo")).toBe("› Searched for `useState`");
+    expect(workStep("Write", { file_path: "/elsewhere/x.md" }, "/repo")).toBe("› Wrote `x.md`");
     expect(workStep(undefined, {}, "/repo")).toBeNull();
-    expect(workStep("Bash", { command: "npm   test" }, "/repo")).toBe("› Ran npm test");
+    // A command with Markdown characters stays as written, and each step is its own paragraph.
+    expect(workStep("Bash", { command: "ls *.md | grep `x`" }, "/repo")).toBe("› Ran `ls *.md | grep 'x'`");
+    expect(stepPiece("", "› A")).toBe("› A\n\n");
+    expect(stepPiece("› A\n\n", "› B")).toBe("› B\n\n");
+    expect(stepPiece("Text", "› B")).toBe("\n\n› B\n\n");
+    expect(workStep("Bash", { command: "npm   test" }, "/repo")).toBe("› Ran `npm test`");
   });
 });
 import { CodexAdapter } from "./codex.js";

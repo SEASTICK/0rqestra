@@ -49,8 +49,8 @@ describe("spreading work over the subscriptions", () => {
   });
 
   it("shows Codex's steps as short lines", () => {
-    expect(codexStep({ type: "commandExecution", command: "npm   test" }, "/repo")).toBe("› Ran npm test");
-    expect(codexStep({ type: "fileChange", changes: [{ path: "/repo/src/a.ts" }, { path: "b.ts" }] }, "/repo")).toBe("› Edited src/a.ts, b.ts");
+    expect(codexStep({ type: "commandExecution", command: "npm   test" }, "/repo")).toBe("› Ran `npm test`");
+    expect(codexStep({ type: "fileChange", changes: [{ path: "/repo/src/a.ts" }, { path: "b.ts" }] }, "/repo")).toBe("› Edited `src/a.ts`, `b.ts`");
     expect(codexStep({ type: "agentMessage" }, "/repo")).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { codexUsage } from "./usage";
 import { buildPrompt } from "./history";
-import { workPrompt } from "./claude-code";
+import { code, stepPiece, workPrompt } from "./claude-code";
 import path from "node:path";
 import { EFFORT_NAME, findBinary, killTree, MODEL_NAME, onJsonLines, providerEnv, runShort, spawnTool, type ToolBinary } from "./process";
 import { toolEnvironment } from "./tool-env";
@@ -256,7 +256,7 @@ export class CodexAdapter implements ProviderAdapter {
         // Working directly: one short line per command and per changed file, as with Claude Code.
         const line = request.workFolder ? codexStep(item, request.workFolder) : null;
         if (line) {
-          const piece = `${text && !text.endsWith("\n") ? "\n" : ""}${line}\n`;
+          const piece = stepPiece(text, line);
           text += piece;
           queue.push({ type: "delta", text: piece });
         }
@@ -328,11 +328,11 @@ export function codexStep(item: { type?: string; command?: unknown; changes?: { 
   if (!item) return null;
   if (item.type === "commandExecution") {
     const cmd = Array.isArray(item.command) ? item.command.join(" ") : typeof item.command === "string" ? item.command : "";
-    return cmd ? `› Ran ${cmd.replace(/\s+/g, " ").slice(0, 100)}` : null;
+    return cmd ? `› Ran ${code(cmd.replace(/\s+/g, " ").slice(0, 100))}` : null;
   }
   if (item.type === "fileChange" && Array.isArray(item.changes)) {
     const files = item.changes.map((c) => (typeof c.path === "string" ? path.relative(folder, path.resolve(folder, c.path)).replace(/\\/g, "/") : "")).filter(Boolean);
-    return files.length ? `› Edited ${files.slice(0, 4).join(", ")}${files.length > 4 ? ` and ${files.length - 4} more` : ""}` : null;
+    return files.length ? `› Edited ${files.slice(0, 4).map(code).join(", ")}${files.length > 4 ? ` and ${files.length - 4} more` : ""}` : null;
   }
   return null;
 }
