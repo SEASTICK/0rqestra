@@ -245,7 +245,7 @@ export class ChatService {
   // Work directly: Claude Code reads and edits the project's own folder, like a developer in a terminal,
   // and the reply ends with the files that changed. No plan, no team, nothing to apply afterwards.
   private startDirect(payload: SendPayload, attachments: Attachment[], ready: ProviderId[], emit: Emit): string {
-    let folder: string | null = null;
+    let folder: string | null;
     try {
       folder = this.workFolderFor(payload.projectId);
     } catch {
