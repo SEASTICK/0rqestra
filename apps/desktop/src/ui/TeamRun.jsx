@@ -33,6 +33,7 @@ export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTre
               <strong>{t.title}</strong>
               <span className={`plan-agent ${t.agent ? '' : 'is-missing'}`}>{t.role} · {t.agent ? t.agent.name : 'no working agent'}{t.agent?.tool && <span className={`tool-chip tool-${t.agent.tool}`}>{TOOL_LABEL[t.agent.tool] || t.agent.tool}{t.runsOn ? ` · ${t.runsOn}` : ''}</span>}</span>
             </div>
+            {t.panel && <div className="plan-panel">Reviewed by every connected AI at once, until all approve</div>}
             <More>
               {t.chosen && t.why && <div className="plan-why">Why {t.agent.name}: {t.why}</div>}
               <div className="plan-task-goal">{t.goal}</div>

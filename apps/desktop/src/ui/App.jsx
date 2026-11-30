@@ -498,12 +498,13 @@ function App() {
     teamRuns.current.set(runId,{projectId,messageId});
     // A refused or failed start ran nothing: the plan can be started again (retry) or changed.
     const notStarted=(summary)=>{teamRuns.current.delete(runId);updateTeamRun(projectId,messageId,run=>applyTeamEvent(run,{type:'run-finished',status:'failed',summary,files:[],calls:0,usage:null}));setProjects(ps=>ps.map(p=>p.id!==projectId?p:{...p,messages:p.messages.map(m=>m.id===assistantId?{...m,planStarted:undefined}:m)}));};
-    team.start({runId,projectId,plan,agents:teamAgents(graph,chatProviders)}).then(result=>{if(result&&result.ok===false)notStarted(`${result.message} (Nothing was started; press Start on the plan to try again.)`);}).catch(error=>notStarted(String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')));
+    team.start({runId,projectId,plan,agents:teamAgents(graph,chatProviders),panelTools:readyProviders(chatProviders).map(s=>s.provider)}).then(result=>{if(result&&result.ok===false)notStarted(`${result.message} (Nothing was started; press Start on the plan to try again.)`);}).catch(error=>notStarted(String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')));
   }
   const runningTeam=[...project.messages].reverse().find(m=>m.kind==='team'&&m.run?.status==='running');
   const planningNow=project.messages.find(m=>m.planning?.status==='running');
   const liveStates=runningTeam||planningNow?{...(runningTeam?nodeStates(runningTeam.run):{}),...(planningNow?{[planningNow.planning.plannerId]:'planning'}:{})}:null;
-  const nameOf=nodeId=>graph.nodes.find(n=>n.id===nodeId)?.name||'an agent no longer in the tree';
+  const PANEL_NAME={'panel-claude':'Claude reviewer','panel-codex':'Codex reviewer','panel-gemini':'Gemini reviewer'};
+  const nameOf=nodeId=>graph.nodes.find(n=>n.id===nodeId)?.name||PANEL_NAME[nodeId]||'an agent no longer in the tree';
   const productInfo=productsByProject[project.id]||{host:null,products:[]};
   const placedProducts=placeProducts(mergeProducts(productInfo.products,project.messages).map(p=>p.kind==='app'?{...p,app:appsByProject[project.id]?.[p.id]||null}:p),project.messages,graph,project.productPos||{}).map(p=>({...p,problems:problemsFor(p,previewProblems[project.id])}));
   // Tidy the tree in one step (tree-layout.mjs). Only places change, so it also works while the team runs, and Undo brings the old places back.

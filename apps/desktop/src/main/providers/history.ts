@@ -73,6 +73,11 @@ export const PLAN_RULES = [
   "A plan that only writes documents or code with nothing to look at has no products.",
   "You may give a task to one agent by name: \"agent\": \"<its name>\" and \"why\": \"<a few words>\" (it must have the task's role);",
   "without it, the role's agent with the highest priority does the task.",
+  "Work in parallel: tasks that do not need each other's results run at the same time, so add dependsOn only when a",
+  "task truly needs another's result (for a long text: research or outline parts side by side, then one task writes it).",
+  "For written work several AIs should agree on (a report, an essay, anything to hand in or publish), set \"panel\": true on",
+  "the task that writes it: every connected AI reviews it at the same time and the author fixes all their points together,",
+  "round after round, until they all approve.",
 ].join("\n");
 
 const PLANNING = [

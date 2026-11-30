@@ -286,8 +286,10 @@ export function parsePlan(raw) {
       ...(text(t?.agent, 48) ? { agent: text(t.agent, 48) } : {}),
       ...(text(t?.why, 160) ? { why: text(t.why, 160) } : {}),
       ...(typeof t?.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(t.model) ? { model: t.model } : {}),
+      ...(t?.panel === true ? { panel: true } : {}),
     }));
-    if (parsed.some((t) => !t.id || !t.title || !t.role || !t.goal || !t.deliverables.length)) return { body: source, plan: null };
+    // A task without files is kept: the main process gives it notes/<id>.md (main/team/plan.ts).
+    if (parsed.some((t) => !t.id || !t.title || !t.role || !t.goal)) return { body: source, plan: null };
     const rules = Array.isArray(value?.rules) ? value.rules.filter((r) => typeof r === 'string') : [];
     return { body, plan: { goal, tasks: parsed, products: planProducts(value?.products), ...(rules.length ? { rules } : {}) } };
   } catch {
@@ -373,7 +375,12 @@ function applyTeamEventCore(run, event) {
     case 'task': return patch(event.taskId, (t) => ({ ...t, status: event.status, agentId: event.agentId ?? t.agentId, attempt: event.attempt || t.attempt, note: event.note ?? null, reason: event.reason ?? null }));
     // Retry from the run card: the run works again on these tasks; finished tasks stay as they are.
     case 'run-resumed': return { ...run, status: 'running', summary: null, endedAt: null, retriedAt: Date.now(), tasks: run.tasks.map((t) => ((event.taskIds || []).includes(t.id) ? { ...t, status: 'waiting', note: null, reason: null } : t)) };
-    case 'review': return patch(event.taskId, (t) => ({ ...t, review: { reviewerId: event.reviewerId, approved: event.approved, problems: event.problems } }));
+    case 'review': return patch(event.taskId, (t) => {
+      // Several AIs can review the same task at once (a panel): the task passes when all of them approve.
+      const reviews = { ...(t.reviews || {}), [event.reviewerId]: { approved: Boolean(event.approved), problems: event.problems || [] } };
+      const all = Object.entries(reviews);
+      return { ...t, reviews, review: { reviewerId: event.reviewerId, approved: all.every(([, r]) => r.approved), problems: all.flatMap(([, r]) => r.problems) } };
+    });
     case 'files': return patch(event.taskId, (t) => ({ ...t, files: event.files }));
     case 'brief': return patch(event.taskId, (t) => ({ ...t, brief: event.brief }));
     case 'skills': return patch(event.taskId, (t) => ({ ...t, skills: [...(t.skills || []).filter((s) => !(s.agentId === event.agentId && s.kind === event.kind)), { agentId: event.agentId, kind: event.kind, loaded: event.loaded || [], refused: event.refused || [] }] }));

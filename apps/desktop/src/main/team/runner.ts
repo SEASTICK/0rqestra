@@ -74,7 +74,9 @@ export interface Limits {
 export const OUTPUT_CHARS = 12_000;
 export const OUTPUT_EVERY_MS = 400;
 
-export const DEFAULT_LIMITS: Limits = { maxCalls: 25, maxAttempts: 3, maxParallel: 2, contextChars: 60_000 };
+export const DEFAULT_LIMITS: Limits = { maxCalls: 25, maxAttempts: 3, maxParallel: 3, contextChars: 60_000 };
+// A panel task: more rounds, and room for every reviewer's request in each of them.
+export const PANEL_ROUNDS = 4;
 
 export interface RunOptions {
   plan: Plan;
@@ -100,6 +102,8 @@ export interface RunOptions {
   restore?: RunState;
   // How much each tool's subscription has left (percent), so a task starts on the agent with room.
   usageLeft?: () => Partial<Record<ProviderId, number>>;
+  // The AIs that review a "panel" task together: the tools connected with a subscription.
+  panelTools?: ProviderId[];
 }
 
 const byPriority = (a: TeamAgent, b: TeamAgent) => a.priority - b.priority || a.name.localeCompare(b.name);
@@ -155,6 +159,9 @@ export class TeamRun {
   constructor(options: RunOptions) {
     this.o = { ...options };
     this.limits = { ...DEFAULT_LIMITS, ...options.limits };
+    // A panel task asks every connected AI each round: give the run room for those requests.
+    const panelTasks = options.plan.tasks.filter((t) => t.panel).length;
+    if (panelTasks && !options.limits?.maxCalls) this.limits.maxCalls += panelTasks * PANEL_ROUNDS * Math.max(1, options.panelTools?.length ?? 1);
     this.callLimit = this.limits.maxCalls;
     if (options.restore) this.restoreFrom(options.restore);
   }
@@ -313,7 +320,8 @@ export class TeamRun {
     // Agents this task already went to after a usage limit, so it never switches back and forth.
     const tried = new Set<string>();
     const primary = workers[0]!;
-    for (let attempt = 1; attempt <= this.limits.maxAttempts; attempt += 1) {
+    const maxAttempts = task.panel ? Math.max(this.limits.maxAttempts, PANEL_ROUNDS) : this.limits.maxAttempts;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       // A retry goes to the next agent with the same role, if there is one (escalation by priority).
       const worker = pinned ?? workers[(attempt - 1) % workers.length]!;
       tried.add(worker.id);
@@ -425,7 +433,8 @@ export class TeamRun {
       const observed = [`Delivered ${saved.map((f) => f.path).join(", ")}: the expected files, none empty, no others.`];
       const brief = completeBrief(parseBrief(text, task.id, plan.tasks.map((t) => t.id)), task.id, summary, saved.map((f) => f.path), observed);
       this.outputs.set(task.id, { title: task.title, role: task.role, summary: brief.summary, files: saved.map((f) => f.path), brief });
-      const reviewNext = !REVIEW_ROLES.includes(task.role) && reviewerFor(worker, agents);
+      const panel = !REVIEW_ROLES.includes(task.role) ? this.reviewersFor(task, worker) : [];
+      const reviewNext = panel.length > 0;
       const before = this.checkpoints.get(task.id);
       this.checkpoint(task, {
         step: "delivered", agentId: worker.id, agentName: worker.name, attempt, files: saved.map((f) => f.path), summary: brief.summary,
@@ -434,53 +443,68 @@ export class TeamRun {
         pending: reviewNext ? ["Pass review"] : [], findings: [],
       });
 
-      const reviewer = REVIEW_ROLES.includes(task.role) ? null : reviewerFor(worker, agents);
-      if (!reviewer) {
+      if (!panel.length) {
         this.keepBrief(task, brief);
         this.set(task, "unverified", worker.id, attempt, "No reviewer in the tree, so this was not checked.");
         return;
       }
-      this.set(task, "reviewing", reviewer.id, attempt);
-      let reviewText: string;
-      try {
-        const checks = [
-          `Delivery check passed: ${outgoing.map((f) => f.path).join(", ")} delivered, none empty${task.open ? "" : ", no other files"}.`,
-          ...(outgoing.some((f) => /\.(json|c?js)$/i.test(f.path)) ? ["Syntax check passed for the JSON and JavaScript files (compiled, not run)."] : []),
-          ...(attempt > 1 ? [`This is attempt ${attempt}; the problems found last time were sent to the author.`] : []),
-          "No code was run: agents cannot run tools in this version, so any test results in the author's brief are agent-reported.",
-        ];
-        const reviewBase = withComputer(reviewPrompt(plan, task, reviewer, worker, changes, resolved, checks, brief, this.skills(task, reviewer, "review")), this.o.computer?.describe(reviewer.agentKey));
-        reviewText = await this.ask(reviewer, reviewBase, { taskId: task.id, kind: "review", attempt });
-        // A reviewer with computer access may read the checkout or run an approved check, then review.
-        for (let round = 0; round < 2 && this.o.computer; round += 1) {
-          const wants = parseNeeds(reviewText).filter((n) => n.kind === "computer" || n.kind === "check");
-          if (!wants.length) break;
-          const answers: string[] = [];
-          for (const need of wants) answers.push(await this.computerNeed(task, reviewer, need));
-          reviewText = await this.ask(reviewer, `${reviewBase}\n\n## What you asked for\n${answers.join("\n\n")}\n\nNow give your review.`, { taskId: task.id, kind: "review", attempt });
+      const checks = [
+        `Delivery check passed: ${outgoing.map((f) => f.path).join(", ")} delivered, none empty${task.open ? "" : ", no other files"}.`,
+        ...(outgoing.some((f) => /\.(json|c?js)$/i.test(f.path)) ? ["Syntax check passed for the JSON and JavaScript files (compiled, not run)."] : []),
+        ...(attempt > 1 ? [`This is attempt ${attempt}; the problems found last time were sent to the author.`] : []),
+        ...(panel.length > 1 ? [`${panel.length} reviewers (${panel.map((r) => TOOL_NAME[r.tool] ?? r.tool).join(", ")}) review this at the same time; the author gets all your points together. Approve only when you would hand this in as it is.`] : []),
+        "No code was run: agents cannot run tools in this version, so any test results in the author's brief are agent-reported.",
+      ];
+      this.set(task, "reviewing", panel[0]!.id, attempt, panel.length > 1 ? `Reviewed at the same time by ${panel.map((r) => r.name).join(", ")}` : undefined);
+      // Every reviewer at once. A reviewer that fails (a limit, an error) is noted, not waited for.
+      const results = await Promise.all(panel.map(async (reviewer) => {
+        try {
+          const reviewBase = withComputer(reviewPrompt(plan, task, reviewer, worker, changes, resolved, checks, brief, this.skills(task, reviewer, "review")), this.o.computer?.describe(reviewer.agentKey));
+          let reviewText = await this.ask(reviewer, reviewBase, { taskId: task.id, kind: "review", attempt });
+          // A reviewer with computer access may read the checkout or run an approved check, then review.
+          for (let round = 0; round < 2 && this.o.computer; round += 1) {
+            const wants = parseNeeds(reviewText).filter((n) => n.kind === "computer" || n.kind === "check");
+            if (!wants.length) break;
+            const answers: string[] = [];
+            for (const need of wants) answers.push(await this.computerNeed(task, reviewer, need));
+            reviewText = await this.ask(reviewer, `${reviewBase}\n\n## What you asked for\n${answers.join("\n\n")}\n\nNow give your review.`, { taskId: task.id, kind: "review", attempt });
+          }
+          return { reviewer, review: parseReview(reviewText), error: null as Error | null };
+        } catch (error) {
+          if (error instanceof Stopped) throw error;
+          return { reviewer, review: null, error: error as Error };
         }
-      } catch (error) {
-        if (error instanceof Stopped) throw error;
-        if (/limit of \d+ agent requests/.test((error as Error).message)) throw error;
-        problems = [(error as Error).message];
+      }));
+      const budget = results.find((r) => r.error && /limit of \d+ agent requests/.test(r.error.message));
+      if (budget) throw budget.error!;
+      const answered = results.filter((r) => r.review);
+      if (!answered.length) {
+        problems = results.map((r) => `${r.reviewer.name}: ${r.error?.message ?? "no review"}`);
         continue;
       }
-      const review = parseReview(reviewText);
-      this.o.emit({ type: "review", taskId: task.id, reviewerId: reviewer.id, approved: review.approved, problems: review.problems });
-      if (review.approved) {
-        const reviewed = { ...brief, verified: [{ text: `Reviewed and approved by ${reviewer.name} (${reviewer.role}).`, source: "runner" as const }, ...brief.verified] };
+      for (const r of answered) this.o.emit({ type: "review", taskId: task.id, reviewerId: r.reviewer.id, approved: r.review!.approved, problems: r.review!.problems });
+      const approvedBy = answered.filter((r) => r.review!.approved).map((r) => r.reviewer);
+      // Approved when every reviewer that answered approves.
+      if (approvedBy.length === answered.length) {
+        const names = approvedBy.map((r) => r.name).join(", ");
+        const missed = results.filter((r) => !r.review).map((r) => `${r.reviewer.name} (${r.error?.message ?? "no answer"})`);
+        const reviewed = { ...brief, verified: [{ text: `Reviewed and approved by ${approvedBy.map((r) => `${r.name} (${r.role})`).join(", ")}.`, source: "runner" as const }, ...brief.verified] };
         this.outputs.set(task.id, { ...this.outputs.get(task.id)!, brief: reviewed });
         this.keepBrief(task, reviewed);
-        this.checkpoint(task, { step: "reviewed", completed: [...(this.checkpoints.get(task.id)?.completed ?? []), `Approved by ${reviewer.name}.`], pending: [], findings: [] });
-        this.set(task, "done", worker.id, attempt, `Approved by ${reviewer.name}${reviewer.tool === worker.tool ? " (same tool as the author)" : ""}.`);
+        if (missed.length) this.notices.push(`Task ${task.id}: not reviewed by ${missed.join(", ")}.`);
+        this.checkpoint(task, { step: "reviewed", completed: [...(this.checkpoints.get(task.id)?.completed ?? []), `Approved by ${names}.`], pending: [], findings: [] });
+        const one = approvedBy[0]!;
+        this.set(task, "done", worker.id, attempt, approvedBy.length > 1 ? `Approved by all ${approvedBy.length} reviewers: ${names}.` : `Approved by ${one.name}${one.tool === worker.tool ? " (same tool as the author)" : ""}.`);
         return;
       }
-      problems = review.problems;
-      this.checkpoint(task, { findings: review.problems, pending: ["Fix the review findings", "Pass review"] });
-      lastReason = { kind: "review_rejected", title: `${reviewer.name} did not approve the work after ${attempt} attempt${attempt === 1 ? "" : "s"}.`, detail: review.problems.join(" ") || "Not approved.", findings: review.problems, reviewer: reviewer.name, agentId: worker.id, agentName: worker.name };
+      const against = answered.filter((r) => !r.review!.approved);
+      problems = against.flatMap((r) => (r.review!.problems.length ? r.review!.problems : ["Not approved."]).map((p) => (panel.length > 1 ? `${r.reviewer.name}: ${p}` : p)));
+      this.checkpoint(task, { findings: problems, pending: ["Fix the review findings", "Pass review"] });
+      const who = against.map((r) => r.reviewer.name).join(", ");
+      lastReason = { kind: "review_rejected", title: `${who} did not approve the work after ${attempt} attempt${attempt === 1 ? "" : "s"}.`, detail: problems.join(" ") || "Not approved.", findings: problems, reviewer: who, agentId: worker.id, agentName: worker.name };
     }
     this.carry.set(task.id, { problems, files: current });
-    this.set(task, "failed", null, this.limits.maxAttempts, problems[0] ?? "Not approved.", lastReason ?? { kind: "unknown", title: "The task did not pass.", detail: problems.join(" ") || "Not approved." });
+    this.set(task, "failed", null, maxAttempts, problems[0] ?? "Not approved.", lastReason ?? { kind: "unknown", title: "The task did not pass.", detail: problems.join(" ") || "Not approved." });
   }
 
   // A usage limit on a task's agent. Only the backups configured for the task's primary agent are
@@ -526,6 +550,23 @@ export class TeamRun {
   // The skills a task's handoff names that this agent has: their full instructions, loaded now. A
   // named skill the agent does not have is not loaded (an agent can only use its own skills), and
   // the run details show both.
+  // Who reviews a task: the tree's reviewer, and for a panel task one reviewer per connected AI, so Claude,
+  // Codex and Gemini all read it at once. An AI with no agent in the tree reviews as "<AI> reviewer".
+  private reviewersFor(task: PlanTask, worker: TeamAgent): TeamAgent[] {
+    const { agents } = this.o;
+    const usual = reviewerFor(worker, agents);
+    if (!task.panel) return usual ? [usual] : [];
+    const tools = [...new Set([...(this.o.panelTools ?? []), ...(usual ? [usual.tool] : [])])];
+    const panel: TeamAgent[] = [];
+    for (const tool of tools) {
+      const own = (usual && usual.tool === tool ? usual : null)
+        ?? agents.filter((a) => a.tool === tool && a.id !== worker.id && REVIEW_ROLES.includes(a.role)).sort(byPriority)[0]
+        ?? agents.filter((a) => a.tool === tool && a.id !== worker.id && a.role !== "Manager").sort(byPriority)[0];
+      panel.push(own ?? { id: `panel-${tool}`, name: `${TOOL_NAME[tool] ?? tool} reviewer`, role: "Reviewer", priority: 9, tool, model: null, effort: null } as TeamAgent);
+    }
+    return panel.length ? panel : usual ? [usual] : [];
+  }
+
   private skills(task: PlanTask, agent: TeamAgent, kind: "work" | "review"): LoadedSkill[] {
     const wanted = task.handoff?.skills ?? [];
     if (!wanted.length) return [];

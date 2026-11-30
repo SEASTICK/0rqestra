@@ -374,3 +374,4 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .nav-project:hover>.project-menu>.project-menu-button{opacity:1}
 .environment-publish{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:8px;border:1px solid light-dark(#323232,#c4c4c4);background:light-dark(#323232,#c4c4c4);color:light-dark(#fff,#262626);font:inherit;font-size:12px;font-weight:550;cursor:pointer}
 .environment-publish:disabled{opacity:.6;cursor:progress}
+.plan-panel{display:inline-flex;align-items:center;gap:6px;margin:4px 0 2px;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:550;background:light-dark(#eef4ff,#1e2a3d);color:light-dark(#1d4ed8,#93c5fd)}

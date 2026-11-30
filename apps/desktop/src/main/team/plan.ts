@@ -54,6 +54,9 @@ export interface PlanTask {
   why?: string;
   // The model the Manager chose for this task (stronger for hard work, lighter for simple work).
   model?: string;
+  // Reviewed by every connected AI at once (Claude, Codex, Gemini); the author fixes all their points
+  // together, round after round, until all of them approve. For written work several AIs should agree on.
+  panel?: boolean;
 }
 
 // Something the user can see, such as a web page: it becomes a node in the tree as soon as the run starts.
@@ -215,7 +218,7 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
     const agent = str(t.agent, 48);
     const model = typeof t.model === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(t.model) ? t.model : null;
     const why = str(t.why, 160);
-    return { id, title, role, goal: taskGoal, dependsOn: dependsOn as string[], deliverables: deliverables as string[], ...(agent ? { agent } : {}), ...(why ? { why } : {}), ...(model ? { model } : {}), ...(product ? { product } : {}), ...(handoff ? { handoff } : {}) };
+    return { id, title, role, goal: taskGoal, dependsOn: dependsOn as string[], deliverables: deliverables as string[], ...(agent ? { agent } : {}), ...(why ? { why } : {}), ...(model ? { model } : {}), ...(product ? { product } : {}), ...(handoff ? { handoff } : {}), ...(t.panel === true ? { panel: true } : {}) };
   });
   const ids = new Set(tasks.map((t) => t.id));
   if (ids.size !== tasks.length) throw new Error("Two tasks have the same id.");

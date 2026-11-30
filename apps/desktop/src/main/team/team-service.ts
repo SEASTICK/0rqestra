@@ -87,7 +87,7 @@ export type TeamEmit = (runId: string, event: TeamEvent) => void;
 
 // A run the window may still retry a task of: kept in memory after it finished, and rebuilt from its
 // checkpoint after the app restarts (checkpoint.ts). emit: where its events go now.
-interface KeptRun { projectId: string; run: TeamRun; plan: Plan; coordId: string; retries: number; emit: TeamEmit | null }
+interface KeptRun { projectId: string; run: TeamRun; plan: Plan; coordId: string; retries: number; emit: TeamEmit | null; panelTools?: ProviderId[] }
 const KEEP_RUNS = 12;
 
 export type RetryPrepared = { kept: KeptRun; runId: string; taskId: string; agents: TeamAgent[]; coordId: string; scope: Plan; switchTo?: string };
@@ -112,7 +112,7 @@ export class TeamService {
   ) {}
 
   // Validates a start request without starting anything (so a reservation can be made first).
-  prepare(raw: unknown): { runId: string; projectId: string; plan: Plan; agents: TeamAgent[] } {
+  prepare(raw: unknown): { runId: string; projectId: string; plan: Plan; agents: TeamAgent[]; panelTools?: ProviderId[] } {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.runId !== "string" || !ID.test(v.runId)) throw new Error("Invalid run id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
@@ -128,7 +128,9 @@ export class TeamService {
     const projectId = v.projectId;
     if (this.runs.has(runId)) throw new Error("This run already exists.");
     if ([...this.runs.values()].some((r) => r.projectId === projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
-    return { runId, projectId, plan, agents };
+    // The AIs that review a "panel" task: the tools connected with a subscription on this computer.
+    const panelTools = Array.isArray(v.panelTools) ? [...new Set(v.panelTools.filter((t): t is ProviderId => PROVIDER_IDS.includes(t as ProviderId)))] : [];
+    return { runId, projectId, plan, agents, ...(panelTools.length ? { panelTools } : {}) };
   }
 
   // A request the user gives one agent directly, from its panel in the tree: a one-task plan for that agent.
@@ -149,12 +151,12 @@ export class TeamService {
     return this.launch(this.prepare(raw), emit, writeGuard);
   }
 
-  launch(prepared: { runId: string; projectId: string; plan: Plan; agents: TeamAgent[] }, emit: TeamEmit, writeGuard?: { authorize(paths: string[]): Promise<void> }): string {
+  launch(prepared: { runId: string; projectId: string; plan: Plan; agents: TeamAgent[]; panelTools?: ProviderId[] }, emit: TeamEmit, writeGuard?: { authorize(paths: string[]): Promise<void> }): string {
     const { runId, projectId, plan, agents } = prepared;
     if (this.runs.has(runId)) throw new Error("This run already exists.");
     if ([...this.runs.values()].some((r) => r.projectId === projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
     const workspace = this.workspaceFor(projectId);
-    const kept: KeptRun = { projectId, run: null as unknown as TeamRun, plan, coordId: runId, retries: 0, emit };
+    const kept: KeptRun = { projectId, run: null as unknown as TeamRun, plan, coordId: runId, retries: 0, emit, ...(prepared.panelTools ? { panelTools: prepared.panelTools } : {}) };
     const run = this.makeRun(runId, kept, agents, writeGuard);
     kept.run = run;
     this.keep(runId, kept);
@@ -186,7 +188,7 @@ export class TeamService {
     const computer = accessService()?.gateFor(projectId, runId);
     const store = this.checkpoints;
     const checkpoints = store ? { save: (state: RunState) => store.save({ version: 1, runId, projectId, plan, savedAt: new Date().toISOString(), ...state }) } : undefined;
-    return new TeamRun({ plan, agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, usageLeft: () => sharedLimits.left(), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
+    return new TeamRun({ plan, agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, usageLeft: () => sharedLimits.left(), ...(kept.panelTools ? { panelTools: kept.panelTools } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
       kept.emit?.(runId, event);
       // The run's review (Manager chat → Review changes) shows what the app saw: outcomes per task.
       try {
