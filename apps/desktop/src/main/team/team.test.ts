@@ -49,8 +49,12 @@ describe("plan", () => {
     const task = (over: object) => ({ ...planValue, tasks: [{ ...planValue.tasks[0], ...over }] });
     expect(() => parsePlan(task({ role: "Hacker" }), roles)).toThrow(/role Hacker/);
     expect(() => parsePlan(task({ dependsOn: ["nope"] }), roles)).toThrow(/depends on nope/);
-    expect(() => parsePlan(task({ deliverables: ["../evil.sh"] }), roles)).toThrow(/plain relative names/);
-    expect(() => parsePlan(task({ deliverables: [] }), roles)).toThrow();
+    // Unsafe or odd file names never reach the plan: "../" is dropped, a folder id or "./" is stripped, and a
+    // task left with no file writes its findings to notes/<id>.md instead of failing the whole plan.
+    const repaired = (d: unknown[]) => parsePlan(task({ deliverables: d }), roles).tasks[0]!.deliverables;
+    expect(repaired(["../evil.sh"])).toEqual([`notes/${parsePlan(task({ deliverables: ["x.md"] }), roles).tasks[0]!.id}.md`]);
+    expect(repaired([])[0]).toMatch(/^notes\/.+\.md$/);
+    expect(repaired(["fc24e1b5862/docs/report.md", "./a.md", "/b.md", "C:\\c.md", "../x"])).toEqual(["docs/report.md", "a.md", "b.md", "c.md"]);
     expect(() => parsePlan({ ...planValue, tasks: [planValue.tasks[0], { ...planValue.tasks[1], deliverables: ["INDEX.html"] }] }, roles)).toThrow(/both/);
     expect(() => parsePlan({ ...planValue, tasks: [{ ...planValue.tasks[0], dependsOn: ["t2"] }, planValue.tasks[1]] }, roles)).toThrow(/circle/);
     expect(() => parsePlan({ goal: "x", tasks: [] }, roles)).toThrow(/1 to 8/);

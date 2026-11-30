@@ -1,7 +1,7 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, ipcMain, Menu, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, type SenderInfo } from "./security";
+import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, nextZoom, zoomShortcut, type SenderInfo } from "./security";
 import { runSmoke } from "./smoke";
 import { registerUpdateIpc, startUpdater } from "./update";
 import { createAdapters, registerChatIpc } from "./chat-ipc";
@@ -126,6 +126,13 @@ function createMainWindow(): void {
   const window = new BrowserWindow(mainWindowOptions(preloadFile, smoke !== null, iconFile));
   mainWindow = window;
   watchPreviewProblems(window);
+  // Ctrl + / Ctrl - / Ctrl 0 zoom the whole app (the removed menu took Chromium's own zoom keys with it).
+  window.webContents.on("before-input-event", (event, input) => {
+    const zoom = zoomShortcut(input);
+    if (!zoom) return;
+    event.preventDefault();
+    window.webContents.setZoomLevel(nextZoom(window.webContents.getZoomLevel(), zoom));
+  });
   if (process.platform !== "darwin") {
     window.removeMenu();
     // The menu took the developer-tools shortcut with it, and it is still needed to see a problem.

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   isDevToolsShortcut,
+  nextZoom,
+  zoomShortcut,
   isSameFileUrl,
   isTrustedSender,
   mainWindowOptions,
@@ -120,5 +122,27 @@ describe("developer tools shortcut", () => {
     expect(isDevToolsShortcut(key({ key: "I", control: true, shift: true, alt: true }))).toBe(false);
     expect(isDevToolsShortcut(key({ key: "I", control: true, shift: true, meta: true }))).toBe(false);
     expect(isDevToolsShortcut(key({ key: "a" }))).toBe(false);
+  });
+});
+
+describe("zoom shortcuts", () => {
+  const key = (over: Record<string, unknown>) => ({ type: "keyDown", key: "", code: "", control: false, shift: false, alt: false, meta: false, ...over }) as never;
+  it("zooms with Ctrl on Windows and Linux and Cmd on a Mac, and only then", () => {
+    expect(zoomShortcut(key({ key: "+", control: true }), false)).toBe("in");
+    expect(zoomShortcut(key({ key: "=", control: true }), false)).toBe("in");
+    expect(zoomShortcut(key({ key: "-", control: true }), false)).toBe("out");
+    expect(zoomShortcut(key({ key: "0", control: true }), false)).toBe("reset");
+    expect(zoomShortcut(key({ key: "-", code: "NumpadSubtract", control: true }), false)).toBe("out");
+    expect(zoomShortcut(key({ key: "-" }), false)).toBeNull();
+    expect(zoomShortcut(key({ key: "-", meta: true }), false)).toBeNull();
+    expect(zoomShortcut(key({ key: "-", meta: true }), true)).toBe("out");
+    expect(zoomShortcut(key({ key: "+", control: true, alt: true }), false)).toBeNull();
+    expect(zoomShortcut(key({ key: "+", control: true, type: "keyUp" }), false)).toBeNull();
+  });
+  it("steps half a level and stays between -3 and 3", () => {
+    expect(nextZoom(0, "in")).toBe(0.5);
+    expect(nextZoom(3, "in")).toBe(3);
+    expect(nextZoom(-3, "out")).toBe(-3);
+    expect(nextZoom(2, "reset")).toBe(0);
   });
 });

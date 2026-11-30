@@ -102,6 +102,22 @@ export function safeRelativePath(value: unknown): string | null {
   return parts.join("/");
 }
 
+// Planners often write a file the way they saw it: "./x", "/x", "<granted folder id>/x" or a full path.
+// Each is turned into the plain relative name it means; what cannot be one is left out. A task left with
+// no file at all (a review or a report) writes its findings to notes/<task id>.md, so one odd name never
+// throws away the whole plan.
+export function repairDeliverables(raw: unknown, taskId: string): string[] {
+  const out: string[] = [];
+  for (const item of Array.isArray(raw) ? raw : []) {
+    if (typeof item !== "string") continue;
+    let v = item.trim().replace(/\\/g, "/").replace(/^[A-Za-z]:\//, "/");
+    v = v.replace(/^(\.\/)+/, "").replace(/^\/+/, "").replace(/^f[0-9a-z]{6,}\//i, "").replace(/\/+$/, "");
+    const safe = safeRelativePath(v);
+    if (safe && !out.includes(safe)) out.push(safe);
+  }
+  return out.length ? out.slice(0, MAX_FILES_PER_TASK) : [`notes/${taskId}.md`];
+}
+
 const str = (v: unknown, max: number): string | null => (typeof v === "string" && v.trim() && v.length <= max ? v.trim() : null);
 
 function list(v: unknown, what: string, max = 600): string[] {
@@ -184,8 +200,8 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
     if (!roles.includes(role)) throw new Error(`Task ${id} needs the role ${role}, which no agent in the tree has.`);
     const dependsOn = Array.isArray(t.dependsOn) ? t.dependsOn : [];
     if (!dependsOn.every((d) => typeof d === "string" && TASK_ID.test(d))) throw new Error(`Task ${id} has an invalid dependency.`);
-    const deliverables = Array.isArray(t.deliverables) ? t.deliverables.map(safeRelativePath) : [];
-    if (deliverables.length < 1 || deliverables.length > MAX_FILES_PER_TASK || deliverables.some((d) => d === null)) {
+    const deliverables = repairDeliverables(t.deliverables, id);
+    if (deliverables.length < 1 || deliverables.length > MAX_FILES_PER_TASK) {
       throw new Error(`Task ${id} must deliver 1 to ${MAX_FILES_PER_TASK} files with plain relative names.`);
     }
     for (const file of deliverables as string[]) {
