@@ -98,6 +98,8 @@ export interface RunOptions {
   // A run saved before the app restarted: finished tasks keep their output, the others continue
   // from their checkpoints when retried.
   restore?: RunState;
+  // How much each tool's subscription has left (percent), so a task starts on the agent with room.
+  usageLeft?: () => Partial<Record<ProviderId, number>>;
 }
 
 const byPriority = (a: TeamAgent, b: TeamAgent) => a.priority - b.priority || a.name.localeCompare(b.name);
@@ -271,7 +273,12 @@ export class TeamRun {
   private async runTask(task: PlanTask): Promise<void> {
     const { plan, agents, workspace } = this.o;
     // A direct request goes to the agent the user asked first, then to others with its role.
-    const workers = task.agentId ? [...agents.filter((a) => a.id === task.agentId), ...agentsFor(task.role, agents).filter((a) => a.id !== task.agentId)] : agentsFor(task.role, agents);
+    const listed = task.agentId ? [...agents.filter((a) => a.id === task.agentId), ...agentsFor(task.role, agents).filter((a) => a.id !== task.agentId)] : agentsFor(task.role, agents);
+    // Spread the subscriptions: a task meant for an agent whose tool is nearly used up starts on an agent
+    // with the same role whose tool has clearly more left, before the limit stops it halfway.
+    const balanced = balanceWorkers(listed, this.o.usageLeft?.() ?? {});
+    const workers = balanced.workers;
+    if (balanced.note) this.notices.push(`Task ${task.id}: ${balanced.note}`);
     // A direct request (no plan, no handoff) may touch any file, so its agent reads the project (up to the limit).
     const existing = task.open ? listFiles(workspace) : [];
     const openContext = task.open ? readFiles(workspace, existing, this.limits.contextChars) : [];
@@ -745,4 +752,20 @@ export class TeamRun {
 // The agent's computer access, after its prompt (nothing when it has none in this project).
 function withComputer(prompt: string, access: string | null | undefined): string {
   return access ? `${prompt}\n\n${access}` : prompt;
+}
+
+// The agent a task starts on, given how much each tool has left: the first agent keeps the task unless
+// its tool has under 25% left and another agent with the same role has at least 30 points more.
+export function balanceWorkers(workers: TeamAgent[], left: Partial<Record<ProviderId, number>>): { workers: TeamAgent[]; note: string | null } {
+  const first = workers[0];
+  if (!first || workers.length < 2) return { workers, note: null };
+  const mine = left[first.tool];
+  if (typeof mine !== "number" || mine >= 25) return { workers, note: null };
+  const better = workers.slice(1).map((w) => ({ w, v: left[w.tool] })).filter((x): x is { w: TeamAgent; v: number } => typeof x.v === "number" && x.v >= mine + 30).sort((a, b) => b.v - a.v)[0];
+  if (!better) return { workers, note: null };
+  const name = (t: string) => TOOL_NAME[t] ?? t;
+  return {
+    workers: [better.w, ...workers.filter((w) => w.id !== better.w.id)],
+    note: `${better.w.name} took it instead of ${first.name}: ${name(first.tool)} has ${mine}% left, ${name(better.w.tool)} ${better.v}%.`,
+  };
 }

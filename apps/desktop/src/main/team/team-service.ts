@@ -1,3 +1,4 @@
+import { sharedLimits, usageLeftText } from "../providers/limits-store";
 import { EFFORT_NAME, MODEL_NAME } from "../providers/process";
 import { parseSkillRefs, skillsFor } from "../capabilities/registry";
 import type { ChatEvent, ChatHandle, TeamMember, Usage } from "../providers/types";
@@ -185,7 +186,7 @@ export class TeamService {
     const computer = accessService()?.gateFor(projectId, runId);
     const store = this.checkpoints;
     const checkpoints = store ? { save: (state: RunState) => store.save({ version: 1, runId, projectId, plan, savedAt: new Date().toISOString(), ...state }) } : undefined;
-    return new TeamRun({ plan, agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
+    return new TeamRun({ plan, agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, usageLeft: () => sharedLimits.left(), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
       kept.emit?.(runId, event);
       // The run's review (Manager chat → Review changes) shows what the app saw: outcomes per task.
       try {
@@ -317,7 +318,7 @@ export class TeamService {
     const team = parseTeamMembers(v.team);
     if (this.planning.has(v.requestId)) throw new Error("This request is already running.");
     const requestId = v.requestId;
-    const prompt = plannerPrompt(v.brief.trim(), planner!, team, listFiles(this.workspaceFor(v.projectId)), this.safeTeamNow(v.projectId));
+    const prompt = plannerPrompt(v.brief.trim(), planner!, team, listFiles(this.workspaceFor(v.projectId)), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left()));
     const handle = adapterOf(this.adapters, planner!.tool).chat({ provider: planner!.tool, model: planner!.model, effort: planner!.effort, history: [], text: prompt, cwd: this.cwd(), raw: true });
     this.planning.set(requestId, handle);
     let last: ChatEvent | null = null;

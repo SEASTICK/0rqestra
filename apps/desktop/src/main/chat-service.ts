@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
+import { sharedLimits } from "./providers/limits-store";
 import { MAX_MEMORY, MAX_MESSAGE_CHARS, PLAN_NEEDED, wantsTeamWork } from "./providers/history";
 import { MAX_PER_MESSAGE, type Attachment } from "./attachments";
 import { EFFORT_NAME, MODEL_NAME, providerEnv } from "./providers/process";
@@ -205,7 +206,7 @@ export class ChatService {
     // "Auto" as the tool: the message decides which connected tool answers (pickTool), and then its model.
     const ready = (this.statusCache?.value ?? []).filter((s) => s.installed && s.subscription).map((s) => s.provider);
     if (payload.direct) return this.startDirect(payload, attachments, ready, emit);
-    const routed = payload.provider === AUTO ? pickTool(payload.text, attachments, ready, Boolean(payload.team), payload.history, usageLeft(this.statusCache?.value ?? [], this.now())) : null;
+    const routed = payload.provider === AUTO ? pickTool(payload.text, attachments, ready, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()) }) : null;
     const provider: ProviderId = routed ? routed.provider : (payload.provider as ProviderId);
     // "Auto" as the model: a quick question gets a light, fast model; work, files and longer questions a stronger one.
     const model = payload.model === AUTO || routed ? autoModel(provider, payload, attachments.length > 0, this.statusCache?.value ?? []) : payload.model;
@@ -254,11 +255,13 @@ export class ChatService {
       folder = null;
     }
     if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Manage and allow changes for the project's folder.");
-    if (this.statusCache && !ready.includes("claude")) throw new Error("Working directly uses Claude Code. Connect it with your Claude subscription in AI accounts.");
-    const model = payload.provider === "claude" && payload.model !== AUTO ? payload.model : null;
-    emit(payload.requestId, { type: "routed", provider: "claude", model, reason: `works directly in ${path.basename(folder)}${payload.directCommands ? " and runs commands there" : ""}` });
-    const handle = adapterOf(this.adapters, "claude").chat({
-      provider: "claude", model, effort: null, history: payload.history, text: payload.text, cwd: this.cwd(), workFolder: folder, ...(payload.directCommands ? { workCommands: true } : {}),
+    const pick = directTool(ready, Boolean(this.statusCache), { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()) }, Boolean(payload.directCommands));
+    if (!pick) throw new Error("Working directly uses Claude Code (or Codex, when Run commands is on). Connect one of them with your subscription in AI accounts.");
+    const tool = pick.provider;
+    const model = payload.provider === tool && payload.model !== AUTO ? payload.model : null;
+    emit(payload.requestId, { type: "routed", provider: tool, model, reason: `${pick.why ? `${pick.why}; ` : ""}works directly in ${path.basename(folder)}${payload.directCommands ? " and runs commands there" : ""}` });
+    const handle = adapterOf(this.adapters, tool).chat({
+      provider: tool, model, effort: null, history: payload.history, text: payload.text, cwd: this.cwd(), workFolder: folder, ...(payload.directCommands ? { workCommands: true } : {}),
       ...(attachments.length ? { attachments } : {}), ...(payload.memory?.length ? { memory: payload.memory } : {}),
     });
     this.running.set(payload.requestId, { projectId: payload.projectId, handle });
@@ -358,4 +361,18 @@ export async function changedFiles(folder: string): Promise<string | null> {
   const word = (c: string) => (c === "??" || c === "A" ? "new" : c === "D" ? "removed" : "changed");
   const shown = lines.slice(0, 20).map((l) => `- ${l.file} (${word(l.code)})`);
   return [`Changed in ${path.basename(folder)} (not committed):`, ...shown, ...(lines.length > 20 ? [`- and ${lines.length - 20} more`] : [])].join("\n");
+}
+
+// Working directly: Claude Code by default. Codex takes over when Claude's subscription is nearly used up
+// (5% or less) and Codex has more left, but only with Run commands on, because Codex always works with
+// its shell (inside its sandbox, in the folder, without network). Null when neither can do it.
+export function directTool(ready: ProviderId[], known: boolean, left: Partial<Record<ProviderId, number>>, commands: boolean): { provider: ProviderId; why: string | null } | null {
+  const claudeOk = !known || ready.includes("claude");
+  const codexOk = commands && ready.includes("codex");
+  const claudeLeft = left.claude;
+  const claudeOut = typeof claudeLeft === "number" && claudeLeft <= EXHAUSTED_PERCENT;
+  if (codexOk && (!claudeOk || (claudeOut && (left.codex ?? 100) > (claudeLeft ?? 0) + 10))) {
+    return { provider: "codex", why: claudeOk ? `Claude is nearly used up (${claudeLeft}% left), so Codex` : "Codex" };
+  }
+  return claudeOk ? { provider: "claude", why: null } : null;
 }

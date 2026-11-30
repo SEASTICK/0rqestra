@@ -11,10 +11,10 @@ import { ClaudeCodeAdapter } from "./providers/claude-code";
 import { CodexAdapter } from "./providers/codex";
 import { GeminiAdapter } from "./providers/gemini";
 import { toolEnvironment } from "./providers/tool-env";
-import { LimitsStore, recordLimits } from "./providers/limits-store";
+import { sharedLimits, recordLimits } from "./providers/limits-store";
 
 // The usage windows the tools last reported (shown in the sidebar).
-export const limitsStore = new LimitsStore();
+export const limitsStore = sharedLimits;
 
 // Electron wiring for the chat: three request channels from the window and one event channel
 // back to it. Each request is accepted only from the app's own window (isTrusted).
