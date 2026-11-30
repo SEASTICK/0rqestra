@@ -163,7 +163,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .nav-new-chat:hover{background:var(--shell-hover);filter:none}
 .nav-new-icon{width:24px;height:24px;border-radius:50%;background:var(--look-orange);color:#fff;display:inline-flex;align-items:center;justify-content:center;margin-left:-2px}
 .nav-simple .nav-item{padding:8px 11px}
-.nav-scroll{flex:1;min-height:0;overflow-y:auto;margin:8px -6px 0;padding:0 6px;scrollbar-width:thin}
+.nav-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;margin:8px -6px 0;padding:0 6px;scrollbar-width:thin}
 .nav-simple .nav-section-heading{display:flex;align-items:center;justify-content:space-between;margin:14px 0 4px;padding:0 10px;min-height:26px}
 .nav-simple .nav-section-label{font-size:12px;font-weight:500;letter-spacing:0;text-transform:none;color:var(--shell-muted)}
 .nav-chats{display:flex;flex-direction:column;gap:1px}
@@ -368,8 +368,9 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .nav-project .project-color{display:none}
 .nav-pinned{margin-bottom:4px}
 .nav-search-button{margin-left:auto}
-/* The project's ⋯ sits in the row's flow beside the pin, not on top of it. */
-.nav-project>.project-menu{position:relative;flex:0 0 auto}
+/* The project's ⋯ sits in the row's flow beside the pin, not on top of it. The menu itself still
+   anchors to the whole row (.nav-project), so it is as wide as the sidebar instead of the ⋯ button. */
+.nav-project>.project-menu{position:static;flex:0 0 auto}
 .nav-project>.project-menu>.project-menu-button{position:static;opacity:.55}
 .nav-project:hover>.project-menu>.project-menu-button{opacity:1}
 .environment-publish{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:8px;border:1px solid light-dark(#323232,#c4c4c4);background:light-dark(#323232,#c4c4c4);color:light-dark(#fff,#262626);font:inherit;font-size:12px;font-weight:550;cursor:pointer}
