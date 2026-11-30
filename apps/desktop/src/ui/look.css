@@ -439,3 +439,6 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .fr-round:hover{color:light-dark(#111,#fff);background:light-dark(#e2e2e2,#252525)}
 .fr-list-discord .fr-row-actions{gap:10px}
 .fr-list-discord .fr-row-actions .fr-menu>button{width:36px;height:36px;border-radius:50%;background:light-dark(#ececec,#2b2b2b)}
+.continue-team{display:inline-flex;align-items:center;gap:6px;margin:10px 0 4px;padding:7px 13px;border-radius:9px;border:1px solid light-dark(#cfd7ff,#3a4470);background:light-dark(#f1f4ff,#232a45);color:light-dark(#2b3a9a,#b9c4ff);font:inherit;font-size:13px;font-weight:550;cursor:pointer}
+.continue-team:hover{background:light-dark(#e6ebff,#2b3356)}
+.plan-auto{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:light-dark(#555,#aaa);margin-right:auto;cursor:pointer}

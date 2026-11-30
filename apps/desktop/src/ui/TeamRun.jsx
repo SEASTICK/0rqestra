@@ -19,7 +19,7 @@ function More({ children, label = 'Show more' }) {
 
 const RUN_LABEL = { running: 'The team is working', done: 'Finished', failed: 'Did not finish', stopped: 'Stopped' };
 
-export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary }) {
+export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart }) {
   const missing = [...new Set(assignments.filter((t) => !t.agent).map((t) => t.role))];
   return (
     <div className="plan-card" role="group" aria-label="Plan">
@@ -43,6 +43,7 @@ export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTre
         ))}
       </ol>
       <div className="plan-actions">
+        {onAutoStart && <label className="plan-auto" title="Plans in this project start as soon as they are made"><input type="checkbox" checked={autoStart} onChange={(e) => onAutoStart(e.target.checked)}/> Start plans automatically</label>}
         {missing.length > 0 && <span className="plan-warning">Set an agent on Claude Code, Codex or Gemini for: {missing.join(', ')}</span>}
         {missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Open team tree</button>}
         {startedRunId

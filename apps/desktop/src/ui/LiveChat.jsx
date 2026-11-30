@@ -79,10 +79,15 @@ function WorkSteps({ steps }) {
   );
 }
 
-export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, onShare, who = 'Manager' }) {
+export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, onShare, onContinueTeam, who: whoGiven = 'Manager' }) {
+  // Work directly: Claude Code (or Codex) worked in the folder itself, not the Manager.
+  const direct = /works directly/.test(m.routedReason || '');
+  const who = direct ? 'Work directly' : whoGiven;
   // "Auto" shows which model it chose once the tool says so.
   const modelName = m.model && m.model !== 'default' && m.model !== 'auto' ? m.model : null;
-  const label = m.routed
+  const label = direct
+    ? [m.providerName, modelName].filter(Boolean).join(' · ')
+    : m.routed
     ? `Auto → ${[m.providerName, modelName].filter(Boolean).join(' · ')}`
     : [m.providerName, m.auto ? `Auto${modelName ? ` → ${modelName}` : ''}` : modelName, m.effort].filter(Boolean).join(' · ');
   const usage = m.status === 'done' ? usageLine(m) : '';
@@ -123,6 +128,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPl
       {question && !m.answered && <QuestionCard questions={questions} disabled={busy} onAnswer={(choices) => onAnswer(m.id, answersFor(questions, choices), answeredSummary(questions, choices))}/>}
       {question && m.answered && <div className="question-answered-list">{(m.answered.items || [{ question: question.question, answer: m.answered.kind === 'skip' ? 'Skipped — the Manager decides' : m.answered.label }]).map((item, i) => <div key={i} className="question-answered"><span>{item.question}</span><strong>{item.answer}</strong></div>)}</div>}
       {remembered.facts.length > 0 && <div className="memory-saved"><Icon name="spark" size={13}/> Saved to project memory: {remembered.facts.join(' · ')}</div>}
+      {direct && m.status === 'done' && onContinueTeam && <button type="button" className="continue-team" onClick={onContinueTeam} title="The team writes the result from the files in the project folder, and every connected AI reviews it until all approve">Continue with the team · all AIs review</button>}
       {m.status !== 'streaming' && <MessageActions text={body} usage={usage} label={[who, label].filter(Boolean).join(' · ')} onRetry={onRetry} onShare={onShare} Icon={Icon} />}
       {m.status === 'streaming' && <div className="message-who">{[who, label].filter(Boolean).join(' · ')}</div>}
     </div>

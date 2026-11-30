@@ -1,7 +1,7 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, ipcMain, Menu, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, nextZoom, zoomShortcut, type SenderInfo } from "./security";
+import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, nextZoom, ZOOM_MAX, ZOOM_MIN, zoomShortcut, type SenderInfo } from "./security";
 import { runSmoke } from "./smoke";
 import { registerUpdateIpc, startUpdater } from "./update";
 import { setWorkFolder, createAdapters, registerChatIpc } from "./chat-ipc";
@@ -12,6 +12,24 @@ import { registerTeamsIpc, setProjectFolders } from "./teams/teams-ipc";
 import { registerCanvasIpc } from "./canvas/canvas-ipc";
 import { projectWorkspace } from "./team/workspace";
 import fs from "node:fs";
+
+// The zoom (Ctrl + / Ctrl -) is remembered on this computer between starts.
+const zoomFile = () => path.join(app.getPath("userData"), "zoom.json");
+function saveZoom(level: number): void {
+  try {
+    fs.writeFileSync(zoomFile(), JSON.stringify({ level }));
+  } catch {
+    /* kept for this session */
+  }
+}
+function savedZoom(): number {
+  try {
+    const level = Number((JSON.parse(fs.readFileSync(zoomFile(), "utf8")) as { level?: unknown }).level);
+    return Number.isFinite(level) ? Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, level)) : 0;
+  } catch {
+    return 0;
+  }
+}
 
 const ensureDir = (dir: string): string => {
   fs.mkdirSync(dir, { recursive: true });
@@ -143,7 +161,9 @@ function createMainWindow(): void {
     const zoom = zoomShortcut(input);
     if (!zoom) return;
     event.preventDefault();
-    window.webContents.setZoomLevel(nextZoom(window.webContents.getZoomLevel(), zoom));
+    const level = nextZoom(window.webContents.getZoomLevel(), zoom);
+    window.webContents.setZoomLevel(level);
+    saveZoom(level);
   });
   if (process.platform !== "darwin") {
     window.removeMenu();
@@ -161,6 +181,10 @@ function createMainWindow(): void {
     return;
   }
 
+  window.webContents.on("did-finish-load", () => {
+    const level = savedZoom();
+    if (level) window.webContents.setZoomLevel(level);
+  });
   window.once("ready-to-show", () => window.show());
   window.loadFile(rendererFile).catch(onStartupFailure);
   startUpdater(() => mainWindow);
