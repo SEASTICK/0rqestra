@@ -271,13 +271,13 @@ export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDi
         : folders.length ? <>
           {folders.map((f) => <button type="button" key={f.path} className="environment-chip" title={`${f.path}\nOpen computer access`} onClick={onOpen}><Icon name="folder" size={13}/><strong>{lastPart(f.path)}</strong></button>)}
           <button type="button" className="environment-muted environment-level" onClick={onOpen}>{level}</button>
-        </> : <span className="environment-muted">No folder connected. Agents cannot see any code.</span>}
-      {onDirect && folders.some((f) => f.write) && <label className={`environment-direct ${direct ? 'is-on' : ''}`} title="When on, Claude Code reads and edits this folder itself when you write, like a developer in a terminal. It runs no commands. Check the changes in git.">
+        </> : <span className="environment-muted" title="Files the team and Work directly make or download are kept in this project's own folder in 0rqestra (⋯ → Open folder).">{direct ? 'Works in the project’s own folder' : 'No folder connected: the project’s own folder in 0rqestra'}</span>}
+      {onDirect && view && (folders.some((f) => f.write) || !folders.length) && <label className={`environment-direct ${direct ? 'is-on' : ''}`} title="When on, Claude Code reads and edits this folder itself when you write, like a developer in a terminal. It runs no commands. Check the changes in git.">
         <input type="checkbox" role="switch" checked={direct} onChange={(e) => onDirect(e.target.checked)}/>
         <span className="environment-switch" aria-hidden="true"/>
         Work directly
       </label>}
-      {direct && onCommands && folders.some((f) => f.write) && <label className={`environment-direct ${commands ? 'is-on is-strong' : ''}`} title="When on, Claude Code may also run commands in this folder: tests, type checks, builds. Pushing, publishing, sudo, downloads and rewriting git history stay blocked.">
+      {direct && onCommands && (folders.some((f) => f.write) || !folders.length) && <label className={`environment-direct ${commands ? 'is-on is-strong' : ''}`} title="When on, Claude Code may also run commands in this folder: tests, type checks, builds. Pushing, publishing, sudo, downloads and rewriting git history stay blocked.">
         <input type="checkbox" role="switch" checked={commands} onChange={(e) => {
           if (e.target.checked && !window.confirm('Let Claude Code run commands in this folder on your computer?\n\nIt can run tests, type checks and builds and fix what fails, like a developer in a terminal. It cannot push, publish, use sudo, download or rewrite git history, and it gets no API keys. Commands can still change or delete files in the folder, so keep your work committed.')) return;
           onCommands(e.target.checked);
@@ -285,7 +285,7 @@ export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDi
         <span className="environment-switch" aria-hidden="true"/>
         Run commands
       </label>}
-      {direct && onBrowser && folders.some((f) => f.write) && <label className={`environment-direct ${browser ? 'is-on' : ''}`} title="Claude Code uses your own Chrome through the Claude in Chrome extension, where you are signed in (Canvas and other sites): it opens pages, reads them and downloads what the task needs. Chrome must be open with the extension installed and signed in to the same Claude account.">
+      {direct && onBrowser && (folders.some((f) => f.write) || !folders.length) && <label className={`environment-direct ${browser ? 'is-on' : ''}`} title="Claude Code uses your own Chrome through the Claude in Chrome extension, where you are signed in (Canvas and other sites): it opens pages, reads them and downloads what the task needs. Chrome must be open with the extension installed and signed in to the same Claude account.">
         <input type="checkbox" role="switch" checked={browser} onChange={(e) => {
           if (e.target.checked && !window.confirm('Let Claude Code use your Chrome?\n\nIt works in your own Chrome through the Claude in Chrome extension, with the sites you are signed in to (like Canvas): it opens pages, reads them, clicks through and downloads the files the task needs. It is told never to submit, post, buy or type passwords, and Chrome asks you before it acts on a new site.\n\nChrome must be open, with the Claude extension installed and signed in to the same Claude account as Claude Code.')) return;
           onBrowser(e.target.checked);
@@ -293,7 +293,7 @@ export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDi
         <span className="environment-switch" aria-hidden="true"/>
         Use Chrome
       </label>}
-      {direct && !folders.some((f) => f.write) && view && <span className="environment-muted">Allow changes for a folder to work directly.</span>}
+      {direct && folders.length > 0 && !folders.some((f) => f.write) && view && <span className="environment-muted">Allow changes for a folder to work directly.</span>}
       <button type="button" className="environment-add" disabled={busy} onClick={() => run((a) => a.addFolder(project.id))}><Icon name="plus" size={13}/> Add repository…</button>
       {(release?.workflows || []).slice(0, 1).map((wf) => <button key={wf.file} type="button" className="environment-publish" disabled={publishing} title={`Runs ${wf.name} on GitHub from ${release.branch || 'the current branch'}`} onClick={() => void publish(wf)}><Icon name="upload" size={13}/> {publishing ? 'Starting…' : 'Publish release'}</button>)}
       <button type="button" className="environment-edit" onClick={onOpen}>Manage</button>
