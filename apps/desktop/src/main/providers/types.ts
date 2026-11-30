@@ -35,6 +35,9 @@ export interface ChatRequest {
   workFolder?: string;
   // With workFolder: it may also run commands there (tests, builds), like a developer in a terminal.
   workCommands?: boolean;
+  // With workFolder: it may also use the person's own Chrome through the Claude in Chrome extension
+  // (their sign-ins, like Canvas): open pages, read them, click and download.
+  workBrowser?: boolean;
 }
 
 export interface TeamMember {

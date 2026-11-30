@@ -32,6 +32,8 @@ export interface SendPayload {
   direct?: boolean;
   // With direct: it may also run commands in the folder (the project's second switch).
   directCommands?: boolean;
+  // With direct: it may also use the person's Chrome through the Claude in Chrome extension.
+  directBrowser?: boolean;
 }
 
 export function parseSend(value: unknown): SendPayload {
@@ -60,7 +62,7 @@ export function parseSend(value: unknown): SendPayload {
   if (!Array.isArray(attachments) || attachments.length > MAX_PER_MESSAGE || !attachments.every((a) => typeof a === "string")) throw new Error("Invalid attachments.");
   const memory = v.memory ?? [];
   if (!Array.isArray(memory) || memory.length > MAX_MEMORY || !memory.every((m) => typeof m === "string" && m.trim() && m.length <= 300)) throw new Error("Invalid project memory.");
-  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ProviderId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}) } : {}) };
+  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ProviderId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}) };
 }
 
 export const AUTO = "auto";
@@ -255,13 +257,14 @@ export class ChatService {
       folder = null;
     }
     if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Manage and allow changes for the project's folder.");
-    const pick = directTool(ready, Boolean(this.statusCache), { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()) }, Boolean(payload.directCommands));
+    // Chrome goes through Claude Code's extension, so with it on, Claude does the work.
+    const pick = directTool(ready, Boolean(this.statusCache), { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()) }, Boolean(payload.directCommands) && !payload.directBrowser);
     if (!pick) throw new Error("Working directly uses Claude Code (or Codex, when Run commands is on). Connect one of them with your subscription in AI accounts.");
     const tool = pick.provider;
     const model = payload.provider === tool && payload.model !== AUTO ? payload.model : null;
-    emit(payload.requestId, { type: "routed", provider: tool, model, reason: `${pick.why ? `${pick.why}; ` : ""}works directly in ${path.basename(folder)}${payload.directCommands ? " and runs commands there" : ""}` });
+    emit(payload.requestId, { type: "routed", provider: tool, model, reason: `${pick.why ? `${pick.why}; ` : ""}works directly in ${path.basename(folder)}${payload.directCommands ? " and runs commands there" : ""}${payload.directBrowser ? ", with your Chrome" : ""}` });
     const handle = adapterOf(this.adapters, tool).chat({
-      provider: tool, model, effort: null, history: payload.history, text: payload.text, cwd: this.cwd(), workFolder: folder, ...(payload.directCommands ? { workCommands: true } : {}),
+      provider: tool, model, effort: null, history: payload.history, text: payload.text, cwd: this.cwd(), workFolder: folder, ...(payload.directCommands ? { workCommands: true } : {}), ...(payload.directBrowser && tool === "claude" ? { workBrowser: true } : {}),
       ...(attachments.length ? { attachments } : {}), ...(payload.memory?.length ? { memory: payload.memory } : {}),
     });
     this.running.set(payload.requestId, { projectId: payload.projectId, handle });

@@ -240,7 +240,7 @@ const lastPart = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).po
 
 // A strip under the project title, like Claude's Environment: the folder or repository this project
 // works in on this computer, so it is clear at a glance what the agents can see.
-export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDirect, commands = false, onCommands, notify }) {
+export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDirect, commands = false, onCommands, browser = false, onBrowser, notify }) {
   const { api, view, busy, run } = useAccess(project.id, notify);
   // Publish release: the repository's own release workflow, started on GitHub from the checkout's branch.
   const [release, setRelease] = useState(null);
@@ -284,6 +284,14 @@ export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDi
         }}/>
         <span className="environment-switch" aria-hidden="true"/>
         Run commands
+      </label>}
+      {direct && onBrowser && folders.some((f) => f.write) && <label className={`environment-direct ${browser ? 'is-on' : ''}`} title="Claude Code uses your own Chrome through the Claude in Chrome extension, where you are signed in (Canvas and other sites): it opens pages, reads them and downloads what the task needs. Chrome must be open with the extension installed and signed in to the same Claude account.">
+        <input type="checkbox" role="switch" checked={browser} onChange={(e) => {
+          if (e.target.checked && !window.confirm('Let Claude Code use your Chrome?\n\nIt works in your own Chrome through the Claude in Chrome extension, with the sites you are signed in to (like Canvas): it opens pages, reads them, clicks through and downloads the files the task needs. It is told never to submit, post, buy or type passwords, and Chrome asks you before it acts on a new site.\n\nChrome must be open, with the Claude extension installed and signed in to the same Claude account as Claude Code.')) return;
+          onBrowser(e.target.checked);
+        }}/>
+        <span className="environment-switch" aria-hidden="true"/>
+        Use Chrome
       </label>}
       {direct && !folders.some((f) => f.write) && view && <span className="environment-muted">Allow changes for a folder to work directly.</span>}
       <button type="button" className="environment-add" disabled={busy} onClick={() => run((a) => a.addFolder(project.id))}><Icon name="plus" size={13}/> Add repository…</button>

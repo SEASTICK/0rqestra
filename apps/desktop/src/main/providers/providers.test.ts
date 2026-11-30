@@ -17,6 +17,8 @@ describe("working directly", () => {
     expect(stepPiece("› A\n\n", "› B")).toBe("› B\n\n");
     expect(stepPiece("Text", "› B")).toBe("\n\n› B\n\n");
     expect(workStep("Bash", { command: "npm   test" }, "/repo")).toBe("› Ran `npm test`");
+    expect(workStep("mcp__claude-in-chrome__navigate", { url: "https://chalmers.instructure.com/courses/7" }, "/repo")).toBe("› Opened `https://chalmers.instructure.com/courses/7`");
+    expect(workStep("mcp__claude-in-chrome__read_page", {}, "/repo")).toBe("› Browsed `read page`");
   });
 });
 import { CodexAdapter } from "./codex.js";
@@ -150,6 +152,15 @@ describe("Claude Code adapter", () => {
     expect(cmd).not.toContain("Bash(gh:*)");
     expect(cmd.slice(cmd.indexOf("--disallowedTools"))).not.toContain("Bash");
     expect(work).not.toContain("--allowedTools");
+    // Chrome on: Claude in Chrome is the only MCP server allowed, and Claude Code's own MCP link stays on.
+    const web = claudeArgs("s", null, true, false, true);
+    expect(web).toContain("--chrome");
+    expect(web[web.indexOf("--allowedTools") + 1]).toBe("mcp__claude-in-chrome");
+    expect(web).not.toContain("--strict-mcp-config");
+    expect(web).not.toContain("mcp__*");
+    expect(web).toContain("Bash");
+    expect(web.slice(web.indexOf("--disallowedTools"))).toContain("Bash");
+    expect(work).toContain("--strict-mcp-config");
   });
 
   it("streams a reply and reports usage", async () => {

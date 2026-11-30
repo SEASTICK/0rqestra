@@ -18,5 +18,7 @@ describe('work steps in a reply', () => {
     expect(splitSteps('Hej › där')).toEqual([{ kind: 'text', text: 'Hej › där' }]);
     expect(liveLabel({ verb: 'Edited' })).toBe('Editing files');
     expect(liveLabel({ verb: 'Ran' })).toBe('Running a command');
+    expect(liveLabel({ verb: 'Opened' })).toBe('Browsing in Chrome');
+    expect(stepsLabel(splitSteps('› Opened `https://x`\n\n› Browsed `read page`\n\n› Ran `mv a b`')[0].steps)).toBe('Ran 1 command, used Chrome 2 times');
   });
 });
