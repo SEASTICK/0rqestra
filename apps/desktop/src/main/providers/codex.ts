@@ -116,13 +116,11 @@ function limitsFrom(snapshot: unknown): RateLimit[] {
   return out;
 }
 
-// A message with attachments for Codex: text files in the text, images as local image files. Codex cannot
-// read PDFs here, which the message says, so the reply does not pretend to have read one.
+// A message with attachments for Codex: text files and the text of PDFs in the message, images as local
+// image files.
 export function codexInput(prompt: string, attachments: Attachment[]): unknown[] {
-  const pdfs = attachments.filter((a) => a.kind === "pdf");
-  const note = pdfs.length ? `\n\n(The user attached ${pdfs.map((a) => `"${a.name}"`).join(", ")}, but PDFs cannot be read here. Say so, and ask for the text or an image of the pages.)` : "";
   return [
-    { type: "text", text: withTextFiles(prompt, attachments) + note },
+    { type: "text", text: withTextFiles(prompt, attachments, true) },
     ...attachments.filter((a) => a.kind === "image").map((a) => ({ type: "localImage", path: a.path })),
   ];
 }

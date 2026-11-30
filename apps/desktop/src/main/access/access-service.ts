@@ -1,3 +1,4 @@
+import { readableFile } from "../pdf/pdf-text";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -179,8 +180,10 @@ export class AccessService {
         this.record({ projectId, agent: agentName, action: "list", target: path.join(folder.path, rel), allowed: true, detail: `${entries.length} entries` });
         return { ok: true, label: `the folder ${ref}`, content: `--- ${ref}/ ---\n${entries.join("\n")}` };
       }
-      if (st.size > 2_000_000) return deny(`${rel} is too large to read (${st.size} bytes).`);
-      const text = fs.readFileSync(real, "utf8");
+      const pdf = /\.pdf$/i.test(real);
+      if (st.size > (pdf ? 80_000_000 : 2_000_000)) return deny(`${rel} is too large to read (${st.size} bytes).`);
+      // A PDF is given as its text (main/pdf), so every agent can read course material.
+      const text = pdf ? readableFile(fs.readFileSync(real), path.basename(real)) : fs.readFileSync(real, "utf8");
       this.record({ projectId, agent: agentName, action: "read", target: path.join(folder.path, rel), allowed: true, detail: `${st.size} bytes` });
       return { ok: true, label: `the file ${ref}`, content: `--- ${ref} ---\n${text.length > READ_CHARS ? `${text.slice(0, READ_CHARS)}\n[... cut to fit ...]` : text}` };
     } catch (error) {

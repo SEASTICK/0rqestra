@@ -131,7 +131,7 @@ describe("Antigravity CLI as Gemini", () => {
     await collect(gemini().chat(request({ text: "Sammanfatta", attachments: [{ id: "b".repeat(24), name: "notes.txt", kind: "text", mediaType: "text/plain", size: 17, path: txt }] })));
     expect(calls().find((c) => c.args.some((a: string) => a.startsWith("--print=")))!.input).toContain("mina anteckningar");
     const pic = await collect(gemini().chat(request({ attachments: [{ id: "a".repeat(24), name: "p.png", kind: "image", mediaType: "image/png", size: 4, path: txt }] })));
-    expect(pic.at(-1)).toMatchObject({ type: "failed", message: expect.stringMatching(/pictures or PDFs/) });
+    expect(pic.at(-1)).toMatchObject({ type: "failed", message: expect.stringMatching(/pictures/) });
   });
 
   it("reads usage, limits and model lists from agy's own output", async () => {
