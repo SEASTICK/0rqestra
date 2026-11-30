@@ -30,6 +30,9 @@ export interface ChatRequest {
   attachments?: Attachment[];
   // Lasting facts and decisions saved for this project (project memory).
   memory?: string[];
+  // Work directly: the project's own folder (granted with changes allowed). The tool reads and edits
+  // files there itself, as Claude Code does in a terminal; it runs no commands. Main checks the folder.
+  workFolder?: string;
 }
 
 export interface TeamMember {

@@ -275,6 +275,33 @@ describe("Auto picks the tool", () => {
     expect(autoModel("gemini", { text: "Hur många är 12 gånger 12?", history: [] }, false, [{ provider: "gemini", models: [{ id: "default", label: "Default" }] }] as never)).toBeNull();
   });
 
+  it("works directly in the project's folder with Claude Code, and lists the files that changed", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { execFileSync } = await import("node:child_process");
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "orq-direct-"));
+    execFileSync("git", ["init", "-q", repo]);
+    const seen: { workFolder?: string; text: string }[] = [];
+    const claude = { id: "claude", status: async () => ({ provider: "claude", name: "Claude Code", installed: true, version: "1", signedIn: true, plan: null, subscription: true, models: [], limits: [], problem: null }), chat: (r: { workFolder?: string; text: string }) => {
+      seen.push(r);
+      fs.writeFileSync(path.join(repo, "fix.txt"), "fixed");
+      return { events: (async function* () { yield { type: "delta", text: "› Edited fix.txt\n" }; yield { type: "completed", text: "› Edited fix.txt\nKlart.", usage: null, limits: [] }; })(), stop() {} };
+    } };
+    const { ChatService } = await import("./chat-service.js");
+    const service = new ChatService({ claude, codex: claude } as never, () => "/tmp", Date.now, () => null, () => null, (id) => (id === valid.projectId ? repo : null));
+    await service.providers(true);
+    const events: { type: string; text?: string; reason?: string }[] = [];
+    await new Promise<void>((resolve) => service.start({ ...valid, provider: "auto", model: "auto", text: "fixa detta i appen", direct: true }, (_id, e) => { events.push(e as never); if (e.type === "completed") resolve(); }));
+    expect(seen[0]!.workFolder).toBe(repo);
+    expect(events[0]).toMatchObject({ type: "routed", provider: "claude", reason: expect.stringContaining("works directly") });
+    expect(events.at(-1)!.text).toMatch(/Klart\.\n\nChanged in .+ \(not committed\):\n- fix\.txt \(new\)/);
+    // No folder that allows changes: refused before anything runs.
+    const none = new ChatService({ claude, codex: claude } as never, () => "/tmp", Date.now, () => null, () => null, () => null);
+    expect(() => none.start({ ...valid, requestId: "r-none-1", text: "x", direct: true }, () => {})).toThrow(/allows changes/);
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+
   it("tells the window which tool and model it chose, then answers with that tool", async () => {
     const used: string[] = [];
     const make = (id: "claude" | "codex") => ({ id, status: async () => ({ provider: id, name: id, installed: true, version: "1", signedIn: true, plan: null, subscription: true, models: id === "claude" ? [{ id: "sonnet" }, { id: "haiku" }] : [{ id: "gpt-6.2-sol", isDefault: true }, { id: "gpt-6.2-mini" }], limits: [], problem: null }), chat: (r: { model: string | null }) => {

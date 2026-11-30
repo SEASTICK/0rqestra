@@ -112,6 +112,12 @@ export class AccessService {
   }
 
   // The folders granted to a project (Teams reads the git repository from them).
+  // Work directly: the project's first folder that allows changes and still exists, or null.
+  directFolder(projectId: string): string | null {
+    const f = this.store.project(projectId).folders.find((x) => x.write && fs.existsSync(x.path) && fs.statSync(x.path).isDirectory());
+    return f ? f.path : null;
+  }
+
   folderPaths(projectId: string): string[] {
     return this.store.project(projectId).folders.map((f) => f.path);
   }

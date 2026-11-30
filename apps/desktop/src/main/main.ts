@@ -4,7 +4,7 @@ import { app, BrowserWindow, ipcMain, Menu, session, type IpcMainEvent, type Ipc
 import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, nextZoom, zoomShortcut, type SenderInfo } from "./security";
 import { runSmoke } from "./smoke";
 import { registerUpdateIpc, startUpdater } from "./update";
-import { createAdapters, registerChatIpc } from "./chat-ipc";
+import { setWorkFolder, createAdapters, registerChatIpc } from "./chat-ipc";
 import { registerTeamIpc } from "./team/team-ipc";
 import { registerCapabilitiesIpc } from "./capabilities/capabilities-ipc";
 import { registerAccountsIpc } from "./accounts/accounts-ipc";
@@ -110,6 +110,7 @@ teamNow = (projectId) => [teams.service.teamNow(projectId), accessService()?.ove
 // Computer access stays on this computer; Teams only answers which checkout is linked and what is reserved.
 const access = registerAccessIpc(isFromMainWindow, () => mainWindow, { linkFor: (id) => teams.service.linkFor(id), reservedByOthers: (id, paths) => teams.service.reservedByOthers(id, paths) });
 setProjectFolders((id) => access.folderPaths(id));
+setWorkFolder((id) => access.directFolder(id));
 registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info) => teams.beforeStart(info), teamNow);
 
 if (!smoke) {

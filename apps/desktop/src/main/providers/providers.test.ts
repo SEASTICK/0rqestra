@@ -2,7 +2,17 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ClaudeCodeAdapter, claudeArgs, isClaudeSubscription } from "./claude-code.js";
+import { ClaudeCodeAdapter, claudeArgs, isClaudeSubscription, workStep } from "./claude-code.js";
+
+describe("working directly", () => {
+  it("turns each step into one short line, with the path inside the folder", () => {
+    expect(workStep("Edit", { file_path: "/repo/src/app.ts" }, "/repo")).toBe("› Edited src/app.ts");
+    expect(workStep("Read", { file_path: "src/a.ts" }, "/repo")).toBe("› Read src/a.ts");
+    expect(workStep("Grep", { pattern: "useState" }, "/repo")).toBe('› Searched for "useState"');
+    expect(workStep("Write", { file_path: "/elsewhere/x.md" }, "/repo")).toBe("› Wrote x.md");
+    expect(workStep(undefined, {}, "/repo")).toBeNull();
+  });
+});
 import { CodexAdapter } from "./codex.js";
 import { buildPrompt, MAX_HISTORY_CHARS } from "./history.js";
 import { findBinary, providerEnv, SAFE_ARG } from "./process.js";
@@ -118,6 +128,12 @@ describe("Claude Code adapter", () => {
     expect(args[args.indexOf("--max-turns") + 1]).toBe("1");
     expect(args.slice(-2)).toEqual(["--model", "opus"]);
     expect(claudeArgs("s", "default")).not.toContain("--model");
+    // Working directly: file tools only (no shell, web or sub-agents), edits accepted, many turns.
+    const work = claudeArgs("s", null, true);
+    expect(work[work.indexOf("--tools") + 1]).toBe("Read,Edit,Write,Glob,Grep");
+    expect(work[work.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
+    expect(work.slice(work.indexOf("--disallowedTools") + 1, work.indexOf("--disallowedTools") + 6)).toEqual(["Agent", "Bash", "WebFetch", "WebSearch", "mcp__*"]);
+    expect(Number(work[work.indexOf("--max-turns") + 1])).toBeGreaterThan(1);
   });
 
   it("streams a reply and reports usage", async () => {

@@ -6,7 +6,7 @@ import { buildPrompt } from "./history";
 import { findBinary, killTree, MODEL_NAME, onJsonLines, providerEnv, runShort, spawnTool, type ToolBinary } from "./process";
 import { toolEnvironment } from "./tool-env";
 import { withTextFiles, type Attachment } from "../attachments";
-import { EventQueue, type AuthMethod, type ChatEvent, type ChatHandle, type ChatRequest, type ModelOption, type ProviderAdapter, type ProviderStatus, type RateLimit } from "./types";
+import { EventQueue, type AuthMethod, type ChatEvent, type ChatHandle, type ChatRequest, type ChatTurn, type ModelOption, type ProviderAdapter, type ProviderStatus, type RateLimit } from "./types";
 
 // Claude Code, signed in with the user's own Claude subscription, run in print mode with streamed
 // JSON. Launch profile A from docs/provider-integrations.md §1.4, probed on Windows with 2.1.325
@@ -58,7 +58,32 @@ export function claudeAuthMethod(status: AuthStatus | null): AuthMethod | null {
   return "other";
 }
 
-export function claudeArgs(settingsFile: string, model: string | null): string[] {
+// Working directly in the project's folder: read, search and edit files, nothing else (no shell, no web,
+// no sub-agents). Edits are accepted without a prompt because the person turned this on for the project.
+export const WORK_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep"];
+export const WORK_MAX_TURNS = 80;
+
+export function claudeArgs(settingsFile: string, model: string | null, work = false): string[] {
+  if (work) {
+    return [
+      "-p",
+      "--input-format", "stream-json",
+      "--output-format", "stream-json",
+      "--verbose",
+      "--include-partial-messages",
+      "--safe-mode",
+      "--setting-sources", "user",
+      "--settings", settingsFile,
+      "--strict-mcp-config",
+      "--tools", WORK_TOOLS.join(","),
+      "--disallowedTools", "Agent", "Bash", "WebFetch", "WebSearch", "mcp__*",
+      "--permission-mode", "acceptEdits",
+      "--permission-prompts", "none",
+      "--max-turns", String(WORK_MAX_TURNS),
+      "--no-session-persistence",
+      ...(model && model !== "default" ? ["--model", model] : []),
+    ];
+  }
   return [
     "-p",
     "--input-format", "stream-json",
@@ -77,6 +102,37 @@ export function claudeArgs(settingsFile: string, model: string | null): string[]
     "--no-session-persistence",
     ...(model && model !== "default" ? ["--model", model] : []),
   ];
+}
+
+// One short line for a step Claude Code takes while working directly, with the path relative to the folder.
+export function workStep(name: unknown, input: Record<string, unknown> | undefined, folder: string): string | null {
+  const raw = typeof input?.file_path === "string" ? input.file_path : typeof input?.path === "string" ? input.path : "";
+  const rel = raw ? path.relative(folder, path.resolve(folder, raw)).replace(/\\/g, "/") || "." : "";
+  const where = rel && !rel.startsWith("..") ? rel : raw ? path.basename(raw) : "";
+  const pattern = typeof input?.pattern === "string" ? input.pattern.slice(0, 60) : "";
+  switch (name) {
+    case "Read": return `› Read ${where}`;
+    case "Edit": case "MultiEdit": return `› Edited ${where}`;
+    case "Write": return `› Wrote ${where}`;
+    case "Glob": return `› Looked for ${pattern || "files"}`;
+    case "Grep": return `› Searched for "${pattern}"${where && where !== "." ? ` in ${where}` : ""}`;
+    default: return typeof name === "string" ? `› ${name.slice(0, 40)}` : null;
+  }
+}
+
+// The instructions for working directly: like a developer in the person's own checkout.
+export function workPrompt(history: ChatTurn[], text: string, memory: string[]): string {
+  const earlier = history.slice(-12).map((t) => `${t.role === "user" ? "User" : "You"}: ${t.text.slice(0, 2000)}`).join("\n\n");
+  return [
+    "You work directly in the user's project folder (your working directory), like a developer in their checkout. The user asks in the app 0rqestra.",
+    "Do what they ask: read the code you need, then make the changes with your edit tools. Keep changes focused and in the project's own style.",
+    "You cannot run commands, tests or git here, and you have no web access. Say what the user should run to check the change.",
+    "Never write secrets (keys, tokens, passwords) into files.",
+    "When you are done, answer in the user's language: a few short lines on what you changed and why, and anything you could not do or check.",
+    ...(memory.length ? [`What you remember about this project:\n${memory.map((m) => `- ${m}`).join("\n")}`] : []),
+    ...(earlier ? [`The conversation so far:\n${earlier}`] : []),
+    `The user now asks:\n${text}`,
+  ].join("\n\n");
 }
 
 // Claude Code reports the subscription's usage windows during a reply ("rate_limit_event"): the 5-hour
@@ -220,7 +276,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     }
 
     const child = spawnTool({
-      bin, prefixArgs: this.options.prefixArgs, args: claudeArgs(this.settingsFile(), request.model), cwd: request.cwd, env: this.env(),
+      bin, prefixArgs: this.options.prefixArgs, args: claudeArgs(this.settingsFile(), request.model, Boolean(request.workFolder)), cwd: request.workFolder ?? request.cwd, env: this.env(),
     });
     let finished = false;
     let sawDelta = false;
@@ -239,7 +295,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     const timeout = setTimeout(() => {
       killTree(child);
       finish({ type: "failed", reason: "timeout", message: "No answer within the time limit.", text });
-    }, this.options.timeoutMs ?? 10 * 60_000);
+    }, this.options.timeoutMs ?? (request.workFolder ? 30 * 60_000 : 10 * 60_000));
     // Two ways a started reply never ends, both ended long before the overall time limit:
     // - it goes silent (thinking can take a while, so the wait starts once the answer has begun);
     // - it writes tool calls as text over and over (no tools here), seen on 2026-11-20: more than
@@ -250,7 +306,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     const fakeToolMs = this.options.fakeToolIdleMs ?? 15_000;
     const stalled = (): string | null => {
       if (!lastOutput) return null;
-      const faked = FAKE_TOOL_CALL.test(text);
+      const faked = !request.workFolder && FAKE_TOOL_CALL.test(text);
       if (faked && !firstFake) firstFake = Date.now();
       if (faked && ((text.match(/<invoke name=/g)?.length ?? 0) >= 3 || Date.now() - firstFake >= fakeToolMs)) {
         return "Claude Code tried to use a tool it does not have here, instead of answering.";
@@ -301,7 +357,19 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
           endStalled();
         }
       } else if (event.type === "assistant") {
-        const content = (event.message as { content?: { type?: string; text?: string }[] } | undefined)?.content ?? [];
+        const content = (event.message as { content?: { type?: string; text?: string; name?: string; input?: Record<string, unknown> }[] } | undefined)?.content ?? [];
+        // Working directly: one short line per thing it does ("Edited src/app.ts"), like Claude Code shows.
+        if (request.workFolder) {
+          for (const b of content) {
+            const line = b.type === "tool_use" ? workStep(b.name, b.input, request.workFolder) : null;
+            if (!line) continue;
+            lastOutput = Date.now();
+            sawDelta = true;
+            const piece = `${text && !text.endsWith("\n") ? "\n" : ""}${line}\n`;
+            text += piece;
+            queue.push({ type: "delta", text: piece });
+          }
+        }
         fullText += content.filter((b) => b.type === "text" && typeof b.text === "string").map((b) => b.text).join("");
       } else if (event.type === "rate_limit_event") {
         windows = limitsFromClaude(event.rate_limit_info, windows);
@@ -323,7 +391,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       }
     });
 
-    const prompt = request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? []);
+    const prompt = request.workFolder ? workPrompt(request.history, request.text, request.memory ?? []) : request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? []);
     child.stdin?.on("error", () => {});
     child.stdin?.write(`${JSON.stringify({ type: "user", message: { role: "user", content: claudeContent(prompt, request.attachments ?? []) } })}\n`);
   }

@@ -240,7 +240,7 @@ const lastPart = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).po
 
 // A strip under the project title, like Claude's Environment: the folder or repository this project
 // works in on this computer, so it is clear at a glance what the agents can see.
-export function ProjectEnvironment({ project, Icon, onOpen }) {
+export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDirect }) {
   const { api, view, busy, run } = useAccess(project.id);
   if (!api) return null;
   const folders = view?.folders || [];
@@ -254,6 +254,12 @@ export function ProjectEnvironment({ project, Icon, onOpen }) {
           {folders.map((f) => <button type="button" key={f.path} className="environment-chip" title={`${f.path}\nOpen computer access`} onClick={onOpen}><Icon name="folder" size={13}/><strong>{lastPart(f.path)}</strong></button>)}
           <button type="button" className="environment-muted environment-level" onClick={onOpen}>{level}</button>
         </> : <span className="environment-muted">No folder connected. Agents cannot see any code.</span>}
+      {onDirect && folders.some((f) => f.write) && <label className={`environment-direct ${direct ? 'is-on' : ''}`} title="When on, Claude Code reads and edits this folder itself when you write, like a developer in a terminal. It runs no commands. Check the changes in git.">
+        <input type="checkbox" role="switch" checked={direct} onChange={(e) => onDirect(e.target.checked)}/>
+        <span className="environment-switch" aria-hidden="true"/>
+        Work directly
+      </label>}
+      {direct && !folders.some((f) => f.write) && view && <span className="environment-muted">Allow changes for a folder to work directly.</span>}
       <button type="button" className="environment-add" disabled={busy} onClick={() => run((a) => a.addFolder(project.id))}><Icon name="plus" size={13}/> Add repository…</button>
       <button type="button" className="environment-edit" onClick={onOpen}>Manage</button>
     </div>

@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
+import path from "node:path";
 import { MAX_MEMORY, MAX_MESSAGE_CHARS, PLAN_NEEDED, wantsTeamWork } from "./providers/history";
 import { MAX_PER_MESSAGE, type Attachment } from "./attachments";
-import { EFFORT_NAME, MODEL_NAME } from "./providers/process";
+import { EFFORT_NAME, MODEL_NAME, providerEnv } from "./providers/process";
 import { parseTeamMembers } from "./team/team-service";
 import { adapterOf, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ProviderId, type ProviderStatus, type TeamMember, type Usage } from "./providers/types";
 
@@ -25,6 +27,8 @@ export interface SendPayload {
   team?: TeamMember[] | undefined;
   attachments?: string[];
   memory?: string[];
+  // Work directly in the project's folder (the project's own switch); main finds and checks the folder.
+  direct?: boolean;
 }
 
 export function parseSend(value: unknown): SendPayload {
@@ -53,7 +57,7 @@ export function parseSend(value: unknown): SendPayload {
   if (!Array.isArray(attachments) || attachments.length > MAX_PER_MESSAGE || !attachments.every((a) => typeof a === "string")) throw new Error("Invalid attachments.");
   const memory = v.memory ?? [];
   if (!Array.isArray(memory) || memory.length > MAX_MEMORY || !memory.every((m) => typeof m === "string" && m.trim() && m.length <= 300)) throw new Error("Invalid project memory.");
-  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ProviderId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}) };
+  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ProviderId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(v.direct === true ? { direct: true } : {}) };
 }
 
 export const AUTO = "auto";
@@ -165,6 +169,8 @@ export class ChatService {
     private readonly teamNow: (projectId: string) => string | null = () => null,
     // Files the user attached (main/attachments.ts), by id.
     private readonly attachmentFor: (id: string) => Attachment | null = () => null,
+    // Work directly: the project's folder that allows changes (main/access), or null.
+    private readonly workFolderFor: (projectId: string) => string | null = () => null,
   ) {}
 
   async providers(refresh: boolean): Promise<ProviderStatus[]> {
@@ -196,6 +202,7 @@ export class ChatService {
     });
     // "Auto" as the tool: the message decides which connected tool answers (pickTool), and then its model.
     const ready = (this.statusCache?.value ?? []).filter((s) => s.installed && s.subscription).map((s) => s.provider);
+    if (payload.direct) return this.startDirect(payload, attachments, ready, emit);
     const routed = payload.provider === AUTO ? pickTool(payload.text, attachments, ready, Boolean(payload.team), payload.history, usageLeft(this.statusCache?.value ?? [], this.now())) : null;
     const provider: ProviderId = routed ? routed.provider : (payload.provider as ProviderId);
     // "Auto" as the model: a quick question gets a light, fast model; work, files and longer questions a stronger one.
@@ -229,6 +236,45 @@ export class ChatService {
       } finally {
         this.running.delete(payload.requestId);
         // Limits and sign-in can change with every reply; read them fresh next time.
+        this.statusCache = null;
+      }
+    })();
+    return payload.requestId;
+  }
+
+  // Work directly: Claude Code reads and edits the project's own folder, like a developer in a terminal,
+  // and the reply ends with the files that changed. No plan, no team, nothing to apply afterwards.
+  private startDirect(payload: SendPayload, attachments: Attachment[], ready: ProviderId[], emit: Emit): string {
+    let folder: string | null = null;
+    try {
+      folder = this.workFolderFor(payload.projectId);
+    } catch {
+      folder = null;
+    }
+    if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Manage and allow changes for the project's folder.");
+    if (this.statusCache && !ready.includes("claude")) throw new Error("Working directly uses Claude Code. Connect it with your Claude subscription in AI accounts.");
+    const model = payload.provider === "claude" && payload.model !== AUTO ? payload.model : null;
+    emit(payload.requestId, { type: "routed", provider: "claude", model, reason: `works directly in ${path.basename(folder)}` });
+    const handle = adapterOf(this.adapters, "claude").chat({
+      provider: "claude", model, effort: null, history: payload.history, text: payload.text, cwd: this.cwd(), workFolder: folder,
+      ...(attachments.length ? { attachments } : {}), ...(payload.memory?.length ? { memory: payload.memory } : {}),
+    });
+    this.running.set(payload.requestId, { projectId: payload.projectId, handle });
+    const root = folder;
+    void (async () => {
+      try {
+        for await (const event of handle.events) {
+          if (event.type === "completed" || event.type === "cancelled" || event.type === "failed") {
+            const changed = await changedFiles(root);
+            if (changed) emit(payload.requestId, { type: "delta", text: `\n\n${changed}` });
+            const extra = changed ? `\n\n${changed}` : "";
+            emit(payload.requestId, event.type === "completed" ? { ...event, text: `${event.text}${extra}` } : { ...event, text: `${event.text}${extra}` });
+          } else emit(payload.requestId, event);
+        }
+      } catch (error) {
+        emit(payload.requestId, { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" });
+      } finally {
+        this.running.delete(payload.requestId);
         this.statusCache = null;
       }
     })();
@@ -297,4 +343,17 @@ export function addUsage(a: Usage | null, b: Usage | null): Usage | null {
   if (!a || !b) return b ?? null;
   const sum = (x: number | null | undefined, y: number | null | undefined) => (x == null || y == null ? null : x + y);
   return { inputTokens: sum(a.inputTokens, b.inputTokens), outputTokens: sum(a.outputTokens, b.outputTokens), cachedInputTokens: sum(a.cachedInputTokens ?? 0, b.cachedInputTokens ?? 0) };
+}
+
+// What is changed in a git checkout now (`git status --porcelain`), as a short list for the end of a
+// reply. Nothing when the folder is not a git checkout or nothing is changed.
+export async function changedFiles(folder: string): Promise<string | null> {
+  const out = await new Promise<string>((resolve) => {
+    execFile("git", ["-C", folder, "status", "--porcelain", "--untracked-files=all"], { timeout: 15_000, maxBuffer: 1_000_000, windowsHide: true, env: providerEnv(process.env) }, (error, stdout) => resolve(error ? "" : String(stdout)));
+  });
+  const lines = out.split(/\r?\n/).filter((l) => l.trim()).map((l) => ({ code: l.slice(0, 2).trim(), file: l.slice(3).replace(/^"|"$/g, "") }));
+  if (!lines.length) return null;
+  const word = (c: string) => (c === "??" || c === "A" ? "new" : c === "D" ? "removed" : "changed");
+  const shown = lines.slice(0, 20).map((l) => `- ${l.file} (${word(l.code)})`);
+  return [`Changed in ${path.basename(folder)} (not committed):`, ...shown, ...(lines.length > 20 ? [`- and ${lines.length - 20} more`] : [])].join("\n");
 }
