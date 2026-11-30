@@ -62,12 +62,15 @@ export function claudeAuthMethod(status: AuthStatus | null): AuthMethod | null {
 // no sub-agents). Edits are accepted without a prompt because the person turned this on for the project.
 export const WORK_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep"];
 export const WORK_MAX_TURNS = 80;
-// With commands on, these are still refused: publishing, rewriting history, admin rights and downloads.
-// (Deny rules win over the allow rule in Claude Code.) The person runs those themselves.
+// With commands on it works like a developer: it may commit, push to the branch and follow the checks on
+// GitHub. Still refused: force pushes and history rewrites, releases (the person clicks Publish release),
+// deleting repositories, secrets, admin rights and downloads. (Deny rules win over the allow rule.)
 export const WORK_DENIED_COMMANDS = [
-  "Bash(git push:*)", "Bash(git reset --hard:*)", "Bash(git clean:*)", "Bash(git checkout --:*)", "Bash(git rebase:*)",
+  "Bash(git push --force:*)", "Bash(git push -f:*)", "Bash(git push --force-with-lease:*)", "Bash(git push --delete:*)",
+  "Bash(git reset --hard:*)", "Bash(git clean:*)", "Bash(git checkout --:*)", "Bash(git rebase:*)", "Bash(git filter-branch:*)",
   "Bash(sudo:*)", "Bash(su:*)", "Bash(curl:*)", "Bash(wget:*)", "Bash(ssh:*)", "Bash(scp:*)",
-  "Bash(npm publish:*)", "Bash(gh:*)", "Bash(rm -rf /:*)", "Bash(rm -rf ~:*)",
+  "Bash(npm publish:*)", "Bash(gh release:*)", "Bash(gh workflow run:*)", "Bash(gh repo delete:*)", "Bash(gh secret:*)", "Bash(gh auth:*)", "Bash(gh api:*)",
+  "Bash(rm -rf /:*)", "Bash(rm -rf ~:*)",
 ];
 
 export function claudeArgs(settingsFile: string, model: string | null, work = false, commands = false): string[] {
@@ -130,14 +133,15 @@ export function workStep(name: unknown, input: Record<string, unknown> | undefin
 }
 
 // The instructions for working directly: like a developer in the person's own checkout.
-export function workPrompt(history: ChatTurn[], text: string, memory: string[], commands = false): string {
+export function workPrompt(history: ChatTurn[], text: string, memory: string[], commands = false, canPush = true): string {
   const earlier = history.slice(-12).map((t) => `${t.role === "user" ? "User" : "You"}: ${t.text.slice(0, 2000)}`).join("\n\n");
   return [
     "You work directly in the user's project folder (your working directory), like a developer in their checkout. The user asks in the app 0rqestra.",
     "Do what they ask: read the code you need, then make the changes with your edit tools. Keep changes focused and in the project's own style.",
     commands
-      ? "You may run commands in this folder: read the project's own scripts, run its tests, type checks and builds, and fix what fails. Do not push, publish, install anything globally, delete things outside this folder, or rewrite git history; say what the user should do instead. You have no web access."
+      ? "You may run commands in this folder like a developer: read the project's own scripts and instructions (README, CLAUDE.md, AGENTS.md), run its tests, type checks and builds, and fix what fails. When the change is done and the checks pass, commit it with a clear message in the project's language and push it to the current branch (git pull --rebase first if the push is refused; never force). Then follow the GitHub checks with `gh run list` / `gh run watch` if gh is installed, and fix what fails. Never publish a release (the user clicks Publish release), install anything globally, delete things outside this folder, or rewrite git history. Do not search the web."
       : "You cannot run commands, tests or git here, and you have no web access. Say what the user should run to check the change.",
+    ...(commands && !canPush ? ["Your sandbox has no network, so you cannot push or reach GitHub: commit, and tell the user to push."] : []),
     "Never write secrets (keys, tokens, passwords) into files.",
     "When you are done, answer in the user's language: a few short lines on what you changed and why, and anything you could not do or check.",
     ...(memory.length ? [`What you remember about this project:\n${memory.map((m) => `- ${m}`).join("\n")}`] : []),

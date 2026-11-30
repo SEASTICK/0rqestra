@@ -7,7 +7,7 @@ import { AccessService } from "./access-service";
 import { AccessStore } from "./access-store";
 import { gitRunner } from "./git";
 import { suggestedChecks } from "./folder-info";
-import { ghEnv, GithubClient, isSyncedFolder, REPO_NAME } from "../github/github";
+import { ghEnv, currentBranch, GithubClient, releaseWorkflows, isSyncedFolder, REPO_NAME } from "../github/github";
 import { openTerminalWindow } from "../accounts/terminal";
 import { useAccess } from "./registry";
 
@@ -98,6 +98,19 @@ export function registerAccessIpc(
   // GitHub: the user's repositories through the official `gh` (github/github.ts), and one cloned into a
   // folder chosen in the system's picker, then set up like any folder. Nothing here sees a password or token.
   const github = new GithubClient();
+  // Publish release: the project's folder (the one that allows changes, else the first) and its release workflows.
+  const releaseFolder = (id: string) => service.directFolder(id) ?? service.folderPaths(id)[0] ?? null;
+  ipcMain.handle("access:release-workflows", (event, projectId: unknown) => {
+    guard(event);
+    const folder = releaseFolder(project(projectId));
+    return folder ? { branch: currentBranch(folder), workflows: releaseWorkflows(folder) } : { branch: null, workflows: [] };
+  });
+  ipcMain.handle("access:publish-release", async (event, projectId: unknown, file: unknown) => {
+    guard(event);
+    const folder = releaseFolder(project(projectId));
+    if (!folder) throw new Error("This project has no folder on this computer.");
+    return github.runRelease(folder, file);
+  });
   ipcMain.handle("github:status", async (event) => {
     guard(event);
     return github.status();

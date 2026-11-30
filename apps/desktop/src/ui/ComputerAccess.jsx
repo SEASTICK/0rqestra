@@ -240,8 +240,26 @@ const lastPart = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).po
 
 // A strip under the project title, like Claude's Environment: the folder or repository this project
 // works in on this computer, so it is clear at a glance what the agents can see.
-export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDirect, commands = false, onCommands }) {
-  const { api, view, busy, run } = useAccess(project.id);
+export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDirect, commands = false, onCommands, notify }) {
+  const { api, view, busy, run } = useAccess(project.id, notify);
+  // Publish release: the repository's own release workflow, started on GitHub from the checkout's branch.
+  const [release, setRelease] = useState(null);
+  const [publishing, setPublishing] = useState(false);
+  const folderKey = (view?.folders || []).map((f) => f.path).join('|');
+  useEffect(() => {
+    if (!api?.releaseWorkflows || !folderKey) { setRelease(null); return undefined; }
+    let live = true;
+    api.releaseWorkflows(project.id).then((r) => { if (live) setRelease(r); }).catch(() => { if (live) setRelease(null); });
+    return () => { live = false; };
+  }, [project.id, folderKey]);
+  const publish = async (wf) => {
+    if (!window.confirm(`Start “${wf.name}” on GitHub from the branch ${release?.branch || 'main'}?\n\nIt builds and publishes a new release of the app from what is pushed there. Changes on this computer that are not pushed are not included.`)) return;
+    setPublishing(true);
+    try {
+      const r = await api.publishRelease(project.id, wf.file);
+      notify?.(`${r.name} started from ${r.branch}.${r.url ? ` Follow it: ${r.url}` : ' Follow it under Actions on GitHub.'}`);
+    } catch (e) { notify?.(errorText(e)); } finally { setPublishing(false); }
+  };
   if (!api) return null;
   const folders = view?.folders || [];
   const agents = Object.values(view?.agents || {});
@@ -269,6 +287,7 @@ export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDi
       </label>}
       {direct && !folders.some((f) => f.write) && view && <span className="environment-muted">Allow changes for a folder to work directly.</span>}
       <button type="button" className="environment-add" disabled={busy} onClick={() => run((a) => a.addFolder(project.id))}><Icon name="plus" size={13}/> Add repository…</button>
+      {(release?.workflows || []).slice(0, 1).map((wf) => <button key={wf.file} type="button" className="environment-publish" disabled={publishing} title={`Runs ${wf.name} on GitHub from ${release.branch || 'the current branch'}`} onClick={() => void publish(wf)}><Icon name="upload" size={13}/> {publishing ? 'Starting…' : 'Publish release'}</button>)}
       <button type="button" className="environment-edit" onClick={onOpen}>Manage</button>
     </div>
   );
