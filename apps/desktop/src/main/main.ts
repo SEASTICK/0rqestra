@@ -9,6 +9,7 @@ import { registerTeamIpc } from "./team/team-ipc";
 import { registerCapabilitiesIpc } from "./capabilities/capabilities-ipc";
 import { registerAccountsIpc } from "./accounts/accounts-ipc";
 import { registerTeamsIpc, setProjectFolders } from "./teams/teams-ipc";
+import { registerCanvasIpc } from "./canvas/canvas-ipc";
 import { registerSandboxIpc } from "./sandbox/sandbox-ipc";
 import { registerAccessIpc } from "./access/access-ipc";
 import { accessService } from "./access/registry";
@@ -111,6 +112,7 @@ teamNow = (projectId) => [teams.service.teamNow(projectId), accessService()?.ove
 const access = registerAccessIpc(isFromMainWindow, () => mainWindow, { linkFor: (id) => teams.service.linkFor(id), reservedByOthers: (id, paths) => teams.service.reservedByOthers(id, paths) });
 setProjectFolders((id) => access.folderPaths(id));
 setWorkFolder((id) => access.directFolder(id));
+registerCanvasIpc(isFromMainWindow, () => mainWindow, (id) => access.directFolder(id));
 registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info) => teams.beforeStart(info), teamNow);
 
 if (!smoke) {

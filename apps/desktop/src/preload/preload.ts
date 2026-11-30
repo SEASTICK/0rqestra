@@ -156,6 +156,19 @@ contextBridge.exposeInMainWorld("orqestra", {
   },
   // An agent's Capabilities tab (main/capabilities): skills on this computer and which agent has them,
   // by the agent's permanent key. Files are chosen in the system dialog or dropped as text.
+  canvas: {
+    status: () => ipcRenderer.invoke("canvas:status"),
+    connect: (base: string, token: string) => ipcRenderer.invoke("canvas:connect", String(base), String(token)),
+    disconnect: () => ipcRenderer.invoke("canvas:disconnect"),
+    courses: () => ipcRenderer.invoke("canvas:courses"),
+    items: (courseId: number) => ipcRenderer.invoke("canvas:items", Number(courseId)),
+    download: (projectId: string, courseId: number, courseName: string, keys: string[]) => ipcRenderer.invoke("canvas:download", String(projectId), Number(courseId), String(courseName), Array.isArray(keys) ? keys.map(String) : []),
+    onProgress: (listener: (p: unknown) => void) => {
+      const handler = (_e: unknown, p: unknown) => listener(p);
+      ipcRenderer.on("canvas:progress", handler);
+      return () => ipcRenderer.removeListener("canvas:progress", handler);
+    },
+  },
   access: {
     view: (projectId: string) => ipcRenderer.invoke("access:view", String(projectId)),
     addFolder: (projectId: string) => ipcRenderer.invoke("access:add-folder", String(projectId)),

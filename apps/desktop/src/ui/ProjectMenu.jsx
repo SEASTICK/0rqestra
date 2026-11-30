@@ -25,6 +25,7 @@ export function ProjectMenu({ project, link, Icon, onAction }) {
           <button type="button" role="menuitem" onClick={pick('rename')}><Icon name="settings" size={14}/> Rename</button>
           <button type="button" role="menuitem" onClick={pick('open')}><Icon name="folder" size={14}/> Open folder</button>
           <button type="button" role="menuitem" onClick={pick('access')}><Icon name="link" size={14}/> Computer access</button>
+          <button type="button" role="menuitem" onClick={pick('canvas')}><Icon name="download" size={14}/> Add from Canvas…</button>
           <button type="button" role="menuitem" onClick={pick('memory')}><Icon name="spark" size={14}/> Memory{project.memory?.length ? ` (${project.memory.length})` : ''}</button>
           <button type="button" role="menuitem" onClick={pick('onboarding')}><Icon name="spark" size={14}/> Get started</button>
           <button type="button" role="menuitem" onClick={pick('share')}><Icon name="user" size={14}/> Access…</button>
