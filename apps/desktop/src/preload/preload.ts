@@ -186,7 +186,7 @@ contextBridge.exposeInMainWorld("orqestra", {
   },
   access: {
     view: (projectId: string) => ipcRenderer.invoke("access:view", String(projectId)),
-    addFolder: (projectId: string, choiceId: string) => ipcRenderer.invoke("access:add-folder", String(projectId), String(choiceId)),
+    addFolder: (projectId: string, choiceId: string, write?: boolean) => ipcRenderer.invoke("access:add-folder", String(projectId), String(choiceId), write === true),
     releaseWorkflows: (projectId: string) => ipcRenderer.invoke("access:release-workflows", String(projectId)),
     publishRelease: (projectId: string, file: string) => ipcRenderer.invoke("access:publish-release", String(projectId), String(file)),
     addCheckout: (projectId: string) => ipcRenderer.invoke("access:add-checkout", String(projectId)),

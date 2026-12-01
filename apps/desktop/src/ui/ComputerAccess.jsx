@@ -294,8 +294,8 @@ export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDi
         <span className="environment-switch" aria-hidden="true"/>
         Use Chrome
       </label>}
-      {direct && folders.length > 0 && !folders.some((f) => f.write) && view && <span className="environment-muted">Allow changes for a folder to work directly.</span>}
-      <FolderMenu className="environment-add" disabled={busy} menuLabel="Add a repository or folder" onPick={(choice) => run((a) => a.addFolder(project.id, choice.id))}><Icon name="plus" size={13}/> Add repository…</FolderMenu>
+      {folders.length > 0 && !folders.some((f) => f.write) && view && <button type="button" className="environment-add" disabled={busy} title={`Lets the Manager and Work directly read and edit ${folders[0].path}. Each change is still reviewed.`} onClick={() => run((a) => a.setFolderWrite(project.id, folders[0].id, true))}>Allow changes in {lastPart(folders[0].path)}</button>}
+      <FolderMenu className="environment-add" disabled={busy} menuLabel="Add a repository or folder" onPick={(choice) => run((a) => a.addFolder(project.id, choice.id, true))}><Icon name="plus" size={13}/> Add repository…</FolderMenu>
       {(release?.workflows || []).slice(0, 1).map((wf) => <button key={wf.file} type="button" className="environment-publish" disabled={publishing} title={`Runs ${wf.name} on GitHub from ${release.branch || 'the current branch'}`} onClick={() => void publish(wf)}><Icon name="upload" size={13}/> {publishing ? 'Starting…' : 'Publish release'}</button>)}
       <button type="button" className="environment-edit" onClick={onOpen}>Manage</button>
     </div>

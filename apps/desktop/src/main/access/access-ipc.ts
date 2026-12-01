@@ -72,11 +72,19 @@ export function registerAccessIpc(
     return state(project(projectId));
   });
   // "Add folder": the system's folder picker. Granted read-only.
-  ipcMain.handle("access:add-folder", async (event, projectId: unknown, choiceId: unknown) => {
+  ipcMain.handle("access:add-folder", async (event, projectId: unknown, choiceId: unknown, write: unknown) => {
     guard(event);
     const id = project(projectId);
     // The folder chosen in the app's own folder menu (by id; the window never sends a path).
-    service.store.addFolder(id, folderChoices.resolve(choiceId));
+    const chosen = folderChoices.resolve(choiceId);
+    const view = service.store.addFolder(id, chosen);
+    // "Add repository": the project's working folder, so changes are allowed (each is still reviewed
+    // before it is applied) and the Manager and Work directly work in it.
+    if (write === true) {
+      const real = fs.realpathSync.native(chosen);
+      const folder = view.folders.find((f) => f.path.toLowerCase() === real.toLowerCase() || f.path.toLowerCase() === chosen.toLowerCase());
+      if (folder) service.store.setFolderWrite(id, folder.id, true);
+    }
     send("access:event", { projectId: id, kind: "folders" });
     return state(id);
   });
