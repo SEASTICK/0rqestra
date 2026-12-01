@@ -263,6 +263,7 @@ export function planProducts(value) {
     id: typeof p?.id === 'string' ? p.id.trim().toLowerCase() : '',
     name: text(p?.name, 60),
     folder: typeof p?.folder === 'string' && p.folder !== '.' ? p.folder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : '',
+    ...(p?.kind === 'document' ? { kind: 'document' } : {}),
   })).filter((p) => /^[a-z0-9][a-z0-9-]{0,31}$/.test(p.id) && p.name);
 }
 
@@ -686,7 +687,8 @@ export function mergeProducts(found, messages) {
         if (!match.plannedIds.includes(planned.id)) match.plannedIds.push(planned.id);
         match.name = planned.name;
       } else if (run === latest) {
-        out.push({ id: productKey(planned.folder), folder: planned.folder, entry: planned.folder ? `${planned.folder}/index.html` : 'index.html', name: planned.name, kind: 'web', files: [], updatedAt: 0, planned: true, plannedIds: [planned.id] });
+        const doc = planned.kind === 'document';
+        out.push({ id: productKey(planned.folder), folder: planned.folder, entry: doc ? `${planned.folder ? `${planned.folder}/` : ''}rapport.md` : planned.folder ? `${planned.folder}/index.html` : 'index.html', name: planned.name, kind: doc ? 'document' : 'web', files: [], updatedAt: 0, planned: true, plannedIds: [planned.id] });
       }
     }
   }

@@ -528,7 +528,7 @@ function App() {
   const PANEL_NAME={'panel-claude':'Claude reviewer','panel-codex':'Codex reviewer','panel-gemini':'Gemini reviewer'};
   const nameOf=nodeId=>graph.nodes.find(n=>n.id===nodeId)?.name||PANEL_NAME[nodeId]||'an agent no longer in the tree';
   const productInfo=productsByProject[project.id]||{host:null,products:[]};
-  const placedProducts=placeProducts(mergeProducts(productInfo.products,project.messages).map(p=>p.kind==='app'?{...p,app:appsByProject[project.id]?.[p.id]||null}:p),project.messages,graph,project.productPos||{}).map(p=>({...p,problems:problemsFor(p,previewProblems[project.id])}));
+  const placedProducts=placeProducts(mergeProducts(productInfo.products,project.messages).map(p=>p.kind==='app'?{...p,app:appsByProject[project.id]?.[p.id]||null}:p.kind==='document'?{...p,projectId:project.id}:p),project.messages,graph,project.productPos||{}).map(p=>({...p,problems:problemsFor(p,previewProblems[project.id])}));
   // Tidy the tree in one step (tree-layout.mjs). Only places change, so it also works while the team runs, and Undo brings the old places back.
   const [fitKey,setFitKey]=useState(0);
   function arrangeTeam(){const at=arrangeTree(graph);let teamPos=project.teamPos;if(linkedTeam){const people=personBoxes(teamsView,linkedTeam);const mgr=graph.nodes.find(n=>n.role==='Manager');if(mgr&&at[mgr.id]){const dy=TEAM_ROWS*(NODE_H+TEAM_GAP);for(const id of Object.keys(at))at[id]={...at[id],y:at[id].y+dy};teamPos=arrangeAbove(at[mgr.id],people.map(p=>p.userId));}}setHistory(h=>[...h.slice(-29),clone(graph)]);patchProject({graph:{...graph,nodes:graph.nodes.map(n=>at[n.id]?{...n,...at[n.id]}:n)},productPos:{},...(linkedTeam?{teamPos}:{})});setFitKey(k=>k+1);}
@@ -572,6 +572,10 @@ function App() {
   function startApp(product){const team=window.orqestra?.team;if(!team?.appStart){setToast('Apps run in the installed app.');return;}team.appStart({projectId:project.id,productId:product.id}).catch(error=>setToast(String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')));}
   function stopApp(product){window.orqestra?.team?.appStop?.({projectId:project.id,productId:product.id}).catch(()=>{});}
   useEffect(()=>{const team=window.orqestra?.team;if(!team?.onPreviewProblem)return;team.onPreviewProblem(message=>{const problem=readProblem(message);if(!problem||typeof message?.projectId!=='string')return;setPreviewProblems(all=>({...all,[message.projectId]:addProblem(all[message.projectId],problem)}));});},[]);
+  // Work directly writes files itself (no team events): products are read again while it answers, when it is
+  // done, and whenever the tree is opened, so a report it writes shows up and fills in.
+  useEffect(()=>{if(!replying[project.id])return undefined;const t=setInterval(()=>refreshProducts(project.id,true),4000);return()=>{clearInterval(t);refreshProducts(project.id,true);};},[project.id,Boolean(replying[project.id])]);
+  useEffect(()=>{if(view!=='chat')refreshProducts(project.id,false);},[view]);
   useEffect(()=>{const onFocus=()=>refreshProducts(project.id,false);window.addEventListener('focus',onFocus);return()=>window.removeEventListener('focus',onFocus);},[project.id]);
   // The product a run worked on, if its files make one.
   const productFor=run=>placedProducts.find(p=>run.tasks.some(t=>[...(t.deliverables||[]),...(t.files||[]).map(f=>f.path)].some(f=>p.files.includes(f))));

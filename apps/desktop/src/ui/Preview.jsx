@@ -1,5 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { pickedLabel, previewUrl, problemLine, readPicked } from './live-chat.mjs';
+import { Markdown } from './Markdown.jsx';
+
+// A document product's text, read again when its files change, and every few seconds while the team
+// writes it, so the page fills in live.
+function useDocument(product, version) {
+  const [doc, setDoc] = useState(null);
+  const api = typeof window !== 'undefined' ? window.orqestra?.team?.readDocument : null;
+  const live = Boolean(product?.building);
+  useEffect(() => {
+    if (!api || !product || product.kind !== 'document' || !product.projectId) return undefined;
+    let alive = true;
+    const load = () => api(product.projectId, product.entry).then((d) => { if (alive) setDoc(d); }).catch(() => {});
+    load();
+    const timer = live ? setInterval(load, 3000) : null;
+    return () => { alive = false; if (timer) clearInterval(timer); };
+  }, [product?.projectId, product?.entry, product?.updatedAt, version, live]);
+  return doc;
+}
 
 // A product the team builds, as a node in the tree and as a live preview beside the chat. The page runs
 // in a frame on its own origin (orqestra-preview://), with no access to the app, the network or keys.
@@ -16,15 +34,18 @@ export function productUrl(product, host, version) {
 }
 
 export function ProductNode({ product, host, version, selected, dragging, Icon, onOpen, onPointerDown, onPointerMove, onPointerUp }) {
-  const url = productUrl(product, host, version);
+  const isDoc = product.kind === 'document';
+  const doc = useDocument(isDoc ? product : null, version);
+  const url = isDoc ? null : productUrl(product, host, version);
   const appState = product.kind === 'app' ? product.app?.status?.state || 'stopped' : null;
   const problems = product.problems?.length || 0;
   const empty = !product.files.length;
   return <div className={`agent-node product-node ${product.building ? 'product-building' : ''} ${problems ? 'product-has-problems' : ''} ${dragging ? 'product-dragging' : ''} ${selected ? 'node-selected' : ''}`} style={{ left: product.x, top: product.y }} role="button" tabIndex={0} aria-label={`Open the preview of ${product.name}${problems ? `, ${problemCount(problems)}` : ''}`} title="Click to preview · drag to move" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onClick={onOpen} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } }}>
     {product.building && <span className="working-halo" />}
     <span className="node-port top-port" />
-    <div className="node-heading"><span className="node-avatar product-avatar"><Icon name="globe" size={18} /></span><div><span className="node-role">Product · {product.kind === 'app' ? 'App' : 'Web'}</span><strong>{product.name}</strong></div></div>
-    <div className={`product-thumb ${empty || (appState && !url) ? 'product-thumb-empty' : ''}`} aria-hidden="true">{empty ? <span>{product.building ? 'The team is writing the first files' : 'No files yet'}</span> : appState && !url ? <span>App · {APP_LABEL[appState]}{appState === 'stopped' ? ' — open to start' : '…'}</span> : url && <iframe src={url} title="" tabIndex={-1} sandbox={SANDBOX} referrerPolicy="no-referrer" loading="lazy" />}</div>
+    <div className="node-heading"><span className="node-avatar product-avatar"><Icon name={isDoc ? 'edit' : 'globe'} size={18} /></span><div><span className="node-role">Product · {product.kind === 'app' ? 'App' : isDoc ? 'Document' : 'Web'}</span><strong>{product.name}</strong></div></div>
+    {isDoc ? <div className={`product-thumb product-doc-thumb ${doc?.text ? '' : 'product-thumb-empty'}`} aria-hidden="true">{doc?.text ? <div className="doc-thumb-page"><Markdown text={doc.text.slice(0, 2500)} /></div> : <span>{product.building ? 'The team is writing it' : 'Not written yet'}</span>}</div>
+    : <div className={`product-thumb ${empty || (appState && !url) ? 'product-thumb-empty' : ''}`} aria-hidden="true">{empty ? <span>{product.building ? 'The team is writing the first files' : 'No files yet'}</span> : appState && !url ? <span>App · {APP_LABEL[appState]}{appState === 'stopped' ? ' — open to start' : '…'}</span> : url && <iframe src={url} title="" tabIndex={-1} sandbox={SANDBOX} referrerPolicy="no-referrer" loading="lazy" />}</div>}
     <div className="node-bottom">{problems > 0 && !product.building
       ? <span className="product-problems"><span className="status-dot" />{problemCount(problems)}</span>
       : <span><span className={`status-dot ${product.building || appState === 'running' ? 'status-dot-live' : ''}`} />{product.building ? 'Building' : empty ? 'Planned' : appState && appState !== 'stopped' ? APP_LABEL[appState] : `${product.files.length} ${product.files.length === 1 ? 'file' : 'files'}`}</span>}
@@ -102,6 +123,8 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
     return () => window.removeEventListener('message', onMessage);
   }, [host]);
   useEffect(() => { tell(picking); }, [picking]);
+  const doc = useDocument(product?.kind === 'document' ? product : null, `${version}-${reloads}`);
+  if (product?.kind === 'document') return <DocumentPreview product={product} doc={doc} nameOf={nameOf} Icon={Icon} onTree={onTree} onClose={onClose} onOpenFolder={onOpenFolder} onReload={() => setReloads((n) => n + 1)} />;
   if (!product) {
     return <section className="tree-panel preview-panel" aria-label="Preview"><div className="panel-header"><div className="tree-panel-title"><Icon name="globe" size={17} /><strong>Preview</strong></div><div className="inline-actions"><button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button></div></div>
       <div className="preview-empty"><Icon name="globe" size={22} /><strong>This product is gone.</strong><p>Its files are no longer in the project folder.</p><button className="shell-button" onClick={onTree}>Back to the team tree</button></div></section>;
@@ -139,5 +162,34 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
     {picked && <EditBar key={picked.path + picked.text} picked={picked} busy={busy} onCancel={() => setPicked(null)} onSend={(request) => { onEdit?.(picked, request); setPicked(null); }} />}
     <ProblemsBar problems={product.problems || []} building={product.building} onFix={onFix} onDismiss={onClearProblems} />
     <div className="tree-footer"><span><span className="status-dot" />{product.agents.length ? `Built by ${product.agents.map(nameOf).join(', ')}` : 'Files in the project folder'}</span><span>{isApp ? 'Locked container · no keys · your files untouched' : 'Runs isolated · no internet · no keys'}</span></div>
+  </section>;
+}
+
+// A written report as a page, like a Word document on screen, filling in while the team writes it.
+function DocumentPreview({ product, doc, nameOf, Icon, onTree, onClose, onOpenFolder, onReload }) {
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(null);
+  const words = doc?.text ? doc.text.replace(/[#*_`>|-]/g, ' ').split(/\s+/).filter(Boolean).length : 0;
+  const save = async () => {
+    setSaving(true);
+    try { const p = await window.orqestra?.team?.exportDocx?.(product.projectId, product.entry); if (p) setSaved(p); } catch (e) { setSaved(`Could not save: ${String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`); } finally { setSaving(false); }
+  };
+  return <section className="tree-panel preview-panel doc-preview" aria-label={`Document ${product.name}`}>
+    <div className="panel-header">
+      <div className="tree-panel-title"><Icon name="edit" size={17} /><strong>{product.name}</strong><span className={`count-label ${product.building ? 'preview-live' : ''}`}>{product.building ? 'Writing · live' : doc?.text ? `${words} words` : 'Not written yet'}</span></div>
+      <div className="inline-actions">
+        <button className="preview-select" title="Save the document as a Word file (.docx)" disabled={!doc?.text || saving} onClick={() => void save()}><Icon name="download" size={14} />{saving ? 'Saving…' : 'Save as Word'}</button>
+        <button className="icon-button" title="Reload" aria-label="Reload the document" onClick={onReload}><Icon name="refresh" size={15} /></button>
+        <button className="icon-button" title="Open project folder" aria-label="Open project folder" onClick={onOpenFolder}><Icon name="folder" size={15} /></button>
+        <button className="icon-button" title="Back to the team tree" aria-label="Back to the team tree" onClick={onTree}><Icon name="tree" size={15} /></button>
+        <button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button>
+      </div>
+    </div>
+    <div className="doc-stage">
+      {doc?.text ? <article className="doc-page"><Markdown text={doc.text} />{product.building && <span className="live-caret" aria-hidden="true" />}</article>
+        : <div className="preview-empty"><Icon name="edit" size={22} /><strong>{product.building ? 'The team is writing this.' : 'Nothing written yet.'}</strong><p>{product.building ? 'The page appears here as soon as the first draft is saved, and fills in while they write and revise.' : 'Start the plan, and the report shows here while the team writes it.'}</p></div>}
+    </div>
+    {saved && <div className="doc-saved" role="status">{saved.startsWith('Could not') ? saved : `Saved: ${saved}`}</div>}
+    <div className="tree-footer"><span><span className="status-dot" />{product.agents?.length ? `Written by ${product.agents.map(nameOf).join(', ')}` : product.entry}</span><span>Markdown in the project folder · Save as Word for Word or Google Docs</span></div>
   </section>;
 }

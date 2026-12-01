@@ -59,6 +59,8 @@ describe("plan", () => {
     expect(() => parsePlan({ ...planValue, tasks: [{ ...planValue.tasks[0], dependsOn: ["t2"] }, planValue.tasks[1]] }, roles)).toThrow(/circle/);
     expect(() => parsePlan({ goal: "x", tasks: [] }, roles)).toThrow(/1 to 8/);
     expect(() => parsePlan(null, roles)).toThrow();
+    // A written report is a document product.
+    expect(parsePlan({ ...planValue, products: [{ id: "rapport", name: "KU2", folder: "rapport", kind: "document" }] }, roles).products).toEqual([{ id: "rapport", name: "KU2", folder: "rapport", kind: "document" }]);
   });
 
   it("allows only plain relative file paths", () => {

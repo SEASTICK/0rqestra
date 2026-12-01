@@ -20,7 +20,8 @@ export interface Product {
   name: string;
   // "web": plain pages, shown straight from the files. "app": a Node.js project (package.json with a
   // "dev" or "start" script) that runs in the sandbox (main/sandbox) and is shown while it runs.
-  kind: "web" | "app";
+  // "document": a written report (Markdown) the app shows as a page and can save as a Word file.
+  kind: "web" | "app" | "document";
   files: string[];
   updatedAt: number;
 }
@@ -51,9 +52,11 @@ function runnableApp(root: string, rel: string): { name: string | null } | null 
   }
 }
 
+const INPUT_FOLDERS = /^(canvas|sources?|notes|references?|refs|material|materials|kursmaterial|underlag|downloads?|node_modules|\.git|\.orqestra)$/i;
+
 export function findProducts(root: string): Product[] {
   const files = listFiles(root, 500);
-  const chosen: { folder: string; entry: string; kind: "web" | "app"; appName: string | null }[] = [];
+  const chosen: { folder: string; entry: string; kind: "web" | "app" | "document"; appName: string | null }[] = [];
   // Apps first: a page inside an app's folder (such as a Vite index.html) is part of that app.
   for (const pkg of files.filter((f) => f.split("/").pop() === "package.json").sort(byDepth)) {
     const folder = folderOf(pkg);
@@ -75,6 +78,20 @@ export function findProducts(root: string): Product[] {
     // A page folder that holds an app folder: the app is its own product, the page stays a page.
     chosen.push({ folder, entry, kind: "web", appName: null });
   }
+  // Documents: a folder (not the project's root) with Markdown and no page or app, such as rapport/rapport.md.
+  // Folders of material the team reads (canvas/, sources/, notes/ …) are inputs, not products.
+  const byFolder = new Map<string, string[]>();
+  for (const f of files.filter((x) => /\.md$/i.test(x))) {
+    const folder = folderOf(f);
+    if (!folder || INPUT_FOLDERS.test(folder.split("/")[0]!) || chosen.some((c) => within(f, c.folder))) continue;
+    byFolder.set(folder, [...(byFolder.get(folder) ?? []), f]);
+  }
+  for (const [folder, mds] of [...byFolder].sort((a, b) => depth(a[0]) - depth(b[0]))) {
+    if (chosen.length >= MAX_PRODUCTS) break;
+    if (chosen.some((c) => c.folder && within(folder + "/", c.folder))) continue;
+    const entry = mds.find((m) => /(^|\/)(rapport|report|index|main|document|dokument|essay|uppsats)\.md$/i.test(m)) ?? mds.sort()[0]!;
+    chosen.push({ folder, entry, kind: "document", appName: null });
+  }
   return chosen.map(({ folder, entry, kind, appName }) => {
     const own = files.filter((f) => within(f, folder) && !chosen.some((c) => c.folder !== folder && c.folder.length > folder.length && within(f, c.folder)));
     let updatedAt = 0;
@@ -86,7 +103,13 @@ export function findProducts(root: string): Product[] {
       }
     }
     let name: string | null = null;
-    if (entry.endsWith(".html") || entry.endsWith(".htm")) {
+    if (kind === "document") {
+      try {
+        name = /^#\s+(.+)$/m.exec(fs.readFileSync(inside(root, entry), "utf8").slice(0, 20_000))?.[1]?.trim().slice(0, 60) ?? null;
+      } catch {
+        name = null;
+      }
+    } else if (entry.endsWith(".html") || entry.endsWith(".htm")) {
       try {
         name = titleOf(fs.readFileSync(inside(root, entry), "utf8"));
       } catch {
@@ -97,7 +120,7 @@ export function findProducts(root: string): Product[] {
       id: folder || "root",
       folder,
       entry,
-      name: name ?? appName ?? (folder ? folder.split("/").pop()! : kind === "app" ? "App" : "Web page"),
+      name: name ?? appName ?? (folder ? folder.split("/").pop()! : kind === "app" ? "App" : kind === "document" ? "Document" : "Web page"),
       kind,
       files: own.slice(0, 200),
       updatedAt: Math.round(updatedAt),

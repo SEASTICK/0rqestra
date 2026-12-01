@@ -64,6 +64,7 @@ export interface PlanProduct {
   id: string;
   name: string;
   folder: string;
+  kind?: "document";
 }
 
 export interface Plan {
@@ -86,7 +87,8 @@ function parseProducts(value: unknown): PlanProduct[] {
     const name = str(p.name, 60);
     const folder = p.folder === undefined || p.folder === null || p.folder === "" || p.folder === "." ? "" : safeRelativePath(p.folder);
     if (!PRODUCT_ID.test(id) || !name || folder === null) throw new Error(`Product ${index + 1} needs an id, a name and a plain folder name.`);
-    return { id, name, folder };
+    // "document": a written report the app shows as a page and saves as Word.
+    return { id, name, folder, ...(p.kind === "document" ? { kind: "document" as const } : {}) };
   });
   if (new Set(products.map((p) => p.id)).size !== products.length) throw new Error("Two products have the same id.");
   if (new Set(products.map((p) => p.folder.toLowerCase())).size !== products.length) throw new Error("Two products use the same folder.");

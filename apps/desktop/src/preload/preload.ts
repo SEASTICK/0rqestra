@@ -61,6 +61,8 @@ contextBridge.exposeInMainWorld("orqestra", {
     stop: (runId: string) => ipcRenderer.invoke("team:stop", String(runId)),
     stopProject: (projectId: string) => ipcRenderer.invoke("team:stop-project", String(projectId)),
     openFolder: (projectId: string) => ipcRenderer.invoke("team:open-folder", String(projectId)),
+    readDocument: (projectId: string, rel: string) => ipcRenderer.invoke("team:read-document", String(projectId), String(rel)),
+    exportDocx: (projectId: string, rel: string) => ipcRenderer.invoke("team:export-docx", String(projectId), String(rel)),
     products: (projectId: string) => ipcRenderer.invoke("team:products", String(projectId)),
     subscribe: (listener: (message: unknown) => void) => {
       ipcRenderer.removeAllListeners("team:event");
