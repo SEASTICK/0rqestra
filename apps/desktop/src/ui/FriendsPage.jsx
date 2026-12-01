@@ -6,6 +6,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AccountForms, UsernameForm } from './AccountWelcome.jsx';
 import { candidateState, errorText, friendGroups, friendLabel, friendStatus, friendsLayout, incomingProjectInvites, initialsOf, projectInvitesWith, projectsTogether, sendOutcomeText } from './teams-ui.mjs';
 import { USERNAME_RULE, cleanUsername } from './account-ui.mjs';
+import { Pic } from './Avatars.jsx';
 
 function useAction(notify) {
   const [pending, setPending] = useState(false);
@@ -96,7 +97,7 @@ function MoreMenu({ label, items }) {
 }
 
 function Avatar({ person, size = 'md', status = null }) {
-  return <span className={`fr-avatar fr-avatar-${size}`} aria-hidden="true">{initialsOf(person)}{status && <i className={`fr-dot fr-dot-${status}`}/>}</span>;
+  return <Pic userId={person?.userId} text={initialsOf(person)} className={`fr-avatar fr-avatar-${size}`}>{status && <i className={`fr-dot fr-dot-${status}`}/>}</Pic>;
 }
 
 function Who({ person, view = null }) {

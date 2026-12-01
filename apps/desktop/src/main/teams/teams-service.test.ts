@@ -38,6 +38,7 @@ class FakeSupabase {
   teams: { id: string; name: string; owner_id: string; created_at: number }[] = [];
   members: { team_id: string; user_id: string; email: string; role: "owner" | "member" }[] = [];
   invites: { id: string; team_id: string; email: string; code: string; expires_at: number; redeemed_at: string | null; revoked_at: string | null; created_at: number }[] = [];
+  avatars = new Map<string, string>();
   projects: { id: string; team_id: string; name: string; repo_owner: string | null; repo_name: string | null; repo_key: string | null }[] = [];
   briefs: { id: string; project_id: string; run_id: string; title: string; status: string; author_id: string; author_name: string; branch: string | null; paths: string[]; updated_at: string; seq: number; outcome: string | null; finished_at: string | null }[] = [];
   reads = new Map<string, number>();
@@ -421,6 +422,14 @@ class FakeSupabase {
     if (u.pathname === "/rest/v1/rpc/invite_friend_to_project") {
       const r = createProjectInvite(String(body.p_project_id), String(body.p_user_id));
       return typeof r === "string" ? reply(200, r) : r;
+    }
+    if (u.pathname === "/rest/v1/rpc/set_my_avatar") {
+      this.avatars.set(me, body.p_avatar == null ? "" : String(body.p_avatar));
+      return reply(204, null);
+    }
+    if (u.pathname === "/rest/v1/rpc/get_avatars") {
+      const ids = (body.p_user_ids as string[]) ?? [];
+      return reply(200, ids.filter((id) => this.avatars.get(id) && (id === me || pair(me, id)?.status === "accepted")).map((id) => ({ user_id: id, avatar: this.avatars.get(id) })));
     }
     if (u.pathname === "/rest/v1/rpc/start_project_together") {
       const invitee = String(body.p_user_id);
@@ -1148,6 +1157,32 @@ describe("usernames, friends and team invitations", () => {
     await a.service.sendFriendRequest("bob_user");
     expect((await b.service.sendFriendRequest("ann_user")).outcome).toBe("accepted");
     expect(server.friendships).toEqual([expect.objectContaining({ status: "accepted" })]);
+  });
+
+  it("shows friends' profile pictures, and only to friends", async () => {
+    const server = new FakeSupabase();
+    const a = computer("av-a", server);
+    const b = computer("av-b", server);
+    const c = computer("av-c", server);
+    await signIn(a.service, "ann@example.test");
+    await signIn(b.service, "bob@example.test");
+    await signIn(c.service, "cat@example.test");
+    const annId = server.users.get("ann@example.test")!;
+    const picture = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==";
+    await expect(a.service.setMyAvatar("data:image/png;base64,AAAA")).rejects.toThrow(/smaller picture/);
+    await expect(a.service.setMyAvatar("<script>")).rejects.toThrow(/smaller picture/);
+    await a.service.setMyAvatar(picture);
+    expect(a.service.view().avatars[annId]).toBe(picture);
+    await a.service.sendFriendRequest("bob_user");
+    await b.service.refreshSocial();
+    await b.service.respondFriend(b.service.view().friends[0]!.requestId, true);
+    await b.service.refreshSocial();
+    await b.service.refreshAvatars(true);
+    expect(b.service.view().avatars[annId]).toBe(picture);
+    await c.service.refreshAvatars(true);
+    expect(c.service.view().avatars[annId]).toBeUndefined();
+    await a.service.setMyAvatar(null);
+    expect(a.service.view().avatars[annId]).toBeUndefined();
   });
 
   it("shares a project without a repository: invite, accept and link without a folder", async () => {

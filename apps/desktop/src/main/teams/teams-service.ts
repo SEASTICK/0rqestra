@@ -122,6 +122,8 @@ export interface TeamsView {
   myStatus: MyStatus;
   // When the active briefs were last read from the server (ms), per shared project (phase 3).
   briefsAt: Record<string, number>;
+  // Profile pictures of me, my friends and my teammates, as small JPEG data URLs, by user id.
+  avatars: Record<string, string>;
   // This computer's own briefs per shared project, with their sync state (phase 3).
   localBriefs: Record<string, LocalBriefView[]>;
   // The team chat per shared project.
@@ -142,6 +144,8 @@ export interface CheckoutSelection {
 }
 
 export interface CreatedInvite { id: string; teamId: string; teamName: string; email: string; code: string; expiresAt: string; shareText: string }
+
+const validAvatar = (v: unknown): v is string => typeof v === "string" && v.length <= 60_000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(v);
 
 interface TeamRow { id: string; name: string; owner_id: string; team_members: { user_id: string; username: string | null; role: "owner" | "member" | "viewer" }[]; shared_projects: { id: string; name: string; repo_owner: string | null; repo_name: string | null; repo_key: string | null }[] }
 interface BriefRow { id: string; project_id: string; run_id: string; title: string; status: string; author_id: string; author_name: string | null; branch: string | null; paths: string[] | null; updated_at: string }
@@ -327,6 +331,9 @@ export class TeamsService {
   private lastInbox: string | null | undefined = undefined;
   private lastFriendTargets = "";
   private friendsPresence: FriendsPresence = { connection: "off", online: [], statuses: {}, problem: null };
+  private avatars: Record<string, string> = {};
+  private avatarKey = "";
+  private avatarsAt = 0;
   private myStatus: MyStatus = { state: "online", manual: false };
   private readonly now: () => number;
 
@@ -384,6 +391,7 @@ export class TeamsService {
       friendsPresence: status === "signed_in" ? this.friendsPresence : { connection: "off", online: [], statuses: {}, problem: null },
       myStatus: this.myStatus,
       briefsAt: status === "signed_in" ? this.briefsAt : {},
+      avatars: status === "signed_in" ? this.avatars : {},
       localBriefs: status === "signed_in" && this.deps.localBriefs
         ? Object.fromEntries(this.teams.flatMap((t) => t.projects).map((p) => [p.id, this.deps.localBriefs!(p.id)]))
         : {},
@@ -973,11 +981,54 @@ export class TeamsService {
     this.presence = {};
     this.friendsPresence = { connection: "off", online: [], statuses: {}, problem: null };
     this.briefsAt = {};
+    this.avatars = {};
+    this.avatarKey = "";
+    this.avatarsAt = 0;
     this.chat = {};
     this.checklist = {};
     this.createdInvites.clear();
     this.resetAccountData();
     this.deps.sessions.clear();
+  }
+
+  // Profile pictures of me, my friends and my teammates. Read again when the group of people changes
+  // and every five minutes; an older server without pictures just gives none.
+  async refreshAvatars(force = false): Promise<void> {
+    const me = this.session?.user.id;
+    if (!me) return;
+    const ids = [...new Set([me, ...this.friends.filter((f) => f.state === "friend").map((f) => f.userId), ...this.teams.flatMap((t) => t.members.map((m) => m.userId))])].sort();
+    const key = ids.join(",");
+    if (!force && key === this.avatarKey && this.now() - this.avatarsAt < 300_000) return;
+    this.avatarKey = key;
+    this.avatarsAt = this.now();
+    try {
+      const found: Record<string, string> = {};
+      for (let i = 0; i < ids.length; i += 50) {
+        const chunk = ids.slice(i, i + 50);
+        const rows = await this.call((api, token) => api.rpc<{ user_id: string; avatar: string }[]>(token, "get_avatars", { p_user_ids: chunk }));
+        for (const r of Array.isArray(rows) ? rows : []) if (typeof r.user_id === "string" && validAvatar(r.avatar)) found[r.user_id] = r.avatar;
+      }
+      if (this.session?.user.id !== me) return;
+      if (JSON.stringify(found) !== JSON.stringify(this.avatars)) {
+        this.avatars = found;
+        this.changed();
+      }
+    } catch {
+      /* no pictures from this server (yet): initials are shown */
+    }
+  }
+
+  // My own picture, from the window: a small JPEG, or null to remove it.
+  async setMyAvatar(raw: unknown): Promise<TeamsView> {
+    const value = raw === null ? null : validAvatar(raw) ? raw : undefined;
+    if (value === undefined) throw new Error("Choose a smaller picture.");
+    try {
+      await this.call((api, token) => api.rpc(token, "set_my_avatar", { p_avatar: value }));
+    } catch (error) {
+      throw new Error(friendlyError(error), { cause: error });
+    }
+    await this.refreshAvatars(true);
+    return this.view();
   }
 
   private resetAccountData(): void {
@@ -1088,6 +1139,7 @@ export class TeamsService {
       .map((f) => ({ requestId: f.request_id, userId: f.user_id, username: f.username, displayName: cleanDisplayName(f.display_name), state: f.state as FriendView["state"], lastActive: f.state === "friend" && typeof f.last_active === "string" ? f.last_active : null }));
     this.notes = (Array.isArray(notes) ? notes : []).map((n) => ({ id: n.id, projectId: n.project_id, senderId: n.sender_id, recipientId: n.recipient_id, body: n.body, createdAt: n.created_at, readAt: n.read_at ?? null }));
     this.shareLastActive = Array.isArray(share) && share[0]?.share_last_active === true;
+    void this.refreshAvatars();
     this.teamInvites = (Array.isArray(invites) ? invites : [])
       .filter((i) => i.direction === "incoming" || i.direction === "outgoing")
       .map((i) => ({ id: i.invite_id, teamId: i.team_id, teamName: i.team_name, userId: i.user_id, username: i.username, direction: i.direction as TeamInviteView["direction"] }));
@@ -1154,6 +1206,7 @@ export class TeamsService {
       this.serverProblem = null;
       await this.refreshChat();
       await this.refreshChecklist();
+      void this.refreshAvatars();
     } catch (error) {
       if (!this.session) return;
       this.noteNetwork(error);

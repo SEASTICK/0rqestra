@@ -81,6 +81,10 @@ the versions recorded there, so `db push` sees them as done.
 repository: `repo_owner` and `repo_name` may both be empty. Until it is applied, inviting a friend
 to a project without a repository fails on the server.
 
+`…_profile_avatars.sql` (2026-12-01) adds profile pictures: a small JPEG (128 px) on the profile, set with
+`set_my_avatar` and read with `get_avatars`, which only returns the pictures of the caller, the caller's
+friends and people in a team with the caller. Until it is applied, friends see initials.
+
 The database tests in `supabase/tests/` run against a local stack
 (`supabase start`, then `supabase test db`; this needs Docker).
 

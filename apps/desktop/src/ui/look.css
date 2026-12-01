@@ -1,19 +1,19 @@
-/* The look of Claude, with touches of ChatGPT and Gemini: a warm paper palette, answers set in a serif,
+/* The look of Claude, with touches of ChatGPT and Gemini: a clean white palette, answers set in a serif,
    a rounded message box with an orange send button, a greeting and the box in the middle of an empty chat,
    menus that open from the box, and quiet actions under each message. Loaded last, so it wins. */
 :root{
-  --shell-bg:light-dark(#faf9f5,#262624);
-  --shell-side:light-dark(#f5f4ee,#1f1e1d);
+  --shell-bg:light-dark(#ffffff,#262624);
+  --shell-side:light-dark(#f7f7f8,#1f1e1d);
   --shell-card:light-dark(#ffffff,#30302e);
-  --shell-text:light-dark(#141413,#f5f4ee);
-  --shell-muted:light-dark(#6b6a64,#a6a39a);
-  --shell-line:light-dark(#e6e3d8,#3d3d3a);
-  --shell-hover:light-dark(#f0eee6,#30302e);
-  --shell-active:light-dark(#e8e5da,#383835);
-  --shell-pop:0 12px 40px #1413130f,0 2px 8px #1413130d;
+  --shell-text:light-dark(#141414,#f5f4ee);
+  --shell-muted:light-dark(#6b6b6f,#a6a39a);
+  --shell-line:light-dark(#e8e8ea,#3d3d3a);
+  --shell-hover:light-dark(#f1f1f3,#30302e);
+  --shell-active:light-dark(#ebebee,#383835);
+  --shell-pop:0 12px 40px #0000001a,0 2px 8px #0000000f;
   --look-orange:#c96442;
   --look-orange-hover:#b5573a;
-  --look-bubble:light-dark(#f0eee6,#141413);
+  --look-bubble:light-dark(#f3f3f5,#141413);
   --look-serif:"Tiempos Text","Iowan Old Style","Palatino Linotype",Georgia,Cambria,"Times New Roman",serif;
   --look-sans:"Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
   font-family:var(--look-sans);
@@ -54,9 +54,9 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .message-live .md h2,.message-live .md h3,.message-live .md h4{font-family:var(--look-serif);font-weight:600;letter-spacing:-.1px}
 .message-live .md li{margin:.25em 0}
 .message-live .md-code,.message-live .md code,.message-live .md pre{font-family:ui-monospace,"Cascadia Code",SFMono-Regular,Menlo,Consolas,monospace}
-.md-code{border-radius:12px;border-color:var(--shell-line);background:light-dark(#f5f4ee,#1f1e1d)}
+.md-code{border-radius:12px;border-color:var(--shell-line);background:light-dark(#f7f7f8,#1f1e1d)}
 .md-code-head{background:transparent}
-.md-inline-code{background:light-dark(#f0eee6,#1f1e1d);border-radius:5px;padding:.1em .35em;font-size:.88em;color:light-dark(#9a3412,#f0a383)}
+.md-inline-code{background:light-dark(#f1f1f3,#1f1e1d);border-radius:5px;padding:.1em .35em;font-size:.88em;color:light-dark(#9a3412,#f0a383)}
 .message-who{font-size:12px;color:var(--shell-muted);margin-left:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .message-live>.message-who{margin:6px 0 0}
 .message-actions{display:flex;align-items:center;gap:2px;margin-top:8px;min-width:0}
@@ -71,7 +71,7 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 
 /* The message box */
 .composer-wrap{max-width:816px;width:100%;margin:0 auto;padding:10px 24px 12px}
-.composer{border:1px solid light-dark(#dedbd0,#45453f);border-radius:20px;background:var(--shell-card);box-shadow:0 4px 20px #1413130a,0 1px 3px #14131308;padding:14px 14px 10px;transition:border-color .15s,box-shadow .15s}
+.composer{border:1px solid light-dark(#dcdce0,#45453f);border-radius:20px;background:var(--shell-card);box-shadow:0 4px 20px #1413130a,0 1px 3px #14131308;padding:14px 14px 10px;transition:border-color .15s,box-shadow .15s}
 .composer:focus-within{border-color:light-dark(#cfcbbd,#57574f);box-shadow:0 6px 24px #14131312,0 1px 3px #1413130d}
 .composer textarea{font-size:16px;line-height:1.5;min-height:52px;color:var(--shell-text);padding:2px 4px}
 .view-split .composer textarea{font-size:15px}
@@ -143,7 +143,7 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .lightbox-bar{position:absolute;top:12px;left:16px;right:12px;display:flex;justify-content:space-between;align-items:center;color:#f5f4ee;font-size:13px}
 .lightbox-bar button{width:34px;height:34px;border-radius:50%;color:#f5f4ee;font-size:22px;background:#ffffff1a}
 @keyframes look-fade{from{opacity:0}to{opacity:1}}
-.drop-overlay{position:absolute;inset:10px;z-index:30;border:2px dashed light-dark(#c9644299,#e0896a99);border-radius:18px;background:light-dark(#faf9f5eb,#262624eb);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--shell-text);pointer-events:none}
+.drop-overlay{position:absolute;inset:10px;z-index:30;border:2px dashed light-dark(#c9644299,#e0896a99);border-radius:18px;background:light-dark(#ffffffeb,#262624eb);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--shell-text);pointer-events:none}
 .drop-overlay svg{color:var(--look-orange)}
 .drop-overlay span{color:var(--shell-muted);font-size:13px}
 

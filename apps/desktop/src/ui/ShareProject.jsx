@@ -2,6 +2,7 @@
 // gain access. It reuses the project invitation and shared-project calls (main/teams); each person's
 // folder and Git branch stay on their own computer.
 import React, { useEffect, useState } from 'react';
+import { Pic } from './Avatars.jsx';
 import { displayName, errorText, friendLabel, friendStatus, initialsOf, repoName, shareOptions } from './teams-ui.mjs';
 
 const ROLE_LABEL = { owner: 'Owner', member: 'Editor', viewer: 'Viewer' };
@@ -78,7 +79,7 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
       {linked ? <>
         <p className="share-line"><strong>Shared with {linked.team.members.filter((m) => !m.isYou).map((m) => displayName(m.name)).join(', ') || 'your friends'}</strong>{linked.project.repo ? ` · github.com/${repoName(linked.project.repo)}` : ''}</p>
         <ul className="share-people">
-          {linked.team.members.map((m) => <li key={m.userId}><span className="fr-avatar fr-avatar-sm" aria-hidden="true">{initialsOf({ username: m.name })}</span><span className="share-name">{displayName(m.name)}{m.isYou ? ' (you)' : ''}</span>{linked.team.isOwner && !m.isYou && m.role !== 'owner'
+          {linked.team.members.map((m) => <li key={m.userId}><Pic userId={m.userId} text={initialsOf({ username: m.name })} className="fr-avatar fr-avatar-sm"/><span className="share-name">{displayName(m.name)}{m.isYou ? ' (you)' : ''}</span>{linked.team.isOwner && !m.isYou && m.role !== 'owner'
             ? <select className="share-role" aria-label={`Access for ${displayName(m.name)}`} value={m.role} disabled={pending} onChange={(e) => changeRole(m, e.target.value)}>
               <option value="member">Editor</option>
               <option value="viewer">Viewer</option>
@@ -86,7 +87,7 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
               <option value="remove">Remove access…</option>
             </select>
             : <small>{ROLE_LABEL[m.role] || m.role}</small>}{!m.isYou && <Status view={view} userId={m.userId}/>}</li>)}
-          {options.pending.map((i) => <li key={i.id}><span className="fr-avatar fr-avatar-sm" aria-hidden="true">{initialsOf(i)}</span><span className="share-name">{friendLabel(i).name}</span><span className="fr-badge fr-badge-warn">Pending</span></li>)}
+          {options.pending.map((i) => <li key={i.id}><Pic userId={i.userId} text={initialsOf(i)} className="fr-avatar fr-avatar-sm"/><span className="share-name">{friendLabel(i).name}</span><span className="fr-badge fr-badge-warn">Pending</span></li>)}
         </ul>
       </> : <p className="share-line">Only you have this project now. It is not shared yet.</p>}
     </section>
@@ -100,7 +101,7 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
               <li key={f.userId}>
                 <label className={`share-choice ${friendId === f.userId ? 'is-on' : ''} ${f.reason ? 'is-disabled' : ''}`}>
                   <input type="radio" name="share-friend" value={f.userId} disabled={Boolean(f.reason)} checked={friendId === f.userId} onChange={() => setFriendId(f.userId)}/>
-                  <span className="fr-avatar fr-avatar-sm" aria-hidden="true">{initialsOf(f)}</span>
+                  <Pic userId={f.userId} text={initialsOf(f)} className="fr-avatar fr-avatar-sm"/>
                   <span className="share-name"><strong>{friendLabel(f).name}</strong>{friendLabel(f).handle && <small>{friendLabel(f).handle}</small>}</span>
                   <Status view={view} userId={f.userId}/>
                   {f.reason && <small className={f.pending ? 'fr-badge fr-badge-warn' : 'share-reason'}>{f.reason}</small>}

@@ -3,6 +3,7 @@
 // never saved into it: a teammate's Manager is read-only here and cannot be edited or run from
 // this computer. Solo projects do not show any of this.
 import React, { useEffect, useRef, useState } from 'react';
+import { Pic } from './Avatars.jsx';
 import { BRIEF_STATUS_TEXT, NODE_H, NODE_W, STATUS_TEXT, ago, bridgeLayout, briefsNotice, unsyncedBriefs, bridgeSummary, displayName, memberStatus, personBoxes, repoName, bridgeBackend, checklistProgress } from './teams-ui.mjs';
 
 // The boxes the tree's "fit" should include, in tree coordinates.
@@ -65,7 +66,7 @@ export function TeamOverlay({ graph, linked, view, onOpen, onPerson, managerAt, 
           <div key={p.userId} className={`agent-node team-node team-person-node ${p.you ? 'is-you' : 'team-remote-node'}`} style={{ left: at.x, top: at.y }} role="button" tabIndex={0}
             aria-label={`${p.you ? 'You' : p.name}, ${STATUS_TEXT[p.status] || p.status}. ${p.work.length ? `Working on ${p.work.map((w) => w.title).join(', ')}` : 'No active work'}. Open the loggbok.`}
             {...grab(p.userId, at)} onClick={openPerson(p)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') openPerson(p)(e); }}>
-            <div className="node-heading"><span className="node-avatar team-person-avatar">{p.name.slice(0, 1).toUpperCase()}</span><div><span className="node-role">{p.you ? 'You' : 'Teammate'}{p.owner ? ' · owner' : ''}</span><strong>@{p.name}</strong></div></div>
+            <div className="node-heading"><Pic userId={p.userId} text={p.name.slice(0, 1).toUpperCase()} className="node-avatar team-person-avatar"/><div><span className="node-role">{p.you ? 'You' : 'Teammate'}{p.owner ? ' · owner' : ''}</span><strong>@{p.name}</strong></div></div>
             <ul className="team-person-work">
               {p.work.length === 0 && <li className="team-person-idle">No team run right now</li>}
               {p.work.map((w) => <li key={w.id} className={`team-work-${w.status}`} title={w.title}><span className="team-work-dot"/><span className="team-work-title">{w.title}</span>{w.unsynced && <em>not synced</em>}</li>)}
