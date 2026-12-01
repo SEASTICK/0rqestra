@@ -442,3 +442,6 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .continue-team{display:inline-flex;align-items:center;gap:6px;margin:10px 0 4px;padding:7px 13px;border-radius:9px;border:1px solid light-dark(#cfd7ff,#3a4470);background:light-dark(#f1f4ff,#232a45);color:light-dark(#2b3a9a,#b9c4ff);font:inherit;font-size:13px;font-weight:550;cursor:pointer}
 .continue-team:hover{background:light-dark(#e6ebff,#2b3356)}
 .plan-auto{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:light-dark(#555,#aaa);margin-right:auto;cursor:pointer}
+/* The big picture is never sized like a chip's small one (the lightbox sits inside the chip). */
+.lightbox img,.attach-chip .lightbox img,.message-user .lightbox img{width:auto;height:auto;max-width:min(100%,1800px);max-height:calc(100vh - 96px);object-fit:contain;border:0}
+.attach-image-open img{image-rendering:auto}
