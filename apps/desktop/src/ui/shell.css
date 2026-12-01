@@ -181,3 +181,11 @@ html,body,.application>.titlebar,.workspace,.main-area{background:var(--shell-bg
 .folder-menu-back:hover { background: rgba(127, 127, 127, 0.14); }
 .folder-menu-use { padding: 6px 12px; font-size: 12.5px; }
 .folder-menu-here { margin: 0 8px 4px; font-size: 11.5px; opacity: 0.65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
+
+/* Friends: invite form and shared project rows */
+.fr-invite { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 4px; }
+.fr-invite .fr-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.fr-invite select { padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(127, 127, 127, 0.4); background: transparent; color: inherit; font: inherit; font-size: 14px; }
+.fr-invite .fr-actions { display: flex; gap: 8px; }
+.fr-shared-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(127, 127, 127, 0.18); }
+.fr-shared-row:last-child { border-bottom: 0; }

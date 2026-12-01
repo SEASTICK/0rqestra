@@ -1,12 +1,9 @@
-import React, { useState } from 'react';
-import { LinkCheckout } from './TeamsCheckout.jsx';
-import { repoName } from './teams-ui.mjs';
+import React from 'react';
 
 // What opens when a project is clicked in the sidebar, like a Claude project: the project's name,
 // its actions (new chat, team tree, access, group chat) and its chats. The sidebar itself only
 // lists the project names, so nothing is nested under them.
-export function ProjectHome({ project, chats, agents, linked, unlinked, Icon, renderState, onNewChat, onOpenChat, onDeleteChat, onTree, onAccess, onGroupChat, onLink, waiting, teamsApi, teams, projects, notify, onTeamsView }) {
-  const [linking, setLinking] = useState(false);
+export function ProjectHome({ project, chats, agents, linked, unlinked, Icon, renderState, onNewChat, onOpenChat, onDeleteChat, onTree, onAccess, onGroupChat, onLink, waiting, teamsApi, notify, onTeamsView }) {
   const members = linked?.team.members?.length || 0;
   return (
     <section className="project-home" aria-label={`${project.name} project`}>
@@ -28,15 +25,8 @@ export function ProjectHome({ project, chats, agents, linked, unlinked, Icon, re
       </div>
       {waiting && <div className="project-home-shared" role="note">
         <strong>You joined {waiting.project.name}</strong>
-        {waiting.project.repo
-          ? <span>It also has a GitHub repository, github.com/{repoName(waiting.project.repo)}. Choose your clone of it to share code changes, or just connect the project.</span>
-          : <span>Connect it to start working together: the group chat, checklist and what each of you works on.</span>}
-        {linking && teamsApi && waiting.project.repo
-          ? <LinkCheckout api={teamsApi} project={waiting.project} teams={teams} projects={projects} localProjectId={project.id} notify={notify} onView={onTeamsView} onDone={() => setLinking(false)} />
-          : <span className="project-home-buttons">
-            <button type="button" className="button primary-button" onClick={() => teamsApi?.linkWithoutCheckout(waiting.project.id, project.id).then(onTeamsView).catch((e) => notify?.(e?.message || 'Could not connect the project.'))}>Connect</button>
-            {waiting.project.repo && <button type="button" className="button" onClick={() => setLinking(true)}>Choose my clone</button>}
-          </span>}
+        <span>Connect it to start working together: the group chat, checklist and what each of you works on.</span>
+        <button type="button" className="button primary-button" onClick={() => teamsApi?.linkWithoutCheckout(waiting.project.id, project.id).then(onTeamsView).catch((e) => notify?.(e?.message || 'Could not connect the project.'))}>Connect</button>
       </div>}
       {unlinked.length > 0 && <div className="project-home-shared" role="note">
         <strong>{unlinked.length === 1 ? `${unlinked[0].project.name} is shared with you` : 'Projects are shared with you'}</strong>
