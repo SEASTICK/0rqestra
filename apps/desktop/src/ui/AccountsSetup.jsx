@@ -123,7 +123,7 @@ function AccountCard({ account, api, now, notify, refresh, use, focused }) {
 
 // focus: the provider a run card sent the user here to sign in to (highlighted, scrolled to);
 // backLabel: the Back button then returns to that run.
-export function AccountsPage({ onBack, notify, onProvidersChanged, managerProvider, agents, onUseForManager, onUseForAgent, focus = null, backLabel = null }) {
+export function AccountsPage({ onBack, notify, onProvidersChanged, managerProvider, agents, onUseForManager, onUseForAgent, focus = null, backLabel = null, embedded = false }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.accounts : null;
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -155,8 +155,13 @@ export function AccountsPage({ onBack, notify, onProvidersChanged, managerProvid
   }, [busy]);
   const use = { managerProvider, agents, onUseForManager, onUseForAgent };
   return (
-    <section className="accounts-page" aria-label="AI accounts and connections">
-      <div className="accounts-heading">
+    <section className={embedded ? 'accounts-embedded' : 'accounts-page'} aria-label="AI accounts and connections">
+      {embedded ? (
+        <div className="accounts-embedded-head">
+          <p>Claude, ChatGPT and Google (Gemini) subscriptions through the official Claude Code, Codex and Antigravity tools. Sign-in happens in the providers' own tools: 0rqestra never sees your password or tokens.</p>
+          {api && <button className="button" disabled={loading} onClick={refresh}>{loading ? 'Checking…' : 'Check again'}</button>}
+        </div>
+      ) : <div className="accounts-heading">
         <div>
           <div className="eyebrow">AI ACCOUNTS</div>
           <h1>AI accounts<span className="account-heading-dot">.</span></h1>
@@ -166,7 +171,7 @@ export function AccountsPage({ onBack, notify, onProvidersChanged, managerProvid
           {api && <button className="button" disabled={loading} onClick={refresh}>{loading ? 'Checking…' : 'Check again'}</button>}
           <button className={`button${backLabel ? " primary-button" : ""}`} onClick={onBack}>{backLabel || "Back"}</button>
         </div>
-      </div>
+      </div>}
       {!api ? (
         <div className="simulated-notice" role="note"><strong>Preview</strong><h2>Connections work in the installed app.</h2></div>
       ) : accounts.length === 0 ? (

@@ -6,7 +6,9 @@ export const PROVIDER_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'G
 
 export function providerOf(node) {
   const tool = node?.agent?.tool;
-  return PROVIDER_NAME[tool] ? { id: tool, name: PROVIDER_NAME[tool] } : null;
+  if (PROVIDER_NAME[tool]) return { id: tool, name: PROVIDER_NAME[tool] };
+  // An Add AI connection: named by the node's provider label.
+  return /^conn_[a-z0-9]{10,32}$/.test(tool || '') ? { id: tool, name: node.provider || 'AI connection', connection: true } : null;
 }
 
 // The agent's skills: installed on the agent (follow it everywhere), then the project's (each agent

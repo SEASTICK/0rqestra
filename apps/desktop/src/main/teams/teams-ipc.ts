@@ -368,7 +368,20 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   ipcMain.handle("teams:activity", (event) => {
     guard(event);
     friendActivity.record();
+    void service.touchLastActive();
     return true;
+  });
+  ipcMain.handle("teams:send-note", (event, projectId: unknown, recipientId: unknown, body: unknown) => {
+    guard(event);
+    return service.sendProjectNote(projectId, recipientId, body);
+  });
+  ipcMain.handle("teams:mark-notes-read", (event, ids: unknown) => {
+    guard(event);
+    return service.markNotesRead(ids);
+  });
+  ipcMain.handle("teams:share-last-active", (event, on: unknown) => {
+    guard(event);
+    return service.setShareLastActive(on);
   });
   ipcMain.handle("teams:set-away", (event, on: unknown) => {
     guard(event);

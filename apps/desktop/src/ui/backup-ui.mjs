@@ -4,14 +4,16 @@
 
 export const TOOL_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' };
 const toolName = (tool) => TOOL_NAME[tool] || tool || 'no tool';
-const real = (n) => Boolean(n?.agent && TOOL_NAME[n.agent.tool]);
+// Agents on an Add AI connection (conn_…) can be backups too; the node's provider label names the connection.
+const real = (n) => Boolean(n?.agent && (TOOL_NAME[n.agent.tool] || /^conn_[a-z0-9]{10,32}$/.test(n.agent.tool || '')));
+const nodeToolName = (n) => TOOL_NAME[n.agent.tool] || n.provider || n.agent.tool;
 
 // Other agents in the tree with the same role that run on a tool, with their readiness.
 export function backupCandidates(graph, node, statuses = []) {
   const ready = new Set((Array.isArray(statuses) ? statuses : []).filter((s) => s && s.installed && s.subscription).map((s) => s.provider));
   return (graph?.nodes || [])
     .filter((n) => n.id !== node?.id && n.role === node?.role && n.role !== 'Manager' && real(n))
-    .map((n) => ({ id: n.id, name: n.name, tool: n.agent.tool, toolName: toolName(n.agent.tool), model: n.agent.model || 'default model', ready: ready.has(n.agent.tool) }))
+    .map((n) => ({ id: n.id, name: n.name, tool: n.agent.tool, toolName: nodeToolName(n), model: n.agent.model || 'default model', ready: ready.has(n.agent.tool) }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -25,11 +27,11 @@ export function orderedBackups(ids, candidates) {
 export function accountWarnings(node, chosen) {
   const out = [];
   const primaryTool = node?.agent?.tool;
-  for (const b of chosen) if (b.tool === primaryTool) out.push(`${b.name} uses ${toolName(b.tool)} like ${node.name}: they share one account, so ${b.name} will likely hit the same usage limit and is skipped when ${toolName(b.tool)} reports it.`);
+  for (const b of chosen) if (b.tool === primaryTool) out.push(`${b.name} uses ${b.toolName} like ${node.name}: they share one account, so ${b.name} will likely hit the same usage limit and is skipped when ${b.toolName} reports it.`);
   const seen = new Map();
   for (const b of chosen) {
     if (b.tool === primaryTool) continue;
-    if (seen.has(b.tool)) out.push(`${seen.get(b.tool)} and ${b.name} both use ${toolName(b.tool)}: they share one account and may hit the same usage limit.`);
+    if (seen.has(b.tool)) out.push(`${seen.get(b.tool)} and ${b.name} both use ${b.toolName}: they share one account and may hit the same usage limit.`);
     else seen.set(b.tool, b.name);
   }
   return out;

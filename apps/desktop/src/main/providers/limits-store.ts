@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import type { ChatEvent, ChatHandle, ChatRequest, ProviderAdapter, ProviderId, ProviderStatus, RateLimit } from "./types";
+import { isProviderId, type ChatEvent, type ChatHandle, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus, type RateLimit } from "./types";
 
 // The last usage windows each tool reported in a reply. Claude Code reports them only while it
 // answers, so the window shows the latest values with their time; Codex can also be asked directly.
@@ -52,7 +52,8 @@ export class LimitsStore {
   // otherwise the last ones seen in a reply, with their time.
   merge(statuses: ProviderStatus[]): ProviderStatus[] {
     return statuses.map((status) => {
-      const seen = this.latest.get(status.provider);
+      // Connections (Add AI) report no usage windows; only the subscription tools have them.
+      const seen = isProviderId(status.provider) ? this.latest.get(status.provider) : undefined;
       if (status.limits.length || !seen) return { ...status, limitsAt: null };
       return { ...status, limits: seen.limits, limitsAt: seen.at };
     });
@@ -66,7 +67,7 @@ export function recordLimits<T extends ProviderAdapter>(adapter: T, store: Limit
     const handle = chat(request);
     async function* events(): AsyncGenerator<ChatEvent> {
       for await (const event of handle.events) {
-        if (event.type === "completed") store.record(adapter.id, event.limits);
+        if (event.type === "completed" && isProviderId(adapter.id)) store.record(adapter.id, event.limits);
         yield event;
       }
     }

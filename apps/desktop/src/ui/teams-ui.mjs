@@ -406,3 +406,55 @@ export function shareOptions(view, localProjectId) {
   }));
   return { linked, pending, friends, teams };
 }
+
+// ---- Friends list: search, Online filter, pins, unread, notes ----------------------------------
+
+// Friends matching the search (username or display name), optionally only those with a live session,
+// pinned ones first, then by name.
+export function visibleFriends(view, { query = '', onlineOnly = false, pins = [] } = {}) {
+  const q = String(query).trim().replace(/^@/, '').toLowerCase();
+  const pinned = new Set(pins);
+  return friendGroups(view).friends
+    .filter((f) => !q || f.username.toLowerCase().includes(q) || String(f.displayName || '').toLowerCase().includes(q))
+    .filter((f) => !onlineOnly || ['online', 'idle', 'away'].includes(friendStatus(view, f.userId).state))
+    .sort((a, b) => Number(pinned.has(b.userId)) - Number(pinned.has(a.userId)) || a.username.localeCompare(b.username));
+}
+
+export function togglePin(pins, userId) {
+  return pins.includes(userId) ? pins.filter((p) => p !== userId) : [...pins, userId].slice(-50);
+}
+
+// "Active 20 min ago" for an offline friend who shares it (the server rounds it to 5 minutes).
+export function lastActiveText(iso, now = Date.now()) {
+  const t = Date.parse(iso || '');
+  if (!Number.isFinite(t)) return null;
+  const min = Math.max(0, Math.round((now - t) / 60_000));
+  if (min < 5) return 'Active just now';
+  if (min < 60) return `Active ${Math.round(min / 5) * 5} min ago`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `Active ${h} h ago`;
+  const d = Math.round(h / 24);
+  return d === 1 ? 'Active yesterday' : d < 30 ? `Active ${d} days ago` : 'Active over a month ago';
+}
+
+// Unread: items not marked seen yet. Requests are incoming friend requests; invites are incoming
+// project and team invitations.
+export function unreadItems(view, seen = { requests: [], invites: [] }) {
+  const s = { requests: new Set(seen.requests || []), invites: new Set(seen.invites || []) };
+  const requests = friendGroups(view).incoming.map((f) => f.requestId).filter((id) => !s.requests.has(id));
+  const invites = [...incomingProjectInvites(view).map((i) => i.id), ...incomingTeamInvites(view).map((i) => i.id)].filter((id) => !s.invites.has(id));
+  return { requests, invites };
+}
+
+// Notes between me and this friend, newest first, and the ones from them I have not read.
+export function notesWith(view, friendId) {
+  const me = view?.userId;
+  return (view?.notes || []).filter((n) => (n.senderId === friendId && n.recipientId === me) || (n.senderId === me && n.recipientId === friendId));
+}
+export function unreadNotesFrom(view, friendId) {
+  return notesWith(view, friendId).filter((n) => n.senderId === friendId && !n.readAt);
+}
+export function projectName(view, projectId) {
+  for (const t of view?.teams || []) for (const p of t.projects || []) if (p.id === projectId) return p.name;
+  return 'a project you no longer share';
+}

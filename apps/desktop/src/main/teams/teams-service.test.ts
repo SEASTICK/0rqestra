@@ -57,6 +57,11 @@ class FakeSupabase {
   // Project invitations (migration …_project_invites.sql); projectInvitesMissing: an older server.
   projectInvites: { id: string; project_id: string; team_id: string; invitee: string; invited_by: string; status: "pending" | "accepted" | "declined" | "revoked" }[] = [];
   projectInvitesMissing = false;
+  // Notes and last active (migration …_friends_notes_last_active.sql); notesMissing: an older server.
+  notes: { id: string; project_id: string; sender_id: string; recipient_id: string; body: string; created_at: string; read_at: string | null }[] = [];
+  shareLast = new Set<string>();
+  lastActive = new Map<string, string>();
+  notesMissing = false;
   // The shared checklist (migration …_project_checklist.sql); checklistMissing: an older server.
   checklist: { id: string; project_id: string; title: string; notes: string; status: string; assignee_id: string | null; blocked_reason: string | null; archived: boolean; run_id: string | null; created_by: string | null; created_at: number; updated_by: string | null; updated_at: string; version: number }[] = [];
   checklistMissing = false;
@@ -294,7 +299,7 @@ class FakeSupabase {
     const byName = (raw: unknown) => [...this.profiles].find(([, name]) => name === String(raw).trim().toLowerCase())?.[0];
     const missing = () => pgError(404, "PGRST202", "Could not find the function in the schema cache");
     if (init.method === "GET" && u.pathname === "/rest/v1/profiles") {
-      return reply(200, this.profiles.has(me) ? [{ username: this.profiles.get(me) }] : []);
+      return reply(200, this.profiles.has(me) ? [{ username: this.profiles.get(me), ...(this.notesMissing ? {} : { share_last_active: this.shareLast.has(me) }) }] : []);
     }
     if (u.pathname === "/rest/v1/rpc/set_username") {
       const n = String(body.p_username).trim().toLowerCase();
@@ -306,7 +311,8 @@ class FakeSupabase {
     if (u.pathname === "/rest/v1/rpc/list_friends") {
       return reply(200, this.friendships.filter((f) => f.requester === me || f.addressee === me).map((f) => {
         const other = f.requester === me ? f.addressee : f.requester;
-        return { request_id: f.id, user_id: other, username: this.profiles.get(other) ?? "unknown", ...(this.legacyFriends ? {} : { display_name: displayOf(other) }), state: f.status === "accepted" ? "friend" : f.requester === me ? "outgoing" : "incoming" };
+        const lastActive = f.status === "accepted" && this.shareLast.has(other) ? (this.lastActive.get(other) ?? null) : null;
+        return { request_id: f.id, user_id: other, username: this.profiles.get(other) ?? "unknown", ...(this.legacyFriends ? {} : { display_name: displayOf(other) }), state: f.status === "accepted" ? "friend" : f.requester === me ? "outgoing" : "incoming", ...(this.notesMissing ? {} : { last_active: lastActive }) };
       }));
     }
     if (u.pathname === "/rest/v1/rpc/find_friend_candidate") {
@@ -357,6 +363,43 @@ class FakeSupabase {
       const other = String(body.p_user_id);
       this.friendships = this.friendships.filter((f) => !(pair(me, other) === f && (f.status === "accepted" || f.requester === me)));
       for (const i of this.projectInvites) if (i.status === "pending" && ((i.invited_by === me && i.invitee === other) || (i.invited_by === other && i.invitee === me))) i.status = "revoked";
+      return reply(204, undefined);
+    }
+    // ---- notes and last active (same rules as the migration)
+    const bothMembers = (projectId: string, x: string, y: string) => {
+      const p = this.projects.find((q) => q.id === projectId);
+      return Boolean(p) && [x, y].every((id) => this.members.some((m) => m.team_id === p!.team_id && m.user_id === id));
+    };
+    if (this.notesMissing && (/project_note|last_active/.test(u.pathname) || u.pathname === "/rest/v1/project_notes")) return u.pathname.includes("/rpc/") ? missing() : pgError(404, "42P01", "relation does not exist");
+    if (init.method === "GET" && u.pathname === "/rest/v1/project_notes") {
+      return reply(200, this.notes.filter((n) => (n.sender_id === me || n.recipient_id === me) && bothMembers(n.project_id, n.sender_id, n.recipient_id)).sort((x, y) => y.created_at.localeCompare(x.created_at)));
+    }
+    if (u.pathname === "/rest/v1/rpc/send_project_note") {
+      const refusal = needName();
+      if (refusal) return refusal;
+      const to = String(body.p_recipient), text = String(body.p_body ?? "").trim();
+      if (to === me) return pgError(400, "22023", "invalid_note_recipient");
+      if (text.length < 1 || text.length > 280) return pgError(400, "22023", "invalid_note");
+      if (!bothMembers(String(body.p_project_id), me, to)) return pgError(403, "42501", "not_project_members");
+      const n = { id: crypto.randomUUID(), project_id: String(body.p_project_id), sender_id: me, recipient_id: to, body: text, created_at: new Date(this.now + this.notes.length).toISOString(), read_at: null };
+      this.notes.push(n);
+      return reply(200, n.id);
+    }
+    if (u.pathname === "/rest/v1/rpc/mark_project_notes_read") {
+      const ids = (body.p_ids as string[]) ?? [];
+      let count = 0;
+      for (const n of this.notes) if (ids.includes(n.id) && n.recipient_id === me && !n.read_at) { n.read_at = new Date(this.now).toISOString(); count++; }
+      return reply(200, count);
+    }
+    if (u.pathname === "/rest/v1/rpc/set_share_last_active") {
+      const refusal = needName();
+      if (refusal) return refusal;
+      if (body.p_on === true) this.shareLast.add(me);
+      else { this.shareLast.delete(me); this.lastActive.delete(me); }
+      return reply(200, body.p_on === true);
+    }
+    if (u.pathname === "/rest/v1/rpc/touch_last_active") {
+      if (this.shareLast.has(me)) this.lastActive.set(me, new Date(Math.floor(this.now / 300_000) * 300_000).toISOString());
       return reply(204, undefined);
     }
     // ---- project invitations (same rules as the migration)
@@ -1204,6 +1247,95 @@ describe("usernames, friends and team invitations", () => {
     // Signing out clears project invitations from the view.
     await a.service.startProjectTogether({ friendUserId: bobId, sharedProjectId: soloProject.id });
     expect((await a.service.signOut()).projectInvites).toEqual([]);
+  });
+
+  it("invites a friend to an existing project only once, shows shared projects only to members, and keeps notes and last active private", async () => {
+    const server = new FakeSupabase();
+    const a = computer("na", server);
+    const b = computer("nb", server);
+    const c = computer("nc", server);
+    await signIn(a.service, "ann@example.test");
+    await signIn(b.service, "bob@example.test");
+    await signIn(c.service, "cat@example.test");
+    const bobId = server.users.get("bob@example.test")!;
+    const catId = server.users.get("cat@example.test")!;
+    for (const other of ["bob_user", "cat_user"]) await a.service.sendFriendRequest(other);
+    await b.service.refreshSocial();
+    await b.service.respondFriend(b.service.view().friends[0]!.requestId, true);
+    await c.service.refreshSocial();
+    await c.service.respondFriend(c.service.view().friends[0]!.requestId, true);
+    await a.service.refreshSocial();
+
+    // An existing project Ann owns: Bob is invited, twice gives one invitation, and he is no member until he accepts.
+    let va = await a.service.createTeam("Docs");
+    const docsTeam = va.teams.find((t) => t.name === "Docs")!;
+    server.projects.push({ id: crypto.randomUUID(), team_id: docsTeam.id, name: "Docs site", repo_owner: "o", repo_name: "docs", repo_key: "github.com/o/docs" });
+    va = await a.service.refresh();
+    const docs = va.teams.find((t) => t.name === "Docs")!.projects[0]!;
+    await a.service.startProjectTogether({ friendUserId: bobId, sharedProjectId: docs.id });
+    va = await a.service.startProjectTogether({ friendUserId: bobId, sharedProjectId: docs.id });
+    expect(server.projectInvites.filter((i) => i.project_id === docs.id && i.status === "pending")).toHaveLength(1);
+    expect(va.projectInvites.filter((i) => i.projectId === docs.id)).toHaveLength(1);
+    expect(server.members.some((m) => m.team_id === docsTeam.id && m.user_id === bobId)).toBe(false);
+    // Bob, only invited, sees no project and cannot be sent a note about it.
+    await b.service.refreshSocial();
+    expect(b.service.view().teams).toEqual([]);
+    await expect(a.service.sendProjectNote(docs.id, bobId, "Hi")).rejects.toThrow(/member of this project/);
+    // Bob cannot invite Cat to Ann's project (only its owner can).
+    await expect(b.service.startProjectTogether({ friendUserId: catId, sharedProjectId: docs.id })).rejects.toThrow();
+    await b.service.respondProjectInvite(b.service.view().projectInvites[0]!.id, true);
+    expect(b.service.view().teams.map((t) => t.name)).toEqual(["Docs"]);
+    // Cat, a friend but not a member, does not see the project.
+    await c.service.refresh();
+    expect(c.service.view().teams).toEqual([]);
+
+    // Notes: members only, 1-280 characters, only the two people see them, and Bob marks his read.
+    await a.service.refresh();
+    await expect(a.service.sendProjectNote(docs.id, catId, "Hi")).rejects.toThrow(/member of this project/);
+    await expect(a.service.sendProjectNote(docs.id, bobId, "x".repeat(281))).rejects.toThrow(/280/);
+    server.members.push({ team_id: docsTeam.id, user_id: catId, email: "cat@example.test", role: "member" });
+    va = await a.service.sendProjectNote(docs.id, bobId, "  Can you review the intro?  ");
+    expect(va.notes).toEqual([expect.objectContaining({ projectId: docs.id, senderId: va.userId, recipientId: bobId, body: "Can you review the intro?", readAt: null })]);
+    await c.service.refreshSocial();
+    expect(c.service.view().notes).toEqual([]);
+    await b.service.refreshSocial();
+    const note = b.service.view().notes[0]!;
+    expect(note.body).toBe("Can you review the intro?");
+    // Ann (the sender) cannot mark it read; Bob can.
+    await a.service.markNotesRead([note.id]);
+    expect(server.notes[0]!.read_at).toBeNull();
+    const vb = await b.service.markNotesRead([note.id]);
+    expect(vb.notes[0]!.readAt).not.toBeNull();
+    // Once Bob leaves the project, neither of them sees the note, and no new note can be sent.
+    await b.service.leaveTeam(docsTeam.id);
+    await b.service.refreshSocial();
+    expect(b.service.view().notes).toEqual([]);
+    await a.service.refreshSocial();
+    expect(a.service.view().notes).toEqual([]);
+
+    // Last active: hidden until Ann opts in, coarse, only for accepted friends, and cleared when she stops.
+    await a.service.touchLastActive();
+    await b.service.refreshSocial();
+    expect(b.service.view().friends[0]!.lastActive).toBeNull();
+    va = await a.service.setShareLastActive(true);
+    expect(va.shareLastActive).toBe(true);
+    await b.service.refreshSocial();
+    const seen = b.service.view().friends[0]!.lastActive!;
+    expect(Date.parse(seen) % 300_000).toBe(0);
+    await a.service.setShareLastActive(false);
+    await b.service.refreshSocial();
+    expect(b.service.view().friends[0]!.lastActive).toBeNull();
+    expect((await a.service.signOut()).notes).toEqual([]);
+  });
+
+  it("works with a server that has no notes or last active yet", async () => {
+    const server = new FakeSupabase();
+    server.notesMissing = true;
+    const a = computer("nm", server);
+    await signIn(a.service, "ann@example.test");
+    await a.service.refreshSocial();
+    expect(a.service.view()).toMatchObject({ notes: [], shareLastActive: false });
+    await a.service.touchLastActive();
   });
 
   it("works with a server that has no project invitations yet", async () => {

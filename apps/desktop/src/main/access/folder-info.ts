@@ -5,7 +5,7 @@ import path from "node:path";
 // levels, never their contents), so plans name real paths. And the checks the folder's own setup offers
 // (package.json scripts, Cargo, pytest), which the user may approve with one click when adding it.
 
-const SKIP = new Set([".git", "node_modules", "dist", "build", "out", ".next", ".nuxt", "target", "__pycache__", ".venv", "venv", "coverage", ".turbo", ".cache", "release"]);
+export const SKIP = new Set([".git", "node_modules", "dist", "build", "out", ".next", ".nuxt", "target", "__pycache__", ".venv", "venv", "coverage", ".turbo", ".cache", "release"]);
 const MAX_ENTRIES = 120;
 
 const list = (dir: string): fs.Dirent[] => {

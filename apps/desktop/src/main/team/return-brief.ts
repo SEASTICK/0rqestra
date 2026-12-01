@@ -30,8 +30,9 @@ export interface ReturnBrief {
 }
 
 // "computer" reads a file or lists a folder the user granted on this computer; "check" runs a command
-// the user approved. Both are checked against the agent's permission at the moment of use.
-export type NeedKind = "file" | "finding" | "decision" | "question" | "computer" | "check";
+// the user approved; "search" searches the granted folders read-only. All are checked against the agent's
+// permission at the moment of use.
+export type NeedKind = "file" | "finding" | "decision" | "question" | "computer" | "check" | "search";
 
 export interface ContextNeed {
   kind: NeedKind;
@@ -43,6 +44,52 @@ export interface ContextNeed {
 }
 
 const MAX_ITEMS = 10;
+// A delivered file in an agent's answer. Its content is a payload, kept verbatim and never read for
+// control tags: a file may quote <orqestra-need> or <orqestra-brief> (tests of this parser do).
+// A block ends at a closing tag on a line of its own (the answer format), so a file that quotes the tag
+// inside a line (a test fixture, a template string) stays whole.
+// An edit block (edits.ts) is a payload in the same way: SEARCH/REPLACE pairs for an existing file.
+const OPEN_BLOCK = /<orqestra-(file|edit) path="([^"]{1,200})">\r?\n/g;
+// Older or looser answers (the closing tag right after the content, on the same line): used only when an
+// answer has no block in the answer format.
+const LOOSE_FILE_BLOCK = /<orqestra-file path="([^"]{1,200})">\r?\n?([\s\S]*?)\r?\n?<\/orqestra-file>/g;
+
+export interface AnswerEdit { path: string; body: string }
+
+// An answer split into its delivered files and edits (verbatim) and its control text: everything outside
+// the blocks, where requests for context and the brief are read. Blocks are read in order, each up to the
+// first closing tag of its own kind on a line of its own, so one kind may quote the other.
+export function splitAnswer(text: string): { control: string; files: { path: string; content: string }[]; edits: AnswerEdit[] } {
+  const files: { path: string; content: string }[] = [];
+  const edits: AnswerEdit[] = [];
+  let control = "";
+  let pos = 0;
+  for (;;) {
+    OPEN_BLOCK.lastIndex = pos;
+    const open = OPEN_BLOCK.exec(text);
+    if (!open) break;
+    const kind = open[1]!;
+    const start = open.index + open[0].length;
+    // An empty edit block (a listed file left unchanged) closes right after the opening line.
+    const empty = new RegExp(`</orqestra-${kind}>[ \\t]*(?=\\r?\\n|$)`, "y");
+    empty.lastIndex = start;
+    const close = new RegExp(`\\r?\\n</orqestra-${kind}>[ \\t]*(?=\\r?\\n|$)`, "g");
+    close.lastIndex = start;
+    const end = (kind === "edit" ? empty.exec(text) : null) ?? close.exec(text);
+    if (!end) break;
+    const content = text.slice(start, end.index);
+    if (kind === "file") files.push({ path: open[2]!, content });
+    else edits.push({ path: open[2]!, body: content });
+    control += text.slice(pos, open.index);
+    pos = end.index + end[0].length;
+  }
+  if (!files.length && !edits.length) {
+    for (const match of text.matchAll(LOOSE_FILE_BLOCK)) files.push({ path: match[1]!, content: match[2]! });
+    return { control: text.replace(LOOSE_FILE_BLOCK, ""), files, edits };
+  }
+  return { control: control + text.slice(pos), files, edits };
+}
+
 const BRIEF = /<orqestra-brief>\s*([\s\S]*?)\s*<\/orqestra-brief>/;
 const NEED = /<orqestra-need>\s*([\s\S]*?)\s*<\/orqestra-need>/;
 const TASK_ID = /^[A-Za-z0-9_-]{1,24}$/;
@@ -59,7 +106,7 @@ function texts(value: unknown, max = 400): string[] {
 
 // The brief at the end of a worker's answer, or null when there is none (or it cannot be read).
 export function parseBrief(text: string, taskId: string, taskIds: string[]): Omit<ReturnBrief, "given"> | null {
-  const match = BRIEF.exec(text);
+  const match = BRIEF.exec(splitAnswer(text).control);
   if (!match) return null;
   let value: Record<string, unknown>;
   try {
@@ -88,7 +135,7 @@ export function parseBrief(text: string, taskId: string, taskIds: string[]): Omi
 
 // Requests for missing context, or an empty list. A request replaces the files in that answer.
 export function parseNeeds(text: string): ContextNeed[] {
-  const match = NEED.exec(text);
+  const match = NEED.exec(splitAnswer(text).control);
   if (!match) return [];
   let value: unknown;
   try {
@@ -97,9 +144,10 @@ export function parseNeeds(text: string): ContextNeed[] {
     return [];
   }
   const list = Array.isArray(value) ? value : [value];
-  return list.slice(0, 3).map((v: unknown) => {
+  // Up to 6 per answer (a search and a few line ranges), still within the task's request rounds.
+  return list.slice(0, 6).map((v: unknown) => {
     const n = (v ?? {}) as Record<string, unknown>;
-    const kind = (["file", "finding", "decision", "question", "computer", "check"] as const).find((k) => k === n.kind) ?? "question";
+    const kind = (["file", "finding", "decision", "question", "computer", "check", "search"] as const).find((k) => k === n.kind) ?? "question";
     return { kind, ref: oneLine(n.ref, 300), task: typeof n.task === "string" && TASK_ID.test(n.task) ? n.task : null, why: oneLine(n.why, 300) };
   }).filter((n) => n.ref);
 }

@@ -49,7 +49,7 @@ export function AgentPanel({ node, state, messages, Icon, onClose, onConfigure, 
   // Follow the text while the agent writes, like a terminal.
   useEffect(() => { if (liveText && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight; }, [liveText]);
   const active = ['working', 'reviewing', 'planning'].includes(state);
-  const runtime = node.agent ? [node.agent.tool === 'claude' ? 'Claude Code' : node.agent.tool === 'codex' ? 'Codex' : node.agent.tool === 'gemini' ? 'Gemini' : node.agent.tool, node.agent.model, node.agent.effort].filter(Boolean).join(' · ') : 'No tool yet';
+  const runtime = node.agent ? [node.agent.tool === 'claude' ? 'Claude Code' : node.agent.tool === 'codex' ? 'Codex' : node.agent.tool === 'gemini' ? 'Gemini' : (node.provider || node.agent.tool), node.agent.model, node.agent.effort].filter(Boolean).join(' · ') : 'No tool yet';
   return <aside className="agent-panel" aria-label={`What ${node.name} is doing`} onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
     <div className="agent-panel-head">
       <div className="agent-panel-who">

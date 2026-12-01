@@ -1,23 +1,28 @@
 import type { ComputerGate } from "../access/access-service";
-import { adapterOf, type AdapterSet, type ChatEvent, type ProviderId, type Usage } from "../providers/types";
-import { REVIEW_ROLES, safeRelativePath, type Plan, type PlanTask } from "./plan";
+import { adapterOf, type AdapterSet, type ChatEvent, type ToolId, type Usage } from "../providers/types";
+import { ancestors, REVIEW_ROLES, safeRelativePath, type Plan, type PlanTask } from "./plan";
 import { deliveryProblems, parseFiles, parseReview, reviewPrompt, workerPrompt, type AgentRef, type LoadedSkill } from "./prompts";
 import { loadSkill } from "../capabilities/registry";
 import { resolveHandoff, type ResolvedHandoff, type TaskOutput } from "./handoff";
-import { followUpPrompt, needKey, parseAnswer, resolveNeed } from "./context-request";
+import { followUpPrompt, needKey, parseAnswer, researchedFiles, resolveNeed } from "./context-request";
 import { completeBrief, parseBrief, parseNeeds, type ContextNeed, type ReturnBrief } from "./return-brief";
 import { UsageLedger, type CallKind, type UsageEntry, type UsageTotals } from "./usage-ledger";
 import { outputProblems, unifiedDiff } from "./diff";
+import { applyAnswerEdits } from "./edits";
 import { listFiles, readFiles, writeFiles } from "./workspace";
-import { isStuck, ProviderFailure, providerReason, TOOL_NAME, type ReservationConflict, type TaskReason } from "./recovery";
+import { isStuck, ProviderFailure, providerReason, toolLabel, type ReservationConflict, type TaskReason } from "./recovery";
 import { checkpointPrompt, makeCheckpoint, type CheckpointStep, type RunState, type TaskCheckpoint } from "./checkpoint";
+import { codeFiles, fileReader, graphExcerpts, graphInstructions, graphQuestion, isDiscovery, isGraphSkill, relatedTests, wantsGraph, wantsTests, type GraphProvider, type GraphStatus } from "./graph";
+import { SKIP } from "../access/folder-info";
 
 // Runs an approved plan with the agents in the tree. Plain code, no AI: the order, the limits, the
 // retries and the choice of agent are decided here (docs/backend-plan.md, phase 3).
 
 export interface TeamAgent extends AgentRef {
   priority: number;
-  tool: ProviderId;
+  tool: ToolId;
+  // The connection's name (Add AI), for messages about an agent that runs on one.
+  toolName?: string;
   model: string | null;
   effort: string | null;
   // The models its tool offers, so a task can ask for a stronger or lighter one (Plan task "model").
@@ -39,6 +44,9 @@ export type TaskStatus = "waiting" | "working" | "waiting_context" | "reviewing"
 
 // Rounds of context requests one task may make before it is shown as blocked (Stage 2).
 export const MAX_CONTEXT_ROUNDS = 2;
+// A discovery task searches and reads line ranges, so it gets a few more rounds (each round is one model call).
+export const DISCOVERY_ROUNDS = 4;
+export const FINAL_TURN = "No more requests: answer now with the files this task delivers, from what you found. Mark what you could not check in your brief as unresolved.";
 
 export type TeamEvent =
   | { type: "run-started"; tasks: { id: string; title: string; role: string; agentId: string; agentName: string; deliverables: string[] }[] }
@@ -51,9 +59,11 @@ export type TeamEvent =
   | { type: "brief"; taskId: string; brief: ReturnBrief }
   // Which skills an agent got for a task (Capabilities), and the ones named that it does not have.
   | { type: "skills"; taskId: string; agentId: string; kind: "work" | "review"; loaded: { id: string; name: string }[]; refused: string[] }
+  // The code graph for a discovery task (graph.ts): used, or why not; never raw graph output.
+  | { type: "graph"; taskId: string; status: GraphStatus; files: string[]; refreshed: boolean; ms: number; note: string }
   | { type: "usage"; entry: UsageEntry }
   // A backup agent took over a task after the provider's usage limit (from the last checkpoint).
-  | { type: "switch"; taskId: string; fromId: string; fromName: string; fromTool: ProviderId; toId: string; toName: string; toTool: ProviderId; reason: string; resetsAt: number | null; step: CheckpointStep }
+  | { type: "switch"; taskId: string; fromId: string; fromName: string; fromTool: ToolId; toId: string; toName: string; toTool: ToolId; reason: string; resetsAt: number | null; step: CheckpointStep }
   // What an agent writes, while it writes (done: false, the latest part) and when it is done (the whole
   // answer, cut to OUTPUT_CHARS). Shown when the user opens the agent in the tree.
   | { type: "output"; taskId: string; agentId: string; kind: "work" | "review"; attempt: number; text: string; done: boolean; failed?: string }
@@ -95,6 +105,8 @@ export interface RunOptions {
   // A run saved before the app restarted: finished tasks keep their output, the others continue
   // from their checkpoints when retried.
   restore?: RunState;
+  // Repository navigation with Graphify for discovery tasks (graph.ts). Absent: never used.
+  graph?: GraphProvider | null;
 }
 
 const byPriority = (a: TeamAgent, b: TeamAgent) => a.priority - b.priority || a.name.localeCompare(b.name);
@@ -129,6 +141,9 @@ export class TeamRun {
   private readonly outputs = new Map<string, TaskOutput>();
   // What tasks need from the user or the Manager, and requests that were refused (Stage 2).
   private readonly escalations: string[] = [];
+  // The code map a discovery task's worker gets (graph.ts), by task.
+  private readonly graphNotes = new Map<string, LoadedSkill>();
+  private readonly graphFound = new Map<string, { path: string; content: string }[]>();
   private readonly notices: string[] = [];
   // Why a task is blocked or stopped: its own problem, an earlier task it needs, or the run halting.
   private readonly cause = new Map<string, "own" | "dependency" | "halted">();
@@ -141,7 +156,7 @@ export class TeamRun {
   private readonly checkpoints = new Map<string, TaskCheckpoint>();
   // Tools whose usage limit was reported in this run (one account per tool on this computer), with
   // the reset time when the provider gave one. Backups on the same tool are skipped.
-  private readonly exhausted = new Map<ProviderId, number | null>();
+  private readonly exhausted = new Map<ToolId, number | null>();
   // An agent the user chose to continue a task with (Retry with a backup).
   private readonly pin = new Map<string, string>();
   // Tasks restored after a restart that continue from their checkpoint.
@@ -274,7 +289,11 @@ export class TeamRun {
     const openContext = task.open ? readFiles(workspace, existing, this.limits.contextChars) : [];
     // The handoff, with its references resolved now that the tasks before it have finished. A
     // reference that cannot be resolved stops the task here: no agent is asked without it.
+    // A discovery task may get files from the code graph as references first (no model call).
+    await this.useGraph(task, workers[0]);
     const resolved = resolveHandoff(plan, task, workspace, this.outputs, this.limits.contextChars);
+    this.addGraphSource(task, resolved);
+    this.addResearchedFiles(task, resolved);
     if (resolved.problems.length) {
       this.set(task, "blocked", null, 0, `Missing context: ${resolved.problems.join(" ")}`, { kind: "needs_context", title: "This task is missing context it needs before an agent can start.", detail: resolved.problems.join(" "), needs: resolved.problems, role: task.role });
       return;
@@ -309,7 +328,7 @@ export class TeamRun {
       tried.add(worker.id);
       // Its tool's usage limit was already reported in this run: switch without spending a request.
       if (this.exhausted.has(worker.tool)) {
-        const next = this.onUsageLimit(task, primary, worker, tried, problems, current, attempt, this.exhausted.get(worker.tool) ?? null, `${TOOL_NAME[worker.tool] ?? worker.tool} reached its usage limit earlier in this run`);
+        const next = this.onUsageLimit(task, primary, worker, tried, problems, current, attempt, this.exhausted.get(worker.tool) ?? null, `${toolLabel(worker)} reached its usage limit earlier in this run`);
         if (!next) return;
         pinned = next.agent;
         resumeNote = next.note;
@@ -329,7 +348,7 @@ export class TeamRun {
         // agent wrote before it stopped is unfinished and is not used.
         if (error instanceof ProviderFailure && error.reason === "usage_limit") {
           this.exhausted.set(error.provider, error.resetsAt);
-          const next = this.onUsageLimit(task, primary, worker, tried, problems, current, attempt, error.resetsAt, `${TOOL_NAME[worker.tool] ?? worker.tool} reached its usage limit`, error);
+          const next = this.onUsageLimit(task, primary, worker, tried, problems, current, attempt, error.resetsAt, `${toolLabel(worker)} reached its usage limit`, error);
           if (!next) return;
           pinned = next.agent;
           resumeNote = next.note;
@@ -363,10 +382,20 @@ export class TeamRun {
         problems = [];
         continue;
       }
-      const { summary, files } = parseFiles(text);
+      const { summary, files: whole, edits } = parseFiles(text);
+      // Edit blocks apply, in code, to the last submitted version of a file, else the project file (edits.ts).
+      const allowed = task.open ? [] : [...task.deliverables, ...(task.extra ?? [])];
+      const patched = applyAnswerEdits(edits, (p) => {
+        const key = p.replace(/\\/g, "/").toLowerCase();
+        const mine = current.find((f) => f.path.toLowerCase() === key);
+        if (mine) return mine.content;
+        const name = task.open ? safeRelativePath(p) : allowed.find((d) => d.toLowerCase() === key);
+        return name ? readFiles(workspace, [name], Number.MAX_SAFE_INTEGER)[0]?.content ?? null : null;
+      });
+      const files = [...whole, ...patched.files];
       // Deterministic checks first (missing or extra files, empty files, broken JSON or JavaScript):
       // a reviewer is only asked about output that passes them.
-      const delivery = deliveryProblems(task, files);
+      const delivery = [...patched.problems, ...deliveryProblems(task, files)];
       // A direct request answered without files: nothing to write or review.
       if (!delivery.length && task.open && !files.length) {
         this.set(task, "done", worker.id, attempt, "Answered without changing files.");
@@ -374,7 +403,7 @@ export class TeamRun {
       }
       const outgoing = delivery.length ? [] : task.open
         ? files.map((f) => ({ path: safeRelativePath(f.path)!, content: f.content }))
-        : files.map((f) => ({ path: task.deliverables.find((d) => d.toLowerCase() === f.path.replace(/\\/g, "/").toLowerCase())!, content: f.content }));
+        : files.map((f) => ({ path: [...task.deliverables, ...(task.extra ?? [])].find((d) => d.toLowerCase() === f.path.replace(/\\/g, "/").toLowerCase())!, content: f.content }));
       const invalid = delivery.length ? [] : outputProblems(outgoing);
       if (delivery.length || invalid.length) {
         problems = [...delivery, ...invalid];
@@ -435,6 +464,7 @@ export class TeamRun {
       try {
         const checks = [
           `Delivery check passed: ${outgoing.map((f) => f.path).join(", ")} delivered, none empty${task.open ? "" : ", no other files"}.`,
+          ...(patched.applied.length ? [`Edits applied by the app to ${patched.applied.join(", ")}: only the SEARCH/REPLACE pairs changed, the rest of each file is unchanged.`] : []),
           ...(outgoing.some((f) => /\.(json|c?js)$/i.test(f.path)) ? ["Syntax check passed for the JSON and JavaScript files (compiled, not run)."] : []),
           ...(attempt > 1 ? [`This is attempt ${attempt}; the problems found last time were sent to the author.`] : []),
           "No code was run: agents cannot run tools in this version, so any test results in the author's brief are agent-reported.",
@@ -443,7 +473,7 @@ export class TeamRun {
         reviewText = await this.ask(reviewer, reviewBase, { taskId: task.id, kind: "review", attempt });
         // A reviewer with computer access may read the checkout or run an approved check, then review.
         for (let round = 0; round < 2 && this.o.computer; round += 1) {
-          const wants = parseNeeds(reviewText).filter((n) => n.kind === "computer" || n.kind === "check");
+          const wants = parseNeeds(reviewText).filter((n) => n.kind === "computer" || n.kind === "check" || n.kind === "search");
           if (!wants.length) break;
           const answers: string[] = [];
           for (const need of wants) answers.push(await this.computerNeed(task, reviewer, need));
@@ -484,8 +514,8 @@ export class TeamRun {
     let next: TeamAgent | null = null;
     for (const b of configured) {
       if (tried.has(b.id)) continue;
-      if (this.exhausted.has(b.tool)) { skipped.push(`${b.name} uses ${TOOL_NAME[b.tool] ?? b.tool}, which reached its limit too (same account)`); continue; }
-      if (b.ready === false) { skipped.push(`${b.name} is not ready (${TOOL_NAME[b.tool] ?? b.tool} is not installed or signed out)`); continue; }
+      if (this.exhausted.has(b.tool)) { skipped.push(`${b.name} uses ${toolLabel(b)}, which reached its limit too (same account)`); continue; }
+      if (b.ready === false) { skipped.push(`${b.name} is not ready (${toolLabel(b)} is not installed or signed out)`); continue; }
       next = b;
       break;
     }
@@ -497,18 +527,18 @@ export class TeamRun {
     const resets = resetsAt ? { resetsAt } : {};
     if (next && (primary.backupMode ?? "auto") === "auto") {
       this.o.emit({ type: "switch", taskId: task.id, fromId: worker.id, fromName: worker.name, fromTool: worker.tool, toId: next.id, toName: next.name, toTool: next.tool, reason: why, resetsAt, step: prev?.step === "switching" ? "started" : prev?.step ?? "started" });
-      this.set(task, "working", next.id, attempt, `${TOOL_NAME[worker.tool] ?? worker.tool} reached its usage limit. ${next.name} resumed from the last checkpoint.`);
+      this.set(task, "working", next.id, attempt, `${toolLabel(worker)} reached its usage limit. ${next.name} resumed from the last checkpoint.`);
       return { agent: next, note: checkpointPrompt(cp) };
     }
     if (next) {
-      this.set(task, "blocked", worker.id, attempt, `${TOOL_NAME[worker.tool] ?? worker.tool} reached its usage limit. ${next.name} can continue from the last checkpoint.`, {
-        ...base, ...resets, kind: "usage_limit", title: `${TOOL_NAME[worker.tool] ?? worker.tool} reached its usage limit. ${next.name} can continue from the last checkpoint when you switch.`, backup: { id: next.id, name: next.name, tool: next.tool },
+      this.set(task, "blocked", worker.id, attempt, `${toolLabel(worker)} reached its usage limit. ${next.name} can continue from the last checkpoint.`, {
+        ...base, ...resets, kind: "usage_limit", title: `${toolLabel(worker)} reached its usage limit. ${next.name} can continue from the last checkpoint when you switch.`, backup: { id: next.id, name: next.name, tool: next.tool },
       });
       return null;
     }
     const detail = [base.detail, configured.length ? "" : "No backup agents are set for this agent.", ...skipped].filter(Boolean).join(" ");
-    this.set(task, "failed", worker.id, attempt, `${TOOL_NAME[worker.tool] ?? worker.tool} reached its usage limit and no backup agent can continue.`, {
-      ...base, ...resets, kind: "usage_limit", detail, title: configured.length ? `${TOOL_NAME[worker.tool] ?? worker.tool} reached its usage limit, and none of ${primary.name}'s backup agents can continue.` : `${TOOL_NAME[worker.tool] ?? worker.tool} reached its usage limit, and ${primary.name} has no backup agents.`,
+    this.set(task, "failed", worker.id, attempt, `${toolLabel(worker)} reached its usage limit and no backup agent can continue.`, {
+      ...base, ...resets, kind: "usage_limit", detail, title: configured.length ? `${toolLabel(worker)} reached its usage limit, and none of ${primary.name}'s backup agents can continue.` : `${toolLabel(worker)} reached its usage limit, and ${primary.name} has no backup agents.`,
     });
     return null;
   }
@@ -516,14 +546,72 @@ export class TeamRun {
   // The skills a task's handoff names that this agent has: their full instructions, loaded now. A
   // named skill the agent does not have is not loaded (an agent can only use its own skills), and
   // the run details show both.
+  // Discovery (graph.ts isDiscovery): the agent finds the code itself, read-only. With a checkout the user
+  // granted it (main/access), it searches and reads line ranges through the access gate, which checks the
+  // permission, the folder and the exclusions at each use and records it. Without one, it may ask for any
+  // team-workspace file. With the code graph (agent has the Graphify skill, a graph exists), it also gets a
+  // short map and excerpts of where to look; only its worker gets the map, the reviewer gets the excerpts.
+  private async useGraph(task: PlanTask, agent: TeamAgent | undefined): Promise<void> {
+    const graphWanted = Boolean(this.o.graph && agent && task.handoff && wantsGraph(task, agent.skills ?? []));
+    if (!isDiscovery(task) && !graphWanted) return;
+    task.discovery = true;
+    const gate = this.o.computer;
+    const folder = agent && gate ? gate.folders(agent.agentKey)[0] : undefined;
+    const root = folder?.path ?? this.o.workspace;
+    const prefix = folder ? `${folder.id}/` : "";
+    const read = folder && gate && agent
+      ? (rel: string) => { const r = gate.read(agent.agentKey, agent.name, `${folder.id}/${rel}`); return r.ok ? r.content.replace(/^--- [^\n]* ---\n/, "") : null; }
+      : fileReader(root);
+    const howTo = folder
+      ? `Find the code yourself in the checkout (folder ${folder.id}): search with a need of kind "search" (a symbol, a word or part of a file name), then read only the lines you need with kind "computer" and ref "${folder.id}/<path>#L<from>-<to>". Put several needs in one answer. In your brief, cite each finding as path, symbol and line range, for example "${folder.id}/team/plan.ts#L40-60 parsePlan".`
+      : `You may ask for any of these project files (read-only) with <orqestra-need> kind "file". Ask once, for all you need:\n${listFiles(this.o.workspace).join(", ")}`;
+    this.graphNotes.set(task.id, { id: "discovery", name: "Finding the code", instructions: howTo });
+    if (!graphWanted) return;
+    const ctx = await this.o.graph!.context(root, graphQuestion(task), { wantTests: wantsTests(task) })
+      .catch((error: unknown) => ({ status: "unavailable" as const, files: [], lines: [], refreshed: false, ms: 0, note: `Graphify could not answer (${String((error as Error)?.message ?? error).slice(0, 120)}).` }));
+    this.o.emit({ type: "graph", taskId: task.id, status: ctx.status, files: ctx.files, refreshed: ctx.refreshed, ms: ctx.ms, note: ctx.note });
+    if (ctx.status !== "used" || !ctx.files.length) return;
+    const tests = relatedTests(read, ctx.files, codeFiles(root, SKIP));
+    this.graphFound.set(task.id, [...graphExcerpts(read, ctx.files, ctx.spots ?? []), ...tests].map((e) => ({ path: `${prefix}${e.path}`, content: e.content })));
+    const lines = [...ctx.lines, ...tests.map((t) => `- ${t.path}: tests that import the files above`)].map((l) => l.replace(/^- /, `- ${prefix}`));
+    this.graphNotes.set(task.id, { id: "graphify-map", name: "Code map (Graphify)", instructions: `${graphInstructions({ ...ctx, lines })}\n\n${howTo}` });
+  }
+
+  // The graph's excerpts go in as source the agent works from, so the reviewer gets the same lines as evidence.
+  private addGraphSource(task: PlanTask, resolved: ResolvedHandoff): void {
+    for (const e of this.graphFound.get(task.id) ?? []) {
+      if (resolved.attachments.some((a) => a.path.toLowerCase() === e.path.toLowerCase())) continue;
+      resolved.attachments.push({ path: e.path, content: e.content, source: "an excerpt the code graph found", why: "Where the code graph points; verify it", full: false });
+    }
+  }
+
+  // Files approved research before this task names beyond its deliverables: it may read (on request) and change
+  // them, and delivers only those it changes. Told once, in the handoff; the reviewer reviews them like the rest.
+  private addResearchedFiles(task: PlanTask, resolved: ResolvedHandoff): void {
+    if (task.open || task.discovery) return;
+    const { plan, workspace } = this.o;
+    const research = ancestors(plan, task).filter((t) => t.discovery && this.outputs.has(t.id));
+    if (!research.length) return;
+    const text = readFiles(workspace, research.flatMap((t) => this.outputs.get(t.id)!.files), Number.MAX_SAFE_INTEGER).map((f) => f.content).join("\n");
+    const extra = researchedFiles(text, listFiles(workspace), plan, task);
+    if (!extra.length) return;
+    task.extra = extra;
+    this.notices.push(`Task ${task.id} may also change ${extra.join(", ")}: named by the approved research (${research.map((t) => t.id).join(", ")}).`);
+    resolved.provided.push(`The approved research (${research.map((t) => t.id).join(", ")}) also names these existing files. You may change any of them if the change needs it; deliver only the ones you change (as an edit block). Ask for their content with kind "file": ${extra.join(", ")}`);
+  }
+
   private skills(task: PlanTask, agent: TeamAgent, kind: "work" | "review"): LoadedSkill[] {
+    const note = kind === "work" ? this.graphNotes.get(task.id) : undefined;
     const wanted = task.handoff?.skills ?? [];
-    if (!wanted.length) return [];
-    const allowed = new Set((agent.skills ?? []).map((s) => s.id));
+    if (!wanted.length && !note) return [];
+    const own = agent.skills ?? [];
+    const allowed = new Set(own.map((s) => s.id));
     const load = this.o.loadSkill ?? loadSkill;
-    const loaded: LoadedSkill[] = [];
+    const loaded: LoadedSkill[] = note ? [note] : [];
     const refused: string[] = [];
     for (const id of wanted) {
+      // Graphify's own instructions are for agents that run commands; the runner queries the graph instead.
+      if (own.some((s) => s.id === id && isGraphSkill(s))) continue;
       const s = allowed.has(id) ? load(id) : null;
       if (s) loaded.push({ id, ...s });
       else refused.push(id);
@@ -544,8 +632,15 @@ export class TeamRun {
     const waiting = needs.map((n) => n.ref).join("; ");
     this.ledger.contextRequests += needs.length;
     this.set(task, "waiting_context", worker.id, 0, `Waiting for context: ${waiting}`);
-    if (round > MAX_CONTEXT_ROUNDS) {
-      return this.escalate(task, `Still missing after ${MAX_CONTEXT_ROUNDS} rounds of questions: ${waiting}`);
+    const maxRounds = task.discovery ? DISCOVERY_ROUNDS : MAX_CONTEXT_ROUNDS;
+    // Discovery can always ask for one more file: after its last round it gets one turn to answer with what
+    // it found, its gaps listed as unresolved, before the task escalates (item 5 benchmark, task D, round 6).
+    if (task.discovery && round === maxRounds + 1) {
+      resolved.provided.push(`${FINAL_TURN} Not given: ${waiting}.`);
+      return null;
+    }
+    if (round > maxRounds) {
+      return this.escalate(task, `Still missing after ${maxRounds} rounds of questions: ${waiting}`);
     }
     const briefs = new Map([...this.outputs].flatMap(([id, out]) => (out.brief ? [[id, out.brief] as const] : [])));
     const blockers: string[] = [];
@@ -556,7 +651,7 @@ export class TeamRun {
         continue;
       }
       asked.add(key);
-      if (need.kind === "computer" || need.kind === "check") {
+      if (need.kind === "computer" || need.kind === "check" || need.kind === "search") {
         resolved.provided.push(await this.computerNeed(task, worker, need));
         continue;
       }
@@ -579,7 +674,9 @@ export class TeamRun {
         else blockers.push(`Task ${from.id} could not answer: ${need.ref}`);
       }
     }
-    return blockers.length ? this.escalate(task, blockers.join(" ")) : null;
+    if (blockers.length) return this.escalate(task, blockers.join(" "));
+    if (task.discovery && round === maxRounds) resolved.provided.push(`That was your last round of requests. ${FINAL_TURN}`);
+    return null;
   }
 
   // A read of a granted folder or an approved check. Without access it is refused and noted; the
@@ -588,6 +685,7 @@ export class TeamRun {
     const gate = this.o.computer;
     const r = !gate ? { ok: false as const, message: "No computer access in this project." }
       : need.kind === "check" ? await gate.check(agent.agentKey, agent.name, need.ref)
+      : need.kind === "search" ? gate.search(agent.agentKey, agent.name, need.ref)
       : gate.read(agent.agentKey, agent.name, need.ref);
     if (this.stopped) throw new Stopped();
     if (r.ok) return `You asked for ${r.label}${need.why ? ` (${need.why})` : ""}:\n${r.content}`;

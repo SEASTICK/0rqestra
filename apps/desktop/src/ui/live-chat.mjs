@@ -6,6 +6,11 @@ export const TARGET_KEY = 'orqestra-chat-target';
 // No tool chosen or connected: nothing answers, and the window shows how to set one up.
 export const NO_TOOL = { provider: 'none', model: null, effort: null, name: '', modelLabel: '' };
 const PROVIDERS = ['claude', 'codex', 'gemini'];
+// A connection added under Add AI (main/connections), by its stable id. The three subscription tools keep
+// their old ids, so agents saved before connections existed are unchanged.
+export const CONNECTION_ID = /^conn_[a-z0-9]{10,32}$/;
+export const isConnectionId = (value) => typeof value === 'string' && CONNECTION_ID.test(value);
+export const isToolId = (value) => PROVIDERS.includes(value) || isConnectionId(value);
 
 export function readyProviders(statuses) {
   return (Array.isArray(statuses) ? statuses : []).filter((s) => s && s.installed && s.subscription);
@@ -14,7 +19,7 @@ export function readyProviders(statuses) {
 export function readTarget(storage) {
   try {
     const v = JSON.parse(storage.getItem(TARGET_KEY));
-    if (v && (PROVIDERS.includes(v.provider) || v.provider === 'auto')) {
+    if (v && (isToolId(v.provider) || v.provider === 'auto')) {
       return { provider: v.provider, model: typeof v.model === 'string' ? v.model : null, effort: typeof v.effort === 'string' ? v.effort : null };
     }
   } catch {
@@ -40,7 +45,7 @@ export function effectiveTarget(target, statuses) {
   // "Auto" as the tool: the app picks the chatbot and its level per message (main/chat-service.ts pickTool).
   if (target?.provider === 'auto') return ready.length ? { provider: 'auto', model: 'auto', effort: null, name: 'Auto', modelLabel: 'Auto' } : NO_TOOL;
   // Nothing chosen yet: Auto when both tools are connected, else the one that is, with Auto for its level.
-  if (!target || !PROVIDERS.includes(target.provider)) {
+  if (!target || !isToolId(target.provider)) {
     if (ready.length > 1) return effectiveTarget({ provider: 'auto' }, statuses);
     const first = ready[0];
     return first ? effectiveTarget({ provider: first.provider, model: 'auto', effort: null }, statuses) : NO_TOOL;
@@ -144,7 +149,7 @@ export const FAILURE_HELP = {
 export const isAutoManager = (node) => Boolean(node && node.role === 'Manager' && node.agent && node.agent.tool === 'auto');
 
 export function isRealAgent(node) {
-  return Boolean(node && node.agent && PROVIDERS.includes(node.agent.tool)) || isAutoManager(node);
+  return Boolean(node && node.agent && isToolId(node.agent.tool)) || isAutoManager(node);
 }
 
 export function agentTarget(node) {
@@ -152,10 +157,36 @@ export function agentTarget(node) {
   return isRealAgent(node) ? { provider: node.agent.tool, model: node.agent.model ?? null, effort: node.agent.effort ?? null } : null;
 }
 
+// What needs reconfiguring for an agent's saved tool, in words, or null when it can work. `statuses` are
+// all known statuses (ready or not); `savedName` is the name the node was saved with (node.provider).
+export function runProblem(run, statuses, savedName = '') {
+  if (!run || run.provider === 'none' || run.provider === 'auto' || !isToolId(run.provider)) return null;
+  const status = (Array.isArray(statuses) ? statuses : []).find((s) => s && s.provider === run.provider);
+  const name = status?.name || savedName || (isConnectionId(run.provider) ? 'This AI connection' : TOOL_NAMES[run.provider] || run.provider);
+  if (isConnectionId(run.provider)) {
+    if (!status) return `${name} was removed under Add AI. Add it again, or choose another AI for this agent.`;
+    if (!status.subscription) return `${name}: ${status.problem || 'needs setting up under Add AI.'}`;
+    const models = (status.models || []).map((m) => m.id);
+    if (run.model && run.model !== 'auto' && models.length && !models.includes(run.model)) return `${run.model} is no longer on ${name}. Choose another model, or add it back on the server.`;
+    return null;
+  }
+  if (!status) return null; // Still checking the subscription tools.
+  if (!status.installed || !status.subscription) return `${name} is not connected right now. Sign in under AI accounts, or choose another AI for this agent.`;
+  return null;
+}
+
+// The agent fields to save from the editor: a tool that is not ready right now (a removed connection, a
+// signed-out tool) stays as it was saved until the user picks another one.
+export function agentFieldsToSave(node, run, status, role) {
+  const saved = agentTarget(node);
+  if (!status && saved && run && saved.provider === run.provider && run.provider !== 'auto') return { agent: node.agent, provider: node.provider, model: node.model };
+  return nodeFieldsFor(status || (run && run.provider === 'auto') ? run : null, status, role);
+}
+
 // The fields a node gets for a chosen target. `status` is the tool's entry from AI accounts.
 export function nodeFieldsFor(target, status, role) {
   if (target && target.provider === 'auto' && role === 'Manager') return { agent: { tool: 'auto', model: 'auto', effort: null }, provider: 'Auto', model: 'Picks the best for each task' };
-  if (!target || !PROVIDERS.includes(target.provider) || !status) return { agent: null, provider: undefined, model: undefined };
+  if (!target || !isToolId(target.provider) || !status) return { agent: null, provider: undefined, model: undefined };
   const model = (status.models || []).find((m) => m.id === target.model);
   return {
     agent: { tool: status.provider, model: target.model ?? null, effort: target.effort ?? null },
@@ -309,6 +340,12 @@ export function skillRefs(node, graph) {
   return { ...(node?.agentKey ? { agentKey: node.agentKey } : {}), ...(projectSkills.length ? { projectSkills } : {}) };
 }
 
+// The Manager's own skills (it is not in teamMembers): the same references, for the chat request.
+export function managerSkillRefs(graph) {
+  const manager = (graph?.nodes || []).find((n) => n.role === 'Manager');
+  return manager ? skillRefs(manager, graph) : {};
+}
+
 export function teamMembers(graph, statuses = []) {
   return (graph?.nodes || []).filter((n) => n.role !== 'Manager').map((n) => {
     if (!isRealAgent(n)) return { name: String(n.name).slice(0, 48), role: n.role, ready: false };
@@ -328,7 +365,7 @@ export function teamAgents(graph, statuses = []) {
     const backups = (Array.isArray(n.backups) ? n.backups : []).filter((id) => reals.some((b) => b.id === id && b.id !== n.id && b.role === n.role)).slice(0, 8);
     return {
       id: n.id, name: String(n.name).slice(0, 48), role: n.role, priority: Number(n.priority) || 0,
-      tool: n.agent.tool, model: n.agent.model ?? null, effort: n.agent.effort ?? null, ...(models.length ? { models } : {}), ...skillRefs(n, graph),
+      tool: n.agent.tool, ...(isConnectionId(n.agent.tool) && n.provider ? { toolName: String(n.provider).slice(0, 48) } : {}), model: n.agent.model ?? null, effort: n.agent.effort ?? null, ...(models.length ? { models } : {}), ...skillRefs(n, graph),
       ...(backups.length ? { backups, backupMode: n.backupMode === 'ask' ? 'ask' : 'auto' } : {}),
       ...(known && !ready.has(n.agent.tool) ? { ready: false } : {}),
     };
@@ -432,8 +469,10 @@ function toolFor(role, ready, nth) {
 // Gemini is not given to agents automatically while Claude Code or Codex is connected: the team's markup (plans,
 // files, reviews) is proven on those two. Gemini is then one the user chooses for an agent (for example a
 // reader of long documents). When Gemini is the only tool, every agent runs on it.
+// Add AI connections are never given to agents automatically either: one may be billed per use, so the user
+// chooses it for an agent (Add AI's Use for, or the agent editor).
 export function teamTools(statuses) {
-  const ready = readyProviders(statuses);
+  const ready = readyProviders(statuses).filter((s) => !isConnectionId(s.provider));
   const core = ready.filter((s) => s.provider !== 'gemini');
   return core.length ? core : ready;
 }
@@ -919,7 +958,7 @@ export function onlyManager(graph) {
 }
 
 export function starterTeam(graph, statuses) {
-  if (!onlyManager(graph) || !readyProviders(statuses).length) return { graph, changed: [] };
+  if (!onlyManager(graph) || !teamTools(statuses).length) return { graph, changed: [] };
   const manager = (graph.nodes || []).find((n) => n.role === 'Manager');
   const added = STARTER_TEAM.map((a, i) => ({ ...a, priority: a.id === 'builder-2' ? 2 : 1, x: 100 + i * 280, y: 300, agent: null }));
   const edges = [...(graph.edges || []), ...(manager ? added.map((a) => ({ id: `e-${a.id}`, from: manager.id, to: a.id })) : [])];

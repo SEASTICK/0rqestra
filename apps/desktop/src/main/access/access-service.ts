@@ -8,7 +8,7 @@ import { AccessStore, type AgentAccess } from "./access-store";
 import { AccessDenied, liveRoot, resolveForRead, writeInside } from "./paths";
 import { ChangeLedger, type ChangeEntry, type TaskOutcome } from "./change-ledger";
 import { gitRunner } from "../teams/git-checkout";
-import { folderOutline } from "./folder-info";
+import { folderOutline, SKIP } from "./folder-info";
 import { gitCommit, gitPush, gitState, insideGitFolder, type GitRunner, type GitState } from "./git";
 
 // The boundary where agents touch this computer. Agents never get the folders themselves: they ask
@@ -20,7 +20,12 @@ import { gitCommit, gitPush, gitState, insideGitFolder, type GitRunner, type Git
 export interface ComputerGate {
   // What the agent may use, for its prompt; null when it has no access in this project.
   describe(agentKey: string | undefined): string | null;
+  // A ref may end in #L<from>-<to> for numbered lines only (a bounded excerpt).
   read(agentKey: string | undefined, agentName: string, ref: string): { ok: true; label: string; content: string } | { ok: false; message: string };
+  // Searches file names and lines in the folders the agent may read (read-only, same limits and exclusions).
+  search(agentKey: string | undefined, agentName: string, query: string): { ok: true; label: string; content: string } | { ok: false; message: string };
+  // The folders the agent may read, for the code graph and for refs ("<id>/<path>").
+  folders(agentKey: string | undefined): { id: string; path: string }[];
   check(agentKey: string | undefined, agentName: string, commandId: string): Promise<{ ok: true; label: string; content: string } | { ok: false; message: string }>;
   // Files a task delivered to the workspace, which the user may later apply to a granted folder.
   delivered(taskId: string, agentKey: string | undefined, agentName: string, paths: string[]): void;
@@ -48,6 +53,11 @@ export interface AccessOptions {
 
 const READ_CHARS = 40_000;
 const LIST_MAX = 200;
+// A line-range read (#L10-60) and a search: bounded, so a discovery agent reads only what it needs.
+const RANGE_LINES = 200;
+const RANGE_CHARS = 12_000;
+const SEARCH_HITS = 40;
+const SEARCH_FILES = 5_000;
 const OUTPUT_CHARS = 20_000;
 const CHECK_TIMEOUT_MS = 10 * 60_000;
 // Credentials stay out of commands agents start: variables that look like keys or tokens are dropped.
@@ -120,6 +130,8 @@ export class AccessService {
       delivered: (taskId, agentKey, agentName, paths) => this.recordFiles(projectId, runId, taskId, agentKey, agentName, paths),
       describe: (agentKey) => this.describe(projectId, agentKey),
       read: (agentKey, agentName, ref) => this.read(projectId, agentKey, agentName, ref),
+      search: (agentKey, agentName, query) => this.search(projectId, agentKey, agentName, query),
+      folders: (agentKey) => (this.store.agent(projectId, agentKey).read ? this.store.project(projectId).folders.map((f) => ({ id: f.id, path: f.path })) : []),
       check: (agentKey, agentName, commandId) => this.check(projectId, agentKey, agentName, commandId, runId),
     };
   }
@@ -134,6 +146,8 @@ export class AccessService {
       "You may read these folders. To read a file or list a folder, ask with a need of kind \"computer\" whose ref is the folder id, a slash and the path inside it, for example:",
       `<orqestra-need>{"kind":"computer","ref":"${p.folders[0]!.id}/README.md","why":"to see how the project is set up"}</orqestra-need>`,
       "Use the folder id alone to list the folder. Only paths inside these folders are given; anything else is refused.",
+      `Read only the lines you need by ending the ref with #L<from>-<to> (at most ${RANGE_LINES} lines, numbered), for example "${p.folders[0]!.id}/README.md#L1-40".`,
+      "To find code, search file names and lines with a need of kind \"search\" whose ref is a word, a symbol or part of a file name; you get matching paths with line numbers. Several needs can go in one answer.",
       ...p.folders.map((f) => `- ${f.id}: ${f.path}`),
     ];
     if (access.write) {
@@ -155,9 +169,12 @@ export class AccessService {
       return { ok: false as const, message };
     };
     if (!this.store.agent(projectId, agentKey).read) return deny(`${agentName} has no read access to folders on this computer in this project.`);
-    const slash = ref.replace(/\\/g, "/").indexOf("/");
-    const folderId = slash < 0 ? ref : ref.slice(0, slash);
-    const rel = slash < 0 ? "" : ref.slice(slash + 1);
+    // "<folder>/<path>#L<from>-<to>": only those lines, numbered, so findings can cite them.
+    const range = /#L(\d{1,6})(?:-L?(\d{1,6}))?$/.exec(ref);
+    const plain = range ? ref.slice(0, range.index) : ref;
+    const slash = plain.replace(/\\/g, "/").indexOf("/");
+    const folderId = slash < 0 ? plain : plain.slice(0, slash);
+    const rel = slash < 0 ? "" : plain.slice(slash + 1);
     const folder = this.store.project(projectId).folders.find((f) => f.id === folderId);
     if (!folder) return deny(`"${folderId}" is not a granted folder.`);
     try {
@@ -170,11 +187,73 @@ export class AccessService {
       }
       if (st.size > 2_000_000) return deny(`${rel} is too large to read (${st.size} bytes).`);
       const text = fs.readFileSync(real, "utf8");
+      if (range) {
+        const lines = text.split(/\r?\n/);
+        const from = Math.max(1, Number(range[1]));
+        const to = Math.min(lines.length, Math.max(from, Number(range[2] ?? range[1])), from + RANGE_LINES - 1);
+        if (from > lines.length) return deny(`${rel} has only ${lines.length} lines.`);
+        let body = lines.slice(from - 1, to).map((l, i) => `${from + i}: ${l}`).join("\n");
+        if (body.length > RANGE_CHARS) body = `${body.slice(0, RANGE_CHARS)}\n[... cut to fit ...]`;
+        this.record({ projectId, agent: agentName, action: "read", target: `${path.join(folder.path, rel)}#L${from}-${to}`, allowed: true, detail: `${to - from + 1} lines` });
+        return { ok: true, label: `${plain} lines ${from}-${to} of ${lines.length}`, content: `--- ${plain}#L${from}-${to} ---\n${body}` };
+      }
       this.record({ projectId, agent: agentName, action: "read", target: path.join(folder.path, rel), allowed: true, detail: `${st.size} bytes` });
       return { ok: true, label: `the file ${ref}`, content: `--- ${ref} ---\n${text.length > READ_CHARS ? `${text.slice(0, READ_CHARS)}\n[... cut to fit ...]` : text}` };
     } catch (error) {
       return deny(error instanceof AccessDenied ? error.message : `Could not read ${ref}: ${(error as Error).message}`);
     }
+  }
+
+  // Read-only search of the folders the agent may read: file paths and lines that contain the words, case
+  // insensitive. Skips what folder outlines skip (.git, dependencies, build output), links, large or
+  // binary files, the code graph's own folder and .env files. Bounded, and recorded like a read.
+  search(projectId: string, agentKey: string | undefined, agentName: string, query: string): { ok: true; label: string; content: string } | { ok: false; message: string } {
+    const q = String(query ?? "").trim();
+    const deny = (message: string) => {
+      this.record({ projectId, agent: agentName, action: "read", target: `search: ${q.slice(0, 80)}`, allowed: false, detail: message });
+      return { ok: false as const, message };
+    };
+    if (!this.store.agent(projectId, agentKey).read) return deny(`${agentName} has no read access to folders on this computer in this project.`);
+    if (q.length < 2 || q.length > 80) return deny("Search for 2 to 80 characters: a word, a symbol or part of a file name.");
+    const needle = q.toLowerCase();
+    const hits: string[] = [];
+    const files: string[] = [];
+    let scanned = 0;
+    for (const folder of this.store.project(projectId).folders) {
+      let root: string;
+      try { root = liveRoot(folder.path); } catch { continue; }
+      const walk = (dir: string, prefix: string, depth: number) => {
+        if (depth > 12 || hits.length >= SEARCH_HITS || scanned >= SEARCH_FILES) return;
+        let entries: fs.Dirent[];
+        try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+        for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+          if (hits.length >= SEARCH_HITS || scanned >= SEARCH_FILES) return;
+          if (e.isSymbolicLink() || SKIP.has(e.name) || e.name === "graphify-out" || /^\.env(\.|$)/i.test(e.name)) continue;
+          const rel = prefix ? `${prefix}/${e.name}` : e.name;
+          const full = path.join(dir, e.name);
+          if (e.isDirectory()) { walk(full, rel, depth + 1); continue; }
+          if (!e.isFile()) continue;
+          scanned += 1;
+          const ref = `${folder.id}/${rel}`;
+          if (rel.toLowerCase().includes(needle)) files.push(ref);
+          let text: string;
+          try { if (fs.statSync(full).size > 1_000_000) continue; text = fs.readFileSync(full, "utf8"); } catch { continue; }
+          if (text.includes("\u0000")) continue;
+          let inFile = 0;
+          const lines = text.split(/\r?\n/);
+          for (let i = 0; i < lines.length && inFile < 3 && hits.length < SEARCH_HITS; i += 1) {
+            if (lines[i]!.toLowerCase().includes(needle)) { hits.push(`${ref}#L${i + 1}: ${lines[i]!.trim().slice(0, 160)}`); inFile += 1; }
+          }
+        }
+      };
+      walk(root, "", 0);
+    }
+    this.record({ projectId, agent: agentName, action: "read", target: `search: ${q}`, allowed: true, detail: `${files.length} files, ${hits.length} lines` });
+    const parts = [
+      files.length ? `Files whose path matches:\n${files.slice(0, 20).join("\n")}` : "",
+      hits.length ? `Lines that match (at most 3 per file):\n${hits.join("\n")}` : "",
+    ].filter(Boolean);
+    return { ok: true, label: `the search for "${q}"`, content: parts.length ? `${parts.join("\n\n")}${hits.length >= SEARCH_HITS ? "\n[... more matches: search for something more specific ...]" : ""}` : `Nothing in the readable folders contains "${q}".` };
   }
 
   // Runs an approved command in its folder. Stops at once when access is revoked while it runs.

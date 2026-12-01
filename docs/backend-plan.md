@@ -241,6 +241,39 @@ Phase 3 uses the same question card when the plan needs a decision.
   now get the files the author worked from (up to 6,000 characters), every agent is told it has no
   tools, and the Claude Code adapter ends a reply that loops on fake tool calls (3 repeats or 15 s)
   or goes silent (90 s) instead of waiting 10 minutes. Not yet: skills.
+- **Item 5, token benchmark (2026-11-29).** Exact revisions fa052f6 (before handoffs) and c053ead, same
+  adapters, CLIs, default models and pass criteria. A quick question: 3,559 → 3,076 input (the lighter
+  chat prompt, not the handoffs). B Builder + Reviewer: about +3% input, +27% output, both pass; the extra
+  is the reviewer's evidence and the plan's handoff fields. C Researcher → Builder → Reviewer: handoffs
+  pass in 5 calls (~51.5k input); the old workflow failed every run (its reviewer never got sources.md).
+  About three quarters of input is fixed CLI overhead (~15k per Codex call), so fewer calls and retries
+  matter far more than shorter prompts.
+- **Item 5, Graphify on codebase discovery (2026-11-29).** `team/graph.ts`: a discovery task of an agent
+  with the Graphify skill gets a bounded code map, source excerpts and the tests that import the found
+  files, chosen in code; the graph is reused while it matches the checkout (HEAD and file times), refreshed
+  with `graphify update --no-cluster` (no model) when stale, never built automatically, and skipped for
+  chat and small edits. Discovery Researchers may now read project files on request (read-only, same
+  limits). Verified: unit tests; A, B and C still pass with the graph on and it stays out of them; the graph
+  costs no tokens (build 19 s, query about 2 s, refresh 12 s on 126 files). **Not achieved:** on two
+  codebase tasks where the files were not named, every run failed in both variants (2-round request cap,
+  60,000-char task limit, Researchers asking for whole files and tests), so the benchmark is inconclusive
+  about Graphify's token savings and no default rule is set.
+- **Item 5, done: D and E complete in both variants (2026-11-29).** What it took, all in the real path:
+  read-only search and numbered line ranges of the granted checkout through the access gate (permission,
+  folder, exclusions, audit), the same for both variants; requests and briefs read only outside delivered
+  file and edit blocks, a block ending only at a closing tag on its own line; a discovery Researcher gets 4
+  request rounds and then one "answer now" turn; files the approved research names become files a later
+  task may also change; and **patch edits**: an existing file comes back as SEARCH/REPLACE pairs that the
+  app applies in code (`team/edits.ts`), so the rest of the file stays as it was. Round 9, one run each, all
+  approved by review and passing the harness tests: D 357,214 → 211,438 input (−41%), 14,775 → 12,321
+  output, 279 → 230 s; E 195,608 → 181,322 input (−7%), 8,991 → 8,188 output, 172 → 154 s (no graph →
+  graph). Graphify lowered the total in both, but with one run each and most of D's difference in the
+  Builder and review phase (without the graph the Builder asked for files twice and the review took two
+  calls), the saving is modest and not attributable with confidence; research alone cost 31% more with the
+  graph in D and 27% less in E. Rule: keep the graph selective (discovery tasks with the skill, a fresh
+  graph), never required. Patch edits cut the Builder's answer from 18,286 to 3,791 output tokens on D.
+  Not done: the run card does not show graph use; a plan's "the full test suite passes" criterion cannot be
+  checked, since a team run executes no tests.
 - Verified: unit tests, and the flow in a browser with a stubbed bridge. **Not verified:** the
   Planner and the re-plan with the real Claude Code and Codex.
 The port of the Python engine's core, in TypeScript.

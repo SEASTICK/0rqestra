@@ -242,7 +242,7 @@ export class GeminiAdapter implements ProviderAdapter {
     }
 
     // A note says it answers in text: agy has tools it must not use here.
-    const body = request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? []);
+    const body = request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager);
     const prompt = `${withTextFiles(body, request.attachments ?? [])}\n\n(Answer in text only. Do not use tools: do not read files, run commands or search the web.)`;
     if (prompt.length > MAX_PROMPT_CHARS) return fail("provider_error", "This message is too long to send to Gemini through the Antigravity CLI. Choose Claude Code for it, or shorten it.");
     const child = spawnTool({ bin, prefixArgs: this.options.prefixArgs, args: geminiArgs(request.model, prompt), cwd: request.cwd, env: this.env() });

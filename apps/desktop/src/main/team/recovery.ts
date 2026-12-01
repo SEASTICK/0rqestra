@@ -1,4 +1,4 @@
-import type { FailureReason, ProviderId } from "../providers/types";
+import type { FailureReason, ToolId } from "../providers/types";
 
 // Why a task stopped, in a form the run card can act on: a short explanation, what the app saw, and
 // enough detail (provider, agent, teammate, findings, needs) for the one action that helps next.
@@ -23,7 +23,7 @@ export interface TaskReason {
   title: string;
   // What the app observed (the underlying error), for "Technical details".
   detail: string;
-  provider?: ProviderId;
+  provider?: ToolId;
   agentId?: string;
   agentName?: string;
   role?: string;
@@ -37,22 +37,24 @@ export interface TaskReason {
   // Usage limit: when it resets (seconds since the epoch), only if the provider reported it.
   resetsAt?: number | null;
   // Usage limit: a configured backup agent that can continue from the checkpoint (when 0rqestra asks first).
-  backup?: { id: string; name: string; tool: ProviderId };
+  backup?: { id: string; name: string; tool: ToolId };
 }
 
 // A failed request to an agent's tool, with the tool's own reason (providers/types FailureReason).
 export class ProviderFailure extends Error {
-  constructor(message: string, readonly reason: FailureReason, readonly provider: ProviderId, readonly agentId: string, readonly agentName: string, readonly model: string | null, readonly resetsAt: number | null = null) {
+  constructor(message: string, readonly reason: FailureReason, readonly provider: ToolId, readonly agentId: string, readonly agentName: string, readonly model: string | null, readonly resetsAt: number | null = null) {
     super(message);
   }
 }
 
 export const TOOL_NAME: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini" };
+// What an agent runs on, in words: the subscription tool's name, or the name of its Add AI connection.
+export const toolLabel = (agent: { tool: string; toolName?: string }): string => TOOL_NAME[agent.tool] ?? agent.toolName ?? agent.tool;
 const MODEL_REFUSED = /model/i;
 const MODEL_WORDS = /(not found|not available|unavailable|invalid|does not exist|unknown|not supported|unsupported|no access|not allowed|access to)/i;
 
 export function providerReason(error: ProviderFailure): TaskReason {
-  const tool = TOOL_NAME[error.provider] ?? error.provider;
+  const tool = TOOL_NAME[error.provider] ?? (error.provider.startsWith("conn_") ? "its AI connection" : error.provider);
   const base = { provider: error.provider, agentId: error.agentId, agentName: error.agentName, model: error.model, detail: error.message };
   switch (error.reason) {
     case "not_installed":

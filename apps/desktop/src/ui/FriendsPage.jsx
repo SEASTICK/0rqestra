@@ -5,7 +5,7 @@
 // this page never handles a token.
 import React, { useEffect, useRef, useState } from 'react';
 import { AccountForms, UsernameForm } from './AccountWelcome.jsx';
-import { candidateState, errorText, friendGroups, friendLabel, friendStatus, friendsLayout, friendsTabCounts, incomingProjectInvites, incomingTeamInvites, initialsOf, projectChoices, projectInvitesWith, projectsTogether, repoName, sendOutcomeText, togetherChoices, togetherStatus } from './teams-ui.mjs';
+import { candidateState, errorText, friendGroups, friendLabel, friendStatus, friendsLayout, incomingProjectInvites, incomingTeamInvites, initialsOf, lastActiveText, notesWith, projectChoices, projectInvitesWith, projectName, projectsTogether, repoName, sendOutcomeText, togetherChoices, togetherStatus, togglePin, unreadItems, unreadNotesFrom, visibleFriends } from './teams-ui.mjs';
 import { CheckoutPicker, LinkCheckout, ProjectSelect } from './TeamsCheckout.jsx';
 import { USERNAME_RULE, cleanUsername } from './account-ui.mjs';
 
@@ -43,15 +43,23 @@ export function TeamInvitesInbox({ api, view, notify, onView }) {
   );
 }
 
+function readStored(key, fallback) {
+  try { const v = JSON.parse(window.localStorage.getItem(key) || 'null'); return v ?? fallback; } catch { return fallback; }
+}
+function writeStored(key, value) {
+  try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full or blocked: the choice lasts this session */ }
+}
+const timeText = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); };
+
 const repoLine = (repo) => (repo ? `github.com/${repoName(repo)}` : 'No GitHub repository linked');
 
 // "Start a project together": choose an existing shared project that is alone in its team, or make
 // a new shared project of its own from a project and its GitHub checkout. The summary shows what
 // will be shared before the invitation is sent.
-function StartTogether({ api, friend, view, projects, onCreateProject, notify, onView, onDone }) {
+function StartTogether({ api, friend, view, projects, onCreateProject, notify, onView, onDone, only = null }) {
   const choices = togetherChoices(view, friend.userId);
   const ready = choices.filter((c) => c.ok);
-  const [mode, setMode] = useState(ready.length ? 'existing' : 'new');
+  const [mode, setMode] = useState(only || (ready.length ? 'existing' : 'new'));
   const [chosen, setChosen] = useState(ready[0]?.id || '');
   const [local, setLocal] = useState('');
   const [selection, setSelection] = useState(null);
@@ -74,11 +82,12 @@ function StartTogether({ api, friend, view, projects, onCreateProject, notify, o
   });
   return (
     <div className="teams-subform friends-together">
-      <h4>Start a project together with {label}</h4>
-      <div className="friends-together-modes" role="radiogroup" aria-label="Which project">
+      <h4>{mode === 'existing' && only ? `Invite ${label} to an existing project` : `Start a project together with ${label}`}</h4>
+      {!only && <div className="friends-together-modes" role="radiogroup" aria-label="Which project">
         <label><input type="radio" checked={mode === 'existing'} onChange={() => setMode('existing')} disabled={!choices.length}/> A shared project I own</label>
         <label><input type="radio" checked={mode === 'new'} onChange={() => setMode('new')}/> A new shared project</label>
-      </div>
+      </div>}
+      {mode === 'existing' && only && <p className="fr-muted">Projects you own that {label} has not joined. They join when they accept; until then nothing is shared.</p>}
       {mode === 'existing' ? (
         choices.length ? (
           <ul className="teams-list friends-together-list">
@@ -91,7 +100,7 @@ function StartTogether({ api, friend, view, projects, onCreateProject, notify, o
               </li>
             ))}
           </ul>
-        ) : <p className="provider-line">You own no shared projects yet. Start a new one.</p>
+        ) : <p className="provider-line">You own no shared project {label} can join yet. Start a new one together instead.</p>
       ) : (
         <>
           <ProjectSelect choices={locals} value={local} onChange={(v) => { setLocal(v); const p = projects.find((x) => x.id === v); if (p && !name) setName(p.name); }} newName={newName || 'Shared project'}/>
@@ -111,16 +120,39 @@ function StartTogether({ api, friend, view, projects, onCreateProject, notify, o
 
 // One shared project we are both in: membership, their presence and my checkout, each on its own,
 // and "Open shared project" (which first links this computer's checkout if there is none yet).
-function TogetherProject({ api, view, project, team, friend, projects, onCreateProject, onOpenProject, notify, onView }) {
-  const [linking, setLinking] = useState(false);
+function TogetherProject({ api, view, project, team, friend, projects, onCreateProject, onOpenProject, notify, onView, linking, setLinking }) {
+  const [noting, setNoting] = useState(false);
+  const [note, setNote] = useState('');
+  const [pending, run] = useAction(notify);
   const status = togetherStatus(view, project, friend.userId);
   const open = () => (project.link?.state === 'linked' ? onOpenProject?.(project.link.localProjectId) : setLinking(true));
+  const send = () => run(async () => {
+    onView(await api.sendNote(project.id, friend.userId, note.trim()));
+    notify?.(`Note sent to ${friendLabel(friend).name}.`);
+    setNote('');
+    setNoting(false);
+  });
   return (
-    <div className="fr-project">
+    <div className="fr-project" id={`fr-project-${project.id}`}>
       <div className="fr-project-head">
         <span className="fr-project-main"><strong>{project.name}</strong><small>{repoLine(project.repo)} · team {team.name}</small></span>
-        {!linking && <button type="button" className="fr-primary" onClick={open}>Open shared project</button>}
+        <span className="fr-actions">
+          {!noting && <button type="button" className="fr-secondary fr-small" onClick={() => setNoting(true)}>Send a note</button>}
+          {!linking && <button type="button" className="fr-primary" onClick={open}>Open shared project</button>}
+        </span>
       </div>
+      {noting && (
+        <form className="fr-note-form" onSubmit={(e) => { e.preventDefault(); if (note.trim()) send(); }}>
+          <label className="fr-field">Note to {friendLabel(friend).name} about {project.name}
+            <textarea autoFocus rows={2} maxLength={280} value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setNoting(false); }}/>
+          </label>
+          <span className="fr-note-foot">
+            <small className="fr-muted">{note.trim().length}/280 · only the two of you see it</small>
+            <button type="button" className="fr-secondary fr-small" onClick={() => setNoting(false)}>Cancel</button>
+            <button type="submit" className="fr-primary fr-small" disabled={pending || !note.trim()}>Send note</button>
+          </span>
+        </form>
+      )}
       <div className="fr-badges">
         <span className="fr-badge fr-badge-good">Member</span>
         <span className={`fr-badge ${status.presence === 'online' ? 'fr-badge-good' : ''}`}>{status.presence === 'unknown' ? 'Status unknown' : status.presence === 'online' ? 'Online' : 'Offline'}</span>
@@ -167,7 +199,9 @@ function Avatar({ person, size = 'md' }) {
 function Who({ person, view = null }) {
   const label = friendLabel(person);
   const status = view ? friendStatus(view, person.userId) : null;
-  return <span className="fr-who"><strong>{label.name}{status?.text && <span className={`fr-status fr-status-${status.state}`}><i aria-hidden="true"/>{status.text}</span>}</strong>{label.handle && <small>{label.handle}</small>}</span>;
+  const ago = status?.state === 'offline' ? lastActiveText(person.lastActive) : null;
+  const text = ago ? `Offline · ${ago}` : status?.text;
+  return <span className="fr-who"><strong>{label.name}{text && <span className={`fr-status fr-status-${status.state}`}><i aria-hidden="true"/>{text}</span>}</strong>{label.handle && <small>{label.handle}</small>}</span>;
 }
 
 // "Add friend": one username field (paste it with or without @), the matching account before sending,
@@ -230,22 +264,39 @@ function AddFriendDialog({ api, onView, onClose, onRespond }) {
 }
 
 // The selected friend: who, the projects we share, invitations waiting, and starting a new one.
-function FriendDetail({ api, friend, view, projects, onCreateProject, onOpenProject, notify, onView, starting, setStarting, onRemove, onBack }) {
+function FriendDetail({ api, friend, view, projects, onCreateProject, onOpenProject, notify, onView, starting, setStarting, onRemove, onBack, pinned, onPin }) {
   const [pending, run] = useAction(notify);
+  const [linkingId, setLinkingId] = useState(null);
   const waiting = projectInvitesWith(view, friend.userId, 'outgoing');
   const together = projectsTogether(view, friend.userId);
+  const notes = notesWith(view, friend.userId).slice(0, 20);
+  const unread = unreadNotesFrom(view, friend.userId).map((n) => n.id).join(',');
+  // Notes from this friend count as read once their details are on screen.
+  useEffect(() => {
+    if (unread) api.markNotesRead(unread.split(',')).then(onView).catch(() => {});
+  }, [unread]);
+  const openNoteProject = (projectId) => {
+    const hit = together.find((t) => t.project.id === projectId);
+    if (!hit) return;
+    if (hit.project.link?.state === 'linked') onOpenProject?.(hit.project.link.localProjectId);
+    else { setLinkingId(projectId); setTimeout(() => document.getElementById(`fr-project-${projectId}`)?.scrollIntoView({ block: 'nearest' }), 0); }
+  };
+  const label = friendLabel(friend).name;
   return (
     <section className="fr-detail" aria-label={`${friendLabel(friend).name}`}>
       {onBack && <button type="button" className="fr-back" onClick={onBack}>← Back to friends</button>}
       <div className="fr-detail-head">
         <Avatar person={friend} size="lg"/>
         <Who person={friend} view={view}/>
-        <MoreMenu label={`More for ${friendLabel(friend).name}`} items={[{ label: 'Remove friend', danger: true, onSelect: onRemove }]}/>
+        <MoreMenu label={`More for ${label}`} items={[{ label: pinned ? 'Unpin' : 'Pin to top', onSelect: onPin }, { label: 'Remove friend', danger: true, onSelect: onRemove }]}/>
       </div>
-      {!starting && <button type="button" className="fr-primary fr-wide" onClick={() => setStarting(true)}>Start a project together</button>}
-      {starting && <StartTogether api={api} friend={friend} view={view} projects={projects} onCreateProject={onCreateProject} notify={notify} onView={onView} onDone={() => setStarting(false)}/>}
+      {!starting && <div className="fr-detail-actions">
+        <button type="button" className="fr-primary" onClick={() => setStarting('existing')}>Invite to an existing project</button>
+        <button type="button" className="fr-secondary" onClick={() => setStarting('new')}>Start a project together</button>
+      </div>}
+      {starting && <StartTogether key={starting} only={starting === 'existing' ? 'existing' : 'new'} api={api} friend={friend} view={view} projects={projects} onCreateProject={onCreateProject} notify={notify} onView={onView} onDone={() => setStarting(null)}/>}
       {waiting.length > 0 && <div className="fr-block">
-        <h3>Invitations waiting for {friendLabel(friend).name}</h3>
+        <h3>Invitations waiting for {label}</h3>
         {waiting.map((i) => (
           <div key={i.id} className="fr-pending">
             <span className="fr-project-main"><strong>{i.projectName}</strong><small>{repoLine(i.repo)}</small></span>
@@ -256,9 +307,26 @@ function FriendDetail({ api, friend, view, projects, onCreateProject, onOpenProj
       </div>}
       <div className="fr-block">
         <h3>Shared projects</h3>
-        {together.length ? together.map(({ project, team }) => <TogetherProject key={project.id} api={api} view={view} project={project} team={team} friend={friend} projects={projects} onCreateProject={onCreateProject} onOpenProject={onOpenProject} notify={notify} onView={onView}/>)
-          : <p className="fr-muted">No shared projects yet. Start one together; {friendLabel(friend).name} joins when they accept.</p>}
+        {together.length ? together.map(({ project, team }) => <TogetherProject key={project.id} api={api} view={view} project={project} team={team} friend={friend} projects={projects} onCreateProject={onCreateProject} onOpenProject={onOpenProject} notify={notify} onView={onView}
+          linking={linkingId === project.id} setLinking={(on) => setLinkingId(on ? project.id : null)}/>)
+          : <p className="fr-muted">No shared projects yet. Invite {label} to one of yours or start one together; they join when they accept.</p>}
       </div>
+      {notes.length > 0 && <div className="fr-block">
+        <h3>Notes</h3>
+        <ul className="fr-notes">
+          {notes.map((n) => {
+            const mine = n.senderId === view.userId;
+            const shared = together.some((t) => t.project.id === n.projectId);
+            return (
+              <li key={n.id} className={`fr-note ${!mine && !n.readAt ? 'is-new' : ''}`}>
+                <span className="fr-note-meta"><strong>{mine ? 'You' : label}</strong> · {projectName(view, n.projectId)} · <time dateTime={n.createdAt}>{timeText(n.createdAt)}</time>{!mine && !n.readAt && <span className="fr-badge fr-badge-good">New</span>}</span>
+                <p className="fr-note-body">{n.body}</p>
+                {shared && <button type="button" className="fr-link-button" onClick={() => openNoteProject(n.projectId)}>Open project</button>}
+              </li>
+            );
+          })}
+        </ul>
+      </div>}
     </section>
   );
 }
@@ -272,10 +340,17 @@ export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, pr
   const [tab, setTab] = useState('friends');
   const [selectedId, setSelectedId] = useState(null);
   const [detailOpen, setDetailOpen] = useState(false);
-  const [starting, setStarting] = useState(false);
+  const [starting, setStarting] = useState(null);
   const [adding, setAdding] = useState(false);
   const [copied, setCopied] = useState(false);
   const [width, setWidth] = useState(1200);
+  const [query, setQuery] = useState('');
+  const [onlineOnly, setOnlineOnly] = useState(false);
+  const me = view?.userId || 'anon';
+  const [pins, setPins] = useState(() => readStored(`orq.friends.pins.${me}`, []));
+  const [seen, setSeen] = useState(() => readStored(`orq.friends.seen.${me}`, { requests: [], invites: [] }));
+  useEffect(() => { setPins(readStored(`orq.friends.pins.${me}`, [])); setSeen(readStored(`orq.friends.seen.${me}`, { requests: [], invites: [] })); }, [me]);
+  const pin = (f) => { const next = togglePin(pins, f.userId); setPins(next); writeStored(`orq.friends.pins.${me}`, next); };
   const root = useRef(null);
   // Read the lists again every time the page opens.
   useEffect(() => { if (api) api.status(true).then(onView).catch(() => {}); }, []);
@@ -289,10 +364,21 @@ export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, pr
   }, [view?.status, view?.username]);
   const layout = friendsLayout(width);
   const groups = friendGroups(view);
-  const counts = friendsTabCounts(view);
-  const selected = groups.friends.find((f) => f.userId === selectedId) || (layout === 'two' ? groups.friends[0] : null) || null;
+  const unread = unreadItems(view, seen);
+  const counts = { friends: 0, requests: unread.requests.length, invites: unread.invites.length };
+  // Opening Requests or Project invites marks what is there as seen (it stays until answered).
+  const seenKey = tab === 'requests' ? unread.requests.join(',') : tab === 'invites' ? unread.invites.join(',') : '';
+  useEffect(() => {
+    if (!seenKey || (tab !== 'requests' && tab !== 'invites')) return;
+    const all = unreadItems(view, { requests: [], invites: [] });
+    const next = { ...seen, [tab]: all[tab] };
+    setSeen(next);
+    writeStored(`orq.friends.seen.${me}`, next);
+  }, [tab, seenKey]);
+  const shown = visibleFriends(view, { query, onlineOnly, pins });
+  const selected = groups.friends.find((f) => f.userId === selectedId) || (layout === 'two' ? shown[0] || groups.friends[0] : null) || null;
   const respond = async (requestId, accept) => onView(await api.respondFriend(requestId, accept));
-  const select = (f, start = false) => { setSelectedId(f.userId); setStarting(start); setDetailOpen(true); };
+  const select = (f, start = null) => { setSelectedId(f.userId); setStarting(start); setDetailOpen(true); };
   const remove = (f) => {
     if (!window.confirm(`Remove @${f.username} from your friends? You both lose the friendship, and pending project invitations between you are cancelled. Shared projects stay.`)) return;
     void run(async () => { onView(await api.removeFriend(f.userId)); if (selectedId === f.userId) { setSelectedId(null); setDetailOpen(false); } notify?.(`@${f.username} is no longer your friend.`); });
@@ -330,13 +416,17 @@ export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, pr
           </span>
           <span className="fr-header-actions">
             <button type="button" className="fr-primary" onClick={() => setAdding(true)}>+ Add friend</button>
-            <MoreMenu label="More" items={[{ label: 'Teams', onSelect: onTeams }, { label: 'Back to projects', onSelect: onBack }]}/>
+            <MoreMenu label="More" items={[
+              { label: view.shareLastActive ? 'Stop sharing my last active time' : 'Share my last active time with friends', onSelect: () => run(async () => { onView(await api.shareLastActive(!view.shareLastActive)); notify?.(view.shareLastActive ? 'Friends no longer see when you were last active.' : 'Friends see roughly when you were last active (to 5 minutes).'); }) },
+              { label: 'Teams', onSelect: onTeams },
+              { label: 'Back to projects', onSelect: onBack },
+            ]}/>
           </span>
         </div>
         <div className="fr-tabs" role="tablist" aria-label="Friends sections" onKeyDown={tabKeys}>
           {TABS.map(([id, label]) => (
             <button key={id} id={`fr-tab-${id}`} type="button" role="tab" aria-selected={tab === id} aria-controls={`fr-panel-${id}`} tabIndex={tab === id ? 0 : -1} className={`fr-tab ${tab === id ? 'is-on' : ''}`} onClick={() => setTab(id)}>
-              {label}{counts[id] > 0 && <span className="fr-count" aria-label={`${counts[id]} waiting for you`}>{counts[id]}</span>}
+              {label}{counts[id] > 0 && <span className="fr-count" aria-label={`${counts[id]} unread`}>{counts[id]}</span>}
             </button>
           ))}
         </div>
@@ -347,18 +437,27 @@ export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, pr
         <div className="fr-body" id="fr-panel-friends" role="tabpanel" aria-labelledby="fr-tab-friends">
           {showList && (
             <div className="fr-list-col">
-              {groups.friends.length === 0 ? <div className="fr-empty"><p>No friends yet.</p><button type="button" className="fr-primary" onClick={() => setAdding(true)}>+ Add friend</button></div> : (
+              {groups.friends.length > 0 && (
+                <div className="fr-toolbar">
+                  <input type="search" className="fr-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search friends" aria-label="Search friends by username" spellCheck={false}/>
+                  <button type="button" className={`fr-filter ${onlineOnly ? 'is-on' : ''}`} aria-pressed={onlineOnly} onClick={() => setOnlineOnly(!onlineOnly)}>Online</button>
+                </div>
+              )}
+              {groups.friends.length === 0 ? <div className="fr-empty"><p>No friends yet.</p><button type="button" className="fr-primary" onClick={() => setAdding(true)}>+ Add friend</button></div>
+                : shown.length === 0 ? <p className="fr-muted fr-none">{onlineOnly && !query ? 'No friends are online right now.' : 'No friends match.'}</p> : (
                 <ul className="fr-list" aria-label="Your friends">
-                  {groups.friends.map((f) => (
+                  {shown.map((f) => (
                     <li key={f.requestId} className={`fr-row ${showDetail && selected?.userId === f.userId ? 'is-selected' : ''}`}>
                       <button type="button" className="fr-row-main" aria-current={showDetail && selected?.userId === f.userId ? 'true' : undefined} onClick={() => select(f)}>
                         <Avatar person={f}/><Who person={f} view={view}/>
+                        {pins.includes(f.userId) && <span className="fr-pin" title="Pinned" aria-label="Pinned">★</span>}
+                        {unreadNotesFrom(view, f.userId).length > 0 && <span className="fr-badge fr-badge-good">{unreadNotesFrom(view, f.userId).length} new {unreadNotesFrom(view, f.userId).length === 1 ? 'note' : 'notes'}</span>}
                         {projectInvitesWith(view, f.userId, 'outgoing').length > 0 && <span className="fr-badge fr-badge-warn">Invitation pending</span>}
                         {projectsTogether(view, f.userId).length > 0 && <span className="fr-badge fr-badge-good">{projectsTogether(view, f.userId).length} shared</span>}
                       </button>
                       <span className="fr-row-actions">
-                        <button type="button" className="fr-primary fr-small" onClick={() => select(f, true)}>Start a project together</button>
-                        <MoreMenu label={`More for ${friendLabel(f).name}`} items={[{ label: 'Remove friend', danger: true, onSelect: () => remove(f) }]}/>
+                        <button type="button" className="fr-primary fr-small" onClick={() => select(f, 'existing')}>Invite to project</button>
+                        <MoreMenu label={`More for ${friendLabel(f).name}`} items={[{ label: 'Start a project together', onSelect: () => select(f, 'new') }, { label: pins.includes(f.userId) ? 'Unpin' : 'Pin to top', onSelect: () => pin(f) }, { label: 'Remove friend', danger: true, onSelect: () => remove(f) }]}/>
                       </span>
                     </li>
                   ))}
@@ -368,7 +467,8 @@ export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, pr
           )}
           {showDetail && (
             <FriendDetail key={selected.userId} api={api} friend={selected} view={view} projects={projects} onCreateProject={onCreateProject} onOpenProject={onOpenProject} notify={notify} onView={onView}
-              starting={starting} setStarting={setStarting} onRemove={() => remove(selected)} onBack={layout === 'one' ? () => setDetailOpen(false) : null}/>
+              starting={starting} setStarting={setStarting} onRemove={() => remove(selected)} onBack={layout === 'one' ? () => setDetailOpen(false) : null}
+              pinned={pins.includes(selected.userId)} onPin={() => pin(selected)}/>
           )}
         </div>
       )}
@@ -427,7 +527,7 @@ export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, pr
                         const r = await api.respondProjectInvite(i.id, true);
                         onView(r.view);
                         notify?.(`You joined ${i.projectName}.`);
-                        setTab('friends'); setSelectedId(i.userId); setStarting(false); setDetailOpen(true);
+                        setTab('friends'); setSelectedId(i.userId); setStarting(null); setDetailOpen(true);
                       })}>Accept</button>
                       <button type="button" className="fr-secondary fr-small" disabled={pending} onClick={() => run(async () => { const r = await api.respondProjectInvite(i.id, false); onView(r.view); })}>Decline</button>
                     </span>

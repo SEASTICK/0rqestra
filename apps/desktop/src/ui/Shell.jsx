@@ -71,7 +71,7 @@ export function ProfileMenu({ name, version, updates, theme, onTheme, onSettings
             : <button role="menuitem" className="profile-item" onClick={run(onSignIn)}><ShellIcon name="user"/> Sign in or create account</button>)}
           {usage && <button role="menuitem" className="profile-item" aria-expanded={usageOpen} onClick={() => setUsageOpen(!usageOpen)}><ShellIcon name="refresh"/> Usage left {lowUsage && <i className="profile-low" title="Little left"/>}<span className="profile-value"><ShellIcon name="chevron" size={13}/></span></button>}
           {usage && usageOpen && <div className="profile-usage">{usage}</div>}
-          {onAccounts && <button role="menuitem" className="profile-item" onClick={run(onAccounts)}><ShellIcon name="user"/> AI accounts</button>}
+          {onAccounts && <button role="menuitem" className="profile-item" onClick={run(onAccounts)}><ShellIcon name="user"/> Add AI</button>}
           {onFriends && <button role="menuitem" className="profile-item" onClick={run(onFriends)}><ShellIcon name="user"/> Friends {friendsWaiting > 0 && <span className="nav-badge" aria-label={`${friendsWaiting} waiting for your answer`}>{friendsWaiting}</span>}</button>}
           <button role="menuitem" className="profile-item" onClick={run(() => onSettings('general'))}><ShellIcon name="settings"/> Settings</button>
           <div className="profile-separator"/>

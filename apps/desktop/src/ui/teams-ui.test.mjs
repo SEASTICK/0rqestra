@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, briefsNotice, unsyncedBriefs, bridgeLayout, bridgeSummary, displayName, errorText, inviteLine, linkedTeamProject, memberStatus, linkLine, localName, projectChoices, repoName, selectionMatches, signInTitle, friendGroups, incomingTeamInvites, invitableFriends, outgoingTeamInvites, waitingCount, friendLabel, candidateState, sendOutcomeText, togetherChoices, projectInvitesWith, incomingProjectInvites, projectsTogether, togetherStatus, bridgeBackend, checklistProgress, checklistItems, checklistRunState, planPrompt, claimText, initialsOf, friendsTabCounts, friendsLayout, friendStatus, shareOptions } from './teams-ui.mjs';
+import { ago, briefsNotice, unsyncedBriefs, bridgeLayout, bridgeSummary, displayName, errorText, inviteLine, linkedTeamProject, memberStatus, linkLine, localName, projectChoices, repoName, selectionMatches, signInTitle, friendGroups, incomingTeamInvites, invitableFriends, outgoingTeamInvites, waitingCount, friendLabel, candidateState, sendOutcomeText, togetherChoices, projectInvitesWith, incomingProjectInvites, projectsTogether, togetherStatus, bridgeBackend, checklistProgress, checklistItems, checklistRunState, planPrompt, claimText, initialsOf, friendsTabCounts, friendsLayout, friendStatus, shareOptions, visibleFriends, togglePin, lastActiveText, unreadItems, notesWith, unreadNotesFrom } from './teams-ui.mjs';
 
 describe('Teams page text', () => {
   it('says whether this computer has a linked checkout', () => {
@@ -331,5 +331,54 @@ describe('friends status and sharing a project', () => {
     expect(unshared.linked).toBeNull();
     expect(unshared.friends.every((f) => f.reason === null)).toBe(true);
     expect(unshared.teams.map((t) => t.name)).toEqual(['Shop team', 'Big']);
+  });
+});
+
+describe('friends list tools', () => {
+  const view = {
+    status: 'signed_in', userId: 'me',
+    friends: [
+      { requestId: 'r1', userId: 'a', username: 'anna', displayName: 'Anna K', state: 'friend' },
+      { requestId: 'r2', userId: 'b', username: 'bob', displayName: 'Bobby', state: 'friend', lastActive: '2026-11-29T10:00:00Z' },
+      { requestId: 'r3', userId: 'c', username: 'cat', state: 'friend' },
+      { requestId: 'r4', userId: 'd', username: 'dan', state: 'incoming' },
+    ],
+    friendsPresence: { connection: 'live', online: ['c'], statuses: { c: 'idle' } },
+    projectInvites: [{ id: 'p1', direction: 'incoming' }, { id: 'p2', direction: 'outgoing' }],
+    teamInvites: [{ id: 't1', direction: 'incoming' }],
+    notes: [
+      { id: 'n1', senderId: 'b', recipientId: 'me', projectId: 'x', body: 'Review?', readAt: null },
+      { id: 'n2', senderId: 'me', recipientId: 'b', projectId: 'x', body: 'Sure', readAt: null },
+      { id: 'n3', senderId: 'a', recipientId: 'me', projectId: 'x', body: 'Hi', readAt: '2026-11-29T10:00:00Z' },
+    ],
+  };
+
+  it('searches by username or display name, filters to live sessions, and puts pins first', () => {
+    expect(visibleFriends(view).map((f) => f.username)).toEqual(['anna', 'bob', 'cat']);
+    expect(visibleFriends(view, { query: '@BOBB' }).map((f) => f.username)).toEqual(['bob']);
+    expect(visibleFriends(view, { onlineOnly: true }).map((f) => f.username)).toEqual(['cat']);
+    expect(visibleFriends(view, { pins: ['c'] }).map((f) => f.username)).toEqual(['cat', 'anna', 'bob']);
+    expect(togglePin(['a'], 'a')).toEqual([]);
+    expect(togglePin([], 'a')).toEqual(['a']);
+  });
+
+  it('says how long ago an offline friend was active, coarsely', () => {
+    const now = Date.parse('2026-11-29T10:21:00Z');
+    expect(lastActiveText('2026-11-29T10:00:00Z', now)).toBe('Active 20 min ago');
+    expect(lastActiveText('2026-11-29T10:20:00Z', now)).toBe('Active just now');
+    expect(lastActiveText('2026-11-29T07:00:00Z', now)).toBe('Active 3 h ago');
+    expect(lastActiveText('2026-11-28T09:00:00Z', now)).toBe('Active yesterday');
+    expect(lastActiveText(null, now)).toBeNull();
+  });
+
+  it('counts unread requests and invitations until they are marked seen', () => {
+    expect(unreadItems(view)).toEqual({ requests: ['r4'], invites: ['p1', 't1'] });
+    expect(unreadItems(view, { requests: ['r4'], invites: ['p1'] })).toEqual({ requests: [], invites: ['t1'] });
+  });
+
+  it('shows notes between me and one friend, and the unread ones from them', () => {
+    expect(notesWith(view, 'b').map((n) => n.id)).toEqual(['n1', 'n2']);
+    expect(unreadNotesFrom(view, 'b').map((n) => n.id)).toEqual(['n1']);
+    expect(unreadNotesFrom(view, 'a')).toEqual([]);
   });
 });

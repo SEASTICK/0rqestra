@@ -1,0 +1,52 @@
+/* Add AI (AddAI.jsx): the provider picker, connection cards and the connection form. Same palette as AI accounts. */
+.addai-section{font-size:14px;font-weight:500;letter-spacing:-.3px;color:light-dark(#333333, #c4c4c4);margin:28px 0 12px}
+.addai-vendors{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.addai-vendor{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:13px 12px;border:1px solid light-dark(#e4e4e4, #3f3f3f);border-radius:10px;background:light-dark(#ffffff, #303030);color:light-dark(#545454, #a5a5a5);cursor:pointer}
+.addai-vendor strong{font-size:12px;font-weight:500;color:light-dark(#333333, #c4c4c4)}
+.addai-vendor span{font-size:10px}
+.addai-vendor small{font-size:9px;color:light-dark(#757575, #858585)}
+.addai-vendor:hover{border-color:light-dark(#c8c8c8, #555555)}
+.addai-vendor.is-picked{border-color:light-dark(#6d6d6d, #969696);box-shadow:0 0 0 3px light-dark(#aaaaaa20, #67676720)}
+.addai-vendor.is-connected small{color:light-dark(#3f6b45, #8fc298)}
+.addai-vendor.is-unavailable{opacity:.7}
+.addai-methods{display:flex;flex-direction:column;gap:10px;margin-top:16px}
+.addai-method{border:1px solid light-dark(#e4e4e4, #3f3f3f);border-radius:10px;background:light-dark(#ffffff, #303030);padding:14px 16px}
+.addai-method.is-unavailable{background:light-dark(#f7f7f7, #2a2a2a)}
+.addai-method-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.addai-method-head strong{display:block;font-size:12px;font-weight:500;color:light-dark(#333333, #c4c4c4)}
+.addai-method-head small{display:block;font-size:9px;margin-top:4px;color:light-dark(#545454, #a5a5a5)}
+.addai-method p{font-size:10px;line-height:1.7;color:light-dark(#545454, #a5a5a5);margin:8px 0 0}
+.addai-method a{color:inherit;text-decoration:underline}
+.addai-roles{list-style:none;display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0;padding:0}
+.addai-roles li{font-size:9px;padding:3px 7px;border-radius:99px;border:1px solid light-dark(#e2e2e2, #414141)}
+.addai-roles li.is-on{color:light-dark(#333333, #c4c4c4);background:light-dark(#f2f2f2, #383838)}
+.addai-roles li.is-off{color:light-dark(#9a9a9a, #707070);text-decoration:line-through}
+.addai-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
+.addai-card{border:1px solid light-dark(#e4e4e4, #3f3f3f);border-radius:12px;background:light-dark(#ffffff, #303030);padding:16px}
+.addai-card header{display:flex;align-items:center;gap:10px}
+.addai-card header strong{display:block;font-size:13px;font-weight:500;color:light-dark(#333333, #c4c4c4)}
+.addai-card header small{display:block;font-size:9px;color:light-dark(#545454, #a5a5a5);margin-top:3px}
+.addai-card dl{margin:12px 0 0;display:grid;gap:6px}
+.addai-card dl>div{display:flex;gap:10px;font-size:10px}
+.addai-card dt{width:56px;flex-shrink:0;color:light-dark(#757575, #858585)}
+.addai-card dd{margin:0;color:light-dark(#333333, #c4c4c4);overflow-wrap:anywhere}
+.addai-answer{font-size:10px;font-style:italic;color:light-dark(#545454, #a5a5a5);margin:10px 0 0}
+.addai-card-actions,.addai-form-actions,.addai-inline,.addai-use{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.addai-card-actions{margin-top:14px}
+.addai-card-actions .button,.addai-form-actions .button,.addai-method .button{font-size:10px}
+.addai-use select{font-size:10px;height:28px}
+.tone-ok{color:light-dark(#3f6b45, #8fc298)}
+.tone-warn{color:light-dark(#9a6b3c, #d0a777)}
+.tone-muted{color:light-dark(#757575, #858585)}
+.addai-form{margin-top:16px;border:1px solid light-dark(#d8d8d8, #4a4a4a);border-radius:12px;background:light-dark(#ffffff, #303030);padding:18px;display:flex;flex-direction:column;gap:12px;max-width:640px}
+.addai-form h3{font-size:15px;font-weight:500;margin:0;color:light-dark(#333333, #c4c4c4)}
+.addai-form label{display:flex;flex-direction:column;gap:5px;font-size:10px;font-weight:500;color:light-dark(#545454, #a5a5a5)}
+.addai-form input:not([type=checkbox]),.addai-form select{height:34px;border:1px solid light-dark(#dedede, #424242);border-radius:7px;padding:0 10px;font-size:11px;background:transparent;color:light-dark(#333333, #c4c4c4)}
+.addai-form input[readonly]{background:light-dark(#f6f6f6, #2a2a2a)}
+.addai-form small{font-weight:400;font-size:9px;color:light-dark(#757575, #858585)}
+.addai-billing{font-size:10px;line-height:1.7;margin:0;padding:10px 12px;border-radius:8px;border:1px solid light-dark(#e7e7e7, #3d3d3d);background:light-dark(#f6f6f6, #272727);color:light-dark(#545454, #a5a5a5)}
+.addai-billing.billing-api{border-color:light-dark(#efdcc4, #4d3c29);background:light-dark(#fcf6ee, #3a2f22);color:light-dark(#8a5f30, #d6b088)}
+.addai-problem{font-size:10px;margin:0;color:light-dark(#9a6b3c, #d0a777)}
+.accounts-embedded .provider-grid{margin-top:12px}
+.accounts-embedded-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.accounts-embedded-head p{font-size:10px;line-height:1.7;color:light-dark(#545454, #a5a5a5);margin:0}

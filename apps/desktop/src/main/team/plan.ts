@@ -35,6 +35,11 @@ export interface Handoff {
 }
 
 export interface PlanTask {
+  // Set by the runner, never by a plan: a discovery task (graph.ts isDiscovery) may read any project file on request.
+  discovery?: boolean;
+  // Set by the runner, never by a plan: existing files an approved discovery task before this one names, which
+  // this task may also read and change (it delivers only those it changes). See context-request.ts researchedFiles.
+  extra?: string[];
   id: string;
   title: string;
   role: string;

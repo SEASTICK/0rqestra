@@ -31,7 +31,10 @@ export const RESEND_COOLDOWN_MS = 60_000;
 // Teammates are shown by username; their email addresses are never sent to other people.
 export interface MemberView { userId: string; name: string; role: "owner" | "member"; isYou: boolean }
 // A friend, or a friend request waiting for an answer (usernames only).
-export interface FriendView { requestId: string; userId: string; username: string; displayName: string | null; state: "friend" | "incoming" | "outgoing" }
+// lastActive: when an accepted friend was last active (rounded to 5 minutes), only if they share it.
+export interface FriendView { requestId: string; userId: string; username: string; displayName: string | null; state: "friend" | "incoming" | "outgoing"; lastActive?: string | null }
+// A short note between two members of a shared project (only they see it, while both are members).
+export interface NoteView { id: string; projectId: string; senderId: string; recipientId: string; body: string; createdAt: string; readAt: string | null }
 // A person found by their exact username, and how you two are related.
 export type FriendRelation = "self" | "none" | "friend" | "incoming" | "outgoing";
 export interface FriendCandidate { userId: string; username: string; displayName: string | null; relation: FriendRelation; requestId: string | null }
@@ -94,6 +97,10 @@ export interface TeamsView {
   friends: FriendView[];
   teamInvites: TeamInviteView[];
   projectInvites: ProjectInviteView[];
+  // Notes with friends in shared projects, newest first.
+  notes: NoteView[];
+  // Whether I share when I was last active with my friends (opt-in).
+  shareLastActive: boolean;
   // Set while the 0rqestra server cannot be reached.
   serverProblem: string | null;
   pendingEmail: string | null;
@@ -148,7 +155,8 @@ const reservationView = (r: ReservationRow): ReservationView => ({ id: r.id, run
 const BRIEF_COLUMNS = "id,project_id,run_id,title,status,author_id,author_name,branch,paths,updated_at";
 const briefView = (b: BriefRow): BriefView => ({ id: b.id, runId: b.run_id, title: b.title, status: b.status, authorId: b.author_id, authorName: b.author_name ?? "", branch: b.branch, paths: b.paths ?? [], updatedAt: b.updated_at });
 interface InviteRow { id: string; team_id: string; email: string; expires_at: string; redeemed_at: string | null; revoked_at: string | null }
-interface FriendRow { request_id: string; user_id: string; username: string; display_name?: string | null; state: string }
+interface FriendRow { request_id: string; user_id: string; username: string; display_name?: string | null; state: string; last_active?: string | null }
+interface NoteRow { id: string; project_id: string; sender_id: string; recipient_id: string; body: string; created_at: string; read_at: string | null }
 interface CandidateRow { user_id: string; username: string; display_name: string | null; relation: string; request_id: string | null }
 const cleanDisplayName = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim().slice(0, 60) : null);
 // A database function this server does not have yet (its migration is not applied).
@@ -188,6 +196,13 @@ const MESSAGES: Record<string, string> = {
   invalid_message: "Write a message of 1 to 4,000 characters.",
   too_many_messages: "That is many messages in a minute. Wait a moment and send it again.",
   try_again: "Something changed at the same moment. Try again.",
+};
+
+const NOTE_MESSAGES: Record<string, string> = {
+  not_project_members: "You can only send a note to someone who is a member of this project with you.",
+  invalid_note: "A note has 1 to 280 characters.",
+  invalid_note_recipient: "Choose a friend in this project.",
+  too_many_notes: "You have sent 30 notes in the last hour. Wait a little.",
 };
 
 // Project invitations to friends.
@@ -291,6 +306,9 @@ export class TeamsService {
   private friends: FriendView[] = [];
   private teamInvites: TeamInviteView[] = [];
   private projectInvites: ProjectInviteView[] = [];
+  private notes: NoteView[] = [];
+  private shareLastActive = false;
+  private touchedAt = 0;
   private serverProblem: string | null = null;
   private resendAt = 0;
   private sessionEnded: string | null = null;
@@ -352,6 +370,8 @@ export class TeamsService {
       friends: status === "signed_in" ? this.friends : [],
       teamInvites: status === "signed_in" ? this.teamInvites : [],
       projectInvites: status === "signed_in" ? this.projectInvites : [],
+      notes: status === "signed_in" ? this.notes : [],
+      shareLastActive: status === "signed_in" ? this.shareLastActive : false,
       serverProblem: config ? this.serverProblem : null,
       pendingEmail: this.pendingEmail,
       pendingMode: this.pendingEmail ? this.pendingMode : null,
@@ -937,6 +957,9 @@ export class TeamsService {
     this.friends = [];
     this.teamInvites = [];
     this.projectInvites = [];
+    this.notes = [];
+    this.shareLastActive = false;
+    this.touchedAt = 0;
   }
 
   // Remembers that the server could not be reached (shown until a request succeeds again).
@@ -1016,7 +1039,7 @@ export class TeamsService {
   // often, so requests and invitations show up without a restart.
   private async loadSocial(): Promise<void> {
     const me = this.userId();
-    const [profile, friends, invites, projectInvites] = await Promise.all([
+    const [profile, friends, invites, projectInvites, notes, share] = await Promise.all([
       this.call((api, token) => api.select<{ username: string }>(token, "profiles", `select=username&user_id=eq.${me}`)),
       this.call((api, token) => api.rpc<FriendRow[]>(token, "list_friends", {})),
       this.call((api, token) => api.rpc<TeamInviteRow[]>(token, "list_team_invites", {})),
@@ -1024,13 +1047,18 @@ export class TeamsService {
         if (missingFunction(error)) return [] as ProjectInviteRow[];
         throw error;
       }),
+      // Notes and the last-active choice come from a newer server; an older one has neither.
+      this.call((api, token) => api.select<NoteRow>(token, "project_notes", "select=id,project_id,sender_id,recipient_id,body,created_at,read_at&order=created_at.desc&limit=200")).catch(() => [] as NoteRow[]),
+      this.call((api, token) => api.select<{ share_last_active?: boolean }>(token, "profiles", `select=share_last_active&user_id=eq.${me}`)).catch(() => [] as { share_last_active?: boolean }[]),
     ]);
     if (this.session?.user.id !== me) return;
     this.username = profile[0]?.username ?? null;
     this.profileLoaded = true;
     this.friends = (Array.isArray(friends) ? friends : [])
       .filter((f) => ["friend", "incoming", "outgoing"].includes(f.state))
-      .map((f) => ({ requestId: f.request_id, userId: f.user_id, username: f.username, displayName: cleanDisplayName(f.display_name), state: f.state as FriendView["state"] }));
+      .map((f) => ({ requestId: f.request_id, userId: f.user_id, username: f.username, displayName: cleanDisplayName(f.display_name), state: f.state as FriendView["state"], lastActive: f.state === "friend" && typeof f.last_active === "string" ? f.last_active : null }));
+    this.notes = (Array.isArray(notes) ? notes : []).map((n) => ({ id: n.id, projectId: n.project_id, senderId: n.sender_id, recipientId: n.recipient_id, body: n.body, createdAt: n.created_at, readAt: n.read_at ?? null }));
+    this.shareLastActive = Array.isArray(share) && share[0]?.share_last_active === true;
     this.teamInvites = (Array.isArray(invites) ? invites : [])
       .filter((i) => i.direction === "incoming" || i.direction === "outgoing")
       .map((i) => ({ id: i.invite_id, teamId: i.team_id, teamName: i.team_name, userId: i.user_id, username: i.username, direction: i.direction as TeamInviteView["direction"] }));
@@ -1046,7 +1074,7 @@ export class TeamsService {
   // Re-reads friends and invitations only, and tells the window only when something changed.
   async refreshSocial(): Promise<void> {
     if (!this.session || !this.configured()) return;
-    const before = JSON.stringify([this.username, this.friends, this.teamInvites, this.projectInvites]);
+    const before = JSON.stringify([this.username, this.friends, this.teamInvites, this.projectInvites, this.notes, this.shareLastActive]);
     const invitesBefore = JSON.stringify(this.projectInvites.map((i) => i.id));
     try {
       await this.loadSocial();
@@ -1056,7 +1084,7 @@ export class TeamsService {
     }
     // An invitation that was answered may have added someone to a project: read the teams again.
     if (JSON.stringify(this.projectInvites.map((i) => i.id)) !== invitesBefore) await this.load();
-    if (JSON.stringify([this.username, this.friends, this.teamInvites, this.projectInvites]) !== before) this.changed();
+    if (JSON.stringify([this.username, this.friends, this.teamInvites, this.projectInvites, this.notes, this.shareLastActive]) !== before) this.changed();
   }
 
   private async load(): Promise<void> {
@@ -1368,6 +1396,48 @@ export class TeamsService {
     this.saveLink(localProjectId, row.project_id, row.team_id, row.repo_key, facts.root);
     await this.load();
     return this.changed();
+  }
+
+  // ---- Notes and last active ------------------------------------------------------------------
+
+  // A short note to a friend about a project you both are members of (the server checks it again).
+  async sendProjectNote(projectId: unknown, recipientId: unknown, raw: unknown): Promise<TeamsView> {
+    const project = this.uuid(projectId, "shared project");
+    const recipient = this.uuid(recipientId, "person");
+    const body = typeof raw === "string" ? raw.trim() : "";
+    if (!body || body.length > 280) throw new Error("A note has 1 to 280 characters.");
+    const team = this.teams.find((t) => t.projects.some((p) => p.id === project));
+    if (!team || !team.members.some((m) => m.userId === recipient)) throw new Error(NOTE_MESSAGES.not_project_members!);
+    await this.social((api, token) => api.rpc<string>(token, "send_project_note", { p_project_id: project, p_recipient: recipient, p_body: body }), NOTE_MESSAGES);
+    return this.changed();
+  }
+
+  async markNotesRead(ids: unknown): Promise<TeamsView> {
+    const list = Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string" && UUID.test(x)).slice(0, 200) : [];
+    const mine = list.filter((id) => this.notes.some((n) => n.id === id && n.recipientId === this.session?.user.id && !n.readAt));
+    if (!mine.length) return this.view();
+    await this.social((api, token) => api.rpc<number>(token, "mark_project_notes_read", { p_ids: mine }), NOTE_MESSAGES);
+    return this.changed();
+  }
+
+  // Opt in or out of sharing when I was last active (rounded to 5 minutes) with my friends.
+  async setShareLastActive(on: unknown): Promise<TeamsView> {
+    await this.social((api, token) => api.rpc<boolean>(token, "set_share_last_active", { p_on: on === true }), NOTE_MESSAGES);
+    this.shareLastActive = on === true;
+    this.touchedAt = 0;
+    if (this.shareLastActive) await this.touchLastActive();
+    return this.changed();
+  }
+
+  // Activity in the window: records "active now" for friends at most every 4 minutes, only when shared.
+  async touchLastActive(): Promise<void> {
+    if (!this.session || !this.shareLastActive || this.now() - this.touchedAt < 4 * 60_000) return;
+    this.touchedAt = this.now();
+    try {
+      await this.call((api, token) => api.rpc(token, "touch_last_active", {}));
+    } catch {
+      /* the next activity tries again */
+    }
   }
 
   // The invited person accepts (joins that one project) or declines.

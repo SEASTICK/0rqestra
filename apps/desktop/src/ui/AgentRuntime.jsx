@@ -3,8 +3,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { FAILURE_HELP, isTerminal, testState, usageLine } from './live-chat.mjs';
 
-export function AgentRunsOn({ run, onChange, tools, canAuto = false }) {
+const ROLE_WORDS = { chat: 'chat', planning: 'planning', research: 'research', files: 'file edits after your review', commands: 'checks with your approval' };
+
+export function AgentRunsOn({ run, onChange, tools, canAuto = false, problem = null, savedName = '' }) {
   const status = tools.find((t) => t.provider === run.provider);
+  // A saved tool that is not ready (a removed connection, a signed-out tool) stays chosen until the user changes it.
+  const unavailable = !status && run.provider !== 'none' && run.provider !== 'auto';
+  const roles = status?.connection?.roles || null;
   const model = status?.models.find((m) => m.id === run.model);
   const set = (patch) => onChange({ ...run, ...patch });
   return (
@@ -17,16 +22,20 @@ export function AgentRunsOn({ run, onChange, tools, canAuto = false }) {
           onChange({ provider: e.target.value, model: first ? first.id : null, effort: null });
         }}>
           <option value="none">No tool yet (cannot work)</option>
+          {unavailable && <option value={run.provider}>{savedName || 'Saved AI'} · needs reconfiguring</option>}
           {canAuto && tools.length > 0 && <option value="auto">Auto (0rqestra picks the tool and level)</option>}
-          {tools.map((t) => <option key={t.provider} value={t.provider}>{t.name}</option>)}
+          {tools.map((t) => <option key={t.provider} value={t.provider}>{t.name}{t.billing === 'api' ? ' · API key, billed per use' : t.billing === 'local' ? ' · your own model' : ''}</option>)}
         </select>
         {run.provider === 'auto' && <small>For each message, 0rqestra picks Claude Code, Codex or Gemini and how strong a model, from the task. Code goes to Codex; quick questions and very long texts to Gemini; PDFs and pictures to Claude; writing and planning to Claude. A subscription that is nearly used up hands its work to one with more left.</small>}
-        {tools.length === 0 && <small>Connect Claude Code, Codex or Gemini under AI accounts to run an agent on a real model.</small>}
+        {problem && <small className="tone-warn" role="status">{problem}</small>}
+        {roles && <small>Can do: {roles.map((r) => ROLE_WORDS[r]).filter(Boolean).join(', ')}. It answers in text; 0rqestra applies edits and runs checks only through this project's permissions.</small>}
+        {tools.length === 0 && <small>Connect Claude Code, Codex, Gemini, an API provider or your own model under Add AI to run an agent on a real model.</small>}
       </label>
       {status && (
         <div className="field-row">
           <label>Model
             <select value={run.model ?? ''} onChange={(e) => set({ model: e.target.value, effort: null })}>
+              {status.connection && run.model && run.model !== 'auto' && !model && <option value={run.model}>{run.model} · not available</option>}
               {status.models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
             </select>
           </label>

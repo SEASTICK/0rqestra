@@ -94,7 +94,7 @@ describe("workspace", () => {
 describe("answers", () => {
   it("reads files and a summary from an agent's answer", () => {
     const text = 'Made the page.\n<orqestra-file path="index.html">\n<h1>Hi</h1>\n</orqestra-file>\n';
-    expect(parseFiles(text)).toEqual({ summary: "Made the page.", files: [{ path: "index.html", content: "<h1>Hi</h1>" }] });
+    expect(parseFiles(text)).toEqual({ summary: "Made the page.", files: [{ path: "index.html", content: "<h1>Hi</h1>" }], edits: [] });
   });
 
   it("checks that exactly the owned files were delivered", () => {

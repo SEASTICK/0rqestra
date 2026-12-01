@@ -5,7 +5,8 @@ import { listFiles, readFiles } from "./workspace";
 // Stage 2: an agent asked for something it is missing. The runner answers from what the approved
 // plan and the finished tasks already hold. When the detail does not exist yet but an earlier task
 // in the plan can give it, the question goes to that task's agent. New scope, a new decision or a
-// missing file go to the Manager chat. A request never widens what the task may read or write.
+// missing file go to the Manager chat. A request never widens what the task may read or write; only approved
+// research before the task does (researchedFiles).
 
 export type Resolution =
   | { kind: "provided"; key: string; label: string; content: string }
@@ -20,8 +21,29 @@ export const needKey = (need: ContextNeed): string => `${need.kind}:${need.task 
 // The files a task may read: its own deliverables, those of the tasks before it, and the files its
 // handoff refers to. Nothing else, whatever it asks for.
 export function readableFiles(plan: Plan, task: PlanTask): Set<string> {
-  const files = [...task.deliverables, ...ancestors(plan, task).flatMap((t) => t.deliverables), ...(task.handoff?.references ?? []).flatMap((r) => (r.file ? [r.file] : []))];
+  const files = [...task.deliverables, ...(task.extra ?? []), ...ancestors(plan, task).flatMap((t) => t.deliverables), ...(task.handoff?.references ?? []).flatMap((r) => (r.file ? [r.file] : []))];
   return new Set(files.map((f) => f.toLowerCase()));
+}
+
+// The plan is made before research runs, so research can find that a change needs more files than the plan
+// gave (item 5 benchmark, task D, round 7: 6 planned, 9 needed). The existing project files an approved discovery
+// task's deliverables name (a path, or a path after the granted folder's id, with or without #L lines), except
+// files other tasks own, become files a later task may also change. At most MAX_EXTRA, in order of mention.
+export const MAX_EXTRA = 12;
+const PATH_IN_TEXT = /[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,5}/g;
+export function researchedFiles(text: string, existing: string[], plan: Plan, task: PlanTask): string[] {
+  const byKey = new Map(existing.map((f) => [f.toLowerCase(), f]));
+  const out: string[] = [];
+  for (const [mention] of text.matchAll(PATH_IN_TEXT)) {
+    const parts = mention.split("/");
+    const file = byKey.get(mention.toLowerCase()) ?? byKey.get(parts.slice(1).join("/").toLowerCase());
+    if (!file || out.includes(file) || task.deliverables.some((d) => d.toLowerCase() === file.toLowerCase())) continue;
+    const owner = fileOwner(plan, file);
+    if (owner && owner.id !== task.id) continue;
+    out.push(file);
+    if (out.length >= MAX_EXTRA) break;
+  }
+  return out;
 }
 
 export function resolveNeed(plan: Plan, task: PlanTask, need: ContextNeed, workspace: string, briefs: Map<string, ReturnBrief>, maxChars: number): Resolution {
@@ -34,7 +56,7 @@ export function resolveNeed(plan: Plan, task: PlanTask, need: ContextNeed, works
   if (need.kind === "file") {
     const file = safeRelativePath(need.ref);
     if (!file) return { kind: "refused", key, message: `"${need.ref}" is not a plain relative file in the project.` };
-    if (!readableFiles(plan, task).has(file.toLowerCase())) {
+    if (!task.discovery && !readableFiles(plan, task).has(file.toLowerCase())) {
       return { kind: "refused", key, message: `${file} is outside this task's approved scope, so it is not given. The Manager can change the plan if it is needed.` };
     }
     const exists = listFiles(workspace).some((f) => f.toLowerCase() === file.toLowerCase());

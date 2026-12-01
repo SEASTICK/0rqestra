@@ -5,17 +5,23 @@
 // role, priority and place in the tree. An agent that ran on Demo keeps its place but has no tool
 // until the user chooses Claude Code or Codex for it.
 
-import { TARGET_KEY } from './live-chat.mjs';
+import { TARGET_KEY, isToolId } from './live-chat.mjs';
 import { ALLOWANCES_KEY, LEGACY_ALLOWANCES_KEY } from './storage-keys.mjs';
 
 export const DEMO_REMOVED_KEY = 'orqestra-demo-removed';
-const DEMO_NODE_FIELDS = ['backups', 'activeProfileId', 'recoveryPaused'];
+const DEMO_NODE_FIELDS = ['activeProfileId', 'recoveryPaused'];
 
-const realTool = (node) => Boolean(node && node.agent && (node.agent.tool === 'claude' || node.agent.tool === 'codex' || node.agent.tool === 'gemini'));
+// A real tool: Claude Code, Codex, Gemini, a connection added under Add AI (conn_…), or Auto for the Manager.
+// This runs on every start, so anything else it treats as Demo is cleared each time.
+const realTool = (node) => Boolean(node && node.agent && (isToolId(node.agent.tool) || (node.role === 'Manager' && node.agent.tool === 'auto')));
+
+// Demo mode's backups were recovery profiles (objects). Backup agents today are a list of agent ids, which stay.
+const demoBackups = (backups) => backups !== undefined && !(Array.isArray(backups) && backups.every((b) => typeof b === 'string'));
 
 export function migrateNode(node) {
   const out = { ...node };
   for (const f of DEMO_NODE_FIELDS) delete out[f];
+  if (demoBackups(out.backups) || !realTool(node)) { delete out.backups; delete out.backupMode; }
   if (!realTool(node)) {
     // "provider" and "model" only ever named a demo model on these nodes.
     delete out.provider;

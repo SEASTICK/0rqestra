@@ -84,7 +84,8 @@ export function listFiles(root: string, max = 200): string[] {
       return;
     }
     for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      if (out.length >= max || e.isSymbolicLink() || e.name.endsWith(".orqestra-tmp")) continue;
+      // graphify-out: the code graph and its cache (graph.ts), tool output rather than project files.
+      if (out.length >= max || e.isSymbolicLink() || e.name.endsWith(".orqestra-tmp") || (e.name === "graphify-out" && e.isDirectory())) continue;
       const rel = prefix ? `${prefix}/${e.name}` : e.name;
       if (e.isDirectory()) walk(path.join(dir, e.name), rel, depth + 1);
       else if (e.isFile() && safeRelativePath(rel)) out.push(rel);

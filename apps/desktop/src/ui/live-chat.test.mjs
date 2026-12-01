@@ -817,3 +817,13 @@ describe('Gemini as the third tool', () => {
     expect(rows.find((r) => r.provider === 'gemini').windows).toEqual([]);
   });
 });
+
+import { managerSkillRefs } from './live-chat.mjs';
+describe("the Manager's own skill references (Capabilities)", () => {
+  it('sends the Manager key and its project skills, without its opt-outs, also when the Manager is alone', () => {
+    const graph = { skills: ['graphify', 'swedish-copy'], nodes: [{ id: 'm', role: 'Manager', name: 'Martin', agentKey: 'p1:manager', skillsOff: ['swedish-copy'] }] };
+    expect(managerSkillRefs(graph)).toEqual({ agentKey: 'p1:manager', projectSkills: ['graphify'] });
+    expect(managerSkillRefs({ nodes: [{ id: 'm', role: 'Manager', name: 'Martin', agentKey: 'p1:manager', skillsOff: [] }] })).toEqual({ agentKey: 'p1:manager' });
+    expect(managerSkillRefs({ nodes: [] })).toEqual({});
+  });
+});
