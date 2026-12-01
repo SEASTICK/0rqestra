@@ -277,7 +277,7 @@ export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDi
         <span className="environment-switch" aria-hidden="true"/>
         Work directly
       </label>}
-      {direct && onCommands && (folders.some((f) => f.write) || !folders.length) && <label className={`environment-direct ${commands ? 'is-on is-strong' : ''}`} title="When on, Claude Code may also run commands in this folder: tests, type checks, builds. Pushing, publishing, sudo, downloads and rewriting git history stay blocked.">
+      {direct && onCommands && (folders.some((f) => f.write) || !folders.length) && <label className={`environment-direct ${commands ? 'is-on is-strong' : ''}`} title="When on, it may also run commands in this folder: tests, builds, git commit and push to the branch. Claude Code or Codex does the work, whichever has more usage left (or the one you picked in the message box). Force pushes, history rewrites, releases, sudo and downloads stay blocked.">
         <input type="checkbox" role="switch" checked={commands} onChange={(e) => {
           if (e.target.checked && !window.confirm('Let Claude Code run commands in this folder on your computer?\n\nIt can run tests, type checks and builds and fix what fails, like a developer in a terminal. It cannot push, publish, use sudo, download or rewrite git history, and it gets no API keys. Commands can still change or delete files in the folder, so keep your work committed.')) return;
           onCommands(e.target.checked);

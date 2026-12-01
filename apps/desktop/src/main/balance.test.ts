@@ -38,10 +38,18 @@ describe("spreading work over the subscriptions", () => {
     expect(balanceWorkers([a], { claude: 1 }).workers[0]!.id).toBe("Ada");
   });
 
-  it("works directly with Claude, and with Codex only when Claude is out and commands are allowed", () => {
+  it("works directly with Claude or Codex, whichever has clearly more left, Codex only with commands on", () => {
     expect(directTool(["claude", "codex"], true, {}, true)).toEqual({ provider: "claude", why: null });
-    expect(directTool(["claude", "codex"], true, { claude: 3, codex: 60 }, true)).toMatchObject({ provider: "codex", why: expect.stringContaining("3% left") });
+    expect(directTool(["claude", "codex"], true, { claude: 3, codex: 60 }, true)).toMatchObject({ provider: "codex", why: expect.stringContaining("Codex has more left (60% vs 3%)") });
+    expect(directTool(["claude", "codex"], true, { claude: 3 }, true)).toMatchObject({ provider: "codex", why: expect.stringContaining("nearly used up (3% left)") });
     expect(directTool(["claude", "codex"], true, { claude: 3, codex: 60 }, false)).toEqual({ provider: "claude", why: null });
+    // Spread the use: Codex takes it when it has clearly more left (20 points), without waiting for Claude to run out.
+    expect(directTool(["claude", "codex"], true, { claude: 40, codex: 90 }, true)).toMatchObject({ provider: "codex", why: expect.stringContaining("Codex has more left (90% vs 40%)") });
+    expect(directTool(["claude", "codex"], true, { claude: 60, codex: 70 }, true)).toEqual({ provider: "claude", why: null });
+    // A tool the person picked in the message box is used, when it can work directly.
+    expect(directTool(["claude", "codex"], true, { claude: 90, codex: 10 }, true, "codex")).toEqual({ provider: "codex", why: null });
+    expect(directTool(["claude", "codex"], true, { claude: 10, codex: 90 }, true, "claude")).toEqual({ provider: "claude", why: null });
+    expect(directTool(["claude", "codex"], true, { claude: 10, codex: 90 }, false, "codex")).toEqual({ provider: "claude", why: null });
     expect(directTool(["codex"], true, {}, true)).toMatchObject({ provider: "codex" });
     expect(directTool(["codex"], true, {}, false)).toBeNull();
     // Not checked yet: Claude is tried.

@@ -258,7 +258,7 @@ export class ChatService {
     }
     if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Manage and allow changes for the project's folder.");
     // Chrome goes through Claude Code's extension, so with it on, Claude does the work.
-    const pick = directTool(ready, Boolean(this.statusCache), { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()) }, Boolean(payload.directCommands) && !payload.directBrowser);
+    const pick = directTool(ready, Boolean(this.statusCache), { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()) }, Boolean(payload.directCommands) && !payload.directBrowser, payload.provider === "claude" || payload.provider === "codex" ? payload.provider : null);
     if (!pick) throw new Error("Working directly uses Claude Code (or Codex, when Run commands is on). Connect one of them with your subscription in AI accounts.");
     const tool = pick.provider;
     const model = payload.provider === tool && payload.model !== AUTO ? payload.model : null;
@@ -366,16 +366,22 @@ export async function changedFiles(folder: string): Promise<string | null> {
   return [`Changed in ${path.basename(folder)} (not committed):`, ...shown, ...(lines.length > 20 ? [`- and ${lines.length - 20} more`] : [])].join("\n");
 }
 
-// Working directly: Claude Code by default. Codex takes over when Claude's subscription is nearly used up
+// Working directly: Claude Code or Codex, whichever has clearly more left (or the one the person chose).
 // (5% or less) and Codex has more left, but only with Run commands on, because Codex always works with
 // its shell (inside its sandbox, in the folder, without network). Null when neither can do it.
-export function directTool(ready: ProviderId[], known: boolean, left: Partial<Record<ProviderId, number>>, commands: boolean): { provider: ProviderId; why: string | null } | null {
+export function directTool(ready: ProviderId[], known: boolean, left: Partial<Record<ProviderId, number>>, commands: boolean, chosen: ProviderId | null = null): { provider: ProviderId; why: string | null } | null {
   const claudeOk = !known || ready.includes("claude");
   const codexOk = commands && ready.includes("codex");
+  // The person picked a tool in the message box: that one, when it can work directly.
+  if (chosen === "codex" && codexOk) return { provider: "codex", why: null };
+  if (chosen === "claude" && claudeOk) return { provider: "claude", why: null };
   const claudeLeft = left.claude;
-  const claudeOut = typeof claudeLeft === "number" && claudeLeft <= EXHAUSTED_PERCENT;
-  if (codexOk && (!claudeOk || (claudeOut && (left.codex ?? 100) > (claudeLeft ?? 0) + 10))) {
-    return { provider: "codex", why: claudeOk ? `Claude is nearly used up (${claudeLeft}% left), so Codex` : "Codex" };
+  const codexLeft = left.codex;
+  // Spread the use: when both can, the one with clearly more left (20 points) takes it, so neither runs out.
+  if (codexOk && claudeOk && typeof claudeLeft === "number" && typeof codexLeft === "number" && codexLeft >= claudeLeft + 20) {
+    return { provider: "codex", why: `Codex has more left (${Math.round(codexLeft)}% vs ${Math.round(claudeLeft)}%), so Codex` };
   }
+  if (codexOk && !claudeOk) return { provider: "codex", why: "Codex" };
+  if (claudeOk && claudeLeft !== undefined && claudeLeft <= EXHAUSTED_PERCENT && codexOk) return { provider: "codex", why: `Claude is nearly used up (${Math.round(claudeLeft)}% left), so Codex` };
   return claudeOk ? { provider: "claude", why: null } : null;
 }

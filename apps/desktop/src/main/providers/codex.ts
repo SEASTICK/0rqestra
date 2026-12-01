@@ -311,7 +311,11 @@ export class CodexAdapter implements ProviderAdapter {
       if (!threadId) return finish({ type: "failed", reason: "provider_error", message: "Codex did not start a conversation.", text });
       queue.push({ type: "started", model: thread?.model ?? request.model });
       const turn = await rpc.request<{ turn?: { id?: string } }>("turn/start", {
-        threadId, input: codexInput(request.workFolder ? workPrompt(request.history, request.text, request.memory ?? [], true, false) : request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? []), request.attachments ?? []), ...(request.effort ? { effort: request.effort } : {}),
+        threadId,
+        // Working directly with commands: Codex may write in the project folder and its .git, and reach the
+        // network (git push, gh). Nothing outside the folder; approvals are still never granted.
+        ...(request.workFolder ? { sandboxPolicy: { type: "workspaceWrite", writableRoots: [request.workFolder, path.join(request.workFolder, ".git")], networkAccess: true, excludeTmpdirEnvVar: false, excludeSlashTmp: false } } : {}),
+        input: codexInput(request.workFolder ? workPrompt(request.history, request.text, request.memory ?? [], true, true) : request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? []), request.attachments ?? []), ...(request.effort ? { effort: request.effort } : {}),
       });
       turnId = turn?.turn?.id ?? null;
       if (control.stopped) control.stop();
