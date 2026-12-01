@@ -9,6 +9,7 @@ import type { FriendsPresence, PresenceSnapshot, PresenceTarget } from "./presen
 import type { MyStatus } from "./friend-status";
 import { teamNowText } from "./team-now";
 import { pathsOverlap } from "./reservations";
+import { prepareCheckout, updateFromOrigin, type CloneProgress, type GitSpawner, type SyncResult } from "./shared-checkout";
 
 // Teams between the window and Supabase, free of Electron so it is unit-tested. Everything from the
 // window is checked here; the window never sends a path, a token or a user id. Teams sign-in is
@@ -65,7 +66,7 @@ export type FetchResult<T> = { ok: true; items: T[]; at: number } | { ok: false;
 export interface LocalBriefView { runId: string; title: string; status: string; outcome: string | null; updatedAt: number; sync: "pending" | "synced" | "failed"; error: string | null }
 // An active path reservation (phase 5).
 export interface ReservationView { id: string; runId: string; userId: string; name: string; task: string; branch: string | null; paths: string[]; expiresAt: string }
-export interface SharedProjectView { id: string; name: string; repo: { owner: string; name: string; key: string }; link: LinkView | null; briefs: BriefView[]; reservations: ReservationView[] }
+export interface SharedProjectView { id: string; name: string; repo: { owner: string; name: string; key: string }; branch: string; repoUrl: string; createdBy: string | null; link: LinkView | null; briefs: BriefView[]; reservations: ReservationView[] }
 // One message in a shared project's team chat. "summary": a Manager summary a member chose to share.
 export interface TeamMessageView { id: string; authorId: string; authorName: string; kind: "message" | "summary"; body: string; createdAt: string }
 // A shared project's team chat: the latest messages, when they were read, and why they could not be.
@@ -81,6 +82,15 @@ export interface ChecklistItemView {
 // needsUpdate: the Teams server does not have the checklist yet (its database migration is missing).
 export interface ChecklistView { items: ChecklistItemView[]; at: number | null; problem: string | null; needsUpdate: boolean }
 export interface TeamChatView { messages: TeamMessageView[]; at: number | null; problem: string | null; needsUpdate: boolean }
+// The project's agent tree as stored on the server (nodes and edges), with its version.
+export interface TreeView { graph: { nodes: unknown[]; edges: unknown[] } | null; version: number; updatedBy: string | null; updatedAt: string | null; at: number | null; problem: string | null; needsUpdate: boolean }
+// This computer's copy of a shared project's repository while it is being opened, and its last update.
+export interface CheckoutStateView {
+  state: "idle" | "working" | "ready" | "failed";
+  progress: CloneProgress | null;
+  problem: string | null;
+  sync: (SyncResult & { at: number }) | null;
+}
 export interface TeamView { id: string; name: string; isOwner: boolean; members: MemberView[]; invites: InviteView[]; projects: SharedProjectView[] }
 
 export interface TeamsView {
@@ -128,6 +138,10 @@ export interface TeamsView {
   chat: Record<string, TeamChatView>;
   // The shared checklist per shared project.
   checklist: Record<string, ChecklistView>;
+  // The shared agent tree per shared project.
+  trees: Record<string, TreeView>;
+  // Opening (cloning) and updating this computer's copy, per shared project.
+  checkouts: Record<string, CheckoutStateView>;
 }
 
 export interface CheckoutSelection {
@@ -143,7 +157,7 @@ export interface CheckoutSelection {
 
 export interface CreatedInvite { id: string; teamId: string; teamName: string; email: string; code: string; expiresAt: string; shareText: string }
 
-interface TeamRow { id: string; name: string; owner_id: string; team_members: { user_id: string; username: string | null; role: "owner" | "member" | "viewer" }[]; shared_projects: { id: string; name: string; repo_owner: string; repo_name: string; repo_key: string }[] }
+interface TeamRow { id: string; name: string; owner_id: string; team_members: { user_id: string; username: string | null; role: "owner" | "member" | "viewer" }[]; shared_projects: { id: string; name: string; repo_owner: string; repo_name: string; repo_key: string; default_branch?: string; created_by?: string }[] }
 interface BriefRow { id: string; project_id: string; run_id: string; title: string; status: string; author_id: string; author_name: string | null; branch: string | null; paths: string[] | null; updated_at: string }
 interface CatchUpRow { brief_id: string; run_id: string; author_id: string; author_name: string | null; title: string; status: string; branch: string | null; paths: string[] | null; outcome: string | null; seq: number; seen_seq: number | null; updated_at: string; finished_at: string | null }
 const catchUpItem = (r: CatchUpRow): CatchUpItem => ({
@@ -261,6 +275,22 @@ export function isMissingChecklist(error: unknown): boolean {
   return error instanceof SupabaseError && (error.code === "42P01" || error.code === "PGRST205" || error.code === "PGRST202" || error.code === "42883" || (error.status === 404 && /checklist/.test(error.message)));
 }
 
+interface TreeRow { project_id: string; tree: unknown; version: number; updated_by: string | null; updated_at: string | null }
+interface TreeSaveRow { outcome: string; version: number; tree: unknown; updated_by: string | null; updated_at: string | null }
+const TREE_MISSING = "The 0rqestra server does not store shared trees yet. The owner of the server applies its database update (supabase/migrations/20261201183834_shared_project_tree.sql).";
+const TREE_MESSAGES: Record<string, string> = {
+  not_project_member: "You are not a member of this shared project.",
+  invalid_tree: "The tree could not be read.",
+  tree_too_large: "The tree is too large to share (at most 500 agents).",
+  invalid_version: "The tree could not be saved: unknown version.",
+};
+// Only nodes and edges are shared; anything else in a tree stays on each computer.
+export function treeGraph(raw: unknown): { nodes: unknown[]; edges: unknown[] } | null {
+  const v = (raw ?? null) as { nodes?: unknown; edges?: unknown } | null;
+  if (!v || typeof v !== "object" || !Array.isArray(v.nodes) || !Array.isArray(v.edges)) return null;
+  return { nodes: v.nodes.filter((n) => n && typeof n === "object" && typeof (n as { id?: unknown }).id === "string").slice(0, 500), edges: v.edges.filter((e) => e && typeof e === "object").slice(0, 2000) };
+}
+
 export function isMissingTable(error: unknown): boolean {
   return error instanceof SupabaseError && (error.code === "42P01" || error.code === "PGRST205" || error.code === "PGRST202" || error.code === "42883" || (error.status === 404 && /team_messages|send_team_message/.test(error.message)));
 }
@@ -294,6 +324,12 @@ export interface TeamsDeps {
   localBriefs?: (projectId: string) => LocalBriefView[];
   now?: () => number;
   caseInsensitivePaths?: boolean;
+  // Where 0rqestra puts the repositories it clones (the folder for repositories), and git for cloning
+  // and updating them. Without these, shared projects can only be linked by hand.
+  reposFolder?: () => string;
+  spawnGit?: GitSpawner;
+  // Lets the project's agents work in its checkout (Computer access), once it is linked.
+  grantCheckout?: (localProjectId: string, folder: string) => void;
 }
 
 export class TeamsService {
@@ -323,6 +359,12 @@ export class TeamsService {
   private briefsAt: Record<string, number> = {};
   private chat: Record<string, TeamChatView> = {};
   private checklist: Record<string, ChecklistView> = {};
+  private trees: Record<string, TreeView> = {};
+  private checkouts: Record<string, CheckoutStateView> = {};
+  private opening = new Map<string, Promise<{ localProjectId: string; path: string; reused: boolean }>>();
+  private syncing = new Map<string, Promise<TeamsView>>();
+  // False once the server answered that shared_projects has no default_branch column (older schema).
+  private branchColumns = true;
   private lastTargets = "";
   private lastInbox: string | null | undefined = undefined;
   private lastFriendTargets = "";
@@ -389,6 +431,8 @@ export class TeamsService {
         : {},
       chat: status === "signed_in" ? this.chat : {},
       checklist: status === "signed_in" ? this.checklist : {},
+      trees: status === "signed_in" ? this.trees : {},
+      checkouts: status === "signed_in" ? this.checkouts : {},
     };
   }
 
@@ -1089,9 +1133,16 @@ export class TeamsService {
 
   private async load(): Promise<void> {
     try {
-      const rows = await this.call((api, token) =>
-        api.select<TeamRow>(token, "teams", "select=id,name,owner_id,team_members(user_id,username,role),shared_projects(id,name,repo_owner,repo_name,repo_key)&order=created_at.asc"),
-      );
+      const query = (extra: string) => `select=id,name,owner_id,team_members(user_id,username,role),shared_projects(id,name,repo_owner,repo_name,repo_key${extra})&order=created_at.asc`;
+      let rows: TeamRow[];
+      try {
+        rows = await this.call((api, token) => api.select<TeamRow>(token, "teams", query(this.branchColumns ? ",default_branch,created_by" : ",created_by")));
+      } catch (error) {
+        // A server without the shared-tree update: no default_branch column yet ("main" is used).
+        if (!(this.branchColumns && error instanceof SupabaseError && (error.code === "42703" || error.code === "PGRST100" || /default_branch/.test(error.message)))) throw error;
+        this.branchColumns = false;
+        rows = await this.call((api, token) => api.select<TeamRow>(token, "teams", query(",created_by")));
+      }
       const me = this.userId();
       const owned = rows.filter((t) => t.owner_id === me).map((t) => t.id);
       const invites = owned.length
@@ -1114,7 +1165,8 @@ export class TeamsService {
             .sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "owner" ? -1 : 1)),
           invites: invites.filter((i) => i.team_id === t.id).map((i) => ({ id: i.id, email: i.email, expiresAt: i.expires_at, state: inviteState(i, now) })),
           projects: await Promise.all(
-            t.shared_projects.map(async (p) => ({ id: p.id, name: p.name, repo: { owner: p.repo_owner, name: p.repo_name, key: p.repo_key }, link: await this.linkView(p.id, p.repo_key),
+            t.shared_projects.map(async (p) => ({ id: p.id, name: p.name, repo: { owner: p.repo_owner, name: p.repo_name, key: p.repo_key },
+              branch: p.default_branch ?? "main", repoUrl: `https://github.com/${p.repo_owner}/${p.repo_name}.git`, createdBy: p.created_by ?? null, link: await this.linkView(p.id, p.repo_key),
               briefs: briefs.filter((b) => b.project_id === p.id).map(briefView),
               reservations: reservations.filter((r) => r.project_id === p.id).map(reservationView),
             })),
@@ -1125,6 +1177,7 @@ export class TeamsService {
       this.serverProblem = null;
       await this.refreshChat();
       await this.refreshChecklist();
+      await this.refreshTrees();
     } catch (error) {
       if (!this.session) return;
       this.noteNetwork(error);
@@ -1467,6 +1520,175 @@ export class TeamsService {
     const id = this.uuid(inviteId, "invitation");
     await this.social((api, token) => api.rpc(token, "revoke_team_invite", { p_invite_id: id }), FRIEND_INVITE_MESSAGES);
     return this.changed();
+  }
+
+  // ---- The shared agent tree -------------------------------------------------------------------
+  // One tree per shared project, stored on the server. Members read it; editors save it with the
+  // version they started from, and the server refuses a save based on an older version (returning
+  // the current tree), so the window merges both people's edits instead of overwriting them.
+
+  async refreshTrees(projectId?: string): Promise<void> {
+    if (!this.session || !this.configured()) return;
+    const ids = this.teams.flatMap((t) => t.projects.map((p) => p.id)).filter((id) => !projectId || id === projectId);
+    if (!ids.length) return;
+    try {
+      const rows = await this.call((api, token) =>
+        api.select<TreeRow>(token, "project_trees", `select=project_id,tree,version,updated_by,updated_at&project_id=in.(${ids.join(",")})`),
+      );
+      const at = this.now();
+      for (const id of ids) {
+        const r = rows.find((x) => x.project_id === id);
+        this.trees = { ...this.trees, [id]: r ? { graph: treeGraph(r.tree), version: r.version, updatedBy: r.updated_by, updatedAt: r.updated_at, at, problem: null, needsUpdate: false } : { graph: null, version: 0, updatedBy: null, updatedAt: null, at, problem: null, needsUpdate: false } };
+      }
+    } catch (error) {
+      const missing = isMissingTable(error) || (error instanceof SupabaseError && /project_trees/.test(error.message));
+      if (!missing) this.noteNetwork(error);
+      for (const id of ids) {
+        const old = this.trees[id] ?? { graph: null, version: 0, updatedBy: null, updatedAt: null, at: null, problem: null, needsUpdate: false };
+        this.trees = { ...this.trees, [id]: { ...old, needsUpdate: missing, problem: missing ? TREE_MISSING : friendlyError(error) } };
+      }
+    }
+    this.changed();
+  }
+
+  async saveTree(projectId: unknown, rawGraph: unknown, baseVersion: unknown): Promise<{ outcome: "saved" | "conflict"; version: number; graph: TreeView["graph"]; view: TeamsView }> {
+    const id = this.checklistProject(projectId);
+    const graph = treeGraph(rawGraph);
+    if (!graph) throw new Error("The tree could not be read.");
+    if (JSON.stringify(graph).length > 500_000) throw new Error(TREE_MESSAGES.tree_too_large!);
+    if (typeof baseVersion !== "number" || !Number.isInteger(baseVersion) || baseVersion < 0) throw new Error("The tree could not be saved: unknown version.");
+    let rows: TreeSaveRow[];
+    try {
+      rows = await this.call((api, token) => api.rpc<TreeSaveRow[]>(token, "save_project_tree", { p_project_id: id, p_tree: graph, p_base_version: baseVersion }));
+    } catch (error) {
+      if (isMissingTable(error) || (error instanceof SupabaseError && /save_project_tree/.test(error.message))) {
+        await this.refreshTrees(id);
+        throw new Error(TREE_MISSING, { cause: error });
+      }
+      this.noteNetwork(error);
+      const own = error instanceof SupabaseError ? (TREE_MESSAGES[error.message] ?? (error.code === "42501" && /view this project/.test(error.message) ? error.message : undefined)) : undefined;
+      throw new Error(own ?? friendlyError(error), { cause: error });
+    }
+    const row = Array.isArray(rows) ? rows[0] : undefined;
+    if (!row) throw new Error("The server did not answer the save.");
+    const at = this.now();
+    const stored = row.outcome === "saved" ? graph : treeGraph(row.tree);
+    this.trees = { ...this.trees, [id]: { graph: stored, version: row.version, updatedBy: row.updated_by, updatedAt: row.updated_at, at, problem: null, needsUpdate: false } };
+    return { outcome: row.outcome === "saved" ? "saved" : "conflict", version: row.version, graph: stored, view: this.changed() };
+  }
+
+  // ---- Opening a shared project on this computer -------------------------------------------------
+  // The project decides the repository: 0rqestra clones it into the folder for repositories (no
+  // picker), or reuses a copy already there after checking it is a clone of the same repository. The
+  // local project id is the link's (or "shared-<id>" the first time), so opening again, retrying or
+  // restarting never makes a second project, link or clone.
+
+  private sharedProject(id: string): { team: TeamView; project: SharedProjectView } | null {
+    for (const team of this.teams) {
+      const project = team.projects.find((p) => p.id === id);
+      if (project) return { team, project };
+    }
+    return null;
+  }
+
+  private setCheckout(id: string, patch: Partial<CheckoutStateView>): void {
+    const old = this.checkouts[id] ?? { state: "idle", progress: null, problem: null, sync: null };
+    this.checkouts = { ...this.checkouts, [id]: { ...old, ...patch } };
+    this.changed();
+  }
+
+  async openSharedProject(raw: unknown): Promise<{ localProjectId: string; path: string; reused: boolean; view: TeamsView }> {
+    const id = this.uuid(raw, "shared project");
+    let found = this.sharedProject(id);
+    if (!found) {
+      await this.load();
+      found = this.sharedProject(id);
+    }
+    if (!found) throw new Error("You are not a member of that shared project. Ask its owner to invite you again.");
+    let job = this.opening.get(id);
+    if (!job) {
+      job = this.openJob(found.team, found.project);
+      this.opening.set(id, job);
+      const forget = () => this.opening.delete(id);
+      job.then(forget, forget);
+    }
+    const r = await job;
+    return { ...r, view: this.changed() };
+  }
+
+  private async openJob(team: TeamView, project: SharedProjectView): Promise<{ localProjectId: string; path: string; reused: boolean }> {
+    this.setCheckout(project.id, { state: "working", problem: null, progress: { phase: "checking", percent: null, message: "Opening the project…" } });
+    try {
+      const existing = this.myLinks().find((l) => l.sharedProjectId === project.id);
+      let folder: string | null = null;
+      let reused = true;
+      if (existing && (await this.linkView(project.id, project.repo.key))?.state === "linked") folder = existing.path;
+      if (!folder) {
+        if (!this.deps.reposFolder || !this.deps.spawnGit) throw new Error("This copy of 0rqestra cannot clone repositories. Link your checkout instead.");
+        const r = await prepareCheckout({
+          parent: this.deps.reposFolder(),
+          repo: { owner: project.repo.owner, name: project.repo.name, key: project.repo.key, url: project.repoUrl, branch: project.branch },
+          sharedProjectId: project.id,
+          read: this.deps.git,
+          git: this.deps.spawnGit,
+          skip: this.myLinks().filter((l) => l.sharedProjectId !== project.id).map((l) => l.path),
+          onProgress: (progress) => this.setCheckout(project.id, { progress }),
+        });
+        if (!r.ok) throw new Error(r.problem);
+        folder = r.path;
+        reused = r.reused;
+      }
+      const localProjectId = existing?.localProjectId ?? `shared-${project.id}`;
+      this.saveLink(localProjectId, project.id, team.id, project.repo.key, folder);
+      this.deps.grantCheckout?.(localProjectId, folder);
+      await this.load();
+      this.setCheckout(project.id, { state: "ready", progress: null, problem: null });
+      // Bring it up to date with origin/<branch> in the background; the result shows on the project.
+      void this.syncSharedProject(project.id).catch(() => undefined);
+      return { localProjectId, path: folder, reused };
+    } catch (error) {
+      this.setCheckout(project.id, { state: "failed", progress: null, problem: error instanceof Error ? error.message : String(error) });
+      throw error;
+    }
+  }
+
+  // Updates this computer's copy from origin/<branch> when nothing local can be overwritten; a
+  // conflict or local edits in the way are reported and left as they are.
+  async syncSharedProject(raw: unknown): Promise<TeamsView> {
+    const id = this.uuid(raw, "shared project");
+    // One update at a time per project (opening, a run starting and the button may overlap).
+    const before = this.syncing.get(id) ?? Promise.resolve();
+    const next = before.catch(() => undefined).then(() => this.syncOnce(id));
+    this.syncing.set(id, next);
+    try {
+      return await next;
+    } finally {
+      if (this.syncing.get(id) === next) this.syncing.delete(id);
+    }
+  }
+
+  private async syncOnce(id: string): Promise<TeamsView> {
+    const found = this.sharedProject(id);
+    if (!found) throw new Error("Unknown shared project.");
+    const link = this.myLinks().find((l) => l.sharedProjectId === id);
+    if (!link) throw new Error("This project has no copy on this computer yet. Open it first.");
+    if (!this.deps.spawnGit) throw new Error("git is not available here.");
+    const old = this.checkouts[id]?.state;
+    this.setCheckout(id, { state: old === "failed" ? "failed" : "ready", progress: { phase: "updating", percent: null, message: `Updating from origin/${found.project.branch}…` } });
+    const r = await updateFromOrigin(this.deps.spawnGit, link.path, found.project.branch, found.project.repo);
+    this.setCheckout(id, { progress: null, sync: { ...r, at: this.now() } });
+    return this.view();
+  }
+
+  // Before a team run starts in a linked project: update from origin first (never blocks the run).
+  async syncBeforeRun(localProjectId: string): Promise<void> {
+    const link = this.linkFor(localProjectId);
+    if (!link) return;
+    try {
+      await this.syncSharedProject(link.sharedProjectId);
+    } catch {
+      /* reported on the project when it can be; the run goes ahead on the copy as it is */
+    }
   }
 
   // ---- Checkouts ----------------------------------------------------------------------------

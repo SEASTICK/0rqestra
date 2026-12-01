@@ -66,6 +66,8 @@ export interface PresenceDeps {
   onChat?: (projectId: string) => void;
   // The project's shared checklist changed, or the channel was (re)joined: read the checklist again.
   onChecklist?: (projectId: string) => void;
+  // The shared agent tree changed (or the channel joined again): read it again.
+  onTree?: (projectId: string) => void;
   // Friends' presence changed (someone came online or left, or the connection changed).
   onFriends?: (presence: FriendsPresence) => void;
   // A random id per app session; several sessions of one person each publish their own entry.
@@ -460,6 +462,7 @@ export class PresenceHub {
             this.deps.onBriefs?.(ch.projectId);
             this.deps.onChat?.(ch.projectId);
             this.deps.onChecklist?.(ch.projectId);
+            this.deps.onTree?.(ch.projectId);
           }
           if (ch.kind === "inbox") {
             ch.synced = true;
@@ -488,6 +491,7 @@ export class PresenceHub {
         if (ch.kind === "inbox" && payload.event === "friends_changed") this.deps.onFriendsChanged?.();
         if (ch.kind === "briefs" && payload.event === "message_added") this.deps.onChat?.(ch.projectId);
         if (ch.kind === "briefs" && payload.event === "checklist_changed") this.deps.onChecklist?.(ch.projectId);
+        if (ch.kind === "briefs" && payload.event === "tree_changed") this.deps.onTree?.(ch.projectId);
         return;
       case "presence_diff": {
         if (ch.kind !== "presence") return;

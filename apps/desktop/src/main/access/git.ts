@@ -99,6 +99,10 @@ export async function gitPush(run: GitRunner, folder: string): Promise<{ branch:
   const r = await run(cwd, args, 120_000);
   if (r.code !== 0) {
     const auth = /authentication|permission denied|could not read username|403|401/i.test(r.out);
+    // Someone else pushed first. Never forced: their commits and these both stay.
+    if (/\[rejected\]|non-fast-forward|fetch first|failed to push some refs/i.test(r.out) && !auth) {
+      throw new Error(`GitHub has newer commits on ${state.branch} that this copy does not have yet (someone else pushed first), so the push was refused. Nothing was lost: your commits are still here. Update from origin/${state.branch} (or git pull), resolve any conflict, then push again.\n${r.out.trim()}`);
+    }
     throw new Error(auth ? `git could not sign in to push. Push once in a terminal to sign in, then try again.\n${r.out.trim()}` : `git push failed: ${r.out.trim()}`);
   }
   return { branch: state.branch, output: r.out.trim() };

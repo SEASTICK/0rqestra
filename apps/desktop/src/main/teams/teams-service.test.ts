@@ -9,6 +9,7 @@ import { LinkStore, SessionStore, type SecretBox } from "./local-store";
 import type { PresenceTarget } from "./presence";
 import type { FetchLike } from "./supabase-api";
 import { TeamsService, type TeamsView } from "./teams-service";
+import { gitSpawner } from "./shared-checkout";
 
 // The Teams flow for two people on two computers, against a stand-in for Supabase that applies the
 // same rules as the migration's functions (supabase/tests checks the real database). Checkouts are
@@ -68,6 +69,8 @@ class FakeSupabase {
   // Team chat (migration …_team_chat.sql). chatMissing: a server without that migration.
   messages: { id: string; project_id: string; author_id: string; author_name: string; kind: string; body: string; created_at: string }[] = [];
   chatMissing = false;
+  // The shared agent tree (migration …_shared_project_tree.sql).
+  trees = new Map<string, { tree: unknown; version: number; updated_by: string; updated_at: string }>();
 
   fetch: FetchLike = async (url, init) => {
     if (this.offline) throw new Error("offline");
@@ -159,6 +162,21 @@ class FakeSupabase {
       for (const m of this.members) if (m.team_id === teamId) m.role = m.user_id === to ? "owner" : m.user_id === me ? "member" : m.role;
       this.teams.find((t) => t.id === teamId)!.owner_id = to;
       return reply(204, undefined);
+    }
+    if (init.method === "GET" && u.pathname === "/rest/v1/project_trees") {
+      const ids = (/^in\.\((.*)\)$/.exec(u.searchParams.get("project_id") ?? "")?.[1] ?? "").split(",");
+      return reply(200, [...this.trees].filter(([id]) => ids.includes(id) && this.projects.some((p) => p.id === id && isMember(p.team_id))).map(([project_id, t]) => ({ project_id, ...t })));
+    }
+    if (u.pathname === "/rest/v1/rpc/save_project_tree") {
+      const id = String(body.p_project_id);
+      const project = this.projects.find((p) => p.id === id);
+      if (!project || !isMember(project.team_id)) return pgError(403, "42501", "not_project_member");
+      const old = this.trees.get(id);
+      const base = Number(body.p_base_version);
+      if ((old?.version ?? 0) !== base) return reply(200, [{ outcome: "conflict", version: old?.version ?? 0, tree: old?.tree ?? null, updated_by: old?.updated_by ?? null, updated_at: old?.updated_at ?? null }]);
+      const next = { tree: body.p_tree, version: base + 1, updated_by: me, updated_at: new Date(this.now).toISOString() };
+      this.trees.set(id, next);
+      return reply(200, [{ outcome: "saved", version: next.version, tree: null, updated_by: me, updated_at: next.updated_at }]);
     }
     if (init.method === "GET" && u.pathname === "/rest/v1/teams") {
       return reply(200, this.teams.filter((t) => isMember(t.id)).map((t) => ({
@@ -527,7 +545,7 @@ const box: SecretBox = {
 };
 
 // One "computer": its own user-data folder and its own Teams service.
-function computer(name: string, server: FakeSupabase, now = () => server.now) {
+function computer(name: string, server: FakeSupabase, now = () => server.now, extra: Partial<ConstructorParameters<typeof TeamsService>[0]> = {}) {
   const dir = path.join(tmp, `userdata-${name}-${crypto.randomUUID()}`);
   const make = () => {
     const events: TeamsView[] = [];
@@ -546,6 +564,7 @@ function computer(name: string, server: FakeSupabase, now = () => server.now) {
       onFriendTargets: (self, ids) => friendTargets.push([self, ids]),
       now,
       caseInsensitivePaths: process.platform !== "linux",
+      ...extra,
     });
     return { service, events, targets, inbox, friendTargets };
   };
@@ -1607,5 +1626,109 @@ describe("Team chat", () => {
     // Signing out leaves no chat behind for the next account.
     await a.service.signOut();
     expect(a.service.view().chat).toEqual({});
+  });
+});
+
+describe("Opening a shared project from an invitation", () => {
+  const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@example.test", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@example.test" };
+  const text = (file: string) => fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+
+  it("clones the project's repository once, reuses it on retry and restart, and shares one tree", async () => {
+    const server = new FakeSupabase();
+    // A local bare repository stands in for github.com/seastick/opened.
+    const remotes = path.join(tmp, `remotes-${crypto.randomUUID()}`) + path.sep;
+    const bare = path.join(remotes, "seastick", "opened.git");
+    fs.mkdirSync(bare, { recursive: true });
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare]);
+    const repoA = checkout(`opened-a-${crypto.randomUUID()}`, { origin: "https://github.com/seastick/opened.git" });
+    execFileSync("git", ["-C", repoA, "checkout", "-q", "-b", "main"]);
+    fs.writeFileSync(path.join(repoA, "README.md"), "hello\n");
+    execFileSync("git", ["-C", repoA, "add", "README.md"], { env: gitEnv });
+    execFileSync("git", ["-C", repoA, "commit", "-q", "-m", "first"], { env: gitEnv });
+    execFileSync("git", ["-C", repoA, "push", "-q", bare, "main"], { env: gitEnv });
+    const spawn = gitSpawner(() => gitEnv, remotes.split(path.sep).join("/"));
+    const reposB = path.join(tmp, `repos-b-${crypto.randomUUID()}`);
+    const granted: [string, string][] = [];
+    const a = computer("oa", server);
+    const b = computer("ob", server, () => server.now, { reposFolder: () => reposB, spawnGit: spawn, grantCheckout: (id, folder) => granted.push([id, folder]) });
+    await signIn(a.service, "ann@example.test");
+    await signIn(b.service, "bob@example.test");
+    const bobId = server.users.get("bob@example.test")!;
+    await a.service.sendFriendRequest("bob_user");
+    await b.service.refreshSocial();
+    await b.service.respondFriend(b.service.view().friends[0]!.requestId, true);
+    await a.service.refreshSocial();
+    const pick = await a.service.inspectFolder(repoA);
+    const va = await a.service.startProjectTogether({ friendUserId: bobId, localProjectId: "local-a", selectionId: pick.id, name: "Opened", remote: "origin" });
+    const shared = va.teams.find((t) => t.name === "Opened")!.projects[0]!;
+    const projectId = shared.id;
+    expect(shared).toMatchObject({ branch: "main", repoUrl: "https://github.com/seastick/opened.git" });
+    // Ann's tree becomes the shared one.
+    const tree = { nodes: [{ id: "manager", name: "Manager", role: "Manager" }, { id: "b1", name: "Builder", role: "Builder" }], edges: [{ id: "e1", from: "manager", to: "b1" }] };
+    expect((await a.service.saveTree(projectId, tree, 0)).outcome).toBe("saved");
+
+    await b.service.refreshSocial();
+    const invite = b.service.view().projectInvites[0]!;
+    await b.service.respondProjectInvite(invite.id, true);
+
+    // Bob opens it: no folder picker, the repository is cloned into the folder for repositories.
+    const first = await b.service.openSharedProject(projectId);
+    expect(first).toMatchObject({ localProjectId: `shared-${projectId}`, reused: false, path: path.join(reposB, "opened") });
+    expect(text(path.join(reposB, "opened", "README.md"))).toBe("hello\n");
+    expect(first.view.teams[0]!.projects[0]!.link).toMatchObject({ localProjectId: `shared-${projectId}`, state: "linked", branch: "main" });
+    expect(first.view.trees[projectId]).toMatchObject({ version: 1, graph: tree });
+    expect(granted).toEqual([[`shared-${projectId}`, path.join(reposB, "opened")]]);
+    expect(first.view.checkouts[projectId]?.state).toBe("ready");
+
+    // Twice at once, again, and after a restart: the same project, link and folder.
+    const [x, y] = await Promise.all([b.service.openSharedProject(projectId), b.service.openSharedProject(projectId)]);
+    expect([x.localProjectId, y.localProjectId]).toEqual([`shared-${projectId}`, `shared-${projectId}`]);
+    expect(x.reused).toBe(true);
+    const restarted = b.restart();
+    await restarted.service.refresh();
+    const again = await restarted.service.openSharedProject(projectId);
+    expect(again).toMatchObject({ localProjectId: `shared-${projectId}`, reused: true, path: path.join(reposB, "opened") });
+    expect(fs.readdirSync(reposB)).toEqual(["opened"]);
+    const links = JSON.parse(fs.readFileSync(path.join(b.dir, "links.json"), "utf8")) as { links: { sharedProjectId: string }[] };
+    expect(links.links.filter((l) => l.sharedProjectId === projectId)).toHaveLength(1);
+
+    // Bob changes the tree; Ann sees it. Ann's save based on the old version is refused with Bob's tree.
+    const bobs = { ...tree, nodes: [...tree.nodes, { id: "t1", name: "Tester", role: "Tester" }] };
+    expect((await restarted.service.saveTree(projectId, bobs, 1)).outcome).toBe("saved");
+    await a.service.refreshTrees(projectId);
+    expect(a.service.view().trees[projectId]).toMatchObject({ version: 2, graph: bobs });
+    const stale = await a.service.saveTree(projectId, tree, 1);
+    expect(stale).toMatchObject({ outcome: "conflict", version: 2, graph: bobs });
+
+    // Update from origin/main: Ann pushes, Bob's copy fast-forwards. (The first call waits for the
+    // update that opening started in the background: updates of one project run one at a time.)
+    expect((await restarted.service.syncSharedProject(projectId)).checkouts[projectId]?.sync?.status).toBe("up_to_date");
+    fs.writeFileSync(path.join(repoA, "README.md"), "hello again\n");
+    execFileSync("git", ["-C", repoA, "commit", "-q", "-am", "second"], { env: gitEnv });
+    execFileSync("git", ["-C", repoA, "push", "-q", bare, "main"], { env: gitEnv });
+    const synced = await restarted.service.syncSharedProject(projectId);
+    expect(synced.checkouts[projectId]?.sync).toMatchObject({ status: "updated" });
+    expect(text(path.join(reposB, "opened", "README.md"))).toBe("hello again\n");
+  });
+
+  it("says what to fix when the repository cannot be cloned, and a retry works once it can", async () => {
+    const server = new FakeSupabase();
+    const remotes = path.join(tmp, `remotes-${crypto.randomUUID()}`) + path.sep;
+    const spawn = gitSpawner(() => process.env, remotes.split(path.sep).join("/"));
+    const reposB = path.join(tmp, `repos-f-${crypto.randomUUID()}`);
+    const a = computer("fa", server, () => server.now, { reposFolder: () => reposB, spawnGit: spawn });
+    await signIn(a.service, "fay@example.test");
+    const va = await a.service.createTeam("Missing");
+    const team = va.teams.find((t) => t.name === "Missing")!;
+    const projectId = crypto.randomUUID();
+    server.projects.push({ id: projectId, team_id: team.id, name: "Missing", repo_owner: "seastick", repo_name: "missing", repo_key: "github.com/seastick/missing" });
+    await a.service.refresh();
+    await expect(a.service.openSharedProject(projectId)).rejects.toThrow(/Retry/);
+    expect(a.service.view().checkouts[projectId]).toMatchObject({ state: "failed" });
+    expect(fs.existsSync(path.join(reposB, "missing"))).toBe(false);
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", path.join(remotes, "seastick", "missing.git")]);
+    const r = await a.service.openSharedProject(projectId);
+    expect(r.localProjectId).toBe(`shared-${projectId}`);
+    expect(a.service.view().checkouts[projectId]).toMatchObject({ state: "ready", problem: null });
   });
 });

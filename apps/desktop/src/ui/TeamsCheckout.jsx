@@ -37,6 +37,44 @@ export function CheckoutPicker({ api, notify, selection, onSelection }) {
   );
 }
 
+// This computer's copy of a shared project: cloning progress, what went wrong with Retry, and the last
+// update from origin/<branch> (conflicts and local edits are listed, never overwritten).
+export function SharedCheckoutStatus({ api, project, view, onOpen, onView, notify }) {
+  const [pending, run] = useAction(notify);
+  const c = view?.checkouts?.[project.id] || null;
+  const branch = project.branch || 'main';
+  const sync = c?.sync || null;
+  const linked = project.link?.state === 'linked';
+  return (
+    <div className="shared-checkout" aria-live="polite">
+      {c?.progress && (
+        <div className="shared-checkout-progress">
+          <span>{c.progress.message}</span>
+          {typeof c.progress.percent === 'number' && <progress max="100" value={c.progress.percent} aria-label="Progress">{c.progress.percent}%</progress>}
+        </div>
+      )}
+      {c?.state === 'failed' && c.problem && (
+        <div className="setup-error" role="alert">
+          <span>{c.problem}</span>
+          <button type="button" className="button" disabled={pending} onClick={() => run(() => onOpen(project))}>Retry</button>
+        </div>
+      )}
+      {linked && !c?.progress && (
+        <p className="provider-line">
+          {project.link.path}{project.link.branch ? ` · ${project.link.branch}` : ''}
+          {' · '}<button type="button" className="fr-link-button" disabled={pending} onClick={() => run(async () => onView(await api.syncShared(project.id)))}>Update from origin/{branch}</button>
+        </p>
+      )}
+      {sync && !c?.progress && (
+        <div className={['conflict', 'local_changes', 'failed', 'other_branch'].includes(sync.status) ? 'setup-error' : 'provider-line'} role={sync.status === 'conflict' ? 'alert' : undefined}>
+          <span>{sync.message}</span>
+          {sync.files?.length > 0 && <ul className="shared-checkout-files">{sync.files.slice(0, 10).map((f) => <li key={f}><code>{f}</code></li>)}{sync.files.length > 10 && <li>and {sync.files.length - 10} more</li>}</ul>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ProjectSelect({ choices, value, onChange, newName }) {
   return (
     <label className="teams-field">0rqestra project on this computer

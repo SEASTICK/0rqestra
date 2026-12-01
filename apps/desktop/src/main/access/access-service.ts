@@ -133,6 +133,17 @@ export class AccessService {
     return this.store.project(projectId).folders.map((f) => f.path);
   }
 
+  // A shared project's checkout, cloned or linked by 0rqestra itself: granted with changes allowed
+  // (each change is still reviewed before it is applied) the first time. A folder the user already
+  // has, or made read-only, stays as they set it.
+  grantCheckout(projectId: string, folder: string): void {
+    const real = fs.realpathSync.native(folder).toLowerCase();
+    if (this.store.project(projectId).folders.some((f) => f.path.toLowerCase() === real)) return;
+    const view = this.store.addFolder(projectId, folder);
+    const added = view.folders.find((f) => f.path.toLowerCase() === real);
+    if (added) this.store.setFolderWrite(projectId, added.id, true);
+  }
+
   recent(projectId: string): AccessEvent[] {
     return [...(this.log.get(projectId) ?? [])].reverse();
   }

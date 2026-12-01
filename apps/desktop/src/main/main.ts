@@ -9,7 +9,7 @@ import { registerTeamIpc } from "./team/team-ipc";
 import { registerCapabilitiesIpc } from "./capabilities/capabilities-ipc";
 import { createConnectionService, registerConnectionsIpc } from "./connections/connections-ipc";
 import { registerAccountsIpc } from "./accounts/accounts-ipc";
-import { registerTeamsIpc, setProjectFolders } from "./teams/teams-ipc";
+import { registerTeamsIpc, setCheckoutGrant, setProjectFolders } from "./teams/teams-ipc";
 import { registerCanvasIpc } from "./canvas/canvas-ipc";
 import { projectWorkspace } from "./team/workspace";
 import fs from "node:fs";
@@ -140,6 +140,7 @@ teamNow = (projectId) => [teams.service.teamNow(projectId), accessService()?.ove
 // Computer access stays on this computer; Teams only answers which checkout is linked and what is reserved.
 const access = registerAccessIpc(isFromMainWindow, () => mainWindow, { linkFor: (id) => teams.service.linkFor(id), reservedByOthers: (id, paths) => teams.service.reservedByOthers(id, paths) });
 setProjectFolders((id) => access.folderPaths(id));
+setCheckoutGrant((id, folder) => access.grantCheckout(id, folder));
 // Work directly: the project's folder that allows changes, else the project's own folder in the app (the
 // team's workspace), so a project without a folder on this computer (a school report) can still use it.
 setWorkFolder((id) => access.directFolder(id) ?? ensureDir(projectWorkspace(app.getPath("userData"), id)));

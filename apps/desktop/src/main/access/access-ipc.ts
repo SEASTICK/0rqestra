@@ -10,6 +10,7 @@ import { suggestedChecks } from "./folder-info";
 import { ghEnv, currentBranch, GithubClient, releaseWorkflows, isSyncedFolder, REPO_NAME } from "../github/github";
 import { openTerminalWindow } from "../accounts/terminal";
 import { useAccess } from "./registry";
+import { reposFolder, reposFolderFile } from "../github/repos-folder";
 
 // Electron wiring for Project → Computer access. Requests come only from the app's window, and the
 // window never sends a path: a folder is granted only after the user chose it in the system's folder
@@ -131,16 +132,8 @@ export function registerAccessIpc(
       : { title: "0rqestra: sign in to GitHub", intro: ["This window runs gh's own sign-in. 0rqestra never sees your password or token.", "Choose GitHub.com, HTTPS, and Login with a web browser. Say yes to authenticating git."], command, confirm: false }, ghEnv());
   });
   // Where cloned repositories go: ~/repos unless the user chose another folder (kept in the app's own data).
-  const folderFile = () => path.join(app.getPath("userData"), "github-folder.json");
-  const githubFolder = (): string => {
-    try {
-      const saved = (JSON.parse(fs.readFileSync(folderFile(), "utf8")) as { parent?: unknown }).parent;
-      if (typeof saved === "string" && path.isAbsolute(saved)) return saved;
-    } catch {
-      /* none chosen yet */
-    }
-    return path.join(os.homedir(), "repos");
-  };
+  const folderFile = () => reposFolderFile(app.getPath("userData"));
+  const githubFolder = (): string => reposFolder(app.getPath("userData"));
   const folderInfo = () => ({ path: githubFolder(), synced: isSyncedFolder(githubFolder()) });
   ipcMain.handle("github:folder", (event) => {
     guard(event);

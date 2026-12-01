@@ -6,7 +6,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AccountForms, UsernameForm } from './AccountWelcome.jsx';
 import { candidateState, errorText, friendGroups, friendLabel, friendStatus, friendsLayout, friendsTabCounts, incomingProjectInvites, incomingTeamInvites, initialsOf, projectChoices, projectInvitesWith, projectsTogether, repoName, sendOutcomeText, togetherChoices, togetherStatus } from './teams-ui.mjs';
-import { CheckoutPicker, LinkCheckout, ProjectSelect } from './TeamsCheckout.jsx';
+import { CheckoutPicker, ProjectSelect, SharedCheckoutStatus } from './TeamsCheckout.jsx';
 import { USERNAME_RULE, cleanUsername } from './account-ui.mjs';
 
 function useAction(notify) {
@@ -109,29 +109,25 @@ function StartTogether({ api, friend, view, projects, onCreateProject, notify, o
   );
 }
 
-// One shared project we are both in: membership, their presence and my checkout, each on its own,
-// and "Open shared project" (which first links this computer's checkout if there is none yet).
-function TogetherProject({ api, view, project, team, friend, projects, onCreateProject, onOpenProject, notify, onView }) {
-  const [linking, setLinking] = useState(false);
+// One shared project we are both in: membership, their presence and my copy, each on its own, and
+// "Open shared project": the project decides the repository, so 0rqestra clones it (or reuses the copy
+// already on this computer) and opens the same project and tree as everyone else. No folder picker.
+function TogetherProject({ api, view, project, team, friend, onOpenShared, notify, onView }) {
   const status = togetherStatus(view, project, friend.userId);
-  const open = () => (project.link?.state === 'linked' ? onOpenProject?.(project.link.localProjectId) : setLinking(true));
+  const working = view?.checkouts?.[project.id]?.state === 'working';
+  const open = () => onOpenShared?.(project);
   return (
     <div className="fr-project">
       <div className="fr-project-head">
         <span className="fr-project-main"><strong>{project.name}</strong><small>{repoLine(project.repo)} · team {team.name}</small></span>
-        {!linking && <button type="button" className="fr-primary" onClick={open}>Open shared project</button>}
+        <button type="button" className="fr-primary" disabled={working} onClick={open}>{working ? 'Opening…' : 'Open shared project'}</button>
       </div>
       <div className="fr-badges">
         <span className="fr-badge fr-badge-good">Member</span>
         <span className={`fr-badge ${status.presence === 'online' ? 'fr-badge-good' : ''}`}>{status.presence === 'unknown' ? 'Status unknown' : status.presence === 'online' ? 'Online' : 'Offline'}</span>
         <span className={`fr-badge ${status.myCheckout === 'ready' ? 'fr-badge-good' : 'fr-badge-warn'}`}>Your checkout: {status.myCheckout}</span>
       </div>
-      {linking && (
-        <div className="fr-link">
-          <p className="fr-muted">Open it on this computer by choosing your own copy of {repoName(project.repo)}. No copy yet? Clone it first (New project → From GitHub, or git clone). Your folder and branch stay on this computer.</p>
-          <LinkCheckout api={api} project={project} teams={view.teams} projects={projects} onCreateProject={onCreateProject} notify={notify} onView={onView} onDone={() => setLinking(false)}/>
-        </div>
-      )}
+      <SharedCheckoutStatus api={api} project={project} view={view} onOpen={onOpenShared} onView={onView} notify={notify}/>
     </div>
   );
 }
@@ -230,7 +226,7 @@ function AddFriendDialog({ api, onView, onClose, onRespond }) {
 }
 
 // The selected friend: who, the projects we share, invitations waiting, and starting a new one.
-function FriendDetail({ api, friend, view, projects, onCreateProject, onOpenProject, notify, onView, starting, setStarting, onRemove, onBack }) {
+function FriendDetail({ api, friend, view, projects, onCreateProject, onOpenShared, notify, onView, starting, setStarting, onRemove, onBack }) {
   const [pending, run] = useAction(notify);
   const waiting = projectInvitesWith(view, friend.userId, 'outgoing');
   const together = projectsTogether(view, friend.userId);
@@ -256,7 +252,7 @@ function FriendDetail({ api, friend, view, projects, onCreateProject, onOpenProj
       </div>}
       <div className="fr-block">
         <h3>Shared projects</h3>
-        {together.length ? together.map(({ project, team }) => <TogetherProject key={project.id} api={api} view={view} project={project} team={team} friend={friend} projects={projects} onCreateProject={onCreateProject} onOpenProject={onOpenProject} notify={notify} onView={onView}/>)
+        {together.length ? together.map(({ project, team }) => <TogetherProject key={project.id} api={api} view={view} project={project} team={team} friend={friend} onOpenShared={onOpenShared} notify={notify} onView={onView}/>)
           : <p className="fr-muted">No shared projects yet. Start one together; {friendLabel(friend).name} joins when they accept.</p>}
       </div>
     </section>
@@ -266,7 +262,7 @@ function FriendDetail({ api, friend, view, projects, onCreateProject, onOpenProj
 // Like Discord: Online and All list your friends; Pending holds friend requests and project invitations.
 const TABS = [['online', 'Online'], ['all', 'All'], ['pending', 'Pending']];
 
-export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, projects = [], onCreateProject, onOpenProject, focus = null }) {
+export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, projects = [], onCreateProject, onOpenShared, focus = null }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.teams : null;
   const onView = (v) => { if (v && typeof v === 'object' && v.status) setView(v); };
   const [pending, run] = useAction(notify);
@@ -385,7 +381,7 @@ export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, pr
             );
           })()}
           {showDetail && (
-            <FriendDetail key={selected.userId} api={api} friend={selected} view={view} projects={projects} onCreateProject={onCreateProject} onOpenProject={onOpenProject} notify={notify} onView={onView}
+            <FriendDetail key={selected.userId} api={api} friend={selected} view={view} projects={projects} onCreateProject={onCreateProject} onOpenShared={onOpenShared} notify={notify} onView={onView}
               starting={starting} setStarting={setStarting} onRemove={() => remove(selected)} onBack={layout === 'one' ? () => setDetailOpen(false) : null}/>
           )}
         </div>
@@ -440,8 +436,11 @@ export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, pr
                       <button type="button" className="fr-primary fr-small" disabled={pending} onClick={() => run(async () => {
                         const r = await api.respondProjectInvite(i.id, true);
                         onView(r.view);
-                        notify?.(`You joined ${i.projectName}.`);
+                        notify?.(`You joined ${i.projectName}. Getting its repository…`);
                         setTab('all'); setSelectedId(i.userId); setStarting(false); setDetailOpen(true);
+                        // Opens the same project and tree; the repository is cloned here (progress and Retry show on the project).
+                        const joined = (r.view?.teams || []).flatMap((t) => t.projects || []).find((p) => p.id === (r.projectId || i.projectId));
+                        if (joined) void onOpenShared?.(joined);
                       })}>Accept</button>
                       <button type="button" className="fr-secondary fr-small" disabled={pending} onClick={() => run(async () => { const r = await api.respondProjectInvite(i.id, false); onView(r.view); })}>Decline</button>
                     </span>

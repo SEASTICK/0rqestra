@@ -16,6 +16,8 @@ import { LinkStore, SessionStore } from "./local-store";
 import type { FetchLike } from "./supabase-api";
 import { loadTeamsConfig } from "./teams-config";
 import { TeamsService } from "./teams-service";
+import { gitSpawner } from "./shared-checkout";
+import { reposFolder } from "../github/repos-folder";
 
 // Electron wiring for Teams. Every request is accepted only from the app's own window. The window
 // never sends a folder path: folders are chosen in the system dialog opened here, and the window
@@ -42,6 +44,11 @@ export interface TeamsWiring {
 let projectFolders: (localProjectId: string) => string[] = () => [];
 export function setProjectFolders(fn: (localProjectId: string) => string[]): void {
   projectFolders = fn;
+}
+// Lets a project's agents work in its shared checkout (Computer access), set once access is wired.
+let grantCheckout: (localProjectId: string, folder: string) => void = () => undefined;
+export function setCheckoutGrant(fn: (localProjectId: string, folder: string) => void): void {
+  grantCheckout = fn;
 }
 
 export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null): TeamsWiring {
@@ -81,6 +88,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       onFriendsChanged: () => void service.refreshSocial(),
       onChat: (projectId) => void service.refreshChat(projectId),
       onChecklist: (projectId) => void service.refreshChecklist(projectId),
+      onTree: (projectId) => void service.refreshTrees(projectId),
       onFriends: (presence) => service.setFriendsPresence(presence),
     });
     hub.setActive(activity.isActive());
@@ -155,6 +163,9 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     links: new LinkStore(path.join(dir(), "links.json")),
     git: gitRunner(() => toolEnvironment.env()),
     caseInsensitivePaths: process.platform === "win32" || process.platform === "darwin",
+    reposFolder: () => reposFolder(app.getPath("userData")),
+    spawnGit: gitSpawner(() => toolEnvironment.env(), process.env.ORQESTRA_GIT_URL_BASE || null),
+    grantCheckout: (localProjectId, folder) => grantCheckout(localProjectId, folder),
     emit: (view) => {
       const window = getWindow();
       if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("teams:event", { view });
@@ -296,6 +307,26 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   ipcMain.handle("teams:revoke-project-invite", (event, inviteId: unknown) => {
     guard(event);
     return service.revokeProjectInvite(inviteId);
+  });
+  // Opens a shared project on this computer: its repository is cloned (or the existing copy reused)
+  // into the folder for repositories. The window sends the shared project's id only.
+  ipcMain.handle("teams:open-shared", (event, sharedProjectId: unknown) => {
+    guard(event);
+    return service.openSharedProject(sharedProjectId);
+  });
+  ipcMain.handle("teams:sync-shared", (event, sharedProjectId: unknown) => {
+    guard(event);
+    return service.syncSharedProject(sharedProjectId);
+  });
+  // The shared agent tree: saved with the version it was based on (see save_project_tree).
+  ipcMain.handle("teams:save-tree", (event, sharedProjectId: unknown, graph: unknown, baseVersion: unknown) => {
+    guard(event);
+    return service.saveTree(sharedProjectId, graph, baseVersion);
+  });
+  ipcMain.handle("teams:refresh-tree", async (event, sharedProjectId: unknown) => {
+    guard(event);
+    await service.refreshTrees(typeof sharedProjectId === "string" ? sharedProjectId : undefined);
+    return service.view();
   });
   // Opens the system folder dialog. Returns null when the user cancels.
   ipcMain.handle("teams:choose-checkout", async (event) => {
@@ -452,7 +483,11 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   });
   return {
     service,
-    beforeStart: (info) => coordinator.beforeStart(info),
+    beforeStart: async (info) => {
+      // Shared projects start from the newest origin/<branch> when that overwrites nothing.
+      await service.syncBeforeRun(info.localProjectId);
+      return coordinator.beforeStart(info);
+    },
     onRunEvent: async (info, event) => {
       // The runner has stopped writing when it reports the run finished: release after that.
       if (event.type === "run-finished") void coordinator.onRunFinished(info.runId);

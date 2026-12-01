@@ -140,6 +140,11 @@ contextBridge.exposeInMainWorld("orqestra", {
       }),
     respondProjectInvite: (inviteId: string, accept: boolean) => ipcRenderer.invoke("teams:respond-project-invite", String(inviteId), accept === true),
     revokeProjectInvite: (inviteId: string) => ipcRenderer.invoke("teams:revoke-project-invite", String(inviteId)),
+    // Opening a shared project: clones (or reuses) its repository, no folder picker; and the shared tree.
+    openShared: (sharedProjectId: string) => ipcRenderer.invoke("teams:open-shared", String(sharedProjectId)),
+    syncShared: (sharedProjectId: string) => ipcRenderer.invoke("teams:sync-shared", String(sharedProjectId)),
+    saveTree: (sharedProjectId: string, graph: unknown, baseVersion: number) => ipcRenderer.invoke("teams:save-tree", String(sharedProjectId), graph, Number(baseVersion)),
+    refreshTree: (sharedProjectId?: string) => ipcRenderer.invoke("teams:refresh-tree", sharedProjectId === undefined ? undefined : String(sharedProjectId)),
     chooseCheckout: () => ipcRenderer.invoke("teams:choose-checkout"),
     projectCheckout: (localProjectId: string) => ipcRenderer.invoke("teams:project-checkout", String(localProjectId)),
     chooseRemote: (selectionId: string, remote: string) => ipcRenderer.invoke("teams:choose-remote", String(selectionId), String(remote)),
