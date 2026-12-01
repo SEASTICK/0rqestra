@@ -93,6 +93,11 @@ contextBridge.exposeInMainWorld("orqestra", {
   // Teams (main/teams/teams-ipc.ts): sign in with an email code, create and join teams, and link
   // this computer's checkout to a shared project. The page never sends a folder path or a token:
   // folders are chosen in the system dialog and referred to by the id that comes back.
+  // This computer's folders for the in-app folder menus; the window chooses by id, never by path.
+  folders: {
+    list: (kind?: string) => ipcRenderer.invoke("folders:list", kind === "roots" ? "roots" : "folders"),
+    browse: (title?: string) => ipcRenderer.invoke("folders:browse", typeof title === "string" ? title.slice(0, 100) : undefined),
+  },
   teams: {
     status: (refresh?: boolean) => ipcRenderer.invoke("teams:status", refresh === true),
     sendCode: (email: string, options?: { mode?: string; username?: string }) =>
@@ -140,7 +145,7 @@ contextBridge.exposeInMainWorld("orqestra", {
       }),
     respondProjectInvite: (inviteId: string, accept: boolean) => ipcRenderer.invoke("teams:respond-project-invite", String(inviteId), accept === true),
     revokeProjectInvite: (inviteId: string) => ipcRenderer.invoke("teams:revoke-project-invite", String(inviteId)),
-    chooseCheckout: () => ipcRenderer.invoke("teams:choose-checkout"),
+    chooseCheckout: (choiceId: string) => ipcRenderer.invoke("teams:choose-checkout", String(choiceId)),
     projectCheckout: (localProjectId: string) => ipcRenderer.invoke("teams:project-checkout", String(localProjectId)),
     chooseRemote: (selectionId: string, remote: string) => ipcRenderer.invoke("teams:choose-remote", String(selectionId), String(remote)),
     registerProject: (payload: unknown) => ipcRenderer.invoke("teams:register-project", payload),
@@ -180,18 +185,18 @@ contextBridge.exposeInMainWorld("orqestra", {
   },
   access: {
     view: (projectId: string) => ipcRenderer.invoke("access:view", String(projectId)),
-    addFolder: (projectId: string) => ipcRenderer.invoke("access:add-folder", String(projectId)),
+    addFolder: (projectId: string, choiceId: string) => ipcRenderer.invoke("access:add-folder", String(projectId), String(choiceId)),
     releaseWorkflows: (projectId: string) => ipcRenderer.invoke("access:release-workflows", String(projectId)),
     publishRelease: (projectId: string, file: string) => ipcRenderer.invoke("access:publish-release", String(projectId), String(file)),
     addCheckout: (projectId: string) => ipcRenderer.invoke("access:add-checkout", String(projectId)),
-    setupFolder: (projectId: string) => ipcRenderer.invoke("access:setup-folder", String(projectId)),
+    setupFolder: (projectId: string, choiceId: string) => ipcRenderer.invoke("access:setup-folder", String(projectId), String(choiceId)),
     github: {
       status: () => ipcRenderer.invoke("github:status"),
       repos: (refresh?: boolean) => ipcRenderer.invoke("github:repos", refresh === true),
       openTerminal: (kind: "install" | "signIn") => ipcRenderer.invoke("github:open-terminal", kind === "install" ? "install" : "signIn"),
       clone: (projectId: string, fullName: string) => ipcRenderer.invoke("github:clone", String(projectId), String(fullName)),
       folder: () => ipcRenderer.invoke("github:folder"),
-      chooseFolder: () => ipcRenderer.invoke("github:choose-folder"),
+      chooseFolder: (choiceId: string) => ipcRenderer.invoke("github:choose-folder", String(choiceId)),
     },
     openProjectFolder: (projectId: string) => ipcRenderer.invoke("access:open-project-folder", String(projectId)),
     setFolderWrite: (projectId: string, folderId: string, write: boolean) => ipcRenderer.invoke("access:set-folder-write", String(projectId), String(folderId), write === true),

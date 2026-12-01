@@ -1,7 +1,7 @@
 import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
-import { app, dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { app, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { projectWorkspace } from "../team/workspace";
 import { AccessService } from "./access-service";
 import { AccessStore } from "./access-store";
@@ -10,10 +10,11 @@ import { suggestedChecks } from "./folder-info";
 import { ghEnv, currentBranch, GithubClient, releaseWorkflows, isSyncedFolder, REPO_NAME } from "../github/github";
 import { openTerminalWindow } from "../accounts/terminal";
 import { useAccess } from "./registry";
+import { addKnownFolders, folderChoices } from "../folders/folders-ipc";
 
 // Electron wiring for Project → Computer access. Requests come only from the app's window, and the
-// window never sends a path: a folder is granted only after the user chose it in the system's folder
-// picker (or, for a linked checkout, the path main already knows). Permissions live here in the
+// window never sends a path: a folder is granted only after the user chose it in the app's folder
+// menu (main lists the folders and the window sends back an id) (or, for a linked checkout, the path main already knows). Permissions live here in the
 // main process and are enforced where files are read or written and commands run (access-service).
 
 const PROJECT_ID = /^[A-Za-z0-9_-]{1,80}$/;
@@ -35,6 +36,7 @@ export function registerAccessIpc(
     onChanges: (projectId) => send("access:event", { projectId, kind: "changes" }),
     git: gitRunner(path.join(base(), "git-no-hooks")),
   });
+  addKnownFolders(() => service.store.allFolderPaths());
   useAccess(service);
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
@@ -70,30 +72,21 @@ export function registerAccessIpc(
     return state(project(projectId));
   });
   // "Add folder": the system's folder picker. Granted read-only.
-  ipcMain.handle("access:add-folder", async (event, projectId: unknown) => {
+  ipcMain.handle("access:add-folder", async (event, projectId: unknown, choiceId: unknown) => {
     guard(event);
     const id = project(projectId);
-    const window = getWindow();
-    const options = { title: "Choose a folder agents may read", properties: ["openDirectory" as const] };
-    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
-    const chosen = result.filePaths[0];
-    if (result.canceled || !chosen) return state(id);
-    service.store.addFolder(id, chosen);
+    // The folder chosen in the app's own folder menu (by id; the window never sends a path).
+    service.store.addFolder(id, folderChoices.resolve(choiceId));
     send("access:event", { projectId: id, kind: "folders" });
     return state(id);
   });
   // "Work in a folder": the folder picker, then the folder is granted with changes allowed (each change is
   // still reviewed before it is applied). Returns the checks the folder's own setup offers, for the user
   // to approve or not; nothing runs until they do.
-  ipcMain.handle("access:setup-folder", async (event, projectId: unknown) => {
+  ipcMain.handle("access:setup-folder", async (event, projectId: unknown, choiceId: unknown) => {
     guard(event);
     const id = project(projectId);
-    const window = getWindow();
-    const options = { title: "Choose the folder of the app to work on", properties: ["openDirectory" as const] };
-    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
-    const chosen = result.filePaths[0];
-    if (result.canceled || !chosen) return null;
-    return setupAt(id, chosen);
+    return setupAt(id, folderChoices.resolve(choiceId));
   });
   // GitHub: the user's repositories through the official `gh` (github/github.ts), and one cloned into a
   // folder chosen in the system's picker, then set up like any folder. Nothing here sees a password or token.
@@ -146,15 +139,9 @@ export function registerAccessIpc(
     guard(event);
     return folderInfo();
   });
-  ipcMain.handle("github:choose-folder", async (event) => {
+  ipcMain.handle("github:choose-folder", async (event, choiceId: unknown) => {
     guard(event);
-    const window = getWindow();
-    const start = githubFolder();
-    const options = { title: "Choose where cloned repositories are put", defaultPath: fs.existsSync(start) ? start : os.homedir(), properties: ["openDirectory" as const, "createDirectory" as const] };
-    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
-    const chosen = result.filePaths[0];
-    if (result.canceled || !chosen) return folderInfo();
-    fs.writeFileSync(folderFile(), JSON.stringify({ parent: chosen }));
+    fs.writeFileSync(folderFile(), JSON.stringify({ parent: folderChoices.resolve(choiceId) }));
     return folderInfo();
   });
   ipcMain.handle("github:clone", async (event, projectId: unknown, fullName: unknown) => {

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { FolderMenu } from './FolderMenu.jsx';
 import { checklist } from './onboarding.mjs';
 
 // "Get started" at the top of a new project's chat (onboarding.mjs decides each step from real state).
@@ -29,7 +30,7 @@ export function GetStarted({ project, graph, providers, runChanges, Icon, notify
     if (action.kind === 'pick-folder') {
       if (!api) { notify?.('Choosing a folder works in the installed app.'); return; }
       setBusy(true);
-      try { const v = await api.addFolder(project.id); if (v?.folders) setAccess(v); } catch (e) { notify?.(errorText(e)); } finally { setBusy(false); }
+      try { const v = await api.addFolder(project.id, action.choice.id); if (v?.folders) setAccess(v); } catch (e) { notify?.(errorText(e)); } finally { setBusy(false); }
       return;
     }
     onAction(action);
@@ -49,7 +50,9 @@ export function GetStarted({ project, graph, providers, runChanges, Icon, notify
               <div className="gs-title"><strong>{s.title}</strong>{s.optional && <small>Optional if you only chat with the Manager</small>}{next === s.id && <span className="gs-badge">Next</span>}</div>
               <p className="gs-detail" title={s.detail}>{s.detail}</p>
               {(s.action || s.alt) && <div className="gs-actions">
-                {s.action && <button type="button" className={`shell-button ${next === s.id ? 'primary' : ''}`} disabled={busy} onClick={() => run(s.action)}>{s.action.label}</button>}
+                {s.action && (s.action.kind === 'pick-folder' && api
+                  ? <FolderMenu className={`shell-button ${next === s.id ? 'primary' : ''}`} disabled={busy} menuLabel="Choose the project's folder" onPick={(choice) => run({ ...s.action, choice })}>{s.action.label}</FolderMenu>
+                  : <button type="button" className={`shell-button ${next === s.id ? 'primary' : ''}`} disabled={busy} onClick={() => run(s.action)}>{s.action.label}</button>)}
                 {s.alt && <button type="button" className="shell-button" disabled={busy} onClick={() => run(s.alt)}>{s.alt.label}</button>}
               </div>}
             </div>

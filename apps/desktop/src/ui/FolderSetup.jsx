@@ -3,6 +3,7 @@
 // reaches the folder; the folder's own checks (tests, lint) can be approved in one go. Everything is
 // granted through Computer access, where it can be changed or revoked later.
 import React, { useState } from 'react';
+import { FolderMenu } from './FolderMenu.jsx';
 
 const errorText = (e) => String(e?.message || e || 'That did not work.').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -15,10 +16,10 @@ export function FolderSetup({ project, Icon, notify, onClose, onDone, initial = 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const agents = (project.graph?.nodes || []).filter((n) => n.role !== 'Manager' && n.agentKey);
-  const choose = async () => {
+  const choose = async (choice) => {
     setBusy(true); setError(null);
     try {
-      const r = await api.setupFolder(project.id);
+      const r = await api.setupFolder(project.id, choice.id);
       if (r) { setInfo(r); setChecks(new Set(r.checks.map((c) => c.command))); }
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   };
@@ -40,7 +41,7 @@ export function FolderSetup({ project, Icon, notify, onClose, onDone, initial = 
     <h2 id="dialog-title">Work in a folder</h2>
     <p className="dialog-description">{initial ? `${initial.repo || 'The repository'} is ready on this computer${initial.reused ? ' (it was already there)' : ''}.` : 'Choose the folder of an app you already have, for example your checkout of 0rqestra.'} The team reads the code and proposes changes; you see each change as a diff and decide what reaches the folder. Then you can commit and push.</p>
     {!info ? <div className="folder-step">
-      <button type="button" className="button primary-button" disabled={busy} onClick={choose}><Icon name="folder" size={15}/> {busy ? 'Choosing…' : 'Choose folder'}</button>
+      <FolderMenu className="button primary-button" disabled={busy} menuLabel="Choose the folder of the app to work on" onPick={choose}><Icon name="folder" size={15}/> {busy ? 'Choosing…' : 'Choose folder'}</FolderMenu>
     </div> : <>
       <div className="folder-chosen">
         <Icon name="folder" size={18}/>

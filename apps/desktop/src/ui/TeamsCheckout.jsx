@@ -2,6 +2,7 @@
 // the Teams page and by Friends ("Start a project together"). Paths are shown, never sent back: the
 // main process keeps each chosen folder under an id.
 import React, { useState } from 'react';
+import { FolderMenu } from './FolderMenu.jsx';
 import { errorText, projectChoices, repoName, selectionMatches } from './teams-ui.mjs';
 
 function useAction(notify) {
@@ -17,7 +18,7 @@ export function CheckoutPicker({ api, notify, selection, onSelection }) {
   const [pending, run] = useAction(notify);
   return (
     <div className="teams-picker">
-      <button type="button" className="button" disabled={pending} onClick={() => run(async () => { const s = await api.chooseCheckout(); if (s) onSelection(s); })}>{selection ? 'Choose another folder' : 'Choose checkout folder…'}</button>
+      <FolderMenu className="button" disabled={pending} gitOnly menuLabel="Choose your checkout of the repository" onPick={(choice) => run(async () => { const s = await api.chooseCheckout(choice.id); if (s) onSelection(s); })}>{selection ? 'Choose another folder' : 'Choose checkout folder…'}</FolderMenu>
       {selection && (
         <div className="teams-selection">
           <p className="setup-path" title={selection.path}>{selection.path}</p>

@@ -1,7 +1,8 @@
+import { folderChoices } from "../folders/folders-ipc";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { app, clipboard, dialog, ipcMain, net, powerMonitor, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { app, clipboard, ipcMain, net, powerMonitor, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { toolEnvironment } from "../providers/tool-env";
 import type { Plan } from "../team/plan";
 import type { TeamEvent } from "../team/runner";
@@ -18,7 +19,7 @@ import { loadTeamsConfig } from "./teams-config";
 import { TeamsService } from "./teams-service";
 
 // Electron wiring for Teams. Every request is accepted only from the app's own window. The window
-// never sends a folder path: folders are chosen in the system dialog opened here, and the window
+// never sends a folder path: folders are chosen in the app's folder menu (main lists them, the window sends an id), and the window
 // refers to the result by an id. Tokens stay in this process; the session is encrypted with the
 // operating system's key store (safeStorage) before it is written to disk.
 
@@ -297,15 +298,10 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return service.revokeProjectInvite(inviteId);
   });
-  // Opens the system folder dialog. Returns null when the user cancels.
-  ipcMain.handle("teams:choose-checkout", async (event) => {
+  // The checkout chosen in the app's own folder menu (by id; the window never sends a path).
+  ipcMain.handle("teams:choose-checkout", async (event, choiceId: unknown) => {
     guard(event);
-    const window = getWindow();
-    const options = { title: "Choose your checkout of the repository", properties: ["openDirectory" as const] };
-    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
-    const folder = result.filePaths[0];
-    if (result.canceled || result.filePaths.length !== 1 || !folder) return null;
-    return service.inspectFolder(folder);
+    return service.inspectFolder(folderChoices.resolve(choiceId));
   });
   // The project's own git checkout, from the folders it already works in: no folder dialog. Null when
   // none of them is a git repository with a GitHub remote.

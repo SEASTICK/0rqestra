@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { FolderMenu } from './FolderMenu.jsx';
 
 // Project → Computer access: the folders on this computer that this project's agents may use, what
 // each agent may do there, the checks they may run, and reviewing agent changes before they reach a
@@ -174,7 +175,7 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack }) {
       <p className="dialog-description">Folders on this computer that agents in this project may read, and where they may apply changes you reviewed. Access is given per agent, stays on this computer and is never shared with your team. Nothing is allowed until you allow it.</p>
       {onBack && <div className="review-access"><span>When agents may change the folder the run’s files should land in, go back to the run’s changes.</span><button type="button" className="button primary-button" onClick={onBack}>Back to Review changes</button></div>}
       <div className="setup-actions">
-        <button type="button" className="button primary-button" disabled={busy} onClick={() => run((a) => a.addFolder(project.id))}><Icon name="plus" size={14}/> Add folder</button>
+        <FolderMenu className="button primary-button" disabled={busy} menuLabel="Add a folder agents may read" onPick={(choice) => run((a) => a.addFolder(project.id, choice.id))}><Icon name="plus" size={14}/> Add folder</FolderMenu>
         <button type="button" className="button" disabled={busy} onClick={() => run(async (a) => { await a.openProjectFolder(project.id); return null; })}><Icon name="folder" size={14}/> Open project folder</button>
         {view?.checkout && !checkoutGranted && <button type="button" className="button" disabled={busy} onClick={() => run((a) => a.addCheckout(project.id))}>Add this computer’s checkout</button>}
       </div>
@@ -294,7 +295,7 @@ export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDi
         Use Chrome
       </label>}
       {direct && folders.length > 0 && !folders.some((f) => f.write) && view && <span className="environment-muted">Allow changes for a folder to work directly.</span>}
-      <button type="button" className="environment-add" disabled={busy} onClick={() => run((a) => a.addFolder(project.id))}><Icon name="plus" size={13}/> Add repository…</button>
+      <FolderMenu className="environment-add" disabled={busy} menuLabel="Add a repository or folder" onPick={(choice) => run((a) => a.addFolder(project.id, choice.id))}><Icon name="plus" size={13}/> Add repository…</FolderMenu>
       {(release?.workflows || []).slice(0, 1).map((wf) => <button key={wf.file} type="button" className="environment-publish" disabled={publishing} title={`Runs ${wf.name} on GitHub from ${release.branch || 'the current branch'}`} onClick={() => void publish(wf)}><Icon name="upload" size={13}/> {publishing ? 'Starting…' : 'Publish release'}</button>)}
       <button type="button" className="environment-edit" onClick={onOpen}>Manage</button>
     </div>
