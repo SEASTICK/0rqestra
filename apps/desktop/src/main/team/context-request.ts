@@ -34,11 +34,14 @@ export function resolveNeed(plan: Plan, task: PlanTask, need: ContextNeed, works
   if (need.kind === "file") {
     const file = safeRelativePath(need.ref);
     if (!file) return { kind: "refused", key, message: `"${need.ref}" is not a plain relative file in the project.` };
-    if (!readableFiles(plan, task).has(file.toLowerCase())) {
-      return { kind: "refused", key, message: `${file} is outside this task's approved scope, so it is not given. The Manager can change the plan if it is needed.` };
-    }
     const exists = listFiles(workspace).some((f) => f.toLowerCase() === file.toLowerCase());
     const owner = fileOwner(plan, file);
+    // Reading: the task's own files, earlier tasks' files, its handoff's files, and any file that is already in the
+    // project folder (course material, templates, sources). Only a file another, later task will write is refused.
+    const laterOwner = owner && owner.id !== task.id && !before.some((t) => t.id === owner.id);
+    if (laterOwner || (!exists && !readableFiles(plan, task).has(file.toLowerCase()))) {
+      return { kind: "refused", key, message: laterOwner ? `${file} is written by task ${owner.id}, which comes after this task, so it does not exist yet.` : `${file} is not in the project folder.` };
+    }
     if (!exists) {
       if (owner?.id === task.id) return { kind: "provided", key, label: `${file}`, content: "This file does not exist yet: this task creates it." };
       return { kind: "escalate", key, message: owner ? `${file} is missing: task ${owner.id} should have delivered it.` : `${file} is not in the project folder.` };

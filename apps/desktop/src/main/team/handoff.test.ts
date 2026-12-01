@@ -233,3 +233,26 @@ describe("the plan format the Manager and the Planner are shown", () => {
   });
 
 });
+
+describe("reading project files in a run", () => {
+  it("gives a file that is in the project folder even when the plan does not name it, but not a later task's file", async () => {
+    const { resolveNeed } = await import("./context-request.js");
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), "orq-scope-"));
+    fs.mkdirSync(path.join(ws, "sources/mallar"), { recursive: true });
+    fs.writeFileSync(path.join(ws, "sources/mallar/mall.md"), "Mallens text");
+    const plan = parsePlan({ goal: "g", tasks: [
+      { id: "t1", title: "a", role: "Builder", goal: "g", dependsOn: [], deliverables: ["a.md"] },
+      { id: "t2", title: "b", role: "Builder", goal: "g", dependsOn: ["t1"], deliverables: ["b.md"] },
+    ] }, ["Builder"]);
+    const need = (ref: string) => ({ kind: "file" as const, ref, task: null, why: "" });
+    const given = resolveNeed(plan, plan.tasks[0]!, need("sources/mallar/mall.md"), ws, new Map(), 5000);
+    expect(given).toMatchObject({ kind: "provided" });
+    expect((given as { content: string }).content).toContain("Mallens text");
+    expect(resolveNeed(plan, plan.tasks[0]!, need("b.md"), ws, new Map(), 5000)).toMatchObject({ kind: "refused" });
+    expect(resolveNeed(plan, plan.tasks[0]!, need("saknas.md"), ws, new Map(), 5000)).toMatchObject({ kind: "refused" });
+    fs.rmSync(ws, { recursive: true, force: true });
+  });
+});

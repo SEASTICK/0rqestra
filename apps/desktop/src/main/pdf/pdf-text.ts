@@ -1,3 +1,4 @@
+import { officeText } from "../docs/docx";
 import zlib from "node:zlib";
 
 // Plain text out of a PDF, with no third-party code: enough for lecture slides, articles and lab
@@ -326,6 +327,14 @@ export function pdfText(pdf: Buffer, maxChars = 400_000): PdfText {
 // A file as text for an agent: a PDF becomes its text (or a note when it has none), anything else is read
 // as UTF-8. Used wherever agents read project files.
 export function readableFile(buf: Buffer, name: string): string {
+  if (/\.(docx|pptx|xlsx)$/i.test(name)) {
+    try {
+      const t = officeText(buf, name);
+      return t ? `[Text from the Office file ${name}]\n${t}` : `[${name}: no text found in the file.]`;
+    } catch (error) {
+      return `[${name}: the file's text could not be read (${error instanceof Error ? error.message : String(error)}).]`;
+    }
+  }
   if (!/\.pdf$/i.test(name)) return buf.toString("utf8");
   try {
     const r = pdfText(buf);

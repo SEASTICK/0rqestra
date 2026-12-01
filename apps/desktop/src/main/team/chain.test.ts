@@ -134,14 +134,15 @@ describe("handoff chain: Researcher -> Builder -> Reviewer", () => {
     expect(builderPrompts(t.codex)[1]).toContain("Answer from Rita: Group sets by day, newest first.");
   });
 
-  it("refuses an out-of-scope file without giving it, and the task goes on", async () => {
-    const t = tools((p) => (p.includes("Details you asked for") ? deliver("index.html") : need({ kind: "file", ref: "private/notes.txt", why: "Curious" })));
+  it("gives any file that is in the project folder, refuses one that is not there, and the task goes on", async () => {
+    const t = tools((p) => (p.includes("Details you asked for") ? deliver("index.html") : need({ kind: "file", ref: "private/notes.txt", why: "Needed" })));
     const { finished } = await run(t);
     expect(finished.status).toBe("done");
-    const second = builderPrompts(t.codex)[1]!;
-    expect(second).toContain("Not given: private/notes.txt is outside this task's approved scope");
-    expect(second).not.toContain("PRIVATE-NOTES");
-    expect(finished.summary).toContain("Task b1 asked for something outside its scope");
+    expect(builderPrompts(t.codex)[1]!).toContain("PRIVATE-NOTES");
+    const none = tools((p) => (p.includes("Details you asked for") ? deliver("index.html") : need({ kind: "file", ref: "private/saknas.txt", why: "Needed" })));
+    const r2 = await run(none);
+    expect(r2.finished.status).toBe("done");
+    expect(builderPrompts(none.codex)[1]!).toContain("Not given: private/saknas.txt is not in the project folder");
   });
 
   it("shows a missing artifact as blocked, and independent tasks still finish", async () => {

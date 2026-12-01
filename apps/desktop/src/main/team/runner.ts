@@ -624,7 +624,7 @@ export class TeamRun {
       const r = resolveNeed(plan, task, need, workspace, briefs, this.limits.contextChars);
       if (r.kind === "provided") resolved.provided.push(`You asked for ${r.label}${need.why ? ` (${need.why})` : ""}:\n${r.content}`);
       else if (r.kind === "refused") {
-        resolved.provided.push(`Not given: ${r.message}`);
+        resolved.provided.push(`Not given: ${r.message}${need.kind === "question" || need.kind === "finding" ? " Do not ask this again: decide it yourself with the facts you have, state your assumption under \"unresolved\" in your brief, and deliver." : ""}`);
         this.notices.push(`Task ${task.id} asked for something outside its scope: ${r.message}`);
       } else if (r.kind === "escalate" && this.o.computer && need.kind !== "decision") {
         // With computer access the agent can look it up itself instead of waiting for the user.

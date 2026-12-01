@@ -138,3 +138,58 @@ export function markdownToDocx(md: string, title: string, now = new Date()): Buf
     { name: "word/document.xml", data: b(markdownToDocumentXml(md)) },
   ], now);
 }
+
+// ---- Reading Office files (docx, pptx, xlsx) as text ------------------------------------------------------
+
+// The files of a ZIP, by name (central directory; stored and deflated entries).
+export function unzip(buf: Buffer, wanted: (name: string) => boolean): Map<string, Buffer> {
+  const out = new Map<string, Buffer>();
+  const end = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (end < 0) throw new Error("not a ZIP file");
+  const count = buf.readUInt16LE(end + 10);
+  let p = buf.readUInt32LE(end + 16);
+  for (let i = 0; i < count && p + 46 <= buf.length; i += 1) {
+    if (buf.readUInt32LE(p) !== 0x02014b50) break;
+    const method = buf.readUInt16LE(p + 10), size = buf.readUInt32LE(p + 20), nameLen = buf.readUInt16LE(p + 28), extra = buf.readUInt16LE(p + 30), comment = buf.readUInt16LE(p + 32), local = buf.readUInt32LE(p + 42);
+    const name = buf.subarray(p + 46, p + 46 + nameLen).toString("utf8");
+    p += 46 + nameLen + extra + comment;
+    if (!wanted(name) || local + 30 > buf.length) continue;
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    const data = buf.subarray(start, start + size);
+    try {
+      out.set(name, method === 8 ? zlib.inflateRawSync(data) : data);
+    } catch {
+      /* a damaged entry is skipped */
+    }
+  }
+  return out;
+}
+
+const unesc = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n))).replace(/&amp;/g, "&");
+
+// Plain text from a Word, PowerPoint or Excel file: paragraphs, tables as rows, slides, cell values.
+export function officeText(buf: Buffer, name: string): string {
+  const kind = /\.docx$/i.test(name) ? "docx" : /\.pptx$/i.test(name) ? "pptx" : /\.xlsx$/i.test(name) ? "xlsx" : null;
+  if (!kind) throw new Error("not an Office file");
+  const files = unzip(buf, (n) => (kind === "docx" ? n === "word/document.xml" : kind === "pptx" ? /^ppt\/slides\/slide\d+\.xml$/.test(n) : /^xl\/(sharedStrings|worksheets\/sheet\d+)\.xml$/.test(n)));
+  const text = (b: Buffer | undefined) => (b ? b.toString("utf8") : "");
+  if (kind === "docx") {
+    const xml = text(files.get("word/document.xml"));
+    return unesc(xml
+      .replace(/<w:tab\/>/g, "\t").replace(/<w:br\/>/g, "\n")
+      .replace(/<\/w:p>(?=<\/w:tc>)/g, "").replace(/<\/w:tc>/g, " | ").replace(/<\/w:tr>/g, "\n")
+      .replace(/<\/w:p>/g, "\n").replace(/<[^>]+>/g, "")).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+  if (kind === "pptx") {
+    return [...files.entries()].sort((a, b) => Number(/(\d+)\.xml$/.exec(a[0])![1]) - Number(/(\d+)\.xml$/.exec(b[0])![1]))
+      .map(([n, b], i) => `--- Slide ${i + 1} ---\n${unesc(text(b).replace(/<\/a:p>/g, "\n").replace(/<[^>]+>/g, "")).replace(/\n{2,}/g, "\n").trim()}`).join("\n\n");
+  }
+  const shared = [...text(files.get("xl/sharedStrings.xml")).matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => unesc(m[1]!.replace(/<[^>]+>/g, "")));
+  return [...files.entries()].filter(([n]) => n.includes("worksheets")).sort((a, b) => a[0].localeCompare(b[0])).map(([, b], i) => {
+    const rows = [...text(b).matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)].map((r) => [...r[1]!.matchAll(/<c([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)].map((c) => {
+      const v = /<v>([\s\S]*?)<\/v>/.exec(c[2] ?? "")?.[1] ?? "";
+      return /t="s"/.test(c[1] ?? "") ? shared[Number(v)] ?? "" : unesc(v);
+    }).join("\t"));
+    return `--- Sheet ${i + 1} ---\n${rows.join("\n")}`;
+  }).join("\n\n");
+}

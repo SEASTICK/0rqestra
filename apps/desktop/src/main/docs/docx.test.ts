@@ -1,6 +1,6 @@
 import zlib from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { markdownToDocumentXml, markdownToDocx } from "./docx";
+import { markdownToDocumentXml, markdownToDocx, officeText, zip } from "./docx";
 
 // Reads a ZIP back (central directory → each file), to check what Word will open.
 function unzip(buf: Buffer): Map<string, string> {
@@ -41,5 +41,22 @@ describe("Word documents from Markdown", () => {
     expect(xml).toContain('<w:pStyle w:val="Quote"/>');
     expect(xml).toContain('<w:br w:type="page"/>');
     expect(xml).toContain("kod &lt;x&gt;");
+  });
+});
+
+describe("reading Office files as text", () => {
+  it("reads back what the app writes as Word, tables as rows", () => {
+    const text = officeText(markdownToDocx("# Mall\n\nHej **värld**.\n\n| A | B |\n|---|---|\n| 1 | 2 |\n", "Mall"), "mall.docx");
+    expect(text).toContain("Mall");
+    expect(text).toContain("Hej värld.");
+    expect(text).toContain("A | B |");
+    expect(text).toContain("1 | 2 |");
+  });
+  it("reads slides and sheets", () => {
+    const b = (n: string, d: string) => ({ name: n, data: Buffer.from(d, "utf8") });
+    const pptx = zip([b("ppt/slides/slide2.xml", "<p:sld><a:p><a:r><a:t>Andra</a:t></a:r></a:p></p:sld>"), b("ppt/slides/slide1.xml", "<p:sld><a:p><a:r><a:t>Första &amp; bäst</a:t></a:r></a:p></p:sld>")]);
+    expect(officeText(pptx, "f.pptx")).toBe("--- Slide 1 ---\nFörsta & bäst\n\n--- Slide 2 ---\nAndra");
+    const xlsx = zip([b("xl/sharedStrings.xml", "<sst><si><t>Namn</t></si><si><t>Last</t></si></sst>"), b("xl/worksheets/sheet1.xml", '<worksheet><row><c t="s"><v>0</v></c><c t="s"><v>1</v></c></row><row><c><v>Axel</v></c><c><v>1200</v></c></row></worksheet>')]);
+    expect(officeText(xlsx, "f.xlsx")).toBe("--- Sheet 1 ---\nNamn\tLast\nAxel\t1200");
   });
 });
