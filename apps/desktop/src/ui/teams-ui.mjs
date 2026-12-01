@@ -473,3 +473,12 @@ export function projectName(view, projectId) {
   for (const t of view?.teams || []) for (const p of t.projects || []) if (p.id === projectId) return p.name;
   return 'a project you no longer share';
 }
+
+// Projects a team shares that this computer has no linked checkout of yet. A teammate sees these
+// in the sidebar and on the project page, so they know the work is shared and can link their copy.
+export function unlinkedShared(view) {
+  if (!view || view.status !== 'signed_in') return [];
+  const out = [];
+  for (const team of view.teams || []) for (const project of team.projects || []) if (!project.link) out.push({ team, project });
+  return out;
+}
