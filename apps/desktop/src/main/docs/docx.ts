@@ -182,7 +182,7 @@ export function officeText(buf: Buffer, name: string): string {
   }
   if (kind === "pptx") {
     return [...files.entries()].sort((a, b) => Number(/(\d+)\.xml$/.exec(a[0])![1]) - Number(/(\d+)\.xml$/.exec(b[0])![1]))
-      .map(([n, b], i) => `--- Slide ${i + 1} ---\n${unesc(text(b).replace(/<\/a:p>/g, "\n").replace(/<[^>]+>/g, "")).replace(/\n{2,}/g, "\n").trim()}`).join("\n\n");
+      .map(([, b], i) => `--- Slide ${i + 1} ---\n${unesc(text(b).replace(/<\/a:p>/g, "\n").replace(/<[^>]+>/g, "")).replace(/\n{2,}/g, "\n").trim()}`).join("\n\n");
   }
   const shared = [...text(files.get("xl/sharedStrings.xml")).matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => unesc(m[1]!.replace(/<[^>]+>/g, "")));
   return [...files.entries()].filter(([n]) => n.includes("worksheets")).sort((a, b) => a[0].localeCompare(b[0])).map(([, b], i) => {
