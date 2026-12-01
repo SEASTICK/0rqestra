@@ -49,9 +49,9 @@ export function ProjectSelect({ choices, value, onChange, newName }) {
   );
 }
 
-export function LinkCheckout({ api, project, teams, projects, onCreateProject, notify, onView, onDone }) {
+export function LinkCheckout({ api, project, teams, projects, onCreateProject, notify, onView, onDone, localProjectId = '' }) {
   const [selection, setSelection] = useState(null);
-  const [local, setLocal] = useState(project.link?.localProjectId || '');
+  const [local, setLocal] = useState(project.link?.localProjectId || localProjectId);
   const [pending, run] = useAction(notify);
   const choices = projectChoices(projects, teams, project.id);
   const matches = selectionMatches(selection, project.repo.key);

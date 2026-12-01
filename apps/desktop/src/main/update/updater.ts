@@ -164,7 +164,7 @@ export class Updater {
       if (this.ready) return;
       this.setStatus("current");
       this.diagnostics = { checkedAt: this.deps.now(), result: "current" };
-      if (!silent) this.deps.ui.info(text.upToDate);
+      if (!silent) this.deps.ui.info(`${text.upToDate} You are running v${currentVersion}; the newest release is v${manifest.version}.`);
       return;
     }
     const entry = this.deps.platform ? manifest.platforms[this.deps.platform] : undefined;

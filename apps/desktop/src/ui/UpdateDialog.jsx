@@ -97,6 +97,7 @@ export function UpdateDialog({ updates, Icon }) {
         <h2 id="update-title">{title}</h2>
         <p className="dialog-description">{body}</p>
         {notice?.detail ? <p className="update-detail">{notice.detail}</p> : null}
+        {snapshot?.currentVersion && !(ready && version) ? <p className="update-current">Installed version: <strong>v{snapshot.currentVersion}</strong></p> : null}
         {!notice && (downloading || installing) && (
           <div className="update-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}>
             <i style={{ width: percent !== null ? `${percent}%` : '35%' }} className={percent === null ? 'update-progress-unknown' : ''} />

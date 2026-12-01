@@ -130,7 +130,7 @@ describe("Updater", () => {
   it("says so when asked by hand and already current", async () => {
     const { updater, log } = setup({ published: "0.1.0" });
     await updater.check(false);
-    expect(log.at(-1)).toBe(`info ${text.upToDate}`);
+    expect(log.at(-1)).toMatch(new RegExp(`^info ${text.upToDate} You are running v\\d+\\.\\d+\\.\\d+; the newest release is v`));
   });
 
   it("never offers a file whose content does not match the signature", async () => {

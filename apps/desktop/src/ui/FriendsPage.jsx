@@ -440,7 +440,9 @@ export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, pr
                       <button type="button" className="fr-primary fr-small" disabled={pending} onClick={() => run(async () => {
                         const r = await api.respondProjectInvite(i.id, true);
                         onView(r.view);
-                        notify?.(`You joined ${i.projectName}.`);
+                        // The project shows in the sidebar at once; its page asks for the checkout.
+                        if (r.projectId && onCreateProject) onCreateProject(i.projectName, r.projectId);
+                        notify?.(`You joined ${i.projectName}. It is in your projects now.`);
                         setTab('all'); setSelectedId(i.userId); setStarting(false); setDetailOpen(true);
                       })}>Accept</button>
                       <button type="button" className="fr-secondary fr-small" disabled={pending} onClick={() => run(async () => { const r = await api.respondProjectInvite(i.id, false); onView(r.view); })}>Decline</button>
