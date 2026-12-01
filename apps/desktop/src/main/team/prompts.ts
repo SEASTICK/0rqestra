@@ -1,7 +1,7 @@
 import { MAX_OPEN_FILES, safeRelativePath, type Plan, type PlanTask } from "./plan";
 import { APP_RULES, WEB_RULES } from "../providers/history";
 import { attachmentHeader, handoffText, type ResolvedHandoff } from "./handoff";
-import { answerFormat, claimsText, type ReturnBrief } from "./return-brief";
+import { answerFormat, claimsText, splitAnswer, type AnswerEdit, type ReturnBrief } from "./return-brief";
 
 // What the agents are asked, and how their answers are read. Agents have no tools, so they hand over
 // files as text in a fixed form, and the main process writes them.
@@ -10,6 +10,16 @@ export interface AgentRef {
   id: string;
   name: string;
   role: string;
+  // Custom instructions from the agent's saved profile (Agents page), read when the run started.
+  instructions?: string;
+}
+
+// An agent's own standing instructions (its saved profile), right after who it is. They shape how it
+// works; they do not widen what it may touch.
+export function instructionsText(agent: AgentRef): string[] {
+  const text = agent.instructions?.trim();
+  return text ? [`Your standing instructions (from your saved agent profile; follow them unless they conflict with this task's requirements or the project's rules, and they never change what you are allowed to access):
+${text.slice(0, 4000)}`] : [];
 }
 
 // A skill's full instructions, given to an agent that has the skill, only for a task that needs it.
@@ -36,6 +46,7 @@ export function workerPrompt(plan: Plan, task: PlanTask, agent: AgentRef, resolv
   if (task.open) return openPrompt(task, agent, open.context, problems, open.files);
   const parts = [
     `You are ${agent.name}, the ${agent.role} in an AI team in the app 0rqestra. You do one task. Project goal: ${plan.goal}`,
+    ...instructionsText(agent),
     handoffText(plan, task, resolved),
     ...(skills.length ? [skillsText(skills)] : []),
   ];
@@ -48,10 +59,20 @@ export function workerPrompt(plan: Plan, task: PlanTask, agent: AgentRef, resolv
     [
       "Work from this handoff only: do not redo research or reopen its decisions. You have no tools (you cannot open files or",
       "run commands, so do not try); ask for what is missing as shown below. Nothing is run. Answer with one",
-      "sentence, then each listed file, complete, exactly as:",
+      "sentence, then each listed file. A new file (or one you rewrite almost entirely), complete, exactly as:",
       '<orqestra-file path="the/file.name">',
       "content",
       "</orqestra-file>",
+      "An existing file you change in places: only the changes, exactly as:",
+      '<orqestra-edit path="the/file.name">',
+      "<<<<<<< SEARCH",
+      "lines copied exactly from its current version, enough to match one place",
+      "=======",
+      "the lines that replace them",
+      ">>>>>>> REPLACE",
+      "</orqestra-edit>",
+      "One edit block per file, with as many pairs as needed, applied in order; the rest of the file stays as it is.",
+      "A listed file that needs no change: an empty edit block (the opening line, then the closing line).",
       answerFormat(resolved.dependents),
       ...(isWeb(task) ? [WEB_RULES] : []),
       ...(isApp(task) ? [APP_RULES] : []),
@@ -64,6 +85,7 @@ export function workerPrompt(plan: Plan, task: PlanTask, agent: AgentRef, resolv
 function openPrompt(task: PlanTask, agent: AgentRef, context: { path: string; content: string }[], problems: string[], files: string[]): string {
   const parts = [
     `You are ${agent.name}, the ${agent.role} in a team of AI agents in the app 0rqestra. The user asks you directly, without a plan from the Manager.`,
+    ...instructionsText(agent),
     `The request: ${task.goal}`,
     `Files in the project: ${files.length ? files.join(", ") : "none yet"}.`,
   ];
@@ -118,6 +140,7 @@ export function reviewPrompt(plan: Plan, task: PlanTask, reviewer: AgentRef, aut
   const fits = sources.reduce((n, a) => n + a.content.length, 0) <= REVIEW_SOURCE_CHARS;
   return [
     `You are ${reviewer.name}, the ${reviewer.role} in an AI team in the app 0rqestra. Review another agent's work. Project goal: ${plan.goal}`,
+    ...instructionsText(reviewer),
     `${author.name} (${author.role}) did this task:`,
     handoffText(plan, task, resolved, true),
     ...(skills.length ? [skillsText(skills)] : []),
@@ -138,13 +161,11 @@ export function reviewPrompt(plan: Plan, task: PlanTask, reviewer: AgentRef, aut
   ].join("\n\n");
 }
 
-const FILE = /<orqestra-file path="([^"]{1,200})">\r?\n?([\s\S]*?)\r?\n?<\/orqestra-file>/g;
-
-export function parseFiles(text: string): { summary: string; files: { path: string; content: string }[] } {
-  const files: { path: string; content: string }[] = [];
-  for (const match of text.matchAll(FILE)) files.push({ path: match[1]!, content: match[2]! });
-  const summary = text.replace(FILE, "").trim().split(/\r?\n/).find((l) => l.trim()) ?? "";
-  return { summary: summary.slice(0, 400), files };
+// The delivered files (verbatim) and the first line of the control text, with the shared parser.
+export function parseFiles(text: string): { summary: string; files: { path: string; content: string }[]; edits: AnswerEdit[] } {
+  const { control, files, edits } = splitAnswer(text);
+  const summary = control.trim().split(/\r?\n/).find((l) => l.trim()) ?? "";
+  return { summary: summary.slice(0, 400), files, edits };
 }
 
 export function parseReview(text: string): { approved: boolean; problems: string[]; readable: boolean } {
@@ -176,10 +197,12 @@ export function deliveryProblems(task: PlanTask, files: { path: string; content:
     return problems;
   }
   const wanted = new Map(task.deliverables.map((d) => [d.toLowerCase(), d]));
+  // Files approved research named (task.extra): allowed, delivered only when changed.
+  const allowed = new Set([...wanted.keys(), ...(task.extra ?? []).map((d) => d.toLowerCase())]);
   const seen = new Set<string>();
   for (const f of files) {
     const key = f.path.replace(/\\/g, "/").toLowerCase();
-    if (!wanted.has(key)) problems.push(`${f.path} was not asked for. Deliver only: ${task.deliverables.join(", ")}.`);
+    if (!allowed.has(key)) problems.push(`${f.path} was not asked for. Deliver only: ${[...task.deliverables, ...(task.extra ?? [])].join(", ")}.`);
     else if (seen.has(key)) problems.push(`${f.path} was delivered twice.`);
     else if (!f.content.trim()) problems.push(`${f.path} is empty.`);
     seen.add(key);

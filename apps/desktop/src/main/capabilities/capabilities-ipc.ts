@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { app, dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { projectWorkspace } from "../team/workspace";
-import { useSkillStore } from "./registry";
+import { useProfileStore, useSkillStore } from "./registry";
+import { AgentProfileStore } from "./profile-store";
 import { AGENT_KEY, SKILL_ID, SkillStore } from "./skill-store";
 
 // Electron wiring for an agent's Capabilities tab. Requests come only from the app's window. A file
@@ -16,6 +17,8 @@ const PROJECT_ID = /^[A-Za-z0-9_-]{1,100}$/;
 export function registerCapabilitiesIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null): SkillStore {
   const store = new SkillStore(path.join(app.getPath("userData"), "capabilities"));
   useSkillStore(store);
+  const profiles = new AgentProfileStore(path.join(app.getPath("userData"), "capabilities"));
+  useProfileStore(profiles);
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
   };
@@ -27,7 +30,8 @@ export function registerCapabilitiesIpc(isTrusted: (event: IpcMainInvokeEvent) =
   // The skills on this computer, and the ones installed on one agent.
   ipcMain.handle("capabilities:skills", (event, agentKey: unknown) => {
     guard(event);
-    return { skills: store.list(), installed: typeof agentKey === "string" && AGENT_KEY.test(agentKey) ? store.installedOn(agentKey) : [] };
+    const known = typeof agentKey === "string" && AGENT_KEY.test(agentKey);
+    return { skills: store.list(), installed: known ? store.installedOn(agentKey) : [], disabled: known ? store.disabledOn(agentKey) : [] };
   });
   // Choose a SKILL.md file or a skill folder in the system dialog; returns a preview (nothing saved yet).
   ipcMain.handle("capabilities:choose-skill", async (event, kind: unknown) => {
@@ -62,6 +66,29 @@ export function registerCapabilitiesIpc(isTrusted: (event: IpcMainInvokeEvent) =
     guard(event);
     if (typeof skillId !== "string" || !SKILL_ID.test(skillId)) throw new Error("Unknown skill.");
     return store.unassign(key(agentKey), skillId);
+  });
+  // Switch an assigned skill off (kept on the agent, not given to it) or on again.
+  ipcMain.handle("capabilities:set-enabled", (event, skillId: unknown, agentKey: unknown, on: unknown) => {
+    guard(event);
+    return store.setEnabled(key(agentKey), skillId, on === true);
+  });
+  // Saved agents (Agents page). A profile's id is the agent's permanent key, so its skills are the
+  // ones assigned above.
+  ipcMain.handle("capabilities:profiles", (event) => {
+    guard(event);
+    return profiles.list();
+  });
+  ipcMain.handle("capabilities:save-profile", (event, raw: unknown) => {
+    guard(event);
+    return profiles.save(raw);
+  });
+  ipcMain.handle("capabilities:remove-profile", (event, id: unknown) => {
+    guard(event);
+    return profiles.remove(id);
+  });
+  ipcMain.handle("capabilities:duplicate-profile", (event, id: unknown, name: unknown) => {
+    guard(event);
+    return profiles.duplicate(id, store, name);
   });
   // Advanced: a terminal in the project's folder, for a provider's own install commands. The user
   // types every command; nothing is run for them.

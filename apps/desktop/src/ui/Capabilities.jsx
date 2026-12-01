@@ -31,7 +31,7 @@ function useListKeys(count, onPick, onClose) {
 
 // "Add skill": imported skills on this computer, searchable, or import a new one. Then a short
 // preview and one action: "Add to <agent>".
-function SkillPicker({ api, node, library, installed, busy, run, onAdded, onClose }) {
+export function SkillPicker({ api, node, library, installed, busy, run, onAdded, onClose }) {
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState(null);
   const [dragging, setDragging] = useState(false);

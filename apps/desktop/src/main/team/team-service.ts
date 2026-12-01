@@ -1,15 +1,23 @@
 import { EFFORT_NAME, MODEL_NAME } from "../providers/process";
-import { parseSkillRefs, skillsFor } from "../capabilities/registry";
+import { instructionsFor, parseSkillRefs, skillsFor } from "../capabilities/registry";
 import type { ChatEvent, ChatHandle, TeamMember, Usage } from "../providers/types";
 import { extractPlan, plannerPrompt } from "./planner";
 import { listFiles } from "./workspace";
-import { adapterOf, PROVIDER_IDS, type AdapterSet, type ProviderId } from "../providers/types";
+import { adapterOf, isConnectionId, isToolId, type AdapterSet, type ToolId } from "../providers/types";
+
+// Model ids: a connection's may have a slash (hosted models) and never reach a command line.
+const modelPattern = (tool: unknown) => (isConnectionId(tool) ? MODEL_ID : MODEL_NAME);
 import { directPlan, missingProjectFiles, parsePlan, type Plan } from "./plan";
 import { agentsFor, reviewerFor, TeamRun, type TeamAgent, type TeamEvent } from "./runner";
-import type { TaskReason } from "./recovery";
+import { toolLabel, type TaskReason } from "./recovery";
+import { MODEL_ID } from "../connections/openai-compatible";
 import { pruneHistory, RunSnapshot, undoRun } from "./history";
 import type { CheckpointStore, RunState } from "./checkpoint";
 import { accessService } from "../access/registry";
+import { cliGraph } from "./graph";
+
+// Graphify for discovery tasks, when it is installed and the project has a graph (graph.ts).
+const CODE_GRAPH = cliGraph();
 
 // Team runs between the window and the runner, free of Electron so it is unit-tested. The plan came
 // from a model and the agents from the window, so both are validated here.
@@ -28,16 +36,19 @@ export function parseAgents(value: unknown): TeamAgent[] {
     if (typeof a.name !== "string" || !a.name.trim() || a.name.length > 48) throw new Error("Invalid agent name.");
     if (typeof a.role !== "string" || !ROLE.test(a.role) || a.role === "Manager") throw new Error("Invalid agent role.");
     if (!Number.isInteger(a.priority) || (a.priority as number) < 0 || (a.priority as number) > 9999) throw new Error("Invalid agent priority.");
-    if (!PROVIDER_IDS.includes(a.tool as ProviderId)) throw new Error("Invalid agent tool.");
-    if (model !== null && (typeof model !== "string" || !MODEL_NAME.test(model))) throw new Error("Invalid agent model.");
+    if (!isToolId(a.tool)) throw new Error("Invalid agent tool.");
+    if (model !== null && (typeof model !== "string" || !modelPattern(a.tool).test(model))) throw new Error("Invalid agent model.");
     if (effort !== null && (typeof effort !== "string" || !EFFORT_NAME.test(effort))) throw new Error("Invalid agent effort.");
-    const models = Array.isArray(a.models) ? a.models.filter((m): m is string => typeof m === "string" && MODEL_NAME.test(m)).slice(0, 16) : [];
+    const models = Array.isArray(a.models) ? a.models.filter((m): m is string => typeof m === "string" && modelPattern(a.tool).test(m)).slice(0, 16) : [];
+    const toolName = isConnectionId(a.tool) && typeof a.toolName === "string" && a.toolName.trim() ? a.toolName.trim().slice(0, 48) : null;
     const refs = parseSkillRefs(a);
     const skills = skillsFor(refs.agentKey, refs.projectSkills);
     // Backup agents for a usage limit: ids of other agents in this team, in priority order.
     const backups = Array.isArray(a.backups) ? [...new Set(a.backups.filter((b): b is string => typeof b === "string" && ID.test(b) && b !== a.id))].slice(0, 8) : [];
     const backupMode = a.backupMode === "ask" ? "ask" : "auto";
-    return { id: a.id, name: a.name.trim(), role: a.role, priority: a.priority as number, tool: a.tool as ProviderId, model: model as string | null, effort: effort as string | null, ...(models.length ? { models } : {}), ...refs, ...(skills.length ? { skills } : {}), ...(backups.length ? { backups, backupMode } : {}), ...(a.ready === false ? { ready: false } : {}) };
+    // A saved agent's custom instructions, from the profile store (never from the window), as they are now.
+    const instructions = instructionsFor(refs.agentKey);
+    return { id: a.id, name: a.name.trim(), role: a.role, priority: a.priority as number, tool: a.tool as ToolId, ...(toolName ? { toolName } : {}), model: model as string | null, effort: effort as string | null, ...(models.length ? { models } : {}), ...refs, ...(skills.length ? { skills } : {}), ...(instructions ? { instructions } : {}), ...(backups.length ? { backups, backupMode } : {}), ...(a.ready === false ? { ready: false } : {}) };
   });
 }
 
@@ -47,9 +58,9 @@ export function parseTeamMembers(value: unknown): TeamMember[] {
   return raw.map((member: unknown) => {
     const m = member as Record<string, unknown> | null;
     if (!m || typeof m.name !== "string" || !m.name.trim() || m.name.length > 48 || typeof m.role !== "string" || !ROLE.test(m.role)) throw new Error("Invalid team.");
-    const tool = m.tool === "claude" || m.tool === "codex" || m.tool === "gemini" ? m.tool : null;
-    const model = typeof m.model === "string" && MODEL_NAME.test(m.model) ? m.model : null;
-    const models = Array.isArray(m.models) ? m.models.filter((x): x is string => typeof x === "string" && MODEL_NAME.test(x)).slice(0, 16) : [];
+    const tool = isToolId(m.tool) ? m.tool : null;
+    const model = typeof m.model === "string" && modelPattern(tool).test(m.model) ? m.model : null;
+    const models = Array.isArray(m.models) ? m.models.filter((x): x is string => typeof x === "string" && modelPattern(tool).test(x)).slice(0, 16) : [];
     const refs = parseSkillRefs(m);
     const skills = skillsFor(refs.agentKey, refs.projectSkills);
     return { name: m.name.trim(), role: m.role, ready: m.ready === true, ...(tool ? { tool } : {}), ...(model ? { model } : {}), ...(models.length ? { models } : {}), ...refs, ...(skills.length ? { skills } : {}) };
@@ -185,7 +196,7 @@ export class TeamService {
     const computer = accessService()?.gateFor(projectId, runId);
     const store = this.checkpoints;
     const checkpoints = store ? { save: (state: RunState) => store.save({ version: 1, runId, projectId, plan, savedAt: new Date().toISOString(), ...state }) } : undefined;
-    return new TeamRun({ plan, agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
+    return new TeamRun({ plan, agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
       kept.emit?.(runId, event);
       // The run's review (Manager chat → Review changes) shows what the app saw: outcomes per task.
       try {
@@ -261,8 +272,8 @@ export class TeamService {
       let ready = false;
       let problem: string;
       try {
-        const adapter = this.adapters[tool];
-        if (!adapter) throw new Error("This tool is not available in this version of 0rqestra.");
+        const adapter = isConnectionId(tool) ? this.adapters.connections?.adapter(tool) : this.adapters[tool];
+        if (!adapter) throw new Error(isConnectionId(tool) ? "This AI connection was removed. Choose another under the agent's settings." : "This tool is not available in this version of 0rqestra.");
         const status = await adapter.status();
         ready = status.installed && status.signedIn && status.subscription;
         problem = status.problem ?? (status.installed ? (status.signedIn ? "Not signed in with a subscription." : "Not signed in.") : "Not installed.");
@@ -271,7 +282,7 @@ export class TeamService {
       }
       if (!ready) {
         const who = tool === workers[0]!.tool ? workers[0]! : reviewer!;
-        return { kind: "signed_out", title: `${tool === "claude" ? "Claude Code" : tool === "codex" ? "Codex" : tool === "gemini" ? "Gemini" : tool} is not ready for ${who.name}. Sign in, then retry.`, detail: problem, provider: tool, agentId: who.id, agentName: who.name };
+        return { kind: "signed_out", title: `${toolLabel(who)} is not ready for ${who.name}. Sign in, then retry.`, detail: problem, provider: tool, agentId: who.id, agentName: who.name };
       }
     }
     return null;

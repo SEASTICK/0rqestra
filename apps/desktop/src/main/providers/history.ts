@@ -1,4 +1,4 @@
-import type { ChatTurn, TeamMember } from "./types";
+import type { ChatTurn, ManagerSkills, TeamMember } from "./types";
 
 // Phase 1 keeps the conversation in 0rqestra and sends recent turns with each message, instead of
 // relying on each tool's own session store. That works the same for every provider, survives a
@@ -185,7 +185,31 @@ const NO_TEAM = [
 ].join("\n");
 const GENERAL_RULE = "This is Ask anything: answer directly. Keep code short; for a whole app, site or larger program, suggest starting a project, where a team builds it.";
 
-export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember[], teamNow?: string | null, mode: "auto" | "plan" = "auto", memory: string[] = []): string {
+// The Manager's own skills (Capabilities), apart from its agents' skills: names and short descriptions,
+// so it can say what it has. Full instructions only for a skill the user invoked by name (/id).
+export const MAX_MANAGER_SKILL_CHARS = 20_000;
+export function managerSkillsSection(manager: ManagerSkills | undefined): string {
+  const skills = manager?.skills ?? [];
+  const lines = [skills.length
+    ? `Your own skills (you, the Manager; set in Capabilities, not your agents' skills):\n${skills.map((s) => `- ${s.name} (/${s.id}): ${s.description.slice(0, 160) || "no description"}`).join("\n")}`
+    : "Your own skills (you, the Manager): none are on in Capabilities."];
+  if (skills.length) {
+    lines.push("This list is what you know about them; the full instructions load when the user invokes one as /id. A skill does not give you tools or access, and does not mean its command-line tool is installed.");
+  }
+  if (manager?.instructions?.trim()) {
+    lines.push(`Your standing instructions${manager.name ? ` as ${manager.name}` : ""} (from your saved Manager profile; follow them in every reply unless the user asks otherwise, and they never change what you or your agents may access):
+${manager.instructions.trim().slice(0, 4000)}`);
+  } else if (manager?.name) {
+    lines.push(`Your name is ${manager.name}.`);
+  }
+  for (const s of manager?.invoked ?? []) {
+    const body = s.instructions.length > MAX_MANAGER_SKILL_CHARS ? `${s.instructions.slice(0, MAX_MANAGER_SKILL_CHARS)}\n[... cut to fit ...]` : s.instructions;
+    lines.push(`The user invoked your skill ${s.name}. Follow it for this reply:\n### Skill: ${s.name}\n${body}`);
+  }
+  return lines.join("\n");
+}
+
+export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember[], teamNow?: string | null, mode: "auto" | "plan" = "auto", memory: string[] = [], manager?: ManagerSkills): string {
   const kept: string[] = [];
   let used = 0;
   for (const turn of history.slice(-MAX_HISTORY_TURNS).reverse()) {
@@ -203,6 +227,7 @@ export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember
   } else if (team) {
     parts.push(NO_TEAM);
   }
+  if (team) parts.push(managerSkillsSection(manager));
   if (teamNow) parts.push(teamNow);
   parts.push(memorySection(memory));
   if (kept.length) parts.push(`Conversation so far:\n${kept.join("\n\n")}`);

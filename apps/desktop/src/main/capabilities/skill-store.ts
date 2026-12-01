@@ -31,7 +31,8 @@ export interface SkillPreview {
 }
 
 interface Staged { name: string; description: string; markdown: string; source: string; files: { rel: string; data: Buffer }[]; at: number }
-interface AssignmentFile { agents: Record<string, { name: string; skills: string[] }> }
+// `off`: skills assigned to the agent but switched off (kept, not given to it until switched on).
+interface AssignmentFile { agents: Record<string, { name: string; skills: string[]; off?: string[] }> }
 
 export const AGENT_KEY = /^[A-Za-z0-9:_-]{1,100}$/;
 export const SKILL_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -189,7 +190,32 @@ export class SkillStore {
   installedOn(agentKey: string): string[] {
     if (!AGENT_KEY.test(agentKey)) return [];
     const known = new Set(this.list().map((s) => s.id));
-    return (this.assignments().agents[agentKey]?.skills ?? []).filter((id) => known.has(id));
+    const entry = this.assignments().agents[agentKey];
+    const off = new Set(entry?.off ?? []);
+    return (entry?.skills ?? []).filter((id) => known.has(id) && !off.has(id));
+  }
+
+  // Skills assigned to the agent but switched off.
+  disabledOn(agentKey: string): string[] {
+    if (!AGENT_KEY.test(agentKey)) return [];
+    const known = new Set(this.list().map((s) => s.id));
+    const entry = this.assignments().agents[agentKey];
+    return (entry?.off ?? []).filter((id) => known.has(id) && entry!.skills.includes(id));
+  }
+
+  // Switches one assigned skill off or on again for this agent; it stays assigned either way.
+  setEnabled(agentKey: unknown, skillId: unknown, on: boolean): string[] {
+    if (typeof agentKey !== "string" || !AGENT_KEY.test(agentKey)) throw new Error("Unknown agent.");
+    if (typeof skillId !== "string" || !SKILL_ID.test(skillId)) throw new Error("Unknown skill.");
+    const a = this.assignments();
+    const current = a.agents[agentKey];
+    if (!current || !current.skills.includes(skillId)) throw new Error("That skill is not on this agent.");
+    const off = new Set(current.off ?? []);
+    if (on) off.delete(skillId);
+    else off.add(skillId);
+    a.agents[agentKey] = { ...current, off: [...off] };
+    this.writeJson("assignments.json", a);
+    return this.installedOn(agentKey);
   }
 
   assign(agentKey: unknown, skillId: unknown, agentName: unknown): string[] {
@@ -197,7 +223,7 @@ export class SkillStore {
     if (typeof skillId !== "string" || !this.list().some((s) => s.id === skillId)) throw new Error("Unknown skill.");
     const a = this.assignments();
     const current = a.agents[agentKey] ?? { name: "", skills: [] };
-    a.agents[agentKey] = { name: typeof agentName === "string" ? agentName.slice(0, 48) : current.name, skills: [...new Set([...current.skills, skillId])] };
+    a.agents[agentKey] = { name: typeof agentName === "string" ? agentName.slice(0, 48) : current.name, skills: [...new Set([...current.skills, skillId])], off: (current.off ?? []).filter((x) => x !== skillId) };
     this.writeJson("assignments.json", a);
     return this.installedOn(agentKey);
   }
@@ -208,10 +234,23 @@ export class SkillStore {
     const a = this.assignments();
     const current = a.agents[agentKey];
     if (current) {
-      a.agents[agentKey] = { ...current, skills: current.skills.filter((s) => s !== skillId) };
+      a.agents[agentKey] = { ...current, skills: current.skills.filter((s) => s !== skillId), off: (current.off ?? []).filter((s) => s !== skillId) };
       this.writeJson("assignments.json", a);
     }
     return this.installedOn(agentKey);
+  }
+
+  // Gives another agent the same installed skills (a duplicated saved agent). The two lists are
+  // independent afterwards.
+  copyAssignments(fromKey: string, toKey: string, toName: string): string[] {
+    if (!AGENT_KEY.test(fromKey) || !AGENT_KEY.test(toKey)) throw new Error("Unknown agent.");
+    const a = this.assignments();
+    const skills = [...this.installedOn(fromKey), ...this.disabledOn(fromKey)];
+    if (skills.length) {
+      a.agents[toKey] = { name: String(toName).slice(0, 48), skills: [...new Set([...(a.agents[toKey]?.skills ?? []), ...skills])], off: this.disabledOn(fromKey) };
+      this.writeJson("assignments.json", a);
+    }
+    return this.installedOn(toKey);
   }
 
   // What an agent may use in a project: its installed skills plus the project's skills that are on

@@ -1,4 +1,5 @@
 import { SKILL_ID, AGENT_KEY, type SkillStore } from "./skill-store";
+import { MAX_INSTRUCTIONS, type AgentProfileStore } from "./profile-store";
 
 // The one skill store of this app session (set when the app starts; tests set their own). Team runs
 // and the Manager's prompt read from it through these helpers.
@@ -26,6 +27,23 @@ export function parseSkillRefs(raw: Record<string, unknown>): { agentKey?: strin
 export function skillsFor(agentKey: string | undefined, projectSkills: string[] | undefined): SkillSummary[] {
   if (!store) return [];
   return store.allowedFor(agentKey, projectSkills ?? []).map((s) => ({ id: s.id, name: s.name, description: s.description }));
+}
+
+// Saved agents (Agents page). Their custom instructions are read here, by the agent's permanent key,
+// at the start of every chat request, plan and run, so an edited profile counts from the next one.
+let profiles: AgentProfileStore | null = null;
+
+export function useProfileStore(s: AgentProfileStore | null): void {
+  profiles = s;
+}
+
+export function profileStore(): AgentProfileStore | null {
+  return profiles;
+}
+
+export function instructionsFor(agentKey: string | undefined): string | undefined {
+  const text = profiles?.get(agentKey)?.instructions?.trim();
+  return text ? text.slice(0, MAX_INSTRUCTIONS) : undefined;
 }
 
 export function loadSkill(id: string): { name: string; instructions: string } | null {

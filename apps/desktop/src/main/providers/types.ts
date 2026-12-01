@@ -6,13 +6,23 @@ import type { Attachment } from "../attachments";
 export type ProviderId = "claude" | "codex" | "gemini";
 export const PROVIDER_IDS: readonly ProviderId[] = ["claude", "codex", "gemini"];
 
+// A connection the user added under Add AI (an API provider or their own LLM), by its stable id. The three
+// subscription tools keep their old ids ("claude", "codex", "gemini") as their connection ids, so every agent
+// saved before connections existed still points at the same tool (main/connections/store.ts).
+export type ConnectionId = `conn_${string}`;
+export type ToolId = ProviderId | ConnectionId;
+export const CONNECTION_ID = /^conn_[a-z0-9]{10,32}$/;
+export const isConnectionId = (value: unknown): value is ConnectionId => typeof value === "string" && CONNECTION_ID.test(value);
+export const isProviderId = (value: unknown): value is ProviderId => PROVIDER_IDS.includes(value as ProviderId);
+export const isToolId = (value: unknown): value is ToolId => isProviderId(value) || isConnectionId(value);
+
 export interface ChatTurn {
   role: "user" | "assistant";
   text: string;
 }
 
 export interface ChatRequest {
-  provider: ProviderId;
+  provider: ToolId;
   model: string | null;
   effort: string | null;
   history: ChatTurn[];
@@ -30,6 +40,17 @@ export interface ChatRequest {
   attachments?: Attachment[];
   // Lasting facts and decisions saved for this project (project memory).
   memory?: string[];
+  // The Manager's own skills (Capabilities), read from the skill store for this message: names and
+  // short descriptions, plus the full instructions of a skill the user invoked by name (/id).
+  manager?: ManagerSkills;
+}
+
+export interface ManagerSkills {
+  skills: { id: string; name: string; description: string }[];
+  invoked?: { id: string; name: string; instructions: string }[];
+  // A saved Manager profile (Agents page): its name and custom instructions.
+  name?: string;
+  instructions?: string;
 }
 
 export interface TeamMember {
@@ -38,7 +59,7 @@ export interface TeamMember {
   // True when the agent runs on Claude Code, Codex or Gemini; an agent without a tool cannot work yet.
   ready: boolean;
   // The tool and model it runs on, so the Manager can give each task to the agent best suited for it.
-  tool?: ProviderId | null;
+  tool?: ToolId | null;
   model?: string | null;
   // The models its tool offers, which the Manager may choose per task.
   models?: string[];
@@ -77,7 +98,7 @@ export type FailureReason =
 export type ChatEvent =
   | { type: "started"; model: string | null }
   // "Auto" chose the tool and model for this message (sent once, before the reply).
-  | { type: "routed"; provider: ProviderId; model: string | null; reason: string }
+  | { type: "routed"; provider: ToolId; model: string | null; reason: string }
   | { type: "delta"; text: string }
   | { type: "completed"; text: string; usage: Usage | null; limits: RateLimit[] }
   | { type: "cancelled"; text: string }
@@ -92,7 +113,7 @@ export interface ModelOption {
 }
 
 export interface ProviderStatus {
-  provider: ProviderId;
+  provider: ToolId;
   name: string;
   installed: boolean;
   version: string | null;
@@ -115,6 +136,20 @@ export interface ProviderStatus {
   source?: string | null;
   // True when the tool is installed but its version or sign-in state could not be read.
   checkFailed?: boolean;
+  // How using it is paid: the user's subscription, an API key billed per use by the provider, or a local model.
+  // For a connection, `subscription` above means "the user set it up and accepted how it is billed".
+  billing?: "subscription" | "api" | "local";
+  // Set for connections added under Add AI.
+  connection?: ConnectionSummary;
+}
+
+export type ConnectionRole = "chat" | "planning" | "research" | "tools" | "files" | "commands";
+
+export interface ConnectionSummary {
+  id: ConnectionId;
+  vendor: string;
+  method: string;
+  roles: ConnectionRole[];
 }
 
 export type AuthMethod = "subscription" | "api_key" | "other";
@@ -125,28 +160,34 @@ export interface ChatHandle {
 }
 
 export interface ProviderAdapter {
-  readonly id: ProviderId;
+  readonly id: ToolId;
   status(): Promise<ProviderStatus>;
   chat(request: ChatRequest): ChatHandle;
 }
 
 // The adapters the app runs. Claude Code and Codex are always there; others (Gemini) may be missing, for
 // example in a test that only needs two tools. A missing tool answers as "not installed".
-export type AdapterSet = Record<"claude" | "codex", ProviderAdapter> & Partial<Record<ProviderId, ProviderAdapter>>;
+// `connections` serves the connections added under Add AI (main/connections), when the app has them.
+export interface ConnectionAdapters {
+  adapter(id: ConnectionId): ProviderAdapter | null;
+  statuses(): Promise<ProviderStatus[]>;
+}
+export type AdapterSet = Record<"claude" | "codex", ProviderAdapter> & Partial<Record<ProviderId, ProviderAdapter>> & { connections?: ConnectionAdapters };
 
-export function adapterOf(set: AdapterSet, id: ProviderId): ProviderAdapter {
-  const found = set[id];
+export function adapterOf(set: AdapterSet, id: ToolId): ProviderAdapter {
+  const found = isConnectionId(id) ? set.connections?.adapter(id) : set[id];
   if (found) return found;
-  const name = id === "gemini" ? "Gemini CLI" : id === "codex" ? "Codex" : "Claude Code";
+  const name = isConnectionId(id) ? "This AI connection" : id === "gemini" ? "Gemini CLI" : id === "codex" ? "Codex" : "Claude Code";
+  const missing = isConnectionId(id) ? "This AI connection was removed. Add it again under Add AI, or choose another AI in the agent's settings." : `${name} is not available.`;
   const events = (): ChatHandle => {
     const queue = new EventQueue<ChatEvent>();
-    queue.push({ type: "failed", reason: "not_installed", message: `${name} is not available.`, text: "" });
+    queue.push({ type: "failed", reason: "not_installed", message: missing, text: "" });
     queue.end();
     return { events: queue, stop: () => {} };
   };
   return {
     id,
-    status: async () => ({ provider: id, name, installed: false, version: null, signedIn: false, plan: null, subscription: false, models: [], limits: [], problem: `${name} is not available.` }),
+    status: async () => ({ provider: id, name, installed: false, version: null, signedIn: false, plan: null, subscription: false, models: [], limits: [], problem: missing }),
     chat: events,
   };
 }

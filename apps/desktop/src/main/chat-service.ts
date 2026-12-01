@@ -2,7 +2,9 @@ import { MAX_MEMORY, MAX_MESSAGE_CHARS, PLAN_NEEDED, wantsTeamWork } from "./pro
 import { MAX_PER_MESSAGE, type Attachment } from "./attachments";
 import { EFFORT_NAME, MODEL_NAME } from "./providers/process";
 import { parseTeamMembers } from "./team/team-service";
-import { adapterOf, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ProviderId, type ProviderStatus, type TeamMember, type Usage } from "./providers/types";
+import { instructionsFor, loadSkill, parseSkillRefs, profileStore, skillsFor } from "./capabilities/registry";
+import { adapterOf, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type TeamMember, type ToolId, type Usage } from "./providers/types";
+import { MODEL_ID } from "./connections/openai-compatible";
 
 // The chat between the window and the provider tools, free of Electron so it is unit-tested.
 // Everything that arrives from the window is validated here before any tool is started.
@@ -16,7 +18,7 @@ export interface SendPayload {
   requestId: string;
   projectId: string;
   // "auto": the app picks the tool per message (pickTool).
-  provider: ProviderId | "auto";
+  provider: ToolId | "auto";
   model: string | null;
   effort: string | null;
   history: ChatTurn[];
@@ -25,6 +27,7 @@ export interface SendPayload {
   team?: TeamMember[] | undefined;
   attachments?: string[];
   memory?: string[];
+  manager?: ManagerSkills;
 }
 
 export function parseSend(value: unknown): SendPayload {
@@ -32,9 +35,10 @@ export function parseSend(value: unknown): SendPayload {
   const v = value as Record<string, unknown>;
   if (typeof v.requestId !== "string" || !REQUEST_ID.test(v.requestId)) throw new Error("Invalid request id.");
   if (typeof v.projectId !== "string" || !PROJECT_ID.test(v.projectId)) throw new Error("Invalid project id.");
-  if (!PROVIDER_IDS.includes(v.provider as ProviderId) && v.provider !== AUTO) throw new Error("Unknown provider.");
+  if (!isToolId(v.provider) && v.provider !== AUTO) throw new Error("Unknown provider.");
   const model = v.model === null || v.model === undefined || v.model === "" ? null : v.model;
-  if (model !== null && (typeof model !== "string" || !MODEL_NAME.test(model))) throw new Error("Invalid model.");
+  // Connections' model ids may have a slash (hosted models); they never reach a command line.
+  if (model !== null && (typeof model !== "string" || !(isConnectionId(v.provider) ? MODEL_ID : MODEL_NAME).test(model))) throw new Error("Invalid model.");
   const effort = v.effort === null || v.effort === undefined || v.effort === "" ? null : v.effort;
   if (effort !== null && (typeof effort !== "string" || !EFFORT_NAME.test(effort))) throw new Error("Invalid effort.");
   if (typeof v.text !== "string" || !v.text.trim() || v.text.length > MAX_MESSAGE_CHARS) throw new Error("The message is empty or too long.");
@@ -49,11 +53,28 @@ export function parseSend(value: unknown): SendPayload {
   });
   // No team at all (Ask anything) is not the same as a project whose team has no agents yet.
   const team = v.team === undefined ? undefined : parseTeamMembers(v.team);
+  // The Manager's own skills, only in a project (Ask anything has no Manager tree).
+  const manager = team && v.manager && typeof v.manager === "object" ? managerSkills(v.manager as Record<string, unknown>, v.text) : undefined;
   const attachments = v.attachments ?? [];
   if (!Array.isArray(attachments) || attachments.length > MAX_PER_MESSAGE || !attachments.every((a) => typeof a === "string")) throw new Error("Invalid attachments.");
   const memory = v.memory ?? [];
   if (!Array.isArray(memory) || memory.length > MAX_MEMORY || !memory.every((m) => typeof m === "string" && m.trim() && m.length <= 300)) throw new Error("Invalid project memory.");
-  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ProviderId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}) };
+  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}) };
+}
+
+// What the Manager may use, read from the skill store now (so a skill added, turned off or removed
+// counts from the next message). Full instructions load only for a skill the message invokes as /id.
+export function managerSkills(raw: Record<string, unknown>, text: string): ManagerSkills {
+  const refs = parseSkillRefs(raw);
+  const skills = skillsFor(refs.agentKey, refs.projectSkills);
+  const invoked = skills
+    .filter((s) => new RegExp(`(^|\\s)/${s.id}(?![a-z0-9-])`, "i").test(text))
+    .map((s) => ({ id: s.id, ...loadSkill(s.id) }))
+    .filter((s): s is { id: string; name: string; instructions: string } => typeof s.instructions === "string");
+  // A saved Manager (Agents page): its name and custom instructions, read from the profile store now.
+  const profile = profileStore()?.get(refs.agentKey);
+  const instructions = instructionsFor(refs.agentKey);
+  return { skills, ...(invoked.length ? { invoked } : {}), ...(profile ? { name: profile.name } : {}), ...(instructions ? { instructions } : {}) };
 }
 
 export const AUTO = "auto";
@@ -65,7 +86,7 @@ export function isQuick(text: string, history: ChatTurn[], hasAttachments: boole
 
 // The model "Auto" picks from what the tool offers: for Claude Code, Haiku for quick questions and Sonnet
 // otherwise; for Codex, a "mini" model for quick questions when there is one, and its default otherwise.
-export function autoModel(provider: ProviderId, payload: { text: string; history: ChatTurn[] }, hasAttachments: boolean, statuses: ProviderStatus[]): string | null {
+export function autoModel(provider: ToolId,payload: { text: string; history: ChatTurn[] }, hasAttachments: boolean, statuses: ProviderStatus[]): string | null {
   const quick = isQuick(payload.text, payload.history, hasAttachments);
   const offered = statuses.find((s) => s.provider === provider)?.models ?? [];
   const has = (id: string) => offered.length === 0 || offered.some((m) => m.id === id);
@@ -115,7 +136,7 @@ export function usageLeft(statuses: ProviderStatus[], nowMs: number): Partial<Re
   const left: Partial<Record<ProviderId, number>> = {};
   for (const st of statuses) {
     const open = st.limits.filter((l) => !(l.resetsAt && l.resetsAt * 1000 <= nowMs));
-    if (open.length) left[st.provider] = Math.max(0, Math.min(...open.map((l) => 100 - l.usedPercent)));
+    if (open.length && isProviderId(st.provider)) left[st.provider] =Math.max(0, Math.min(...open.map((l) => 100 - l.usedPercent)));
   }
   return left;
 }
@@ -173,6 +194,8 @@ export class ChatService {
       provider: id, name: id, installed: false, version: null, signedIn: false, plan: null, subscription: false, models: [], limits: [],
       problem: error instanceof Error ? error.message : String(error),
     }))));
+    // Connections added under Add AI, after the subscription tools (read from disk; no network).
+    if (this.adapters.connections) value.push(...await this.adapters.connections.statuses().catch(() => []));
     this.statusCache = { at: this.now(), value };
     return value;
   }
@@ -195,9 +218,10 @@ export class ChatService {
       return found;
     });
     // "Auto" as the tool: the message decides which connected tool answers (pickTool), and then its model.
-    const ready = (this.statusCache?.value ?? []).filter((s) => s.installed && s.subscription).map((s) => s.provider);
+    // Auto chooses among the subscription tools only; a connection is used when the user picks it.
+    const ready = (this.statusCache?.value ?? []).filter((s) => s.installed && s.subscription).map((s) => s.provider).filter(isProviderId);
     const routed = payload.provider === AUTO ? pickTool(payload.text, attachments, ready, Boolean(payload.team), payload.history, usageLeft(this.statusCache?.value ?? [], this.now())) : null;
-    const provider: ProviderId = routed ? routed.provider : (payload.provider as ProviderId);
+    const provider: ToolId = routed ? routed.provider : (payload.provider as ToolId);
     // "Auto" as the model: a quick question gets a light, fast model; work, files and longer questions a stronger one.
     const model = payload.model === AUTO || routed ? autoModel(provider, payload, attachments.length > 0, this.statusCache?.value ?? []) : payload.model;
     if (routed) emit(payload.requestId, { type: "routed", provider, model, reason: routed.reason });
@@ -206,6 +230,7 @@ export class ChatService {
       teamNow: this.teamNowFor(payload.projectId),
       ...(attachments.length ? { attachments } : {}),
       ...(payload.memory?.length ? { memory: payload.memory } : {}),
+      ...(payload.manager ? { manager: payload.manager } : {}),
     };
     const first = adapterOf(this.adapters, provider).chat(request);
     // stop() reaches whichever request is current (the second one, when the Manager asks to plan).

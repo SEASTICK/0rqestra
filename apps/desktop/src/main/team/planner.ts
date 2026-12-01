@@ -1,6 +1,6 @@
 import { PLAN_FORMAT, PLAN_RULES, teamSection } from "../providers/history";
 import type { TeamMember } from "../providers/types";
-import type { AgentRef } from "./prompts";
+import { instructionsText, type AgentRef } from "./prompts";
 
 // The Planner turns the Manager's brief into a plan (decision A6). Its answer is read like the
 // Manager's own plan used to be, and validated again before it is shown.
@@ -8,6 +8,7 @@ import type { AgentRef } from "./prompts";
 export function plannerPrompt(brief: string, planner: AgentRef, team: TeamMember[], existing: string[], teamNow: string | null = null): string {
   return [
     `You are ${planner.name}, the Planner in a team of AI agents led by a Manager in the app 0rqestra.`,
+    ...instructionsText(planner),
     "The Manager has talked with the user and asks you for a plan the team can carry out.",
     `The Manager's brief:\n${brief}`,
     existing.length ? `Files already in the project folder: ${existing.join(", ")}` : "The project folder is empty.",

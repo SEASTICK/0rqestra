@@ -126,6 +126,10 @@ contextBridge.exposeInMainWorld("orqestra", {
     // My status for friends: activity in this window, and Away set by hand ("Set me away" / "Back to automatic").
     activity: () => ipcRenderer.invoke("teams:activity"),
     setAway: (on: boolean) => ipcRenderer.invoke("teams:set-away", on === true),
+    // Short notes between members of a shared project, and the opt-in "last active" time.
+    sendNote: (projectId: string, recipientId: string, body: string) => ipcRenderer.invoke("teams:send-note", String(projectId), String(recipientId), String(body ?? "").slice(0, 400)),
+    markNotesRead: (ids: string[]) => ipcRenderer.invoke("teams:mark-notes-read", Array.isArray(ids) ? ids.map(String).slice(0, 200) : []),
+    shareLastActive: (on: boolean) => ipcRenderer.invoke("teams:share-last-active", on === true),
     startProjectTogether: (input: { friendUserId: string; sharedProjectId?: string; localProjectId?: string; selectionId?: string; name?: string; remote?: string | null }) =>
       ipcRenderer.invoke("teams:start-project-together", {
         friendUserId: String(input?.friendUserId ?? ""),
@@ -199,7 +203,34 @@ contextBridge.exposeInMainWorld("orqestra", {
     install: (selectionId: string, agentKey: string, agentName: string) => ipcRenderer.invoke("capabilities:install", String(selectionId), String(agentKey), String(agentName)),
     assign: (skillId: string, agentKey: string, agentName: string) => ipcRenderer.invoke("capabilities:assign", String(skillId), String(agentKey), String(agentName)),
     unassign: (skillId: string, agentKey: string) => ipcRenderer.invoke("capabilities:unassign", String(skillId), String(agentKey)),
+    setEnabled: (skillId: string, agentKey: string, on: boolean) => ipcRenderer.invoke("capabilities:set-enabled", String(skillId), String(agentKey), on === true),
     openTerminal: (projectId: string, label: string) => ipcRenderer.invoke("capabilities:open-terminal", String(projectId), String(label)),
+    // Saved agents (the Agents page): profiles placed in any project's tree. The id is the agent's permanent key.
+    profiles: {
+      list: () => ipcRenderer.invoke("capabilities:profiles"),
+      save: (profile: { id?: string | null; name: string; role: string; agent?: { tool: string; model?: string | null; effort?: string | null } | null; provider?: string; model?: string; instructions?: string }) => ipcRenderer.invoke("capabilities:save-profile", {
+        id: profile?.id ? String(profile.id) : null, name: String(profile?.name ?? ""), role: String(profile?.role ?? ""),
+        agent: profile?.agent && typeof profile.agent === "object" ? { tool: String(profile.agent.tool ?? ""), model: profile.agent.model == null ? null : String(profile.agent.model), effort: profile.agent.effort == null ? null : String(profile.agent.effort) } : null,
+        provider: String(profile?.provider ?? ""), model: String(profile?.model ?? ""), instructions: String(profile?.instructions ?? "").slice(0, 8000),
+      }),
+      remove: (id: string) => ipcRenderer.invoke("capabilities:remove-profile", String(id)),
+      duplicate: (id: string, name?: string) => ipcRenderer.invoke("capabilities:duplicate-profile", String(id), name ? String(name) : ""),
+    },
+    // Add AI (main/connections): API providers and the user's own LLMs. A key goes in once and never comes back.
+    connections: {
+      catalog: () => ipcRenderer.invoke("connections:catalog"),
+      list: () => ipcRenderer.invoke("connections:list"),
+      save: (input: { id?: string | null; method: string; name: string; baseUrl: string; model: string; models?: string[]; key?: string | null }) => ipcRenderer.invoke("connections:save", {
+        id: input?.id ? String(input.id) : null, method: String(input?.method ?? ""), name: String(input?.name ?? ""), baseUrl: String(input?.baseUrl ?? ""), model: String(input?.model ?? ""),
+        ...(Array.isArray(input?.models) ? { models: input.models.map(String).slice(0, 200) } : {}),
+        ...(input?.key === undefined ? {} : { key: input.key === null ? null : String(input.key) }),
+      }),
+      remove: (id: string) => ipcRenderer.invoke("connections:remove", String(id)),
+      test: (id: string, model?: string) => ipcRenderer.invoke("connections:test", String(id), model ? String(model) : null),
+      discover: (input: { id?: string; method?: string; baseUrl?: string; key?: string }) => ipcRenderer.invoke("connections:discover", {
+        ...(input?.id ? { id: String(input.id) } : {}), ...(input?.method ? { method: String(input.method) } : {}), ...(input?.baseUrl ? { baseUrl: String(input.baseUrl) } : {}), ...(input?.key ? { key: String(input.key) } : {}),
+      }),
+    },
   },
 });
 
