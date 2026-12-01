@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus } from "../providers/types.js";
 import { AccountsService, installAdvice, POLL_MS, setupState, SIGN_IN_WAIT_MS, TEST_PROMPT, type AccountView, type TerminalRequest } from "./accounts-service.js";
 import { officialCommands } from "./commands.js";
-import { encodePowerShell, terminalScript, windowsTerminalArgs } from "./terminal.js";
+import { encodePowerShell, shellTerminalScript, terminalScript, windowsTerminalArgs } from "./terminal.js";
 
 const status = (provider: ProviderId, over: Partial<ProviderStatus> = {}): ProviderStatus => ({
   provider, name: provider === "claude" ? "Claude Code" : "Codex", installed: false, version: null, signedIn: false, plan: null,
@@ -294,6 +294,18 @@ describe("official commands and the terminal", () => {
     expect(args.slice(0, 3)).toEqual(["/d", "/s", "/c"]);
     expect(args[3]).toMatch(/^"start "0rqestra" "C:\\Windows\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe" -NoLogo -NoProfile -NoExit -ExecutionPolicy Bypass -EncodedCommand [A-Za-z0-9+/=]+"$/);
     expect(Buffer.from(encodePowerShell(script), "base64").toString("utf16le")).toBe(script);
+  });
+
+  it("marks a finished sign-in only when the login command succeeded", () => {
+    const request = { title: "0rqestra: sign in to Kimi", intro: [], command: "& 'C:\\k\\kimi.exe' login", confirm: false, doneFile: "C:\\data\\kimi-signed-in.marker" };
+    const script = terminalScript(request);
+    const run = script.indexOf("& 'C:\\k\\kimi.exe' login\n");
+    const mark = script.indexOf("Set-Content -LiteralPath 'C:\\data\\kimi-signed-in.marker'");
+    expect(run).toBeGreaterThan(0);
+    expect(mark).toBeGreaterThan(run);
+    expect(script).toContain("$LASTEXITCODE -eq 0");
+    expect(shellTerminalScript({ ...request, command: "'/usr/local/bin/kimi' login", doneFile: "/data/kimi-signed-in.marker" })).toContain("if [ $? -eq 0 ]; then printf 'signed-in' > '/data/kimi-signed-in.marker'; fi");
+    expect(terminalScript({ title: request.title, intro: [], command: request.command, confirm: false })).not.toContain("Set-Content");
   });
 
   it("gives advice that matches the installer's error", () => {

@@ -20,28 +20,6 @@ function useAction(notify) {
 }
 
 
-// Team invitations sent to me. Shown here and on the Teams page.
-export function TeamInvitesInbox({ api, view, notify, onView }) {
-  const [pending, run] = useAction(notify);
-  const invites = incomingTeamInvites(view);
-  if (!invites.length) return null;
-  return (
-    <div className="provider-card teams-card friends-inbox" aria-label="Team invitations">
-      <h2>Team invitations</h2>
-      <ul className="teams-list">
-        {invites.map((i) => (
-          <li key={i.id}>
-            <span><strong>{i.teamName}</strong> · from @{i.username}</span>
-            <span className="friends-actions">
-              <button type="button" className="button primary-button" disabled={pending} onClick={() => run(async () => { onView(await api.respondTeamInvite(i.id, true)); notify?.(`You joined ${i.teamName}.`); })}>Join team</button>
-              <button type="button" className="button" disabled={pending} onClick={() => run(async () => onView(await api.respondTeamInvite(i.id, false)))}>Decline</button>
-            </span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
 
 const repoLine = (repo) => (repo ? `github.com/${repoName(repo)}` : 'Shared without a repository');
 
@@ -469,7 +447,6 @@ export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, pr
               </ul>
             )}
           </div>
-          <TeamInvitesInbox api={api} view={view} notify={notify} onView={onView}/>
         </div>
       )}
 

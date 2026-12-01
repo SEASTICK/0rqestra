@@ -134,7 +134,7 @@ function WelcomeCard({ api, view, onView, onContinueLocal, onDismissEnded }) {
         {!showForms ? (
           <>
             <h1>One conversation. A whole team.</h1>
-            <p className="account-lead">Create an account to work with teammates in Teams, or sign in if you already have one.</p>
+            <p className="account-lead">Create an account to add friends and work on projects together, or sign in if you already have one.</p>
             <div className="account-choices">
               <button className="button primary-button" type="button" onClick={() => setStep('register')}>Create account</button>
               <button className="button" type="button" onClick={() => setStep('sign_in')}>Sign in</button>
@@ -144,7 +144,7 @@ function WelcomeCard({ api, view, onView, onContinueLocal, onDismissEnded }) {
           <AccountForms api={api} view={view} onView={onView} initialStep={step === 'register' ? 'register' : 'sign_in'} onBack={view?.status === 'code_sent' ? null : () => setStep('welcome')}/>
         )}
         <button className="account-local" type="button" onClick={() => { if (view?.sessionEnded) onDismissEnded(); onContinueLocal(); }}>Continue without an account</button>
-        <p className="account-footnote">Local projects work without an account. Teams needs one. Claude Code and Codex keep their own sign-in in AI accounts.</p>
+        <p className="account-footnote">Local projects work without an account. Friends and shared projects need one. Claude Code and Codex keep their own sign-in in AI accounts.</p>
       </div>
     </div>
   );

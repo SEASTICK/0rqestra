@@ -70,7 +70,7 @@ function ConnectionForm({ vendor, method, initial, api, notify, onSaved, onCance
       )}
       <label>{method.keyRequired ? 'API key' : 'API key (optional)'}
         <input type="password" autoComplete="off" spellCheck={false} value={draft.key} placeholder={draft.hasKey && !draft.removeKey ? 'Saved · leave empty to keep it' : 'Paste the key'} onChange={(e) => set({ key: e.target.value, removeKey: false })}/>
-        <small>Kept encrypted by your operating system on this computer. Never shown again, never in projects, logs or Teams.</small>
+        <small>Kept encrypted by your operating system on this computer. Never shown again, never in projects, logs or shared projects.</small>
         {draft.hasKey && !method.keyRequired && <span className="addai-inline"><input type="checkbox" checked={draft.removeKey} onChange={(e) => set({ removeKey: e.target.checked, key: '' })}/> Remove the saved key</span>}
       </label>
       <label>Model
