@@ -8,9 +8,18 @@ const STATUS_LABEL = {
   waiting: 'Waiting', working: 'Working', waiting_context: 'Waiting for context', reviewing: 'In review', done: 'Done', unverified: 'Done, not reviewed',
   failed: 'Failed', blocked: 'Blocked', stopped: 'Stopped',
 };
+// Short by default, like Claude and Codex: one line per task, the rest behind "Show more".
+function More({ children, label = 'Show more' }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button type="button" className="show-more" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Show less' : label}</button>
+    {open && <div className="show-more-body">{children}</div>}
+  </>;
+}
+
 const RUN_LABEL = { running: 'The team is working', done: 'Finished', failed: 'Did not finish', stopped: 'Stopped' };
 
-export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary }) {
+export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart }) {
   const missing = [...new Set(assignments.filter((t) => !t.agent).map((t) => t.role))];
   return (
     <div className="plan-card" role="group" aria-label="Plan">
@@ -24,14 +33,18 @@ export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTre
               <strong>{t.title}</strong>
               <span className={`plan-agent ${t.agent ? '' : 'is-missing'}`}>{t.role} · {t.agent ? t.agent.name : 'no working agent'}{t.agent?.tool && <span className={`tool-chip tool-${t.agent.tool}`}>{TOOL_LABEL[t.agent.tool] || t.agent.tool}{t.runsOn ? ` · ${t.runsOn}` : ''}</span>}</span>
             </div>
-            {t.chosen && t.why && <div className="plan-why">Why {t.agent.name}: {t.why}</div>}
-            <div className="plan-task-goal">{t.goal}</div>
-            <div className="plan-files">{t.deliverables.map((d) => <code key={d}>{d}</code>)}{t.dependsOn.length > 0 && <span>after {t.dependsOn.join(', ')}</span>}</div>
+            {t.panel && <div className="plan-panel">Reviewed by every connected AI at once, until all approve</div>}
+            <More>
+              {t.chosen && t.why && <div className="plan-why">Why {t.agent.name}: {t.why}</div>}
+              <div className="plan-task-goal">{t.goal}</div>
+              <div className="plan-files">{t.deliverables.map((d) => <code key={d}>{d}</code>)}{t.dependsOn.length > 0 && <span>after {t.dependsOn.join(', ')}</span>}</div>
+            </More>
           </li>
         ))}
       </ol>
       <div className="plan-actions">
-        {missing.length > 0 && <span className="plan-warning">Set an agent on Claude Code, Codex or Gemini for: {missing.join(', ')}</span>}
+        {onAutoStart && <label className="plan-auto" title="Plans in this project start as soon as they are made"><input type="checkbox" checked={autoStart} onChange={(e) => onAutoStart(e.target.checked)}/> Start plans automatically</label>}
+        {missing.length > 0 && <span className="plan-warning">Set an agent on Claude Code, Codex, Gemini, Copilot or Kimi for: {missing.join(', ')}</span>}
         {missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Open team tree</button>}
         {startedRunId
           ? <span className="plan-started">Started — the team's progress is below.</span>
@@ -155,13 +168,16 @@ export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPre
             <div className="team-task-main">
               <strong>{t.title}</strong>
               <span>{t.role}{t.agentId || t.plannedAgentId ? ` · ${nameOf(t.agentId || t.plannedAgentId)}` : ''}{toolOf(t.agentId || t.plannedAgentId) && <span className={`tool-chip tool-${toolOf(t.agentId || t.plannedAgentId)}`}>{TOOL_LABEL[toolOf(t.agentId || t.plannedAgentId)]}</span>}{t.attempt > 1 ? ` · attempt ${t.attempt}` : ''}</span>
-              {t.note && <small>{t.note}</small>}
+              {t.note && <small className="team-note-short" title={t.note}>{t.note}</small>}
+              <More>
               {(t.skills || []).filter((s) => s.loaded.length || s.refused.length).map((s) => <small key={`${s.agentId}-${s.kind}`} className="team-skills">
                 {s.kind === 'review' ? 'Review' : 'Work'} · {nameOf(s.agentId)}: {s.loaded.length ? `skills loaded: ${s.loaded.map((x) => x.name).join(', ')}` : 'no skills loaded'}{s.refused.length ? ` · not available to this agent: ${s.refused.join(', ')}` : ''}
               </small>)}
               {t.brief?.summary && <small className="team-brief">{t.brief.summary}{t.brief.unresolved?.length ? ` · Open: ${t.brief.unresolved.slice(0, 2).join('; ')}` : ''}</small>}
               {t.review && !t.review.approved && t.review.problems.length > 0 && <small className="team-problems">Review: {t.review.problems.slice(0, 3).join(' · ')}</small>}
               {t.files.length > 0 && <div className="plan-files">{t.files.map((f) => <code key={f.path}>{f.path}</code>)}</div>}
+              {t.note && <small className="team-note-full">{t.note}</small>}
+              </More>
               {(t.switches || []).map((sw, i) => <p key={`sw-${i}`} className="task-switch" role="status">{switchText(sw)}{resetText(sw.resetsAt) ? ` ${resetText(sw.resetsAt)}` : ''}</p>)}
               {!running && taskReason(t) && <TaskRecovery key={`${t.id}-${run.retriedAt || 0}`} run={run} task={t} reason={taskReason(t)} nameOf={nameOf} recovery={recovery} onReplan={onReplan}/>}
             </div>

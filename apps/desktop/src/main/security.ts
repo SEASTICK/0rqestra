@@ -73,6 +73,8 @@ export function isTrustedSender(sender: SenderInfo, trusted: TrustedRenderer): b
 export interface KeyInput {
   type: string;
   key: string;
+  // The physical key (Electron gives it; "NumpadAdd" and so on). Optional so older callers still fit.
+  code?: string;
   control: boolean;
   shift: boolean;
   alt: boolean;
@@ -80,6 +82,25 @@ export interface KeyInput {
 }
 
 // F12, or Ctrl+Shift+I, opens the developer tools in the window.
+// Ctrl (Cmd on a Mac) with + or =, -, or 0: zoom the whole window in, out, or back to 100 %.
+export function zoomShortcut(input: KeyInput, mac = process.platform === "darwin"): "in" | "out" | "reset" | null {
+  if (input.type !== "keyDown" || input.alt) return null;
+  if (!(mac ? input.meta : input.control)) return null;
+  const k = input.key;
+  if (k === "+" || k === "=" || input.code === "NumpadAdd") return "in";
+  if (k === "-" || k === "_" || input.code === "NumpadSubtract") return "out";
+  if (k === "0" || input.code === "Numpad0") return "reset";
+  return null;
+}
+export const ZOOM_STEP = 0.5;
+export const ZOOM_MIN = -3;
+export const ZOOM_MAX = 3;
+export function nextZoom(level: number, action: "in" | "out" | "reset"): number {
+  if (action === "reset") return 0;
+  const next = level + (action === "in" ? ZOOM_STEP : -ZOOM_STEP);
+  return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, next));
+}
+
 export function isDevToolsShortcut(input: KeyInput): boolean {
   if (input.type !== "keyDown" || input.alt || input.meta) return false;
   if (input.key === "F12") return !input.control && !input.shift;

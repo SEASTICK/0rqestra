@@ -52,6 +52,7 @@ function StartTeam({ api, notify, onView }) {
 // Chooses a folder in the system dialog and shows what the main process found in it.
 function RegisterProject({ api, team, teams, projects, notify, onView, onDone }) {
   const [selection, setSelection] = useState(null);
+  const [auto, setAuto] = useState(null);
   const [local, setLocal] = useState('');
   const [name, setName] = useState('');
   const [pending, run] = useAction(notify);
@@ -66,8 +67,18 @@ function RegisterProject({ api, team, teams, projects, notify, onView, onDone })
   return (
     <div className="teams-subform">
       <h4>Register a repository</h4>
-      <ProjectSelect choices={choices} value={local} onChange={(v) => { setLocal(v); const p = projects.find((x) => x.id === v); if (p && !name) setName(p.name); }}/>
-      <CheckoutPicker api={api} notify={notify} selection={selection} onSelection={(s) => { setSelection(s); if (s.repo && !name) setName(chosen?.name || s.repo.name); }}/>
+      <ProjectSelect choices={choices} value={local} onChange={(v) => {
+        setLocal(v); const p = projects.find((x) => x.id === v); if (p && !name) setName(p.name);
+        // The project's own git folder (Computer access) gives the repository: no folder dialog needed.
+        setAuto('looking');
+        void api.projectCheckout?.(v).then((s) => { if (s) { setSelection(s); setAuto('found'); } else setAuto('none'); }).catch(() => setAuto('none'));
+      }}/>
+      {auto === 'looking' && <p className="provider-line">Looking for this project's git repository…</p>}
+      {auto === 'found' && selection?.repo && <p className="provider-line">Repository: <strong>{repoName(selection.repo)}</strong>, from this project's folder.</p>}
+      {(auto !== 'found' || !selection?.repo) && <>
+        {auto === 'none' && <p className="provider-line">This project has no git folder yet. Choose the checkout once.</p>}
+        <CheckoutPicker api={api} notify={notify} selection={selection} onSelection={(s) => { setSelection(s); if (s.repo && !name) setName(chosen?.name || s.repo.name); }}/>
+      </>}
       <label className="teams-field">Shared project name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required/></label>
       <div className="setup-actions">
         <button type="button" className="button primary-button" disabled={pending || !ready} onClick={submit}>Register {selection?.repo ? repoName(selection.repo) : 'repository'}</button>

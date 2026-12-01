@@ -5,8 +5,8 @@
 export const TARGET_KEY = 'orqestra-chat-target';
 // No tool chosen or connected: nothing answers, and the window shows how to set one up.
 export const NO_TOOL = { provider: 'none', model: null, effort: null, name: '', modelLabel: '' };
-const PROVIDERS = ['claude', 'codex', 'gemini'];
-// A connection added under Add AI (main/connections), by its stable id. The three subscription tools keep
+const PROVIDERS = ['claude', 'codex', 'gemini', 'copilot', 'kimi'];
+// A connection added under Add AI (main/connections), by its stable id. The subscription tools keep
 // their old ids, so agents saved before connections existed are unchanged.
 export const CONNECTION_ID = /^conn_[a-z0-9]{10,32}$/;
 export const isConnectionId = (value) => typeof value === 'string' && CONNECTION_ID.test(value);
@@ -38,7 +38,7 @@ export function saveTarget(storage, target) {
 
 // What will actually answer: the chosen tool if it is ready, with the chosen model if it still
 // exists (otherwise the tool's default), and the chosen effort only if that model supports it.
-const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' };
+const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', kimi: 'Kimi' };
 
 export function effectiveTarget(target, statuses) {
   const ready = readyProviders(statuses);
@@ -294,6 +294,7 @@ export function planProducts(value) {
     id: typeof p?.id === 'string' ? p.id.trim().toLowerCase() : '',
     name: text(p?.name, 60),
     folder: typeof p?.folder === 'string' && p.folder !== '.' ? p.folder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : '',
+    ...(p?.kind === 'document' ? { kind: 'document' } : {}),
   })).filter((p) => /^[a-z0-9][a-z0-9-]{0,31}$/.test(p.id) && p.name);
 }
 
@@ -317,8 +318,10 @@ export function parsePlan(raw) {
       ...(text(t?.agent, 48) ? { agent: text(t.agent, 48) } : {}),
       ...(text(t?.why, 160) ? { why: text(t.why, 160) } : {}),
       ...(typeof t?.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(t.model) ? { model: t.model } : {}),
+      ...(t?.panel === true ? { panel: true } : {}),
     }));
-    if (parsed.some((t) => !t.id || !t.title || !t.role || !t.goal || !t.deliverables.length)) return { body: source, plan: null };
+    // A task without files is kept: the main process gives it notes/<id>.md (main/team/plan.ts).
+    if (parsed.some((t) => !t.id || !t.title || !t.role || !t.goal)) return { body: source, plan: null };
     const rules = Array.isArray(value?.rules) ? value.rules.filter((r) => typeof r === 'string') : [];
     return { body, plan: { goal, tasks: parsed, products: planProducts(value?.products), ...(rules.length ? { rules } : {}) } };
   } catch {
@@ -410,7 +413,12 @@ function applyTeamEventCore(run, event) {
     case 'task': return patch(event.taskId, (t) => ({ ...t, status: event.status, agentId: event.agentId ?? t.agentId, attempt: event.attempt || t.attempt, note: event.note ?? null, reason: event.reason ?? null }));
     // Retry from the run card: the run works again on these tasks; finished tasks stay as they are.
     case 'run-resumed': return { ...run, status: 'running', summary: null, endedAt: null, retriedAt: Date.now(), tasks: run.tasks.map((t) => ((event.taskIds || []).includes(t.id) ? { ...t, status: 'waiting', note: null, reason: null } : t)) };
-    case 'review': return patch(event.taskId, (t) => ({ ...t, review: { reviewerId: event.reviewerId, approved: event.approved, problems: event.problems } }));
+    case 'review': return patch(event.taskId, (t) => {
+      // Several AIs can review the same task at once (a panel): the task passes when all of them approve.
+      const reviews = { ...(t.reviews || {}), [event.reviewerId]: { approved: Boolean(event.approved), problems: event.problems || [] } };
+      const all = Object.entries(reviews);
+      return { ...t, reviews, review: { reviewerId: event.reviewerId, approved: all.every(([, r]) => r.approved), problems: all.flatMap(([, r]) => r.problems) } };
+    });
     case 'files': return patch(event.taskId, (t) => ({ ...t, files: event.files }));
     case 'brief': return patch(event.taskId, (t) => ({ ...t, brief: event.brief }));
     case 'skills': return patch(event.taskId, (t) => ({ ...t, skills: [...(t.skills || []).filter((s) => !(s.agentId === event.agentId && s.kind === event.kind)), { agentId: event.agentId, kind: event.kind, loaded: event.loaded || [], refused: event.refused || [] }] }));
@@ -449,7 +457,7 @@ export function settleTeamRun(run) {
 // Builders and the Manager go on the first tool; reviewers go on another tool when there is one, so
 // work is checked by a different provider. Agents the user already set to a real tool are kept.
 
-const TOOL_ORDER = ['codex', 'claude', 'gemini'];
+const TOOL_ORDER = ['codex', 'claude', 'gemini', 'copilot', 'kimi'];
 // Which tool each role starts on when both are connected (the Manager still picks per task).
 export const PREFERRED_TOOL = { Manager: 'claude', Planner: 'claude', Designer: 'claude', Writer: 'claude', 'Code Reviewer': 'claude', Reviewer: 'claude', 'Security Reviewer': 'codex', Builder: 'codex', Tester: 'codex', Debugger: 'codex' };
 
@@ -473,7 +481,8 @@ function toolFor(role, ready, nth) {
 // chooses it for an agent (Add AI's Use for, or the agent editor).
 export function teamTools(statuses) {
   const ready = readyProviders(statuses).filter((s) => !isConnectionId(s.provider));
-  const core = ready.filter((s) => s.provider !== 'gemini');
+  // Text-only tools (Gemini, Copilot, Kimi) and Add AI connections are chosen by the user for an agent, not given out automatically.
+  const core = ready.filter((s) => !['gemini', 'copilot', 'kimi'].includes(s.provider));
   return core.length ? core : ready;
 }
 
@@ -718,7 +727,8 @@ export function mergeProducts(found, messages) {
         if (!match.plannedIds.includes(planned.id)) match.plannedIds.push(planned.id);
         match.name = planned.name;
       } else if (run === latest) {
-        out.push({ id: productKey(planned.folder), folder: planned.folder, entry: planned.folder ? `${planned.folder}/index.html` : 'index.html', name: planned.name, kind: 'web', files: [], updatedAt: 0, planned: true, plannedIds: [planned.id] });
+        const doc = planned.kind === 'document';
+        out.push({ id: productKey(planned.folder), folder: planned.folder, entry: doc ? `${planned.folder ? `${planned.folder}/` : ''}rapport.md` : planned.folder ? `${planned.folder}/index.html` : 'index.html', name: planned.name, kind: doc ? 'document' : 'web', files: [], updatedAt: 0, planned: true, plannedIds: [planned.id] });
       }
     }
   }
@@ -818,7 +828,9 @@ export function usageRows(statuses, now = Date.now()) {
     name: TOOL_NAME[s.provider] || s.name,
     at: s.limitsAt || null,
     windows: (s.limits || []).map((l) => {
-      const left = Math.max(0, Math.min(100, Math.round(100 - Number(l.usedPercent))));
+      // A window whose reset time has passed has started over: all of it is left again.
+      const restarted = typeof l.resetsAt === 'number' && l.resetsAt > 0 && l.resetsAt * 1000 <= now;
+      const left = restarted ? 100 : Math.max(0, Math.min(100, Math.round(100 - Number(l.usedPercent))));
       const resets = typeof l.resetsAt === 'number' && l.resetsAt * 1000 > now ? l.resetsAt * 1000 : null;
       return { name: WINDOW_NAME(l), left, resets };
     }).sort((a, b) => (a.name === '5 hours' ? -1 : b.name === '5 hours' ? 1 : 0)),

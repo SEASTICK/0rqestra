@@ -133,6 +133,44 @@ export function realGhRun(find: () => ToolBinary | null = () => findGh(), env: (
   });
 }
 
+// The release workflows in a checkout: .github/workflows files that can be started by hand
+// (workflow_dispatch) and whose name says release or publish. Read from the files, no network.
+// approves: the workflow takes approved_by_starter, so starting it from the app counts as the approval.
+export interface ReleaseWorkflow { file: string; name: string; approves?: boolean }
+export function releaseWorkflows(folder: string): ReleaseWorkflow[] {
+  const dir = path.join(folder, ".github", "workflows");
+  let files: string[];
+  try {
+    files = fs.readdirSync(dir).filter((f) => /^[A-Za-z0-9._-]+\.ya?ml$/.test(f));
+  } catch {
+    return [];
+  }
+  const out: ReleaseWorkflow[] = [];
+  for (const file of files.slice(0, 50)) {
+    let text: string;
+    try {
+      text = fs.readFileSync(path.join(dir, file), "utf8").slice(0, 200_000);
+    } catch {
+      continue;
+    }
+    if (!/^\s*workflow_dispatch\s*:/m.test(text)) continue;
+    const name = /^name:\s*["']?(.+?)["']?\s*$/m.exec(text)?.[1]?.trim() || file;
+    if (/release|publish/i.test(`${name} ${file}`)) out.push({ file, name: name.slice(0, 80), ...(/^\s*approved_by_starter\s*:/m.test(text) ? { approves: true } : {}) });
+  }
+  return out;
+}
+
+// The branch a checkout is on, from .git/HEAD (null when detached or not a plain checkout).
+export function currentBranch(folder: string): string | null {
+  try {
+    const head = fs.readFileSync(path.join(folder, ".git", "HEAD"), "utf8").trim();
+    const m = /^ref: refs\/heads\/([A-Za-z0-9._/-]{1,200})$/.exec(head);
+    return m ? m[1]! : null;
+  } catch {
+    return null;
+  }
+}
+
 export class GithubClient {
   private cache: { at: number; repos: RepoInfo[] } | null = null;
 
@@ -174,6 +212,30 @@ export class GithubClient {
 
   // Clones "owner/name" into <parent>/<name>. A folder that already holds a clone of the same repository is
   // used as it is; any other existing folder is refused.
+  // Starts a release workflow on GitHub from the checkout's current branch (the user's click), and returns
+  // the run's page when GitHub lists it.
+  async runRelease(folder: string, file: unknown): Promise<{ name: string; branch: string; url: string | null }> {
+    const wf = releaseWorkflows(folder).find((w) => w.file === file);
+    if (!wf) throw new Error("That release workflow is not in this project.");
+    const branch = currentBranch(folder);
+    if (!branch) throw new Error("The folder is not on a branch, so there is nothing to publish from.");
+    // The person confirmed in the app: that is the approval too. It is always offered, because the workflow
+    // GitHub runs is the one on the branch there, not this checkout's copy (which may be older); a workflow
+    // that does not take the input refuses it, and then it is started without.
+    let r = await this.run(["workflow", "run", wf.file, "--ref", branch, "-f", "approved_by_starter=true"], { cwd: folder, timeoutMs: 60_000 });
+    if (r.code !== 0 && /unexpected input|approved_by_starter|422/i.test(`${r.stderr} ${r.error ?? ""}`)) {
+      r = await this.run(["workflow", "run", wf.file, "--ref", branch], { cwd: folder, timeoutMs: 60_000 });
+    }
+    if (r.code !== 0) {
+      const why = `${r.stderr} ${r.error ?? ""}`.trim();
+      throw new Error(/not logged|auth login|authentication/i.test(why) ? "GitHub CLI is not signed in. Sign in with gh auth login first." : /not installed/i.test(why) ? "GitHub CLI (gh) is not installed." : `GitHub did not start the release: ${why.slice(0, 300) || `exit ${r.code}`}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    const list = await this.run(["run", "list", "--workflow", wf.file, "--branch", branch, "--limit", "1", "--json", "url", "--jq", ".[0].url"], { cwd: folder, timeoutMs: 30_000 });
+    const url = list.code === 0 && /^https:\/\/github\.com\/[^\s]+$/.test(list.stdout.trim()) ? list.stdout.trim() : null;
+    return { name: wf.name, branch, url };
+  }
+
   async clone(fullName: unknown, parent: string): Promise<{ path: string; reused: boolean }> {
     if (typeof fullName !== "string" || !REPO_NAME.test(fullName)) throw new Error("Choose a repository from the list.");
     if (typeof parent !== "string" || !path.isAbsolute(parent) || !fs.existsSync(parent) || !fs.statSync(parent).isDirectory()) throw new Error("Choose a folder to put the repository in.");

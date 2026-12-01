@@ -1,5 +1,5 @@
 import type { ComputerGate } from "../access/access-service";
-import { adapterOf, type AdapterSet, type ChatEvent, type ToolId, type Usage } from "../providers/types";
+import { adapterOf, type AdapterSet, type ChatEvent, type ProviderId, type ToolId, type Usage } from "../providers/types";
 import { ancestors, REVIEW_ROLES, safeRelativePath, type Plan, type PlanTask } from "./plan";
 import { deliveryProblems, parseFiles, parseReview, reviewPrompt, workerPrompt, type AgentRef, type LoadedSkill } from "./prompts";
 import { loadSkill } from "../capabilities/registry";
@@ -10,7 +10,7 @@ import { UsageLedger, type CallKind, type UsageEntry, type UsageTotals } from ".
 import { outputProblems, unifiedDiff } from "./diff";
 import { applyAnswerEdits } from "./edits";
 import { listFiles, readFiles, writeFiles } from "./workspace";
-import { isStuck, ProviderFailure, providerReason, toolLabel, type ReservationConflict, type TaskReason } from "./recovery";
+import { isStuck, ProviderFailure, providerReason, TOOL_NAME, toolLabel, type ReservationConflict, type TaskReason } from "./recovery";
 import { checkpointPrompt, makeCheckpoint, type CheckpointStep, type RunState, type TaskCheckpoint } from "./checkpoint";
 import { codeFiles, fileReader, graphExcerpts, graphInstructions, graphQuestion, isDiscovery, isGraphSkill, relatedTests, wantsGraph, wantsTests, type GraphProvider, type GraphStatus } from "./graph";
 import { SKIP } from "../access/folder-info";
@@ -47,6 +47,9 @@ export const MAX_CONTEXT_ROUNDS = 2;
 // A discovery task searches and reads line ranges, so it gets a few more rounds (each round is one model call).
 export const DISCOVERY_ROUNDS = 4;
 export const FINAL_TURN = "No more requests: answer now with the files this task delivers, from what you found. Mark what you could not check in your brief as unresolved.";
+export const MAX_COMPUTER_ROUNDS = 8;
+// "<granted folder id>/path": folder ids are made by main/access (newId("f")).
+const GRANTED_REF = /^f[0-9a-z]{6,}(\/|$)/i;
 
 export type TeamEvent =
   | { type: "run-started"; tasks: { id: string; title: string; role: string; agentId: string; agentName: string; deliverables: string[] }[] }
@@ -81,7 +84,9 @@ export interface Limits {
 export const OUTPUT_CHARS = 12_000;
 export const OUTPUT_EVERY_MS = 400;
 
-export const DEFAULT_LIMITS: Limits = { maxCalls: 25, maxAttempts: 3, maxParallel: 2, contextChars: 60_000 };
+export const DEFAULT_LIMITS: Limits = { maxCalls: 25, maxAttempts: 3, maxParallel: 3, contextChars: 60_000 };
+// A panel task: more rounds, and room for every reviewer's request in each of them.
+export const PANEL_ROUNDS = 4;
 
 export interface RunOptions {
   plan: Plan;
@@ -107,6 +112,10 @@ export interface RunOptions {
   restore?: RunState;
   // Repository navigation with Graphify for discovery tasks (graph.ts). Absent: never used.
   graph?: GraphProvider | null;
+  // How much each tool's subscription has left (percent), so a task starts on the agent with room.
+  usageLeft?: () => Partial<Record<ProviderId, number>>;
+  // The AIs that review a "panel" task together: the tools connected with a subscription.
+  panelTools?: ProviderId[];
 }
 
 const byPriority = (a: TeamAgent, b: TeamAgent) => a.priority - b.priority || a.name.localeCompare(b.name);
@@ -165,6 +174,9 @@ export class TeamRun {
   constructor(options: RunOptions) {
     this.o = { ...options };
     this.limits = { ...DEFAULT_LIMITS, ...options.limits };
+    // A panel task asks every connected AI each round: give the run room for those requests.
+    const panelTasks = options.plan.tasks.filter((t) => t.panel).length;
+    if (panelTasks && !options.limits?.maxCalls) this.limits.maxCalls += panelTasks * PANEL_ROUNDS * Math.max(1, options.panelTools?.length ?? 1);
     this.callLimit = this.limits.maxCalls;
     if (options.restore) this.restoreFrom(options.restore);
   }
@@ -283,7 +295,12 @@ export class TeamRun {
   private async runTask(task: PlanTask): Promise<void> {
     const { plan, agents, workspace } = this.o;
     // A direct request goes to the agent the user asked first, then to others with its role.
-    const workers = task.agentId ? [...agents.filter((a) => a.id === task.agentId), ...agentsFor(task.role, agents).filter((a) => a.id !== task.agentId)] : agentsFor(task.role, agents);
+    const listed = task.agentId ? [...agents.filter((a) => a.id === task.agentId), ...agentsFor(task.role, agents).filter((a) => a.id !== task.agentId)] : agentsFor(task.role, agents);
+    // Spread the subscriptions: a task meant for an agent whose tool is nearly used up starts on an agent
+    // with the same role whose tool has clearly more left, before the limit stops it halfway.
+    const balanced = balanceWorkers(listed, this.o.usageLeft?.() ?? {});
+    const workers = balanced.workers;
+    if (balanced.note) this.notices.push(`Task ${task.id}: ${balanced.note}`);
     // A direct request (no plan, no handoff) may touch any file, so its agent reads the project (up to the limit).
     const existing = task.open ? listFiles(workspace) : [];
     const openContext = task.open ? readFiles(workspace, existing, this.limits.contextChars) : [];
@@ -322,7 +339,8 @@ export class TeamRun {
     // Agents this task already went to after a usage limit, so it never switches back and forth.
     const tried = new Set<string>();
     const primary = workers[0]!;
-    for (let attempt = 1; attempt <= this.limits.maxAttempts; attempt += 1) {
+    const maxAttempts = task.panel ? Math.max(this.limits.maxAttempts, PANEL_ROUNDS) : this.limits.maxAttempts;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       // A retry goes to the next agent with the same role, if there is one (escalation by priority).
       const worker = pinned ?? workers[(attempt - 1) % workers.length]!;
       tried.add(worker.id);
@@ -444,7 +462,8 @@ export class TeamRun {
       const observed = [`Delivered ${saved.map((f) => f.path).join(", ")}: the expected files, none empty, no others.`];
       const brief = completeBrief(parseBrief(text, task.id, plan.tasks.map((t) => t.id)), task.id, summary, saved.map((f) => f.path), observed);
       this.outputs.set(task.id, { title: task.title, role: task.role, summary: brief.summary, files: saved.map((f) => f.path), brief });
-      const reviewNext = !REVIEW_ROLES.includes(task.role) && reviewerFor(worker, agents);
+      const panel = !REVIEW_ROLES.includes(task.role) ? this.reviewersFor(task, worker) : [];
+      const reviewNext = panel.length > 0;
       const before = this.checkpoints.get(task.id);
       this.checkpoint(task, {
         step: "delivered", agentId: worker.id, agentName: worker.name, attempt, files: saved.map((f) => f.path), summary: brief.summary,
@@ -453,54 +472,69 @@ export class TeamRun {
         pending: reviewNext ? ["Pass review"] : [], findings: [],
       });
 
-      const reviewer = REVIEW_ROLES.includes(task.role) ? null : reviewerFor(worker, agents);
-      if (!reviewer) {
+      if (!panel.length) {
         this.keepBrief(task, brief);
         this.set(task, "unverified", worker.id, attempt, "No reviewer in the tree, so this was not checked.");
         return;
       }
-      this.set(task, "reviewing", reviewer.id, attempt);
-      let reviewText: string;
-      try {
-        const checks = [
-          `Delivery check passed: ${outgoing.map((f) => f.path).join(", ")} delivered, none empty${task.open ? "" : ", no other files"}.`,
-          ...(patched.applied.length ? [`Edits applied by the app to ${patched.applied.join(", ")}: only the SEARCH/REPLACE pairs changed, the rest of each file is unchanged.`] : []),
-          ...(outgoing.some((f) => /\.(json|c?js)$/i.test(f.path)) ? ["Syntax check passed for the JSON and JavaScript files (compiled, not run)."] : []),
-          ...(attempt > 1 ? [`This is attempt ${attempt}; the problems found last time were sent to the author.`] : []),
-          "No code was run: agents cannot run tools in this version, so any test results in the author's brief are agent-reported.",
-        ];
-        const reviewBase = withComputer(reviewPrompt(plan, task, reviewer, worker, changes, resolved, checks, brief, this.skills(task, reviewer, "review")), this.o.computer?.describe(reviewer.agentKey));
-        reviewText = await this.ask(reviewer, reviewBase, { taskId: task.id, kind: "review", attempt });
-        // A reviewer with computer access may read the checkout or run an approved check, then review.
-        for (let round = 0; round < 2 && this.o.computer; round += 1) {
-          const wants = parseNeeds(reviewText).filter((n) => n.kind === "computer" || n.kind === "check" || n.kind === "search");
-          if (!wants.length) break;
-          const answers: string[] = [];
-          for (const need of wants) answers.push(await this.computerNeed(task, reviewer, need));
-          reviewText = await this.ask(reviewer, `${reviewBase}\n\n## What you asked for\n${answers.join("\n\n")}\n\nNow give your review.`, { taskId: task.id, kind: "review", attempt });
+      const checks = [
+        `Delivery check passed: ${outgoing.map((f) => f.path).join(", ")} delivered, none empty${task.open ? "" : ", no other files"}.`,
+        ...(patched.applied.length ? [`Edits applied by the app to ${patched.applied.join(", ")}: only the SEARCH/REPLACE pairs changed, the rest of each file is unchanged.`] : []),
+        ...(outgoing.some((f) => /\.(json|c?js)$/i.test(f.path)) ? ["Syntax check passed for the JSON and JavaScript files (compiled, not run)."] : []),
+        ...(attempt > 1 ? [`This is attempt ${attempt}; the problems found last time were sent to the author.`] : []),
+        ...(panel.length > 1 ? [`${panel.length} reviewers (${panel.map((r) => TOOL_NAME[r.tool] ?? r.tool).join(", ")}) review this at the same time; the author gets all your points together. Approve only when you would hand this in as it is.`] : []),
+        "No code was run: agents cannot run tools in this version, so any test results in the author's brief are agent-reported.",
+      ];
+      this.set(task, "reviewing", panel[0]!.id, attempt, panel.length > 1 ? `Reviewed at the same time by ${panel.map((r) => r.name).join(", ")}` : undefined);
+      // Every reviewer at once. A reviewer that fails (a limit, an error) is noted, not waited for.
+      const results = await Promise.all(panel.map(async (reviewer) => {
+        try {
+          const reviewBase = withComputer(reviewPrompt(plan, task, reviewer, worker, changes, resolved, checks, brief, this.skills(task, reviewer, "review")), this.o.computer?.describe(reviewer.agentKey));
+          let reviewText = await this.ask(reviewer, reviewBase, { taskId: task.id, kind: "review", attempt });
+          // A reviewer with computer access may read the checkout or run an approved check, then review.
+          for (let round = 0; round < 2 && this.o.computer; round += 1) {
+            const wants = parseNeeds(reviewText).filter((n) => n.kind === "computer" || n.kind === "check" || n.kind === "search");
+            if (!wants.length) break;
+            const answers: string[] = [];
+            for (const need of wants) answers.push(await this.computerNeed(task, reviewer, need));
+            reviewText = await this.ask(reviewer, `${reviewBase}\n\n## What you asked for\n${answers.join("\n\n")}\n\nNow give your review.`, { taskId: task.id, kind: "review", attempt });
+          }
+          return { reviewer, review: parseReview(reviewText), error: null as Error | null };
+        } catch (error) {
+          if (error instanceof Stopped) throw error;
+          return { reviewer, review: null, error: error as Error };
         }
-      } catch (error) {
-        if (error instanceof Stopped) throw error;
-        if (/limit of \d+ agent requests/.test((error as Error).message)) throw error;
-        problems = [(error as Error).message];
+      }));
+      const budget = results.find((r) => r.error && /limit of \d+ agent requests/.test(r.error.message));
+      if (budget) throw budget.error!;
+      const answered = results.filter((r) => r.review);
+      if (!answered.length) {
+        problems = results.map((r) => `${r.reviewer.name}: ${r.error?.message ?? "no review"}`);
         continue;
       }
-      const review = parseReview(reviewText);
-      this.o.emit({ type: "review", taskId: task.id, reviewerId: reviewer.id, approved: review.approved, problems: review.problems });
-      if (review.approved) {
-        const reviewed = { ...brief, verified: [{ text: `Reviewed and approved by ${reviewer.name} (${reviewer.role}).`, source: "runner" as const }, ...brief.verified] };
+      for (const r of answered) this.o.emit({ type: "review", taskId: task.id, reviewerId: r.reviewer.id, approved: r.review!.approved, problems: r.review!.problems });
+      const approvedBy = answered.filter((r) => r.review!.approved).map((r) => r.reviewer);
+      // Approved when every reviewer that answered approves.
+      if (approvedBy.length === answered.length) {
+        const names = approvedBy.map((r) => r.name).join(", ");
+        const missed = results.filter((r) => !r.review).map((r) => `${r.reviewer.name} (${r.error?.message ?? "no answer"})`);
+        const reviewed = { ...brief, verified: [{ text: `Reviewed and approved by ${approvedBy.map((r) => `${r.name} (${r.role})`).join(", ")}.`, source: "runner" as const }, ...brief.verified] };
         this.outputs.set(task.id, { ...this.outputs.get(task.id)!, brief: reviewed });
         this.keepBrief(task, reviewed);
-        this.checkpoint(task, { step: "reviewed", completed: [...(this.checkpoints.get(task.id)?.completed ?? []), `Approved by ${reviewer.name}.`], pending: [], findings: [] });
-        this.set(task, "done", worker.id, attempt, `Approved by ${reviewer.name}${reviewer.tool === worker.tool ? " (same tool as the author)" : ""}.`);
+        if (missed.length) this.notices.push(`Task ${task.id}: not reviewed by ${missed.join(", ")}.`);
+        this.checkpoint(task, { step: "reviewed", completed: [...(this.checkpoints.get(task.id)?.completed ?? []), `Approved by ${names}.`], pending: [], findings: [] });
+        const one = approvedBy[0]!;
+        this.set(task, "done", worker.id, attempt, approvedBy.length > 1 ? `Approved by all ${approvedBy.length} reviewers: ${names}.` : `Approved by ${one.name}${one.tool === worker.tool ? " (same tool as the author)" : ""}.`);
         return;
       }
-      problems = review.problems;
-      this.checkpoint(task, { findings: review.problems, pending: ["Fix the review findings", "Pass review"] });
-      lastReason = { kind: "review_rejected", title: `${reviewer.name} did not approve the work after ${attempt} attempt${attempt === 1 ? "" : "s"}.`, detail: review.problems.join(" ") || "Not approved.", findings: review.problems, reviewer: reviewer.name, agentId: worker.id, agentName: worker.name };
+      const against = answered.filter((r) => !r.review!.approved);
+      problems = against.flatMap((r) => (r.review!.problems.length ? r.review!.problems : ["Not approved."]).map((p) => (panel.length > 1 ? `${r.reviewer.name}: ${p}` : p)));
+      this.checkpoint(task, { findings: problems, pending: ["Fix the review findings", "Pass review"] });
+      const who = against.map((r) => r.reviewer.name).join(", ");
+      lastReason = { kind: "review_rejected", title: `${who} did not approve the work after ${attempt} attempt${attempt === 1 ? "" : "s"}.`, detail: problems.join(" ") || "Not approved.", findings: problems, reviewer: who, agentId: worker.id, agentName: worker.name };
     }
     this.carry.set(task.id, { problems, files: current });
-    this.set(task, "failed", null, this.limits.maxAttempts, problems[0] ?? "Not approved.", lastReason ?? { kind: "unknown", title: "The task did not pass.", detail: problems.join(" ") || "Not approved." });
+    this.set(task, "failed", null, maxAttempts, problems[0] ?? "Not approved.", lastReason ?? { kind: "unknown", title: "The task did not pass.", detail: problems.join(" ") || "Not approved." });
   }
 
   // A usage limit on a task's agent. Only the backups configured for the task's primary agent are
@@ -600,6 +634,23 @@ export class TeamRun {
     resolved.provided.push(`The approved research (${research.map((t) => t.id).join(", ")}) also names these existing files. You may change any of them if the change needs it; deliver only the ones you change (as an edit block). Ask for their content with kind "file": ${extra.join(", ")}`);
   }
 
+  // Who reviews a task: the tree's reviewer, and for a panel task one reviewer per connected AI, so Claude,
+  // Codex and Gemini all read it at once. An AI with no agent in the tree reviews as "<AI> reviewer".
+  private reviewersFor(task: PlanTask, worker: TeamAgent): TeamAgent[] {
+    const { agents } = this.o;
+    const usual = reviewerFor(worker, agents);
+    if (!task.panel) return usual ? [usual] : [];
+    const tools = [...new Set([...(this.o.panelTools ?? []), ...(usual ? [usual.tool] : [])])];
+    const panel: TeamAgent[] = [];
+    for (const tool of tools) {
+      const own = (usual && usual.tool === tool ? usual : null)
+        ?? agents.filter((a) => a.tool === tool && a.id !== worker.id && REVIEW_ROLES.includes(a.role)).sort(byPriority)[0]
+        ?? agents.filter((a) => a.tool === tool && a.id !== worker.id && a.role !== "Manager").sort(byPriority)[0];
+      panel.push(own ?? { id: `panel-${tool}`, name: `${TOOL_NAME[tool] ?? tool} reviewer`, role: "Reviewer", priority: 9, tool, model: null, effort: null } as TeamAgent);
+    }
+    return panel.length ? panel : usual ? [usual] : [];
+  }
+
   private skills(task: PlanTask, agent: TeamAgent, kind: "work" | "review"): LoadedSkill[] {
     const note = kind === "work" ? this.graphNotes.get(task.id) : undefined;
     const wanted = task.handoff?.skills ?? [];
@@ -632,7 +683,10 @@ export class TeamRun {
     const waiting = needs.map((n) => n.ref).join("; ");
     this.ledger.contextRequests += needs.length;
     this.set(task, "waiting_context", worker.id, 0, `Waiting for context: ${waiting}`);
-    const maxRounds = task.discovery ? DISCOVERY_ROUNDS : MAX_CONTEXT_ROUNDS;
+    // Reading a real codebase takes more looks than asking an earlier task.
+    // A task with many source files gets more rounds: they are handed over in batches of up to six.
+    const batches = Math.ceil(Math.max(0, (task.handoff?.references.length ?? 0) - 6) / 6);
+    const maxRounds = task.discovery ? Math.max(DISCOVERY_ROUNDS, MAX_CONTEXT_ROUNDS + batches) : Math.max(this.o.computer ? MAX_COMPUTER_ROUNDS : MAX_CONTEXT_ROUNDS, MAX_CONTEXT_ROUNDS + batches);
     // Discovery can always ask for one more file: after its last round it gets one turn to answer with what
     // it found, its gaps listed as unresolved, before the task escalates (item 5 benchmark, task D, round 6).
     if (task.discovery && round === maxRounds + 1) {
@@ -655,11 +709,20 @@ export class TeamRun {
         resolved.provided.push(await this.computerNeed(task, worker, need));
         continue;
       }
+      // A file asked for inside a granted folder ("<folder id>/path") is a computer read, whatever kind
+      // the agent wrote: agents often call it a file.
+      if (this.o.computer && need.kind === "file" && GRANTED_REF.test(need.ref)) {
+        resolved.provided.push(await this.computerNeed(task, worker, { ...need, kind: "computer" }));
+        continue;
+      }
       const r = resolveNeed(plan, task, need, workspace, briefs, this.limits.contextChars);
       if (r.kind === "provided") resolved.provided.push(`You asked for ${r.label}${need.why ? ` (${need.why})` : ""}:\n${r.content}`);
       else if (r.kind === "refused") {
-        resolved.provided.push(`Not given: ${r.message}`);
+        resolved.provided.push(`Not given: ${r.message}${need.kind === "question" || need.kind === "finding" ? " Do not ask this again: decide it yourself with the facts you have, state your assumption under \"unresolved\" in your brief, and deliver." : ""}`);
         this.notices.push(`Task ${task.id} asked for something outside its scope: ${r.message}`);
+      } else if (r.kind === "escalate" && this.o.computer && need.kind !== "decision") {
+        // With computer access the agent can look it up itself instead of waiting for the user.
+        resolved.provided.push(`Not given: ${r.message}. No earlier task has it. Find it yourself: list and read the granted folders with needs of kind "computer", then continue.`);
       } else if (r.kind === "escalate") blockers.push(r.message);
       else {
         // The earlier task's agent answers the one question, from its own task and brief.
@@ -709,10 +772,10 @@ export class TeamRun {
     const missing = missingRoles(plan, agents);
     if (missing.length) {
       for (const t of plan.tasks) {
-        if (missing.includes(t.role)) this.set(t, "blocked", null, 0, `No agent with the role ${t.role}.`, { kind: "agent_missing", title: `No agent in the tree has the role ${t.role} and runs on Claude Code, Codex or Gemini.`, detail: `Missing role: ${t.role}.`, role: t.role });
+        if (missing.includes(t.role)) this.set(t, "blocked", null, 0, `No agent with the role ${t.role}.`, { kind: "agent_missing", title: `No agent in the tree has the role ${t.role} and runs on Claude Code, Codex, Gemini, Copilot or Kimi.`, detail: `Missing role: ${t.role}.`, role: t.role });
         else this.set(t, "blocked", null, 0, "Not started: the team is missing agents.", { kind: "dependency", title: "Not started: the team is missing agents for other tasks.", detail: `Missing roles: ${missing.join(", ")}.`, after: [] }, "halted");
       }
-      return this.finish("failed", `No agent in the tree runs on Claude Code, Codex or Gemini for: ${missing.join(", ")}. Set one in the tree and start again.`);
+      return this.finish("failed", `No agent in the tree runs on Claude Code, Codex, Gemini, Copilot or Kimi for: ${missing.join(", ")}. Set one in the tree and start again.`);
     }
     for (const t of plan.tasks) this.set(t, "waiting", null, 0);
     await this.schedule();
@@ -829,4 +892,20 @@ export class TeamRun {
 // The agent's computer access, after its prompt (nothing when it has none in this project).
 function withComputer(prompt: string, access: string | null | undefined): string {
   return access ? `${prompt}\n\n${access}` : prompt;
+}
+
+// The agent a task starts on, given how much each tool has left: the first agent keeps the task unless
+// its tool has under 25% left and another agent with the same role has at least 30 points more.
+export function balanceWorkers(workers: TeamAgent[], left: Partial<Record<string, number>>): { workers: TeamAgent[]; note: string | null } {
+  const first = workers[0];
+  if (!first || workers.length < 2) return { workers, note: null };
+  const mine = left[first.tool];
+  if (typeof mine !== "number" || mine >= 25) return { workers, note: null };
+  const better = workers.slice(1).map((w) => ({ w, v: left[w.tool] })).filter((x): x is { w: TeamAgent; v: number } => typeof x.v === "number" && x.v >= mine + 30).sort((a, b) => b.v - a.v)[0];
+  if (!better) return { workers, note: null };
+  const name = (t: string) => TOOL_NAME[t] ?? t;
+  return {
+    workers: [better.w, ...workers.filter((w) => w.id !== better.w.id)],
+    note: `${better.w.name} took it instead of ${first.name}: ${name(first.tool)} has ${mine}% left, ${name(better.w.tool)} ${better.v}%.`,
+  };
 }

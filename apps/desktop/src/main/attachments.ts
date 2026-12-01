@@ -1,3 +1,4 @@
+import { readableFile } from "./pdf/pdf-text";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -98,9 +99,10 @@ export class AttachmentStore {
 }
 
 // Text files go into the message itself; the tools get images (and PDFs, for Claude) as such.
-export function withTextFiles(text: string, attachments: Attachment[]): string {
-  const texts = attachments.filter((a) => a.kind === "text");
+export function withTextFiles(text: string, attachments: Attachment[], pdfsAsText = false): string {
+  const texts = attachments.filter((a) => a.kind === "text" || (pdfsAsText && a.kind === "pdf"));
   if (!texts.length) return text;
-  const blocks = texts.map((a) => `Attached file "${a.name}":\n\`\`\`\n${fs.readFileSync(a.path, "utf8")}\n\`\`\``);
+  // A PDF goes in as its text (main/pdf) for tools that cannot read PDFs themselves.
+  const blocks = texts.map((a) => `Attached file "${a.name}":\n\`\`\`\n${a.kind === "pdf" ? readableFile(fs.readFileSync(a.path), a.name) : fs.readFileSync(a.path, "utf8")}\n\`\`\``);
   return `${text}\n\n${blocks.join("\n\n")}`;
 }

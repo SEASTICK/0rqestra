@@ -1,6 +1,8 @@
 import type { ChildProcess } from "node:child_process";
 import { codexUsage } from "./usage";
 import { buildPrompt } from "./history";
+import { code, stepPiece, workPrompt } from "./claude-code";
+import path from "node:path";
 import { EFFORT_NAME, findBinary, killTree, MODEL_NAME, onJsonLines, providerEnv, runShort, spawnTool, type ToolBinary } from "./process";
 import { toolEnvironment } from "./tool-env";
 import { withTextFiles, type Attachment } from "../attachments";
@@ -114,13 +116,11 @@ function limitsFrom(snapshot: unknown): RateLimit[] {
   return out;
 }
 
-// A message with attachments for Codex: text files in the text, images as local image files. Codex cannot
-// read PDFs here, which the message says, so the reply does not pretend to have read one.
+// A message with attachments for Codex: text files and the text of PDFs in the message, images as local
+// image files.
 export function codexInput(prompt: string, attachments: Attachment[]): unknown[] {
-  const pdfs = attachments.filter((a) => a.kind === "pdf");
-  const note = pdfs.length ? `\n\n(The user attached ${pdfs.map((a) => `"${a.name}"`).join(", ")}, but PDFs cannot be read here. Say so, and ask for the text or an image of the pages.)` : "";
   return [
-    { type: "text", text: withTextFiles(prompt, attachments) + note },
+    { type: "text", text: withTextFiles(prompt, attachments, true) },
     ...attachments.filter((a) => a.kind === "image").map((a) => ({ type: "localImage", path: a.path })),
   ];
 }
@@ -249,8 +249,15 @@ export class CodexAdapter implements ProviderAdapter {
           queue.push({ type: "delta", text: delta });
         }
       } else if (method === "item/completed") {
-        const item = params.item as { type?: string; text?: string } | undefined;
+        const item = params.item as { type?: string; text?: string; command?: unknown; changes?: { path?: unknown }[] } | undefined;
         if (item?.type === "agentMessage" && typeof item.text === "string") finalText += (finalText ? "\n\n" : "") + item.text;
+        // Working directly: one short line per command and per changed file, as with Claude Code.
+        const line = request.workFolder ? codexStep(item, request.workFolder) : null;
+        if (line) {
+          const piece = stepPiece(text, line);
+          text += piece;
+          queue.push({ type: "delta", text: piece });
+        }
       } else if (method === "thread/tokenUsage/updated") {
         // Sent again while the turn streams, with running totals: the latest one replaces the last.
         usage = codexUsage(params.tokenUsage) ?? usage;
@@ -295,14 +302,20 @@ export class CodexAdapter implements ProviderAdapter {
       }
       if (control.stopped) return finish({ type: "cancelled", text });
       const thread = await rpc.request<{ thread?: { id?: string }; model?: string }>("thread/start", {
-        cwd: request.cwd, approvalPolicy: "never", approvalsReviewer: "user", sandbox: "read-only", ephemeral: true,
+        // Working directly: Codex's own sandbox lets it write inside the project's folder only, with no network;
+        // anything outside it would need an approval, and approvals are never granted here.
+        cwd: request.workFolder ?? request.cwd, approvalPolicy: "never", approvalsReviewer: "user", sandbox: request.workFolder ? "workspace-write" : "read-only", ephemeral: true,
         ...(request.model && request.model !== "default" ? { model: request.model } : {}),
       });
       threadId = thread?.thread?.id ?? null;
       if (!threadId) return finish({ type: "failed", reason: "provider_error", message: "Codex did not start a conversation.", text });
       queue.push({ type: "started", model: thread?.model ?? request.model });
       const turn = await rpc.request<{ turn?: { id?: string } }>("turn/start", {
-        threadId, input: codexInput(request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager), request.attachments ?? []), ...(request.effort ? { effort: request.effort } : {}),
+        threadId,
+        // Working directly with commands: Codex may write in the project folder and its .git, and reach the
+        // network (git push, gh). Nothing outside the folder; approvals are still never granted.
+        ...(request.workFolder ? { sandboxPolicy: { type: "workspaceWrite", writableRoots: [request.workFolder, path.join(request.workFolder, ".git")], networkAccess: true, excludeTmpdirEnvVar: false, excludeSlashTmp: false } } : {}),
+        input: codexInput(request.workFolder ? workPrompt(request.history, request.text, request.memory ?? [], true, true) : request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager), request.attachments ?? []), ...(request.effort ? { effort: request.effort } : {}),
       });
       turnId = turn?.turn?.id ?? null;
       if (control.stopped) control.stop();
@@ -310,4 +323,18 @@ export class CodexAdapter implements ProviderAdapter {
       finish({ type: "failed", reason: "provider_error", message: error instanceof Error ? error.message : String(error), text });
     }
   }
+}
+
+// A finished Codex step while working directly, as one short line ("› Ran npm test", "› Edited src/a.ts").
+export function codexStep(item: { type?: string; command?: unknown; changes?: { path?: unknown }[] } | undefined, folder: string): string | null {
+  if (!item) return null;
+  if (item.type === "commandExecution") {
+    const cmd = Array.isArray(item.command) ? item.command.join(" ") : typeof item.command === "string" ? item.command : "";
+    return cmd ? `› Ran ${code(cmd.replace(/\s+/g, " ").slice(0, 100))}` : null;
+  }
+  if (item.type === "fileChange" && Array.isArray(item.changes)) {
+    const files = item.changes.map((c) => (typeof c.path === "string" ? path.relative(folder, path.resolve(folder, c.path)).replace(/\\/g, "/") : "")).filter(Boolean);
+    return files.length ? `› Edited ${files.slice(0, 4).map(code).join(", ")}${files.length > 4 ? ` and ${files.length - 4} more` : ""}` : null;
+  }
+  return null;
 }

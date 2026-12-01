@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import { adapterOf, PROVIDER_IDS, type AdapterSet, type ChatEvent, type FailureReason, type ProviderId, type ProviderStatus } from "../providers/types";
+import { adapterOf, PROVIDER_IDS, TOOL_DISPLAY, type AdapterSet, type ChatEvent, type FailureReason, type ProviderId, type ProviderStatus } from "../providers/types";
 import { officialCommands, type CommandKind, type OfficialCommands } from "./commands";
 
 // AI accounts: takes each provider tool from "not installed" to a working chat, using only the
@@ -45,7 +45,7 @@ export interface AccountView extends ProviderStatus {
   canOpenTerminal: boolean;
 }
 
-export const LABELS: Record<ProviderId, string> = { claude: "Claude via Claude Code", codex: "ChatGPT via Codex", gemini: "Gemini via Antigravity CLI" };
+export const LABELS: Record<ProviderId, string> = { claude: "Claude via Claude Code", codex: "ChatGPT via Codex", gemini: "Gemini via Antigravity CLI", copilot: "GitHub Copilot via Copilot CLI", kimi: "Kimi via Kimi Code CLI" };
 
 export const TEST_PROMPT = "Reply with one short sentence that confirms this connection test from 0rqestra works.";
 export const MAX_LOG_LINES = 14;
@@ -83,6 +83,8 @@ export function installAdvice(output: string, code: number | null, timedOut = fa
 }
 
 export function signInHint(provider: ProviderId): string {
+  if (provider === "copilot") return "Follow the GitHub sign-in in the browser (or enter the code it shows at github.com/login/device) with the GitHub account that has Copilot. When it says you are signed in, come back here.";
+  if (provider === "kimi") return "Choose Kimi Code (your Kimi membership) in the browser and confirm the code. Do not use a Platform API key. When it says you are signed in, come back here.";
   if (provider === "gemini") return "In the screen that opens, choose Google OAuth (not Use a Google Cloud project) and the Google account with Google AI Pro. When it says you are signed in, type /quit and come back here.";
   return provider === "claude"
     ? "In the terminal, choose your Claude account (Pro, Max, Team or Enterprise) in the browser, not Anthropic Console. When the terminal says Login successful, come back here."
@@ -134,7 +136,7 @@ interface Entry {
 }
 
 const blank = (provider: ProviderId): ProviderStatus => ({
-  provider, name: provider === "claude" ? "Claude Code" : provider === "gemini" ? "Gemini" : "Codex", installed: false, version: null, signedIn: false, plan: null,
+  provider, name: TOOL_DISPLAY[provider], installed: false, version: null, signedIn: false, plan: null,
   subscription: false, models: [], limits: [], problem: null,
 });
 
@@ -321,7 +323,7 @@ export class AccountsService {
     const open = this.deps.openTerminal;
     const name = entry.status.name;
     const opened = open !== null && open(kind === "install"
-      ? { title: `0rqestra: install ${name}`, intro: [`This window runs the official ${name} installer from ${provider === "claude" ? "Anthropic" : provider === "gemini" ? "Google" : "OpenAI"}:`], command: commands.terminalInstall, confirm: true }
+      ? { title: `0rqestra: install ${name}`, intro: [`This window runs the official ${name} installer from ${{ claude: "Anthropic", gemini: "Google", codex: "OpenAI", copilot: "GitHub (Microsoft)", kimi: "Moonshot AI" }[provider]}:`], command: commands.terminalInstall, confirm: true }
       : { title: `0rqestra: sign in to ${name}`, intro: [`This window runs ${name}'s own sign-in. 0rqestra never sees your password or tokens.`, signInHint(provider)], command: commands.terminalSignIn, confirm: false });
     if (kind === "install") {
       this.watch(provider, "waiting_install", INSTALL_WAIT_MS, (s) => s.installed, {

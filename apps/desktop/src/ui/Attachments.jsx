@@ -10,12 +10,15 @@ async function thumbnail(file) {
   if (!file.type.startsWith('image/') || typeof createImageBitmap !== 'function') return null;
   try {
     const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, 160 / Math.max(bitmap.width, bitmap.height));
+    // Sharp on high-resolution screens at the sizes shown (up to 120 px, twice that in device pixels).
+    const scale = Math.min(1, 360 / Math.max(bitmap.width, bitmap.height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(bitmap.width * scale));
     canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', 0.75);
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.86);
   } catch {
     return null;
   }

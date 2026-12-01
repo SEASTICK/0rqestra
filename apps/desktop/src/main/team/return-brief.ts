@@ -204,6 +204,6 @@ export function answerFormat(dependents: { id: string; title: string }[]): strin
   return [
     `End with a brief (leave out empty lists): ${brief}`,
     ...(dependents.length ? [`Tasks that use your result: ${dependents.map((d) => `${d.id} (${d.title})`).join(", ")}. Tag each finding with the ids it matters for, or "all".`] : []),
-    'Missing something this task needs? Instead of files, answer only: <orqestra-need>[{"kind": "file|finding|decision|question", "ref": "...", "task": "t1 (for a question)", "why": "..."}]</orqestra-need>',
+    'Missing something this task needs? Instead of files, answer only: <orqestra-need>[{"kind": "file|finding|decision|question", "ref": "...", "task": "t1 (for a question)", "why": "..."}]</orqestra-need> (if folders on this computer are granted to you, also kind "computer" for "<folder id>/path" and "check").',
   ].join("\n");
 }

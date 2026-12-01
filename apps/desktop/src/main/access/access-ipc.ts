@@ -7,7 +7,7 @@ import { AccessService } from "./access-service";
 import { AccessStore } from "./access-store";
 import { gitRunner } from "./git";
 import { suggestedChecks } from "./folder-info";
-import { ghEnv, GithubClient, isSyncedFolder, REPO_NAME } from "../github/github";
+import { ghEnv, currentBranch, GithubClient, releaseWorkflows, isSyncedFolder, REPO_NAME } from "../github/github";
 import { openTerminalWindow } from "../accounts/terminal";
 import { useAccess } from "./registry";
 
@@ -56,6 +56,8 @@ export function registerAccessIpc(
   // applied), with the checks its own setup offers and its git state.
   const setupAt = async (id: string, chosen: string) => {
     const view = service.store.addFolder(id, chosen);
+    // Everything that shows this project's folders (the Environment row) reads them again.
+    send("access:event", { projectId: id, kind: "folders" });
     const real = fs.realpathSync.native(chosen);
     const folder = view.folders.find((f) => f.path.toLowerCase() === real.toLowerCase());
     if (!folder) throw new Error("The folder could not be added.");
@@ -77,6 +79,7 @@ export function registerAccessIpc(
     const chosen = result.filePaths[0];
     if (result.canceled || !chosen) return state(id);
     service.store.addFolder(id, chosen);
+    send("access:event", { projectId: id, kind: "folders" });
     return state(id);
   });
   // "Work in a folder": the folder picker, then the folder is granted with changes allowed (each change is
@@ -95,6 +98,19 @@ export function registerAccessIpc(
   // GitHub: the user's repositories through the official `gh` (github/github.ts), and one cloned into a
   // folder chosen in the system's picker, then set up like any folder. Nothing here sees a password or token.
   const github = new GithubClient();
+  // Publish release: the project's folder (the one that allows changes, else the first) and its release workflows.
+  const releaseFolder = (id: string) => service.directFolder(id) ?? service.folderPaths(id)[0] ?? null;
+  ipcMain.handle("access:release-workflows", (event, projectId: unknown) => {
+    guard(event);
+    const folder = releaseFolder(project(projectId));
+    return folder ? { branch: currentBranch(folder), workflows: releaseWorkflows(folder) } : { branch: null, workflows: [] };
+  });
+  ipcMain.handle("access:publish-release", async (event, projectId: unknown, file: unknown) => {
+    guard(event);
+    const folder = releaseFolder(project(projectId));
+    if (!folder) throw new Error("This project has no folder on this computer.");
+    return github.runRelease(folder, file);
+  });
   ipcMain.handle("github:status", async (event) => {
     guard(event);
     return github.status();
@@ -170,36 +186,42 @@ export function registerAccessIpc(
     guard(event);
     const id = project(projectId);
     service.store.setFolderWrite(id, folderId, write);
+    send("access:event", { projectId: id, kind: "folders" });
     return state(id);
   });
   ipcMain.handle("access:revoke-folder", (event, projectId: unknown, folderId: unknown) => {
     guard(event);
     const id = project(projectId);
     service.store.revokeFolder(id, folderId);
+    send("access:event", { projectId: id, kind: "folders" });
     return state(id);
   });
   ipcMain.handle("access:set-agent", (event, projectId: unknown, agentKey: unknown, access: unknown) => {
     guard(event);
     const id = project(projectId);
     service.store.setAgent(id, agentKey, access);
+    send("access:event", { projectId: id, kind: "folders" });
     return state(id);
   });
   ipcMain.handle("access:revoke-agents", (event, projectId: unknown) => {
     guard(event);
     const id = project(projectId);
     service.store.revokeAgents(id);
+    send("access:event", { projectId: id, kind: "folders" });
     return state(id);
   });
   ipcMain.handle("access:add-command", (event, projectId: unknown, command: unknown) => {
     guard(event);
     const id = project(projectId);
     service.store.addCommand(id, command);
+    send("access:event", { projectId: id, kind: "folders" });
     return state(id);
   });
   ipcMain.handle("access:remove-command", (event, projectId: unknown, commandId: unknown) => {
     guard(event);
     const id = project(projectId);
     service.store.removeCommand(id, commandId);
+    send("access:event", { projectId: id, kind: "folders" });
     return state(id);
   });
   ipcMain.handle("access:preview-apply", (event, projectId: unknown, folderId: unknown) => {

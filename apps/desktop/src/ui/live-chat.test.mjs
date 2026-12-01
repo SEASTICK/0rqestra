@@ -562,11 +562,14 @@ describe('usage left', () => {
     const rows = usageRows([
       { provider: 'claude', name: 'Claude Code', installed: true, signedIn: true, subscription: true, limitsAt: now - 60_000, limits: [{ label: '7-day limit', usedPercent: 40, windowMinutes: 10080 }, { label: '5-hour limit', usedPercent: 31.4, windowMinutes: 300, resetsAt: now / 1000 + 3600 }] },
       { provider: 'codex', name: 'Codex', installed: true, signedIn: true, subscription: true, limits: [{ label: '5-hour limit', usedPercent: 120, windowMinutes: 300, resetsAt: 5 }] },
+      { provider: 'gemini', name: 'Gemini', installed: true, signedIn: true, subscription: true, limits: [{ label: '5-hour limit', usedPercent: 120, windowMinutes: 300 }] },
       { provider: 'claude', name: 'x', installed: true, signedIn: false, subscription: false, limits: [] },
     ], now);
     expect(rows).toEqual([
       { provider: 'claude', name: 'Claude', at: now - 60_000, windows: [{ name: '5 hours', left: 69, resets: now + 3_600_000 }, { name: 'Week', left: 60, resets: null }] },
-      { provider: 'codex', name: 'ChatGPT', at: null, windows: [{ name: '5 hours', left: 0, resets: null }] },
+      // Its reset time has passed: the window started over, so all of it is left.
+      { provider: 'codex', name: 'ChatGPT', at: null, windows: [{ name: '5 hours', left: 100, resets: null }] },
+      { provider: 'gemini', name: 'Gemini', at: null, windows: [{ name: '5 hours', left: 0, resets: null }] },
     ]);
   });
 });

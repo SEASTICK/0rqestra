@@ -382,3 +382,24 @@ describe('friends list tools', () => {
     expect(unreadNotesFrom(view, 'a')).toEqual([]);
   });
 });
+
+import { arrangeAbove as arrangeAboveFn, bridgeLayout as bridgeLayoutFn, NODE_H as H, NODE_W as W, TEAM_GAP as GAP } from './teams-ui.mjs';
+describe('team boxes above the Manager', () => {
+  it('puts the bridge right above the Manager and everyone in a row above it, centred', () => {
+    const manager = { x: 400, y: 40 + 2 * (H + GAP) };
+    const saved = arrangeAboveFn(manager, ['a', 'b']);
+    expect(saved.bridge).toEqual({ x: 400, y: manager.y - H - GAP });
+    expect(saved.a.y).toBe(40);
+    expect(saved.b.y).toBe(40);
+    expect(saved.b.x - saved.a.x).toBe(W + 48);
+    expect((saved.a.x + saved.b.x + W) / 2).toBe(manager.x + W / 2);
+  });
+  it('uses a moved box where it was left and the default beside the Manager for the rest', () => {
+    const manager = { x: 0, y: 0 };
+    const layout = bridgeLayoutFn(manager, 2, { bridge: { x: 5, y: 6 }, b: { x: 7, y: 8 } }, ['a', 'b']);
+    expect(layout.bridge).toEqual({ x: 5, y: 6 });
+    expect(layout.teammates[1]).toEqual({ x: 7, y: 8 });
+    expect(layout.teammates[0]).toEqual({ x: 2 * (W + 90), y: 0 });
+    expect(bridgeLayoutFn(manager, 1, { a: { x: NaN, y: 1 } }, ['a']).teammates[0].y).toBe(0);
+  });
+});

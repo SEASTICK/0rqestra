@@ -152,13 +152,47 @@ describe("task handoffs at the adapter boundary", () => {
     expect(() => service.start({ runId: "run-1", projectId: "p1", agents: [builder, reviewer], plan: handoffPlan }, () => {})).toThrow(/not in the project folder: notes\.md \(task t1\)/);
   });
 
-  it("refuses references outside the task's scope", () => {
+  it("makes a task wait for the task whose file it reads, and drops a reference that would make a circle", () => {
     const t1 = handoffPlan.tasks[0]!, t2 = handoffPlan.tasks[1]!;
-    const withRefs = (refs: unknown[]) => ({ ...handoffPlan, tasks: [{ ...t1, handoff: { ...t1.handoff, references: refs } }, t2] });
-    expect(() => parsePlan(withRefs([{ file: "style.css", why: "x" }]), roles)).toThrow(/refers to style\.css, which task t2 delivers, but t1 does not depend on t2/);
-    expect(() => parsePlan(withRefs([{ task: "t2", why: "x" }]), roles)).toThrow(/refers to task t2, which it does not depend on/);
-    expect(() => parsePlan(withRefs([{ file: "../secrets.txt", why: "x" }]), roles)).toThrow(/not a plain relative file name/);
-    expect(() => parsePlan(withRefs([{ file: "C:/Windows/win.ini", why: "x" }]), roles)).toThrow(/not a plain relative file name/);
+    const withRefs = (refs: unknown[], extra = {}) => ({ ...handoffPlan, tasks: [{ ...t1, handoff: { ...t1.handoff, references: refs }, ...extra }, { ...t2, dependsOn: [] }] });
+    // t1 reads style.css, which t2 delivers: t1 now depends on t2 (t2 does not depend on t1 here).
+    const waits = parsePlan(withRefs([{ file: "style.css", why: "x" }], { dependsOn: [] }), roles);
+    expect(waits.tasks[0]!.dependsOn).toContain("t2");
+    expect(waits.tasks[0]!.handoff!.references).toHaveLength(1);
+    // The same reference to a task: same repair.
+    expect(parsePlan(withRefs([{ task: "t2", why: "x" }], { dependsOn: [] }), roles).tasks[0]!.dependsOn).toContain("t2");
+    // t2 already depends on t1 and t1 reads t2's file: a circle, so the reference is dropped.
+    const circle = parsePlan({ ...handoffPlan, tasks: [{ ...t1, dependsOn: [], handoff: { ...t1.handoff, references: [{ file: "style.css", why: "x" }] } }, { ...t2, dependsOn: ["t1"] }] }, roles);
+    expect(circle.tasks[0]!.dependsOn).not.toContain("t2");
+    expect(circle.tasks[0]!.handoff!.references).toEqual([]);
+    // A path that is not inside the project is left out of the plan, which still stands.
+    expect(parsePlan(withRefs([{ file: "../secrets.txt", why: "x" }]), roles).tasks[0]!.handoff!.references).toEqual([]);
+  });
+
+  it("keeps the plan from the KU2 run: t3 reads a report t4 writes, planned as .docx", () => {
+    const plan = parsePlan({ goal: "KU2", tasks: [
+      { id: "t3", title: "Granska", role: "Builder", goal: "Kontrollera rapporten.", dependsOn: [], deliverables: ["notes/granskning.md"], handoff: { references: [{ file: "rapport/KU2_Rapport_G9.docx", why: "rapporten" }] } },
+      { id: "t4", title: "Skriv rapporten", role: "Builder", goal: "Skriv rapporten.", dependsOn: [], deliverables: ["rapport/KU2_Rapport_G9.docx"], panel: true },
+    ] }, roles);
+    // The Word name becomes Markdown (agents write text; the app saves it as Word), and t3 waits for t4.
+    expect(plan.tasks[1]!.deliverables).toEqual(["rapport/KU2_Rapport_G9.md"]);
+    expect(plan.tasks[0]!.handoff!.references).toEqual([{ file: "rapport/KU2_Rapport_G9.md", why: "rapporten", full: false }]);
+    expect(plan.tasks[0]!.dependsOn).toEqual(["t4"]);
+  });
+
+  it("keeps every file of a big source list, and cuts only what is unreasonable", () => {
+    const t1 = handoffPlan.tasks[0]!, t2 = handoffPlan.tasks[1]!;
+    const refs = Array.from({ length: 24 }, (_, i) => ({ file: `canvas/Kurs/F${i + 1}.pdf`, why: "källa" }));
+    const decisions = Array.from({ length: 15 }, (_, i) => `Beslut ${i + 1}`);
+    const plan = parsePlan({ ...handoffPlan, tasks: [{ ...t1, handoff: { ...t1.handoff, references: [...refs, { file: "fc24e1b5862/canvas/x.pdf" }], decisions } }, t2] }, roles);
+    const h = plan.tasks[0]!.handoff!;
+    // All 24 files and the one written with a folder id in front stay; notes are cut to 10.
+    expect(h.references).toHaveLength(25);
+    expect(h.references[0]).toMatchObject({ file: "canvas/Kurs/F1.pdf" });
+    expect(h.references[24]).toMatchObject({ file: "canvas/x.pdf" });
+    expect(h.decisions).toHaveLength(10);
+    const many = Array.from({ length: 80 }, (_, i) => ({ file: `canvas/F${i}.pdf` }));
+    expect(parsePlan({ ...handoffPlan, tasks: [{ ...t1, handoff: { ...t1.handoff, references: many } }, t2] }, roles).tasks[0]!.handoff!.references).toHaveLength(60);
   });
 
   it("includes a needed full file even when it is long", async () => {
@@ -198,4 +232,27 @@ describe("the plan format the Manager and the Planner are shown", () => {
     expect(plan.tasks[1]!.handoff!.references).toEqual([{ file: "workout-log/index.html", why: "Its class names", full: false }]);
   });
 
+});
+
+describe("reading project files in a run", () => {
+  it("gives a file that is in the project folder even when the plan does not name it, but not a later task's file", async () => {
+    const { resolveNeed } = await import("./context-request.js");
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), "orq-scope-"));
+    fs.mkdirSync(path.join(ws, "sources/mallar"), { recursive: true });
+    fs.writeFileSync(path.join(ws, "sources/mallar/mall.md"), "Mallens text");
+    const plan = parsePlan({ goal: "g", tasks: [
+      { id: "t1", title: "a", role: "Builder", goal: "g", dependsOn: [], deliverables: ["a.md"] },
+      { id: "t2", title: "b", role: "Builder", goal: "g", dependsOn: ["t1"], deliverables: ["b.md"] },
+    ] }, ["Builder"]);
+    const need = (ref: string) => ({ kind: "file" as const, ref, task: null, why: "" });
+    const given = resolveNeed(plan, plan.tasks[0]!, need("sources/mallar/mall.md"), ws, new Map(), 5000);
+    expect(given).toMatchObject({ kind: "provided" });
+    expect((given as { content: string }).content).toContain("Mallens text");
+    expect(resolveNeed(plan, plan.tasks[0]!, need("b.md"), ws, new Map(), 5000)).toMatchObject({ kind: "refused" });
+    expect(resolveNeed(plan, plan.tasks[0]!, need("saknas.md"), ws, new Map(), 5000)).toMatchObject({ kind: "refused" });
+    fs.rmSync(ws, { recursive: true, force: true });
+  });
 });

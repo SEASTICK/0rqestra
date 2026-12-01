@@ -116,3 +116,22 @@ describe("preview requests", () => {
     expect(PREVIEW_CSP).not.toMatch(/https?:/);
   });
 });
+
+describe("document products", () => {
+  it("finds a written report in its own folder, named by its title, and leaves input folders and the root alone", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { findProducts } = await import("./products.js");
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "orq-docprod-"));
+    const put = (rel: string, text: string) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
+    put("rapport/bilaga.md", "# Bilaga");
+    put("rapport/rapport.md", "# KU2 – Maskinelement\n\nText");
+    put("canvas/Maskinelement/Assignments/KU2.md", "# KU2 uppgift");
+    put("sources/notes.md", "x");
+    put("README.md", "# Projektet");
+    const docs = findProducts(root).filter((p) => p.kind === "document");
+    expect(docs.map((d) => [d.folder, d.entry, d.name])).toEqual([["rapport", "rapport/rapport.md", "KU2 – Maskinelement"]]);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+});

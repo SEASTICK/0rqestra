@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { app, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { app, dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { markdownToDocx } from "../docs/docx";
 import type { AdapterSet } from "../providers/types";
 import type { Plan } from "./plan";
 import type { TeamEvent } from "./runner";
@@ -10,7 +11,8 @@ export type StartGate =
   | { kind: "solo" }
   | { kind: "granted"; guard: { authorize(paths: string[]): Promise<void>; release(): Promise<void> } }
   | { kind: "conflict" | "unavailable" | "no_scope"; message: string; conflicts?: { name: string; task: string; branch: string | null; overlaps: { yours: string; theirs: string }[] }[] };
-import { projectWorkspace } from "./workspace";
+import { inside, projectWorkspace } from "./workspace";
+import { safeRelativePath } from "./plan";
 import { findProducts } from "../preview/products";
 import { rememberPreviewHost } from "../preview/preview-protocol";
 import { CheckpointStore } from "./checkpoint";
@@ -120,6 +122,39 @@ export function registerTeamIpc(
     if (typeof projectId !== "string") throw new Error("Invalid project id.");
     const workspace = projectWorkspace(base(), projectId);
     return { host: rememberPreviewHost(projectId, workspace), products: findProducts(workspace) };
+  });
+  // A document product (a Markdown report): its text for the preview, and the same as a Word file.
+  const documentFile = (projectId: unknown, rel: unknown) => {
+    if (typeof projectId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(projectId)) throw new Error("Unknown project.");
+    const file = safeRelativePath(rel);
+    if (!file || !/\.md$/i.test(file)) throw new Error("Not a document in the project.");
+    const root = projectWorkspace(base(), projectId);
+    const full = inside(root, file);
+    const st = fs.statSync(full);
+    if (st.size > 3_000_000) throw new Error("The document is too large to show.");
+    return { file, full, text: fs.readFileSync(full, "utf8"), updatedAt: Math.round(st.mtimeMs) };
+  };
+  ipcMain.handle("team:read-document", (event, projectId: unknown, rel: unknown) => {
+    guard(event);
+    try {
+      const d = documentFile(projectId, rel);
+      return { text: d.text, updatedAt: d.updatedAt };
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.handle("team:export-docx", async (event, projectId: unknown, rel: unknown) => {
+    guard(event);
+    const d = documentFile(projectId, rel);
+    const title = /^#\s+(.+)$/m.exec(d.text)?.[1]?.trim() || path.basename(d.file, ".md");
+    const name = `${title.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "Dokument"}.docx`;
+    const window = getWindow();
+    const options = { title: "Save as a Word document", defaultPath: path.join(app.getPath("documents"), name), filters: [{ name: "Word document", extensions: ["docx"] }] };
+    const result = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath) return null;
+    fs.writeFileSync(result.filePath, markdownToDocx(d.text, title));
+    shell.showItemInFolder(result.filePath);
+    return result.filePath;
   });
   ipcMain.handle("team:open-folder", async (event, projectId: unknown) => {
     guard(event);

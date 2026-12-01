@@ -61,6 +61,8 @@ contextBridge.exposeInMainWorld("orqestra", {
     stop: (runId: string) => ipcRenderer.invoke("team:stop", String(runId)),
     stopProject: (projectId: string) => ipcRenderer.invoke("team:stop-project", String(projectId)),
     openFolder: (projectId: string) => ipcRenderer.invoke("team:open-folder", String(projectId)),
+    readDocument: (projectId: string, rel: string) => ipcRenderer.invoke("team:read-document", String(projectId), String(rel)),
+    exportDocx: (projectId: string, rel: string) => ipcRenderer.invoke("team:export-docx", String(projectId), String(rel)),
     products: (projectId: string) => ipcRenderer.invoke("team:products", String(projectId)),
     subscribe: (listener: (message: unknown) => void) => {
       ipcRenderer.removeAllListeners("team:event");
@@ -139,12 +141,14 @@ contextBridge.exposeInMainWorld("orqestra", {
     respondProjectInvite: (inviteId: string, accept: boolean) => ipcRenderer.invoke("teams:respond-project-invite", String(inviteId), accept === true),
     revokeProjectInvite: (inviteId: string) => ipcRenderer.invoke("teams:revoke-project-invite", String(inviteId)),
     chooseCheckout: () => ipcRenderer.invoke("teams:choose-checkout"),
+    projectCheckout: (localProjectId: string) => ipcRenderer.invoke("teams:project-checkout", String(localProjectId)),
     chooseRemote: (selectionId: string, remote: string) => ipcRenderer.invoke("teams:choose-remote", String(selectionId), String(remote)),
     registerProject: (payload: unknown) => ipcRenderer.invoke("teams:register-project", payload),
     linkCheckout: (payload: unknown) => ipcRenderer.invoke("teams:link-checkout", payload),
     unlink: (sharedProjectId: string) => ipcRenderer.invoke("teams:unlink", String(sharedProjectId)),
     removeMember: (teamId: string, userId: string) => ipcRenderer.invoke("teams:remove-member", String(teamId), String(userId)),
     leaveTeam: (teamId: string) => ipcRenderer.invoke("teams:leave-team", String(teamId)),
+    setMemberRole: (teamId: string, userId: string, role: string) => ipcRenderer.invoke("teams:set-member-role", String(teamId), String(userId), String(role)),
     transferOwnership: (teamId: string, userId: string) => ipcRenderer.invoke("teams:transfer-ownership", String(teamId), String(userId)),
     deleteTeam: (teamId: string) => ipcRenderer.invoke("teams:delete-team", String(teamId)),
     removeSharedProject: (sharedProjectId: string) => ipcRenderer.invoke("teams:remove-shared-project", String(sharedProjectId)),
@@ -161,9 +165,24 @@ contextBridge.exposeInMainWorld("orqestra", {
   },
   // An agent's Capabilities tab (main/capabilities): skills on this computer and which agent has them,
   // by the agent's permanent key. Files are chosen in the system dialog or dropped as text.
+  canvas: {
+    status: () => ipcRenderer.invoke("canvas:status"),
+    connect: (base: string, token: string) => ipcRenderer.invoke("canvas:connect", String(base), String(token)),
+    disconnect: () => ipcRenderer.invoke("canvas:disconnect"),
+    courses: () => ipcRenderer.invoke("canvas:courses"),
+    items: (courseId: number) => ipcRenderer.invoke("canvas:items", Number(courseId)),
+    download: (projectId: string, courseId: number, courseName: string, keys: string[]) => ipcRenderer.invoke("canvas:download", String(projectId), Number(courseId), String(courseName), Array.isArray(keys) ? keys.map(String) : []),
+    onProgress: (listener: (p: unknown) => void) => {
+      const handler = (_e: unknown, p: unknown) => listener(p);
+      ipcRenderer.on("canvas:progress", handler);
+      return () => ipcRenderer.removeListener("canvas:progress", handler);
+    },
+  },
   access: {
     view: (projectId: string) => ipcRenderer.invoke("access:view", String(projectId)),
     addFolder: (projectId: string) => ipcRenderer.invoke("access:add-folder", String(projectId)),
+    releaseWorkflows: (projectId: string) => ipcRenderer.invoke("access:release-workflows", String(projectId)),
+    publishRelease: (projectId: string, file: string) => ipcRenderer.invoke("access:publish-release", String(projectId), String(file)),
     addCheckout: (projectId: string) => ipcRenderer.invoke("access:add-checkout", String(projectId)),
     setupFolder: (projectId: string) => ipcRenderer.invoke("access:setup-folder", String(projectId)),
     github: {

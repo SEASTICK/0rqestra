@@ -2,7 +2,25 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ClaudeCodeAdapter, claudeArgs, isClaudeSubscription } from "./claude-code.js";
+import { ClaudeCodeAdapter, claudeArgs, isClaudeSubscription, stepPiece, workStep } from "./claude-code.js";
+
+describe("working directly", () => {
+  it("turns each step into one short line, with the path inside the folder", () => {
+    expect(workStep("Edit", { file_path: "/repo/src/app.ts" }, "/repo")).toBe("› Edited `src/app.ts`");
+    expect(workStep("Read", { file_path: "src/a.ts" }, "/repo")).toBe("› Read `src/a.ts`");
+    expect(workStep("Grep", { pattern: "useState" }, "/repo")).toBe("› Searched for `useState`");
+    expect(workStep("Write", { file_path: "/elsewhere/x.md" }, "/repo")).toBe("› Wrote `x.md`");
+    expect(workStep(undefined, {}, "/repo")).toBeNull();
+    // A command with Markdown characters stays as written, and each step is its own paragraph.
+    expect(workStep("Bash", { command: "ls *.md | grep `x`" }, "/repo")).toBe("› Ran `ls *.md | grep 'x'`");
+    expect(stepPiece("", "› A")).toBe("› A\n\n");
+    expect(stepPiece("› A\n\n", "› B")).toBe("› B\n\n");
+    expect(stepPiece("Text", "› B")).toBe("\n\n› B\n\n");
+    expect(workStep("Bash", { command: "npm   test" }, "/repo")).toBe("› Ran `npm test`");
+    expect(workStep("mcp__claude-in-chrome__navigate", { url: "https://chalmers.instructure.com/courses/7" }, "/repo")).toBe("› Opened `https://chalmers.instructure.com/courses/7`");
+    expect(workStep("mcp__claude-in-chrome__read_page", {}, "/repo")).toBe("› Browsed `read page`");
+  });
+});
 import { CodexAdapter } from "./codex.js";
 import { buildPrompt, MAX_HISTORY_CHARS } from "./history.js";
 import { findBinary, providerEnv, SAFE_ARG } from "./process.js";
@@ -85,6 +103,9 @@ describe("prompt", () => {
 
   it("adds the team and the plan format only when the window sends a team", () => {
     expect(buildPrompt([], "hi")).not.toContain("<orqestra-plan>");
+    // In a project the Manager points to Work directly and Use Chrome for websites, instead of asking for logins.
+    expect(buildPrompt([], "Hämta filerna från Canvas", [])).toContain("Use Chrome");
+    expect(buildPrompt([], "hi")).not.toContain("Use Chrome");
     const prompt = buildPrompt([], "build me an app", [{ name: "Code builder", role: "Builder", ready: true }, { name: "The architect", role: "Planner", ready: false }]);
     expect(prompt).toContain("<orqestra-plan>");
     expect(prompt).toContain("- Builder: Code builder (can work)");
@@ -118,6 +139,31 @@ describe("Claude Code adapter", () => {
     expect(args[args.indexOf("--max-turns") + 1]).toBe("1");
     expect(args.slice(-2)).toEqual(["--model", "opus"]);
     expect(claudeArgs("s", "default")).not.toContain("--model");
+    // Working directly: file tools only (no shell, web or sub-agents), edits accepted, many turns.
+    const work = claudeArgs("s", null, true);
+    expect(work[work.indexOf("--tools") + 1]).toBe("Read,Edit,Write,Glob,Grep");
+    expect(work[work.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
+    expect(work.slice(work.indexOf("--disallowedTools") + 1, work.indexOf("--disallowedTools") + 6)).toEqual(["Agent", "Bash", "WebFetch", "WebSearch", "mcp__*"]);
+    expect(Number(work[work.indexOf("--max-turns") + 1])).toBeGreaterThan(1);
+    // Commands on: the shell is added and allowed, but pushing, sudo, downloads and history rewrites stay denied.
+    const cmd = claudeArgs("s", null, true, true);
+    expect(cmd[cmd.indexOf("--tools") + 1]).toBe("Read,Edit,Write,Glob,Grep,Bash");
+    expect(cmd[cmd.indexOf("--allowedTools") + 1]).toBe("Bash");
+    // It may commit and push like a developer, but never force, rewrite history or publish a release.
+    for (const rule of ["Bash(git push --force:*)", "Bash(git push -f:*)", "Bash(sudo:*)", "Bash(curl:*)", "Bash(git reset --hard:*)", "Bash(npm publish:*)", "Bash(gh release:*)", "Bash(gh workflow run:*)"]) expect(cmd).toContain(rule);
+    expect(cmd).not.toContain("Bash(git push:*)");
+    expect(cmd).not.toContain("Bash(gh:*)");
+    expect(cmd.slice(cmd.indexOf("--disallowedTools"))).not.toContain("Bash");
+    expect(work).not.toContain("--allowedTools");
+    // Chrome on: Claude in Chrome is the only MCP server allowed, and Claude Code's own MCP link stays on.
+    const web = claudeArgs("s", null, true, false, true);
+    expect(web).toContain("--chrome");
+    expect(web[web.indexOf("--allowedTools") + 1]).toBe("mcp__claude-in-chrome");
+    expect(web).not.toContain("--strict-mcp-config");
+    expect(web).not.toContain("mcp__*");
+    expect(web).toContain("Bash");
+    expect(web.slice(web.indexOf("--disallowedTools"))).toContain("Bash");
+    expect(work).toContain("--strict-mcp-config");
   });
 
   it("streams a reply and reports usage", async () => {
@@ -270,6 +316,12 @@ describe("Claude Code usage windows", () => {
     expect([...all.values()]).toEqual([
       { label: "5-hour limit", usedPercent: 50, windowMinutes: 300, resetsAt: null },
       { label: "7-day limit", usedPercent: 120, windowMinutes: 10080, resetsAt: 9 },
+    ]);
+    // Current Claude Code: the limiting window at the top, and every window under unifiedWindows.
+    const unified = limitsFromClaude({ status: "allowed", rateLimitType: "five_hour", utilization: 0.08, resetsAt: 100, unifiedWindows: { five_hour: { utilization: 0.08, resetsAt: 100, status: "allowed" }, seven_day: { utilization: 0.31, resetsAt: 200 }, seven_day_overage_included: { utilization: 0.5, resetsAt: 300 } } });
+    expect([...unified.values()]).toEqual([
+      { label: "5-hour limit", usedPercent: 8, windowMinutes: 300, resetsAt: 100 },
+      { label: "7-day limit", usedPercent: 31, windowMinutes: 10080, resetsAt: 200 },
     ]);
     expect([...limitsFromClaude({ rateLimitType: "seven_day", utilization: 0.07 }).values()]).toEqual([{ label: "7-day limit", usedPercent: 7, windowMinutes: 10080, resetsAt: null }]);
     expect([...limitsFromClaude({ rateLimitType: "five_hour", utilization: 42 }).values()][0]!.usedPercent).toBe(42);

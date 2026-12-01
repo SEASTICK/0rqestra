@@ -231,7 +231,7 @@ export class GeminiAdapter implements ProviderAdapter {
     const bin = this.find();
     if (!bin) return fail("not_installed", "Antigravity CLI (agy) is not installed, or not on PATH.");
     if (request.model && !MODEL_NAME.test(request.model)) return fail("provider_error", "Invalid model name.");
-    if ((request.attachments ?? []).some((a) => a.kind !== "text")) return fail("provider_error", "Gemini cannot take pictures or PDFs here yet. Choose Claude Code for those.");
+    if ((request.attachments ?? []).some((a) => a.kind === "image")) return fail("provider_error", "Gemini cannot take pictures here yet. Choose Claude Code or Codex for those.");
     // Proven before anything is sent: a Google account sign-in, and the plan's limits (also shown in Usage left).
     const account = await this.account(bin, false);
     if (!account.ok) return fail(/API key/i.test(account.problem ?? "") ? "not_subscription" : "not_signed_in", account.problem ?? "Antigravity CLI is not signed in. Open AI accounts and choose Sign in.");
@@ -243,7 +243,7 @@ export class GeminiAdapter implements ProviderAdapter {
 
     // A note says it answers in text: agy has tools it must not use here.
     const body = request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager);
-    const prompt = `${withTextFiles(body, request.attachments ?? [])}\n\n(Answer in text only. Do not use tools: do not read files, run commands or search the web.)`;
+    const prompt = `${withTextFiles(body, request.attachments ?? [], true)}\n\n(Answer in text only. Do not use tools: do not read files, run commands or search the web.)`;
     if (prompt.length > MAX_PROMPT_CHARS) return fail("provider_error", "This message is too long to send to Gemini through the Antigravity CLI. Choose Claude Code for it, or shorten it.");
     const child = spawnTool({ bin, prefixArgs: this.options.prefixArgs, args: geminiArgs(request.model, prompt), cwd: request.cwd, env: this.env() });
     let finished = false;

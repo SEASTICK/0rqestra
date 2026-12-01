@@ -115,9 +115,9 @@ describe("setup states", () => {
   it("labels the cards and reads the PATH again on every check", async () => {
     const t = setup({ claude: SUBSCRIPTION });
     const view = await t.service.refresh();
-    expect(view.map((a) => a.label)).toEqual(["Claude via Claude Code", "ChatGPT via Codex", "Gemini via Antigravity CLI"]);
-    // This test has no Gemini adapter, which answers as not installed.
-    expect(view.map((a) => a.setup)).toEqual(["signed_in", "missing", "missing"]);
+    expect(view.map((a) => a.label)).toEqual(["Claude via Claude Code", "ChatGPT via Codex", "Gemini via Antigravity CLI", "GitHub Copilot via Copilot CLI", "Kimi via Kimi Code CLI"]);
+    // This test has only the first two adapters; the others answer as not installed.
+    expect(view.map((a) => a.setup)).toEqual(["signed_in", "missing", "missing", "missing", "missing"]);
     expect(t.pathReads()).toBe(1);
     expect(t.invalidated()).toBe(1);
   });

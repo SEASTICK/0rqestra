@@ -1,3 +1,4 @@
+import { readableFile } from "../pdf/pdf-text";
 import fs from "node:fs";
 import path from "node:path";
 import { safeRelativePath } from "./plan";
@@ -60,7 +61,8 @@ export function readFiles(root: string, paths: string[], maxChars: number): { pa
   let used = 0;
   for (const rel of paths) {
     try {
-      const content = fs.readFileSync(inside(root, rel), "utf8");
+      // A PDF is given as its text (main/pdf), so every agent can read course material.
+      const content = readableFile(fs.readFileSync(inside(root, rel)), rel);
       const room = Math.max(0, maxChars - used);
       if (room === 0) break;
       out.push({ path: rel, content: content.length > room ? `${content.slice(0, room)}\n[... cut to fit ...]` : content });

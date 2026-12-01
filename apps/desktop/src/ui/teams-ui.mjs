@@ -100,11 +100,26 @@ export function bridgeSummary(view, team, project) {
 // Positions next to your Manager: Manager ↔ Team Bridge ↔ each teammate's Manager.
 export const NODE_W = 224;
 export const NODE_H = 159;
-export function bridgeLayout(manager, teammateCount) {
+// `saved` holds boxes the user moved or tidied: { bridge: {x,y}, [userId]: {x,y} } in tree coordinates.
+export function bridgeLayout(manager, teammateCount, saved = {}, ids = []) {
   if (!manager) return null;
-  const bridge = { x: manager.x + NODE_W + 90, y: manager.y };
-  const teammates = Array.from({ length: teammateCount }, (_, i) => ({ x: bridge.x + NODE_W + 90, y: manager.y + i * (NODE_H + 30) }));
+  const at = (p) => (p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: p.x, y: p.y } : null);
+  const bridge = at(saved.bridge) || { x: manager.x + NODE_W + 90, y: manager.y };
+  const base = { x: manager.x + NODE_W + 90 + NODE_W + 90, y: manager.y };
+  const teammates = Array.from({ length: teammateCount }, (_, i) => at(saved[ids[i]]) || { x: base.x, y: base.y + i * (NODE_H + 30) });
   return { bridge, teammates };
+}
+
+export const TEAM_GAP = 40;
+// "Arrange": the bridge right above the Manager, and everyone in a row above the bridge, centred on the
+// Manager. `rows` is how many rows the team takes above the Manager (always 2).
+export const TEAM_ROWS = 2;
+export function arrangeAbove(manager, ids) {
+  const step = NODE_W + 48;
+  const left = manager.x + NODE_W / 2 - (ids.length * step - 48) / 2;
+  const saved = { bridge: { x: manager.x, y: manager.y - NODE_H - TEAM_GAP } };
+  ids.forEach((id, i) => { saved[id] = { x: Math.round(left + i * step), y: manager.y - 2 * (NODE_H + TEAM_GAP) }; });
+  return saved;
 }
 
 // Everyone in the shared project as a box on the bridge: you first, then the others by name, each with the

@@ -516,7 +516,7 @@
 /* Project memory (Memory.jsx) and the note under a reply that saved something. */
 .memory-saved{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12.5px;color:var(--shell-muted)}
 .memory-button{margin-right:6px}
-.memory-dialog{min-width:min(520px,80vw)}
+.memory-dialog{min-width:0}.modal:has(.memory-dialog){width:min(640px,100%)}
 .memory-empty{font-size:13.5px;color:var(--shell-muted);margin:8px 0 14px}
 .memory-list{list-style:none;margin:6px 0 14px;padding:0;display:flex;flex-direction:column;gap:6px;max-height:300px;overflow:auto}
 .memory-list li{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid var(--shell-line);border-radius:9px;font-size:13.5px;line-height:1.45;color:var(--shell-text)}

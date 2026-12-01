@@ -96,9 +96,12 @@ export function officialLocations(name: string, env: NodeJS.ProcessEnv, platform
     if (name === "codex" && local) out.push({ dir: path.join(local, "Programs", "OpenAI", "Codex", "bin"), source: "native" });
     // Antigravity CLI's installer (install.ps1) puts agy.exe here; a fresh install is not on the PATH of a running app.
     if (name === "agy" && local) out.push({ dir: path.join(local, "agy", "bin"), source: "native" });
+    // Kimi Code CLI's install.ps1 and Copilot CLI's installers: where a fresh install is, before a new terminal has the PATH.
+    if (name === "kimi" && home) out.push({ dir: path.join(home, ".kimi", "bin"), source: "native" }, { dir: path.join(home, ".kimi-code", "bin"), source: "native" });
+    if (name === "kimi" && local) out.push({ dir: path.join(local, "kimi-code", "bin"), source: "native" }, { dir: path.join(local, "Programs", "kimi-code"), source: "native" });
     if (local) {
       out.push({ dir: path.join(local, "Microsoft", "WinGet", "Links"), source: "winget" });
-      const pkg = name === "claude" ? "Anthropic.ClaudeCode_" : "OpenAI.Codex_";
+      const pkg = name === "claude" ? "Anthropic.ClaudeCode_" : name === "copilot" ? "GitHub.Copilot_" : "OpenAI.Codex_";
       for (const dir of wingetPackageDirs(local, pkg)) out.push({ dir, source: "winget" });
     }
     if (roaming) out.push({ dir: path.join(roaming, "npm"), source: "npm" });

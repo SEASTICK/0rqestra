@@ -112,6 +112,8 @@ function AccountCard({ account, api, now, notify, refresh, use, focused }) {
       </div>
       {showSignInHelp && account.provider === 'claude' && <p className="provider-line">In the browser, choose your Claude account (Pro, Max, Team or Enterprise), not Anthropic Console: Console is billed per use.</p>}
       {showSignInHelp && account.provider === 'gemini' && <p className="provider-line">In the screen that opens, choose Google OAuth (not Use a Google Cloud project) and your Google account, for example the one with Google AI Pro. When it says you are signed in, type /quit.</p>}
+      {showSignInHelp && account.provider === 'copilot' && <p className="provider-line">Sign in with the GitHub account that has Copilot (a browser opens, or you enter a code at github.com/login/device). Then press Test: Copilot cannot be checked without sending one small message.</p>}
+      {showSignInHelp && account.provider === 'kimi' && <p className="provider-line">Choose Kimi Code (your Kimi membership) and confirm the code in the browser. Do not use a Platform API key: it is billed per use. Then press Test: Kimi cannot be checked without sending one small message.</p>}
       {showSignInHelp && account.provider === 'codex' && <p className="provider-line">Choose Sign in with ChatGPT, not an API key: an API key is billed per use.</p>}
       {showInstallHelp && <CommandFallback account={account} kind="install" api={api} notify={notify}/>}
       {showSignInHelp && account.installed && <CommandFallback account={account} kind="signIn" api={api} notify={notify}/>}
@@ -165,7 +167,7 @@ export function AccountsPage({ onBack, notify, onProvidersChanged, managerProvid
         <div>
           <div className="eyebrow">AI ACCOUNTS</div>
           <h1>AI accounts<span className="account-heading-dot">.</span></h1>
-          <p>Connect your Claude, ChatGPT and Google (Gemini) subscriptions through the official Claude Code, Codex and Antigravity (Gemini) tools. Sign-in happens in the providers' own tools: 0rqestra never sees your password or tokens, and never uses an API key.</p>
+          <p>Connect your Claude, ChatGPT, Google (Gemini), GitHub Copilot and Kimi subscriptions through each one's official tool (Claude Code, Codex, Antigravity, Copilot CLI and Kimi Code). Sign-in happens in the providers' own tools: 0rqestra never sees your password or tokens, and never uses an API key.</p>
         </div>
         <div className="accounts-actions">
           {api && <button className="button" disabled={loading} onClick={refresh}>{loading ? 'Checking…' : 'Check again'}</button>}
@@ -175,7 +177,7 @@ export function AccountsPage({ onBack, notify, onProvidersChanged, managerProvid
       {!api ? (
         <div className="simulated-notice" role="note"><strong>Preview</strong><h2>Connections work in the installed app.</h2></div>
       ) : accounts.length === 0 ? (
-        <p className="provider-line">{loading ? 'Looking for Claude Code, Codex and Antigravity (Gemini)…' : 'No information yet. Choose Check again.'}</p>
+        <p className="provider-line">{loading ? 'Looking for your AI tools…' : 'No information yet. Choose Check again.'}</p>
       ) : (
         <div className="provider-grid">{accounts.map((a) => <AccountCard key={a.provider} account={a} api={api} now={now} notify={notify} refresh={refresh} use={use} focused={a.provider === focus}/>)}</div>
       )}

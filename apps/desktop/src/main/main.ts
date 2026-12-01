@@ -1,15 +1,41 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, ipcMain, Menu, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, type SenderInfo } from "./security";
+import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, nextZoom, ZOOM_MAX, ZOOM_MIN, zoomShortcut, type SenderInfo } from "./security";
 import { runSmoke } from "./smoke";
 import { registerUpdateIpc, startUpdater } from "./update";
-import { createAdapters, registerChatIpc } from "./chat-ipc";
+import { setWorkFolder, createAdapters, registerChatIpc } from "./chat-ipc";
 import { registerTeamIpc } from "./team/team-ipc";
 import { registerCapabilitiesIpc } from "./capabilities/capabilities-ipc";
 import { createConnectionService, registerConnectionsIpc } from "./connections/connections-ipc";
 import { registerAccountsIpc } from "./accounts/accounts-ipc";
-import { registerTeamsIpc } from "./teams/teams-ipc";
+import { registerTeamsIpc, setProjectFolders } from "./teams/teams-ipc";
+import { registerCanvasIpc } from "./canvas/canvas-ipc";
+import { projectWorkspace } from "./team/workspace";
+import fs from "node:fs";
+
+// The zoom (Ctrl + / Ctrl -) is remembered on this computer between starts.
+const zoomFile = () => path.join(app.getPath("userData"), "zoom.json");
+function saveZoom(level: number): void {
+  try {
+    fs.writeFileSync(zoomFile(), JSON.stringify({ level }));
+  } catch {
+    /* kept for this session */
+  }
+}
+function savedZoom(): number {
+  try {
+    const level = Number((JSON.parse(fs.readFileSync(zoomFile(), "utf8")) as { level?: unknown }).level);
+    return Number.isFinite(level) ? Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, level)) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+const ensureDir = (dir: string): string => {
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+};
 import { registerSandboxIpc } from "./sandbox/sandbox-ipc";
 import { registerAccessIpc } from "./access/access-ipc";
 import { accessService } from "./access/registry";
@@ -112,7 +138,12 @@ registerSandboxIpc(isFromMainWindow, () => mainWindow);
 // What teammates do now, and the code this project works on (Computer access), for the Manager and the Planner.
 teamNow = (projectId) => [teams.service.teamNow(projectId), accessService()?.overview(projectId) ?? null].filter(Boolean).join("\n\n") || null;
 // Computer access stays on this computer; Teams only answers which checkout is linked and what is reserved.
-registerAccessIpc(isFromMainWindow, () => mainWindow, { linkFor: (id) => teams.service.linkFor(id), reservedByOthers: (id, paths) => teams.service.reservedByOthers(id, paths) });
+const access = registerAccessIpc(isFromMainWindow, () => mainWindow, { linkFor: (id) => teams.service.linkFor(id), reservedByOthers: (id, paths) => teams.service.reservedByOthers(id, paths) });
+setProjectFolders((id) => access.folderPaths(id));
+// Work directly: the project's folder that allows changes, else the project's own folder in the app (the
+// team's workspace), so a project without a folder on this computer (a school report) can still use it.
+setWorkFolder((id) => access.directFolder(id) ?? ensureDir(projectWorkspace(app.getPath("userData"), id)));
+registerCanvasIpc(isFromMainWindow, () => mainWindow, (id) => access.directFolder(id));
 registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info) => teams.beforeStart(info), teamNow);
 
 if (!smoke) {
@@ -129,6 +160,15 @@ function createMainWindow(): void {
   const window = new BrowserWindow(mainWindowOptions(preloadFile, smoke !== null, iconFile));
   mainWindow = window;
   watchPreviewProblems(window);
+  // Ctrl + / Ctrl - / Ctrl 0 zoom the whole app (the removed menu took Chromium's own zoom keys with it).
+  window.webContents.on("before-input-event", (event, input) => {
+    const zoom = zoomShortcut(input);
+    if (!zoom) return;
+    event.preventDefault();
+    const level = nextZoom(window.webContents.getZoomLevel(), zoom);
+    window.webContents.setZoomLevel(level);
+    saveZoom(level);
+  });
   if (process.platform !== "darwin") {
     window.removeMenu();
     // The menu took the developer-tools shortcut with it, and it is still needed to see a problem.
@@ -145,6 +185,10 @@ function createMainWindow(): void {
     return;
   }
 
+  window.webContents.on("did-finish-load", () => {
+    const level = savedZoom();
+    if (level) window.webContents.setZoomLevel(level);
+  });
   window.once("ready-to-show", () => window.show());
   window.loadFile(rendererFile).catch(onStartupFailure);
   startUpdater(() => mainWindow);

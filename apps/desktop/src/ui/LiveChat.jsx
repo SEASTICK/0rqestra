@@ -3,16 +3,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Working } from './Activity.jsx';
 import { Markdown } from './Markdown.jsx';
+import { liveLabel, splitSteps, stepsLabel } from './work-steps.mjs';
 import { parseRemember } from './live-chat.mjs';
 import { answersFor, FAILURE_HELP, parsePlan, parsePlanRequest, parseQuestion, readyProviders, usageLine, visibleText } from './live-chat.mjs';
 
 // Who answers, as a menu like the model menus of Claude and ChatGPT: Auto or one tool, then the level
 // (Auto or one model) and, where the model has it, the effort. Opens upward from the message box.
 const TOOL_INFO = {
-  auto: 'Picks Claude, ChatGPT or Gemini and the level for each message',
+  auto: 'Picks the tool and the level for each message, and spreads the use over your plans',
   claude: 'Writing, explaining, studying, planning and design',
   codex: 'Code, bugs and technical questions',
-  gemini: 'Quick questions and very long texts (text only, no pictures or PDFs). Your Google plan',
+  gemini: 'Quick questions, very long texts and the text of PDFs (no pictures). Your Google plan',
+  copilot: 'Answers in text, on your GitHub Copilot plan (no pictures)',
+  kimi: 'Answers in text, on your Kimi membership (no pictures)',
 };
 const MODEL_INFO = { default: 'What your plan uses by default', opus: 'Most capable, for hard problems', sonnet: 'Smart and fast, for everyday work', haiku: 'Fastest, for quick answers' };
 const modelInfo = (m) => MODEL_INFO[m.id] || (/mini|nano|lite|fast/i.test(m.id) ? 'Fast and light' : m.isDefault ? 'Default for your plan' : '');
@@ -32,7 +35,7 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts }) {
     return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', key); };
   }, [open]);
   const set = (patch) => onChange({ provider: target.provider, model: target.model, effort: target.effort, ...patch });
-  if (ready.length === 0) return <span className="chat-target"><button type="button" className="chat-connect" onClick={onAccounts}>Connect Claude Code, Codex or Gemini</button></span>;
+  if (ready.length === 0) return <span className="chat-target"><button type="button" className="chat-connect" onClick={onAccounts}>Connect Claude Code, Codex, Gemini, Copilot or Kimi</button></span>;
   const auto = target.provider === 'auto';
   const label = auto ? 'Auto' : [current?.name || 'Choose', model && target.model !== 'auto' ? model.label : 'Auto level', target.effort].filter(Boolean).join(' · ');
   const Check = ({ on }) => <span className="picker-check" aria-hidden="true">{on ? '✓' : ''}</span>;
@@ -68,10 +71,25 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts }) {
   );
 }
 
-export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, onShare, who = 'Manager' }) {
+// One run of steps: a quiet line that opens to the list of what it ran, read and changed.
+function WorkSteps({ steps }) {
+  return (
+    <details className="work-steps">
+      <summary><span>{stepsLabel(steps)}</span><span className="work-steps-chevron" aria-hidden="true">›</span></summary>
+      <ul>{steps.map((s, i) => <li key={i}><span className="work-step-verb">{s.verb}</span> {s.detail && <code>{s.detail}</code>}</li>)}</ul>
+    </details>
+  );
+}
+
+export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, onShare, onContinueTeam, who: whoGiven = 'Manager' }) {
+  // Work directly: Claude Code (or Codex) worked in the folder itself, not the Manager.
+  const direct = /works directly/.test(m.routedReason || '');
+  const who = direct ? 'Work directly' : whoGiven;
   // "Auto" shows which model it chose once the tool says so.
   const modelName = m.model && m.model !== 'default' && m.model !== 'auto' ? m.model : null;
-  const label = m.routed
+  const label = direct
+    ? [m.providerName, modelName].filter(Boolean).join(' · ')
+    : m.routed
     ? `Auto → ${[m.providerName, modelName].filter(Boolean).join(' · ')}`
     : [m.providerName, m.auto ? `Auto${modelName ? ` → ${modelName}` : ''}` : modelName, m.effort].filter(Boolean).join(' · ');
   const usage = m.status === 'done' ? usageLine(m) : '';
@@ -90,10 +108,15 @@ export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPl
   return (
     <div className={`message message-manager message-live message-${m.status}`}>
       <div className="message-body md-body">
-        <Markdown text={body} />
-        {m.status === 'streaming' && body && <span className="live-caret" aria-hidden="true"/>}
+        {(() => {
+          // Work directly: steps fold into one line each, like Claude Code ("Ran 3 commands ›").
+          const segments = splitSteps(body);
+          if (!segments.some((s) => s.kind === 'steps')) return <Markdown text={body} />;
+          return segments.map((s, i) => (s.kind === 'text' ? <Markdown key={i} text={s.text} /> : <WorkSteps key={i} steps={s.steps} />));
+        })()}
+        {m.status === 'streaming' && body && splitSteps(body).at(-1)?.kind !== 'steps' && <span className="live-caret" aria-hidden="true"/>}
       </div>
-      {m.status === 'streaming' && <Working label={m.text ? 'Writing' : 'Thinking'} since={m.startedAt} className="reply-working" />}
+      {m.status === 'streaming' && <Working label={(() => { const last = splitSteps(body).at(-1); return last?.kind === 'steps' ? liveLabel(last.steps.at(-1)) : m.text ? 'Writing' : 'Thinking'; })()} since={m.startedAt} className="reply-working" />}
       {m.status === 'stopped' && <div className="live-note">Stopped.</div>}
       {m.status === 'failed' && (
         <div className="live-note live-error" role="alert">
@@ -107,6 +130,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPl
       {question && !m.answered && <QuestionCard questions={questions} disabled={busy} onAnswer={(choices) => onAnswer(m.id, answersFor(questions, choices), answeredSummary(questions, choices))}/>}
       {question && m.answered && <div className="question-answered-list">{(m.answered.items || [{ question: question.question, answer: m.answered.kind === 'skip' ? 'Skipped — the Manager decides' : m.answered.label }]).map((item, i) => <div key={i} className="question-answered"><span>{item.question}</span><strong>{item.answer}</strong></div>)}</div>}
       {remembered.facts.length > 0 && <div className="memory-saved"><Icon name="spark" size={13}/> Saved to project memory: {remembered.facts.join(' · ')}</div>}
+      {direct && m.status === 'done' && onContinueTeam && <button type="button" className="continue-team" onClick={onContinueTeam} title="The team writes the result from the files in the project folder, and every connected AI reviews it until all approve">Continue with the team · all AIs review</button>}
       {m.status !== 'streaming' && <MessageActions text={body} usage={usage} label={[who, label].filter(Boolean).join(' · ')} onRetry={onRetry} onShare={onShare} Icon={Icon} />}
       {m.status === 'streaming' && <div className="message-who">{[who, label].filter(Boolean).join(' · ')}</div>}
     </div>

@@ -13,6 +13,22 @@ export const LEGACY_ALLOWANCES_KEY = 'worktreeai-demo-allowances';
 
 const EARLIER_KEYS = { [PROJECTS_KEY]: LEGACY_PROJECTS_KEY };
 
+// Saved projects that could not be read are copied aside before a fresh workspace replaces them,
+// so a damaged save is never overwritten without a copy. Returns the key it was kept under, or
+// null when there was nothing to keep or the copy could not be written.
+export const UNREADABLE_PREFIX = 'orqestra-ui-unreadable-';
+
+export function keepUnreadable(storage, raw, now = new Date()) {
+  if (typeof raw !== 'string' || raw === '') return null;
+  const key = UNREADABLE_PREFIX + now.toISOString();
+  try {
+    storage.setItem(key, raw);
+    return storage.getItem(key) === raw ? key : null;
+  } catch {
+    return null;
+  }
+}
+
 export function readStored(storage, key) {
   const current = storage.getItem(key);
   if (current !== null && current !== undefined) return current;

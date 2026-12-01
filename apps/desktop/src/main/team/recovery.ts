@@ -1,4 +1,4 @@
-import type { FailureReason, ToolId } from "../providers/types";
+import { TOOL_DISPLAY, type FailureReason, type ToolId } from "../providers/types";
 
 // Why a task stopped, in a form the run card can act on: a short explanation, what the app saw, and
 // enough detail (provider, agent, teammate, findings, needs) for the one action that helps next.
@@ -47,7 +47,7 @@ export class ProviderFailure extends Error {
   }
 }
 
-export const TOOL_NAME: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini" };
+export const TOOL_NAME: Record<string, string> = TOOL_DISPLAY;
 // What an agent runs on, in words: the subscription tool's name, or the name of its Add AI connection.
 export const toolLabel = (agent: { tool: string; toolName?: string }): string => TOOL_NAME[agent.tool] ?? agent.toolName ?? agent.tool;
 const MODEL_REFUSED = /model/i;

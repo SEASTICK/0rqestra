@@ -29,7 +29,7 @@ export type CodeMode = "register" | "sign_in";
 export const RESEND_COOLDOWN_MS = 60_000;
 
 // Teammates are shown by username; their email addresses are never sent to other people.
-export interface MemberView { userId: string; name: string; role: "owner" | "member"; isYou: boolean }
+export interface MemberView { userId: string; name: string; role: "owner" | "member" | "viewer"; isYou: boolean }
 // A friend, or a friend request waiting for an answer (usernames only).
 // lastActive: when an accepted friend was last active (rounded to 5 minutes), only if they share it.
 export interface FriendView { requestId: string; userId: string; username: string; displayName: string | null; state: "friend" | "incoming" | "outgoing"; lastActive?: string | null }
@@ -143,7 +143,7 @@ export interface CheckoutSelection {
 
 export interface CreatedInvite { id: string; teamId: string; teamName: string; email: string; code: string; expiresAt: string; shareText: string }
 
-interface TeamRow { id: string; name: string; owner_id: string; team_members: { user_id: string; username: string | null; role: "owner" | "member" }[]; shared_projects: { id: string; name: string; repo_owner: string; repo_name: string; repo_key: string }[] }
+interface TeamRow { id: string; name: string; owner_id: string; team_members: { user_id: string; username: string | null; role: "owner" | "member" | "viewer" }[]; shared_projects: { id: string; name: string; repo_owner: string; repo_name: string; repo_key: string }[] }
 interface BriefRow { id: string; project_id: string; run_id: string; title: string; status: string; author_id: string; author_name: string | null; branch: string | null; paths: string[] | null; updated_at: string }
 interface CatchUpRow { brief_id: string; run_id: string; author_id: string; author_name: string | null; title: string; status: string; branch: string | null; paths: string[] | null; outcome: string | null; seq: number; seen_seq: number | null; updated_at: string; finished_at: string | null }
 const catchUpItem = (r: CatchUpRow): CatchUpItem => ({
@@ -1629,6 +1629,18 @@ export class TeamsService {
     if (!member) throw new Error("Choose a member of the team.");
     return this.teamChange((api, token) => api.rpc(token, "transfer_team_ownership", { p_team_id: team.id, p_new_owner: member.userId }), {
       not_a_member: "That person is no longer in the team.", invalid_new_owner: "Choose another member.",
+    });
+  }
+
+  // Owner: sets a member's access to editor ("member") or viewer. The database checks it again.
+  async setMemberRole(teamId: unknown, userId: unknown, role: unknown): Promise<TeamsView> {
+    const team = this.team(teamId);
+    if (!team.isOwner) throw new Error(MESSAGES.not_team_owner);
+    if (role !== "member" && role !== "viewer") throw new Error("Choose editor or viewer.");
+    const member = team.members.find((m) => m.userId === userId && !m.isYou && m.role !== "owner");
+    if (!member) throw new Error("Choose a member of the team.");
+    return this.teamChange((api, token) => api.rpc(token, "set_member_role", { p_team_id: team.id, p_user_id: member.userId, p_role: role }), {
+      not_a_member: "That person is no longer in the team.",
     });
   }
 

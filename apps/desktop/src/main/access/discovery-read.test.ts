@@ -163,7 +163,8 @@ describe("a discovery Researcher in a team run", () => {
     expect(builderFirst).not.toMatch(/existing files[^\n]*team\/missing\.ts/);
     const builderLast = codex.requests.at(-1)!.text;
     expect(builderLast).toContain("You asked for the file team/usage.test.ts");
-    expect(builderLast).toContain("team/other.ts is outside this task's approved scope");
+    // Reading an existing project file is allowed for any task; only the files it may change are limited.
+    expect(builderLast).not.toContain("team/other.ts is outside this task's approved scope");
     expect(fs.readFileSync(path.join(workspace, "team", "usage.test.ts"), "utf8")).toContain("changed test");
     expect(fs.readFileSync(path.join(workspace, "team", "runner.ts"), "utf8")).toBe("// runner.ts\n");
   });

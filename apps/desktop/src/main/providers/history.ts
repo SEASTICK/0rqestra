@@ -1,4 +1,4 @@
-import type { ChatTurn, ManagerSkills, TeamMember } from "./types";
+import { TOOL_DISPLAY, type ChatTurn, type ManagerSkills, type TeamMember } from "./types";
 
 // Phase 1 keeps the conversation in 0rqestra and sends recent turns with each message, instead of
 // relying on each tool's own session store. That works the same for every provider, survives a
@@ -65,14 +65,27 @@ export const PLAN_RULES = [
   "in deliverables belongs to exactly one task; use plain relative file names such as index.html or src/app.js; do not add",
   "review tasks, since reviews happen automatically; write each task's goal so an agent can do it without asking.",
   "To change a file that already exists, make it a deliverable and name it in the task's goal; the agent gets its content.",
+  "The team's agents only read and write text files: they cannot run scripts, install packages, compute with code, build",
+  "figures or zip files. Never plan a task that needs code to be run (recomputing results, generating plots, checking hashes):",
+  "have the task write the code and the report text, and say in its goal that the user runs the code (with Work directly) afterwards.",
+  "A task may refer to many files (up to 60, for example every file of a course): list every file the task needs.",
+  "What does not fit in the agent's prompt is given in batches when it asks, so nothing is left out.",
   HANDOFF_RULES,
   WEB_RULES,
   APP_RULES,
   "Name what the user will see in \"products\" (at most 6; a short lowercase id, a name for the user, and the folder its files",
   "go in) and set \"product\" on each task that builds it; the user sees each product in the tree while the team works.",
-  "A plan that only writes documents or code with nothing to look at has no products.",
+  "A written document the user will hand in or read (a report, an essay, a summary) is a product too: give it",
+  "\"kind\": \"document\" and its own folder (for example {\"id\": \"rapport\", \"name\": \"KU2-rapport\", \"folder\": \"rapport\", \"kind\": \"document\"}),",
+  "and have the task write it as Markdown in that folder (rapport/rapport.md): the user watches it as a page while it is",
+  "written and saves it as a Word file. Code with nothing to look at has no products.",
   "You may give a task to one agent by name: \"agent\": \"<its name>\" and \"why\": \"<a few words>\" (it must have the task's role);",
   "without it, the role's agent with the highest priority does the task.",
+  "Work in parallel: tasks that do not need each other's results run at the same time, so add dependsOn only when a",
+  "task truly needs another's result (for a long text: research or outline parts side by side, then one task writes it).",
+  "For written work several AIs should agree on (a report, an essay, anything to hand in or publish), set \"panel\": true on",
+  "the task that writes it: every connected AI reviews it at the same time and the author fixes all their points together,",
+  "round after round, until they all approve.",
 ].join("\n");
 
 const PLANNING = [
@@ -104,10 +117,11 @@ export const TOOL_STRENGTHS = [
   "What the tools are good at (a guide; you decide per task):",
   "- Claude Code (Claude): planning and structure, user interfaces and design, clear text, careful reviews, larger refactors.",
   "- Codex (ChatGPT): implementing features, algorithms and data handling, debugging, tests, precise changes to existing code.",
-  "- Gemini: very long documents and large amounts of text, summarising and comparing sources, quick factual answers. It reads text only here (no pictures or PDFs).",
+  "- Gemini: very long documents and large amounts of text, summarising and comparing sources, quick factual answers. It reads text and the text of PDFs here (no pictures).",
+  "- GitHub Copilot and Kimi (when present): capable general models that answer in text. Good as extra reviewers and for writing or checking code, and to spread the load when the other tools are running low. They cannot read pictures here.",
 ].join("\n");
 
-const TOOL_NAME: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini" };
+const TOOL_NAME: Record<string, string> = TOOL_DISPLAY;
 
 export function teamSection(team: TeamMember[]): string {
   const working = team.filter((m) => m.ready);
@@ -115,7 +129,7 @@ export function teamSection(team: TeamMember[]): string {
   const lines = ["Your team:"];
   lines.push(working.length
     ? working.map((m) => `- ${m.role}: ${m.name}${m.tool ? ` — ${TOOL_NAME[m.tool] ?? m.tool}${m.model ? ` (${m.model})` : ""}` : ""} (can work)`).join("\n")
-    : "- No agent can work yet; no agent in the tree runs on Claude Code, Codex or Gemini.");
+    : "- No agent can work yet; no agent in the tree runs on Claude Code, Codex, Gemini, Copilot or Kimi.");
   if (notSetUp.length) lines.push(`Agents without a tool, which cannot work yet: ${notSetUp.map((m) => `${m.name} (${m.role})`).join(", ")}.`);
   const tools = new Set(working.map((m) => m.tool).filter(Boolean));
   const offered = new Map<string, string[]>();
@@ -209,6 +223,17 @@ ${manager.instructions.trim().slice(0, 4000)}`);
   return lines.join("\n");
 }
 
+// When the person asks for something that needs their signed-in websites (Canvas, a school portal) or their own
+// folder, the app can do it in "Work directly" mode; the Manager itself cannot browse.
+export const DIRECT_HELP = [
+  "You cannot open websites yourself, and your team cannot either. But this app can: on the project's Environment row the",
+  "user turns on \"Work directly\" (Claude Code works in the project's folder), \"Run commands\" and \"Use Chrome\" (it uses the",
+  "user's own Chrome through the Claude in Chrome extension, where they are already signed in, for example to Canvas).",
+  "When the user asks you to fetch something from a website, a portal or Canvas, do not ask for logins or addresses: tell",
+  "them in one or two sentences to turn on those three switches (the project needs a folder that allows changes:",
+  "New project → Work in a folder, or Environment → Add repository…) and send the same message again.",
+].join("\n");
+
 export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember[], teamNow?: string | null, mode: "auto" | "plan" = "auto", memory: string[] = [], manager?: ManagerSkills): string {
   const kept: string[] = [];
   let used = 0;
@@ -219,6 +244,8 @@ export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember
     used += line.length;
   }
   const parts = [PREAMBLE];
+  // The Manager knows how the app reaches websites and the person's folder, so it points there instead of refusing.
+  if (team) parts.push(DIRECT_HELP);
   // A project (team given, even an empty one) builds with its team; Ask anything (no team) only answers.
   parts.push(team ? BUILD_RULE : GENERAL_RULE);
   if (team && team.length) {

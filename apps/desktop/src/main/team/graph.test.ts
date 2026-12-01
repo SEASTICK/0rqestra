@@ -198,7 +198,7 @@ describe("ranking, excerpts and source reads for discovery", () => {
     expect(e!.content.length).toBeLessThanOrEqual(1_500 + 30);
   });
 
-  it("a discovery Researcher may read any project file on request; other tasks keep their scope", () => {
+  it("any task may read a file already in the project folder on request", () => {
     fs.writeFileSync(path.join(dir, "usage.ts"), "export const x = 1;");
     const plan = parsePlan({ goal: "g", tasks: [
       { id: "t1", title: "Find the totals", role: "Researcher", goal: "Find where usage totals are added up.", dependsOn: [], deliverables: ["research.md"] },
@@ -206,10 +206,11 @@ describe("ranking, excerpts and source reads for discovery", () => {
     ] }, ["Researcher", "Builder"]);
     const need = { kind: "file" as const, ref: "usage.ts", task: null, why: "" };
     expect(isDiscovery(plan.tasks[0]!)).toBe(true);
-    expect(resolveNeed(plan, plan.tasks[0]!, need, dir, new Map(), 1000).kind).toBe("refused");
+    expect(resolveNeed(plan, plan.tasks[0]!, need, dir, new Map(), 1000).kind).toBe("provided");
     plan.tasks[0]!.discovery = true;
     expect(resolveNeed(plan, plan.tasks[0]!, need, dir, new Map(), 1000)).toMatchObject({ kind: "provided", content: expect.stringContaining("export const x = 1;") });
-    expect(resolveNeed(plan, plan.tasks[1]!, need, dir, new Map(), 1000).kind).toBe("refused");
+    // Any task may read a file that is already in the project folder (sources, course material); writing keeps its scope.
+    expect(resolveNeed(plan, plan.tasks[1]!, need, dir, new Map(), 1000).kind).toBe("provided");
   });
 });
 

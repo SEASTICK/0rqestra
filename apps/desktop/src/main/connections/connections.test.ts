@@ -89,13 +89,13 @@ class CliFake implements ProviderAdapter {
 }
 
 describe("upgrade: existing Claude Code and Codex assignments", () => {
-  it("first start without a connections file keeps the three tools under their old ids", () => {
+  it("first start without a connections file keeps the subscription tools under their old ids", () => {
     const file = migrateFile(null);
-    expect(file).toEqual({ version: 1, builtIns: ["claude", "codex", "gemini"], connections: [] });
+    expect(file).toEqual({ version: 1, builtIns: ["claude", "codex", "gemini", "copilot", "kimi"], connections: [] });
     const dir = tmp();
     const store = new ConnectionStore(dir, box);
     store.ensureWritten();
-    expect(JSON.parse(fs.readFileSync(path.join(dir, "connections.json"), "utf8")).builtIns).toEqual(["claude", "codex", "gemini"]);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "connections.json"), "utf8")).builtIns).toEqual(["claude", "codex", "gemini", "copilot", "kimi"]);
   });
 
   it("agents saved before connections existed still parse and still reach the same tools", async () => {

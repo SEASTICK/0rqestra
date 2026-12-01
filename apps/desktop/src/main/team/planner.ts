@@ -5,7 +5,7 @@ import { instructionsText, type AgentRef } from "./prompts";
 // The Planner turns the Manager's brief into a plan (decision A6). Its answer is read like the
 // Manager's own plan used to be, and validated again before it is shown.
 
-export function plannerPrompt(brief: string, planner: AgentRef, team: TeamMember[], existing: string[], teamNow: string | null = null): string {
+export function plannerPrompt(brief: string, planner: AgentRef, team: TeamMember[], existing: string[], teamNow: string | null = null, usageLeft: string | null = null): string {
   return [
     `You are ${planner.name}, the Planner in a team of AI agents led by a Manager in the app 0rqestra.`,
     ...instructionsText(planner),
@@ -20,6 +20,7 @@ export function plannerPrompt(brief: string, planner: AgentRef, team: TeamMember
       "Never name a file as a task's input or reference unless it is in the list of existing files above or an earlier task delivers it. Do not guess file names. If the code is not yet known, the first task must find it (by searching with the computer access it has, starting from the folder the brief names) and report the real paths in its brief; later tasks use what that brief found.",
     ].join("\n"),
     teamSection(team),
+    ...(usageLeft ? [`How much each subscription has left right now: ${usageLeft}. The person wants all of them used evenly so none runs out: when two agents suit a task about equally well, give it to the one whose tool has more left, and give little to a tool with under 25% left.`] : []),
     ...(teamNow ? [teamNow] : []),
   ].join("\n\n");
 }

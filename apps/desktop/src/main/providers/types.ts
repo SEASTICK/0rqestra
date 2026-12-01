@@ -3,8 +3,10 @@ import type { Attachment } from "../attachments";
 // drive the user's own subscription tools (Claude Code, Codex, Gemini CLI); API-key adapters can be added
 // behind the same interface later (docs/backend-plan.md, phase 7).
 
-export type ProviderId = "claude" | "codex" | "gemini";
-export const PROVIDER_IDS: readonly ProviderId[] = ["claude", "codex", "gemini"];
+export type ProviderId = "claude" | "codex" | "gemini" | "copilot" | "kimi";
+export const PROVIDER_IDS: readonly ProviderId[] = ["claude", "codex", "gemini", "copilot", "kimi"];
+// The name each tool goes by in messages.
+export const TOOL_DISPLAY: Record<ProviderId, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini", copilot: "GitHub Copilot", kimi: "Kimi" };
 
 // A connection the user added under Add AI (an API provider or their own LLM), by its stable id. The three
 // subscription tools keep their old ids ("claude", "codex", "gemini") as their connection ids, so every agent
@@ -40,6 +42,14 @@ export interface ChatRequest {
   attachments?: Attachment[];
   // Lasting facts and decisions saved for this project (project memory).
   memory?: string[];
+  // Work directly: the project's own folder (granted with changes allowed). The tool reads and edits
+  // files there itself, as Claude Code does in a terminal; it runs no commands. Main checks the folder.
+  workFolder?: string;
+  // With workFolder: it may also run commands there (tests, builds), like a developer in a terminal.
+  workCommands?: boolean;
+  // With workFolder: it may also use the person's own Chrome through the Claude in Chrome extension
+  // (their sign-ins, like Canvas): open pages, read them, click and download.
+  workBrowser?: boolean;
   // The Manager's own skills (Capabilities), read from the skill store for this message: names and
   // short descriptions, plus the full instructions of a skill the user invoked by name (/id).
   manager?: ManagerSkills;
@@ -56,7 +66,7 @@ export interface ManagerSkills {
 export interface TeamMember {
   name: string;
   role: string;
-  // True when the agent runs on Claude Code, Codex or Gemini; an agent without a tool cannot work yet.
+  // True when the agent runs on Claude Code, Codex, Gemini, Copilot or Kimi; an agent without a tool cannot work yet.
   ready: boolean;
   // The tool and model it runs on, so the Manager can give each task to the agent best suited for it.
   tool?: ToolId | null;
@@ -177,7 +187,7 @@ export type AdapterSet = Record<"claude" | "codex", ProviderAdapter> & Partial<R
 export function adapterOf(set: AdapterSet, id: ToolId): ProviderAdapter {
   const found = isConnectionId(id) ? set.connections?.adapter(id) : set[id];
   if (found) return found;
-  const name = isConnectionId(id) ? "This AI connection" : id === "gemini" ? "Gemini CLI" : id === "codex" ? "Codex" : "Claude Code";
+  const name = isConnectionId(id) ? "This AI connection" : TOOL_DISPLAY[id];
   const missing = isConnectionId(id) ? "This AI connection was removed. Add it again under Add AI, or choose another AI in the agent's settings." : `${name} is not available.`;
   const events = (): ChatHandle => {
     const queue = new EventQueue<ChatEvent>();

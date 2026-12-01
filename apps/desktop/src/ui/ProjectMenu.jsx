@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { placeMenu } from './menu-placement.mjs';
 
 // The ⋯ menu on a project in the sidebar: rename, open its folder, computer access, and removing it
 // from 0rqestra. Each removal is explained in a dialog first (ProjectActionDialog), because the words
@@ -6,7 +7,26 @@ import React, { useEffect, useRef, useState } from 'react';
 
 export function ProjectMenu({ project, link, Icon, onAction }) {
   const [open, setOpen] = useState(false);
+  const [place, setPlace] = useState(null);
   const ref = useRef(null);
+  const button = useRef(null);
+  const list = useRef(null);
+  // Measured after it renders, so the menu is placed with its real height.
+  useLayoutEffect(() => {
+    if (!open || !button.current || !list.current) { setPlace(null); return undefined; }
+    const measure = () => {
+      const b = button.current.getBoundingClientRect();
+      const h = list.current.scrollHeight;
+      setPlace(placeMenu(b, { width: 248, height: h }, { width: window.innerWidth, height: window.innerHeight }));
+    };
+    measure();
+    const close = () => setOpen(false);
+    window.addEventListener('resize', measure);
+    // The sidebar scrolling would leave the menu behind its button: close it instead.
+    const scroller = button.current.closest('.nav-scroll');
+    scroller?.addEventListener('scroll', close, { passive: true });
+    return () => { window.removeEventListener('resize', measure); scroller?.removeEventListener('scroll', close); };
+  }, [open]);
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
@@ -18,14 +38,17 @@ export function ProjectMenu({ project, link, Icon, onAction }) {
   const pick = (kind) => () => { setOpen(false); onAction(kind); };
   return (
     <div className="project-menu" ref={ref}>
-      <button type="button" className="icon-button project-menu-button" aria-label={`More for ${project.name}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>⋯</button>
+      <button ref={button} type="button" className="icon-button project-menu-button" aria-label={`More for ${project.name}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>⋯</button>
       {open && (
-        <div className="profile-menu project-menu-list" role="menu" aria-label={`${project.name} menu`}>
+        <div ref={list} className="profile-menu project-menu-list project-menu-fixed" role="menu" aria-label={`${project.name} menu`} style={place ? { position: 'fixed', left: place.left, top: place.top, width: place.width, maxHeight: place.maxHeight, right: 'auto', bottom: 'auto' } : { position: 'fixed', visibility: 'hidden', left: 0, top: 0, width: 248 }}>
+          <button type="button" role="menuitem" onClick={pick('pin')}><Icon name="pin" size={14}/> {project.pinned ? 'Unpin' : 'Pin'}</button>
           <button type="button" role="menuitem" onClick={pick('rename')}><Icon name="settings" size={14}/> Rename</button>
           <button type="button" role="menuitem" onClick={pick('open')}><Icon name="folder" size={14}/> Open folder</button>
           <button type="button" role="menuitem" onClick={pick('access')}><Icon name="link" size={14}/> Computer access</button>
+          <button type="button" role="menuitem" onClick={pick('canvas')}><Icon name="download" size={14}/> Add from Canvas…</button>
+          <button type="button" role="menuitem" onClick={pick('memory')}><Icon name="spark" size={14}/> Memory{project.memory?.length ? ` (${project.memory.length})` : ''}</button>
           <button type="button" role="menuitem" onClick={pick('onboarding')}><Icon name="spark" size={14}/> Get started</button>
-          <button type="button" role="menuitem" onClick={pick('share')}><Icon name="user" size={14}/> Add friend or team…</button>
+          <button type="button" role="menuitem" onClick={pick('share')}><Icon name="user" size={14}/> Access…</button>
           <div className="project-menu-line" role="separator"/>
           {link && <button type="button" role="menuitem" onClick={pick('unlink')}>Unlink checkout from this computer</button>}
           {link?.team.isOwner && <button type="button" role="menuitem" className="danger-button" onClick={pick('remove-team')}>Remove from team…</button>}

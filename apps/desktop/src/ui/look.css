@@ -163,7 +163,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .nav-new-chat:hover{background:var(--shell-hover);filter:none}
 .nav-new-icon{width:24px;height:24px;border-radius:50%;background:var(--look-orange);color:#fff;display:inline-flex;align-items:center;justify-content:center;margin-left:-2px}
 .nav-simple .nav-item{padding:8px 11px}
-.nav-scroll{flex:1;min-height:0;overflow-y:auto;margin:8px -6px 0;padding:0 6px;scrollbar-width:thin}
+.nav-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;margin:8px -6px 0;padding:0 6px;scrollbar-width:thin}
 .nav-simple .nav-section-heading{display:flex;align-items:center;justify-content:space-between;margin:14px 0 4px;padding:0 10px;min-height:26px}
 .nav-simple .nav-section-label{font-size:12px;font-weight:500;letter-spacing:0;text-transform:none;color:var(--shell-muted)}
 .nav-chats{display:flex;flex-direction:column;gap:1px}
@@ -301,3 +301,167 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .environment-chip strong{font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .environment-muted{color:light-dark(#757575,#858585);overflow-wrap:anywhere}
 .environment-edit{margin-left:auto;font-size:12px;text-decoration:underline;color:light-dark(#545454,#a5a5a5)}
+
+/* Dialogs never scroll sideways: long words wrap and children may shrink. */
+.modal{overflow-x:hidden}
+.modal input,.modal textarea,.modal select{min-width:0}
+.modal p,.modal li,.modal h2{overflow-wrap:anywhere}
+.environment-chip{cursor:pointer;font:inherit;color:inherit}
+.environment-chip:hover,.environment-add:hover{background:light-dark(#f2f2f2,#3a3a3a)}
+.environment-level{background:none;border:0;padding:0;font:inherit;cursor:pointer}
+.environment-add{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border:1px dashed light-dark(#d0d0d0,#4a4a4a);border-radius:8px;background:none;font:inherit;font-size:12px;color:light-dark(#545454,#a5a5a5)}
+.chat-state{display:inline-block;flex:0 0 auto;width:9px;height:9px;border-radius:50%;margin:0 6px 0 2px;vertical-align:middle}
+.chat-busy{width:11px;height:11px;border:1.6px solid light-dark(#c9c9c9,#555);border-top-color:light-dark(#333,#ddd);animation:chat-spin .8s linear infinite}
+.chat-unread{background:#3b82f6}
+@keyframes chat-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.chat-busy{animation-duration:2.4s}}
+
+/* Run and plan cards: short lines first, details behind Show more. */
+.team-goal,.plan-head>strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.team-note-short{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.team-note-full{display:block;overflow-wrap:anywhere}
+.show-more{background:none;border:0;padding:2px 0;font:inherit;font-size:12px;color:light-dark(#6b6b6b,#9a9a9a);text-decoration:underline;cursor:pointer;align-self:flex-start}
+.show-more-body{display:flex;flex-direction:column;gap:4px;margin-top:4px}
+.team-task-main,.plan-task{min-width:0}
+.nav-invite-badge{margin-left:auto;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#3b82f6;color:#fff;font-size:11px;font-weight:600;display:inline-flex;align-items:center;justify-content:center}
+.profile-avatar.has-picture{padding:0;overflow:hidden}
+.profile-avatar img{width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block}
+.profile-avatar{position:relative}
+.nav-friends{display:flex;flex-direction:column;gap:2px;margin:2px 0 6px 10px}
+.nav-friend{display:flex;align-items:center;gap:8px;width:100%;padding:5px 8px;border:0;background:none;border-radius:7px;font:inherit;font-size:13px;text-align:left;color:inherit;cursor:pointer}
+.nav-friend:hover,.nav-friend.is-active{background:light-dark(#ececec,#383838)}
+.nav-friend-avatar{position:relative;flex:0 0 22px;width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:600;background:light-dark(#e4e4e4,#444)}
+.nav-friend-dot{position:absolute;right:-1px;bottom:-1px;width:8px;height:8px;border-radius:50%;border:2px solid light-dark(#f6f6f6,#272727);background:light-dark(#b5b5b5,#6a6a6a)}
+.nav-friend-dot.is-online{background:#22c55e}
+.nav-friend-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.share-role{font:inherit;font-size:12px;padding:3px 6px;border-radius:7px;border:1px solid light-dark(#dcdcdc,#4a4a4a);background:light-dark(#fff,#303030);color:inherit;margin-left:auto}
+.access-button{margin-right:4px}
+.environment-direct{display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:550;cursor:pointer;padding:3px 9px 3px 4px;border-radius:999px;border:1px solid light-dark(#e2e2e2,#404040)}
+.environment-direct input{position:absolute;opacity:0;width:1px;height:1px}
+.environment-switch{position:relative;width:26px;height:15px;border-radius:999px;background:light-dark(#cfcfcf,#555);transition:background .15s}
+.environment-switch::after{content:"";position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:#fff;transition:transform .15s}
+.environment-direct.is-on{border-color:#3b82f6;color:light-dark(#1d4ed8,#93c5fd)}
+.environment-direct.is-on .environment-switch{background:#3b82f6}
+.environment-direct.is-on .environment-switch::after{transform:translateX(11px)}
+.environment-direct:focus-within{outline:2px solid #3b82f6;outline-offset:2px}
+.environment-direct.is-strong{border-color:#d97706;color:light-dark(#b45309,#fbbf24)}
+.environment-direct.is-strong .environment-switch{background:#d97706}
+
+/* Sidebar, Codex-style: plain rows, Pinned / Projects / Recent, a pin that shows on hover. */
+.nav-search{display:flex;align-items:center;gap:6px;margin:4px 6px 10px;padding:6px 8px;border:1px solid light-dark(#dedede,#454545);border-radius:9px;background:light-dark(#fff,#2b2b2b)}
+.nav-search input{flex:1;min-width:0;border:0;background:none;font:inherit;font-size:13px;color:inherit;outline:none}
+.nav-search .icon-button{width:22px;height:22px}
+.nav-section-toggle{display:flex;align-items:center;gap:6px;width:100%;background:none;border:0;padding:0;cursor:pointer;color:inherit;justify-content:flex-start}
+.nav-chevron{transition:transform .15s;transform:rotate(0deg);opacity:.7}
+.nav-chevron.is-open{transform:rotate(90deg)}
+.nav-chat,.nav-project{position:relative}
+.nav-chat{display:flex;align-items:center;border-radius:8px}
+.nav-chat-open{display:flex;align-items:center;gap:6px;flex:1;min-width:0}
+.nav-chat-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.nav-row-pin{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;border:0;background:none;color:light-dark(#7a7a7a,#8a8a8a);opacity:0;flex:0 0 auto;cursor:pointer}
+.nav-row-pin.is-pinned{opacity:.75}
+.nav-chat:hover .nav-row-pin,.nav-project>.nav-row-pin:focus-visible,.nav-project:hover>.nav-row-pin,.nav-row-pin:focus-visible{opacity:1}
+.nav-row-pin:hover{background:light-dark(#e6e6e6,#3a3a3a);color:inherit}
+.nav-project{display:flex;flex-wrap:wrap;align-items:center}
+.nav-project>.project-button{flex:1;min-width:0}
+.nav-project>.project-children{flex-basis:100%}
+.nav-project .project-color{display:none}
+.nav-pinned{margin-bottom:4px}
+.nav-search-button{margin-left:auto}
+/* The project's ⋯ sits in the row's flow beside the pin, not on top of it. The menu itself still
+   anchors to the whole row (.nav-project), so it is as wide as the sidebar instead of the ⋯ button. */
+.nav-project>.project-menu{position:static;flex:0 0 auto}
+.nav-project>.project-menu>.project-menu-button{position:static;opacity:.55}
+.nav-project:hover>.project-menu>.project-menu-button{opacity:1}
+.environment-publish{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:8px;border:1px solid light-dark(#323232,#c4c4c4);background:light-dark(#323232,#c4c4c4);color:light-dark(#fff,#262626);font:inherit;font-size:12px;font-weight:550;cursor:pointer}
+.environment-publish:disabled{opacity:.6;cursor:progress}
+.plan-panel{display:inline-flex;align-items:center;gap:6px;margin:4px 0 2px;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:550;background:light-dark(#eef4ff,#1e2a3d);color:light-dark(#1d4ed8,#93c5fd)}
+.canvas-dialog{min-width:0}
+.modal:has(.canvas-dialog){width:min(680px,100%)}
+.canvas-courses,.canvas-items{list-style:none;margin:8px 0;padding:0;max-height:min(52vh,460px);overflow-y:auto;display:flex;flex-direction:column;gap:4px}
+.canvas-courses button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;padding:9px 11px;border:1px solid light-dark(#e6e6e6,#3e3e3e);border-radius:9px;background:none;font:inherit;color:inherit;cursor:pointer}
+.canvas-courses button:hover{background:light-dark(#f4f4f4,#383838)}
+.canvas-courses small,.canvas-items small{font-size:11.5px;color:light-dark(#6b6b6b,#9a9a9a)}
+.canvas-items label{display:grid;grid-template-columns:auto 1fr;column-gap:9px;align-items:center;padding:6px 8px;border-radius:7px;cursor:pointer}
+.canvas-items label:hover{background:light-dark(#f4f4f4,#383838)}
+.canvas-items small{grid-column:2}
+.canvas-item-name{overflow-wrap:anywhere;font-size:13px}
+.canvas-tools{display:flex;gap:8px;align-items:center;margin-top:6px}
+.canvas-search{flex:1;min-width:0;font:inherit;font-size:13px;padding:7px 10px;border:1px solid light-dark(#dedede,#454545);border-radius:8px;background:light-dark(#fff,#2b2b2b);color:inherit}
+.canvas-empty{padding:10px;color:light-dark(#6b6b6b,#9a9a9a);font-size:13px}
+/* The project's ⋯ menu floats on the window (placed by ProjectMenu.placeMenu), never inside the sidebar. */
+.project-menu-list.project-menu-fixed{z-index:300;overflow-y:auto;overflow-x:hidden;transform:none}
+.project-menu-list.project-menu-fixed>button{display:flex;align-items:center;gap:9px;width:100%;white-space:normal;text-align:left;min-width:0}
+.nav-scroll{overflow-x:hidden}
+
+/* Work directly: steps folded like Claude Code ("Ran 3 commands ›"). */
+.work-steps{margin:10px 0;font-family:var(--font-ui, system-ui, sans-serif)}
+.work-steps>summary{display:inline-flex;align-items:center;gap:6px;cursor:pointer;list-style:none;font-size:13.5px;color:light-dark(#6b6b6b,#9a9a9a);padding:2px 0;user-select:none}
+.work-steps>summary::-webkit-details-marker{display:none}
+.work-steps>summary:hover{color:light-dark(#333,#d0d0d0)}
+.work-steps-chevron{display:inline-block;transition:transform .15s;font-size:15px}
+.work-steps[open] .work-steps-chevron{transform:rotate(90deg)}
+.work-steps ul{list-style:none;margin:6px 0 2px;padding:6px 0 6px 12px;border-left:2px solid light-dark(#e2e2e2,#3e3e3e);display:flex;flex-direction:column;gap:4px}
+.work-steps li{font-size:12.5px;color:light-dark(#545454,#a5a5a5);overflow-wrap:anywhere;min-width:0}
+.work-step-verb{color:light-dark(#333,#c8c8c8);font-weight:550}
+.work-steps code{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+/* The sidebar's spinner turns calmly. */
+.chat-busy{animation-duration:1.6s}
+
+/* Friends, Discord-style: tabs beside the title, a search, a counted list, rows with a status dot. */
+.fr-header-discord .fr-header-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.fr-title{display:inline-flex;align-items:center;gap:8px}
+.fr-title h1{font-size:17px;margin:0}
+.fr-sep{opacity:.4}
+.fr-header-discord .fr-tabs{display:flex;align-items:center;gap:6px;border:0;margin:0;padding:0}
+.fr-header-discord .fr-tab{border:0;border-radius:7px;padding:5px 12px;font-size:14px;font-weight:550;background:none;color:light-dark(#5a5a5a,#b5b5b5)}
+.fr-header-discord .fr-tab:hover{background:light-dark(#ececec,#3a3a3a);color:inherit}
+.fr-header-discord .fr-tab.is-on{background:light-dark(#e2e2e2,#444);color:light-dark(#111,#f2f2f2)}
+.fr-header-discord .fr-tab::after{display:none}
+.fr-add-tab{border:0;border-radius:7px;padding:5px 12px;font:inherit;font-size:14px;font-weight:600;background:#5865f2;color:#fff;cursor:pointer}
+.fr-add-tab:hover{background:#4752c4}
+.fr-header-discord .fr-header-actions{margin-left:auto;display:flex;align-items:center;gap:8px}
+.fr-search{display:flex;align-items:center;gap:8px;margin:4px 0 14px;padding:9px 12px;border:1px solid light-dark(#dcdcdc,#454545);border-radius:9px;background:light-dark(#fff,#2b2b2b);color:light-dark(#777,#999)}
+.fr-search input{flex:1;min-width:0;border:0;background:none;font:inherit;font-size:14px;color:light-dark(#111,#eee);outline:none}
+.fr-list-heading{font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:light-dark(#666,#a0a0a0);margin:0 0 6px}
+.fr-list-discord{gap:0}
+.fr-list-discord .fr-row{border:0;border-top:1px solid light-dark(#ececec,#3a3a3a);border-radius:9px;background:none;padding:2px 6px}
+.fr-list-discord .fr-row:first-child{border-top-color:transparent}
+.fr-list-discord .fr-row:hover,.fr-list-discord .fr-row.is-selected{background:light-dark(#f1f1f1,#3a3a3a);border-top-color:transparent}
+.fr-list-discord .fr-row:hover+.fr-row{border-top-color:transparent}
+.fr-list-discord .fr-row-main{padding:10px 4px;gap:12px}
+.fr-list-discord .fr-who strong{font-size:15px}
+.fr-list-discord .fr-who small{font-size:12.5px;color:light-dark(#6b6b6b,#a0a0a0)}
+.fr-avatar{position:relative}
+.fr-dot{position:absolute;right:-2px;bottom:-2px;width:12px;height:12px;border-radius:50%;border:3px solid light-dark(#fefefe,#2f2f2f);background:#80848e}
+.fr-dot-online{background:#23a55a}
+.fr-round{width:36px;height:36px;border-radius:50%;border:0;display:inline-flex;align-items:center;justify-content:center;background:light-dark(#ececec,#2b2b2b);color:light-dark(#555,#b5b5b5);cursor:pointer}
+.fr-round:hover{color:light-dark(#111,#fff);background:light-dark(#e2e2e2,#252525)}
+.fr-list-discord .fr-row-actions{gap:10px}
+.fr-list-discord .fr-row-actions .fr-menu>button{width:36px;height:36px;border-radius:50%;background:light-dark(#ececec,#2b2b2b)}
+.continue-team{display:inline-flex;align-items:center;gap:6px;margin:10px 0 4px;padding:7px 13px;border-radius:9px;border:1px solid light-dark(#cfd7ff,#3a4470);background:light-dark(#f1f4ff,#232a45);color:light-dark(#2b3a9a,#b9c4ff);font:inherit;font-size:13px;font-weight:550;cursor:pointer}
+.continue-team:hover{background:light-dark(#e6ebff,#2b3356)}
+.plan-auto{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:light-dark(#555,#aaa);margin-right:auto;cursor:pointer}
+/* The big picture is never sized like a chip's small one (the lightbox sits inside the chip). */
+.lightbox img,.attach-chip .lightbox img,.message-user .lightbox img{width:auto;height:auto;max-width:min(100%,1800px);max-height:calc(100vh - 96px);object-fit:contain;border:0}
+.attach-image-open img{image-rendering:auto}
+
+/* Document products: a page in the tree and in the preview, like a Word document on screen. */
+.product-doc-thumb{background:light-dark(#ececec,#1f1f1f);overflow:hidden;padding:8px 10px 0}
+.doc-thumb-page{background:#fff;color:#222;border-radius:3px 3px 0 0;padding:10px 12px;height:100%;overflow:hidden;font-size:6px;line-height:1.35;box-shadow:0 1px 4px #0002;pointer-events:none}
+.doc-thumb-page .md *{font-size:inherit!important;margin:0 0 3px!important;line-height:1.35!important}
+.doc-thumb-page .md h1,.doc-thumb-page .md h2,.doc-thumb-page .md h3{font-weight:700}
+.doc-thumb-page .md h1{font-size:9px!important}
+.doc-preview .doc-stage{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;background:light-dark(#e9e9e9,#1d1d1d);padding:28px 20px}
+.doc-page{max-width:800px;margin:0 auto;background:#fff;color:#1f1f1f;padding:64px 72px;border-radius:4px;box-shadow:0 2px 14px #0003;font-family:Calibri,"Segoe UI",system-ui,sans-serif;font-size:15px;line-height:1.6;min-height:60vh;overflow-wrap:anywhere}
+.doc-page .md{color:inherit}
+.doc-page .md h1{font-size:28px;margin:0 0 18px;color:#111}
+.doc-page .md h2{font-size:20px;margin:26px 0 10px;color:#111}
+.doc-page .md h3{font-size:16px;margin:20px 0 8px;color:#111}
+.doc-page .md code{background:#f2f2f2;color:#222}
+.doc-page .md pre{background:#f5f5f5;color:#222}
+.doc-page .md table{border-collapse:collapse}
+.doc-page .md th,.doc-page .md td{border:1px solid #c8c8c8;padding:5px 9px}
+.doc-page .md a{color:#1f4e9a}
+@media (max-width:700px){.doc-page{padding:32px 22px}}
+.doc-saved{padding:8px 16px;font-size:12.5px;border-top:1px solid var(--line);overflow-wrap:anywhere}

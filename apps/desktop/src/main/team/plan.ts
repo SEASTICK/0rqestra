@@ -59,6 +59,9 @@ export interface PlanTask {
   why?: string;
   // The model the Manager chose for this task (stronger for hard work, lighter for simple work).
   model?: string;
+  // Reviewed by every connected AI at once (Claude, Codex, Gemini); the author fixes all their points
+  // together, round after round, until all of them approve. For written work several AIs should agree on.
+  panel?: boolean;
 }
 
 // Something the user can see, such as a web page: it becomes a node in the tree as soon as the run starts.
@@ -66,6 +69,7 @@ export interface PlanProduct {
   id: string;
   name: string;
   folder: string;
+  kind?: "document";
 }
 
 export interface Plan {
@@ -88,7 +92,8 @@ function parseProducts(value: unknown): PlanProduct[] {
     const name = str(p.name, 60);
     const folder = p.folder === undefined || p.folder === null || p.folder === "" || p.folder === "." ? "" : safeRelativePath(p.folder);
     if (!PRODUCT_ID.test(id) || !name || folder === null) throw new Error(`Product ${index + 1} needs an id, a name and a plain folder name.`);
-    return { id, name, folder };
+    // "document": a written report the app shows as a page and saves as Word.
+    return { id, name, folder, ...(p.kind === "document" ? { kind: "document" as const } : {}) };
   });
   if (new Set(products.map((p) => p.id)).size !== products.length) throw new Error("Two products have the same id.");
   if (new Set(products.map((p) => p.folder.toLowerCase())).size !== products.length) throw new Error("Two products use the same folder.");
@@ -96,7 +101,10 @@ function parseProducts(value: unknown): PlanProduct[] {
 }
 
 export const MAX_HANDOFF_ITEMS = 10;
-export const MAX_REFERENCES = 8;
+// Many source files are fine: what does not fit in the first prompt is given in steps, when the agent asks for it.
+export const MAX_REFERENCES = 60;
+// A plan is never thrown away for an over-eager handoff: too many references or list items are cut to the
+// limit (the first ones stay), items that cannot be used are left out, and over-long text is shortened.
 
 // A safe relative file path inside the project folder: plain segments, no "..", no absolute paths,
 // no drive letters, no hidden files. Returns the normalised path or null.
@@ -107,36 +115,54 @@ export function safeRelativePath(value: unknown): string | null {
   return parts.join("/");
 }
 
+// Planners often write a file the way they saw it: "./x", "/x", "<granted folder id>/x" or a full path.
+// Each is turned into the plain relative name it means; what cannot be one is left out. A task left with
+// no file at all (a review or a report) writes its findings to notes/<task id>.md, so one odd name never
+// throws away the whole plan.
+const BINARY_DOCUMENT = /\.(docx?|odt|rtf|pdf)$/i;
+
+export function repairDeliverables(raw: unknown, taskId: string, toMarkdown = true): string[] {
+  const out: string[] = [];
+  for (const item of Array.isArray(raw) ? raw : []) {
+    if (typeof item !== "string") continue;
+    let v = item.trim().replace(/\\/g, "/").replace(/^[A-Za-z]:\//, "/");
+    v = v.replace(/^(\.\/)+/, "").replace(/^\/+/, "").replace(/^f[0-9a-z]{6,}\//i, "").replace(/\/+$/, "");
+    // The agents write text: a Word, PDF or OpenDocument file named as a deliverable is written as Markdown
+    // (the app saves a report as Word from it).
+    const safe = safeRelativePath(toMarkdown ? v.replace(BINARY_DOCUMENT, ".md") : v);
+    if (safe && !out.includes(safe)) out.push(safe);
+  }
+  return out.length ? out.slice(0, MAX_FILES_PER_TASK) : [`notes/${taskId}.md`];
+}
+
 const str = (v: unknown, max: number): string | null => (typeof v === "string" && v.trim() && v.length <= max ? v.trim() : null);
 
 function list(v: unknown, what: string, max = 600): string[] {
   if (v === undefined || v === null) return [];
-  if (!Array.isArray(v) || v.length > MAX_HANDOFF_ITEMS) throw new Error(`${what} must be a list of at most ${MAX_HANDOFF_ITEMS} items.`);
-  return v.map((item) => {
-    const text = str(item, max);
-    if (!text) throw new Error(`${what} has an empty or too long item.`);
-    return text;
-  });
+  if (!Array.isArray(v)) throw new Error(`${what} must be a list.`);
+  return v.flatMap((item) => {
+    const text = typeof item === "string" ? item.trim().slice(0, max) : "";
+    return text ? [text] : [];
+  }).slice(0, MAX_HANDOFF_ITEMS);
 }
 
 function parseHandoff(raw: unknown, id: string): Handoff | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (typeof raw !== "object" || Array.isArray(raw)) throw new Error(`Task ${id} has an unreadable handoff.`);
   const h = raw as Record<string, unknown>;
-  const refs = h.references ?? [];
-  if (!Array.isArray(refs) || refs.length > MAX_REFERENCES) throw new Error(`Task ${id} can refer to at most ${MAX_REFERENCES} files or tasks.`);
+  const rawRefs = h.references ?? [];
+  if (!Array.isArray(rawRefs)) throw new Error(`Task ${id}'s references must be a list.`);
   const skills = Array.isArray(h.skills) ? [...new Set(h.skills.filter((s): s is string => typeof s === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(s)))].slice(0, 6) : [];
-  const references = refs.map((r: unknown, i: number): Reference => {
+  const references = rawRefs.flatMap((r: unknown): Reference[] => {
     const v = (r ?? {}) as Record<string, unknown>;
-    const why = str(v.why, 400) ?? "";
+    const why = typeof v.why === "string" ? v.why.trim().slice(0, 400) : "";
     if (v.task !== undefined) {
-      if (typeof v.task !== "string" || !TASK_ID.test(v.task) || v.file !== undefined) throw new Error(`Task ${id}, reference ${i + 1}: refer to one task id or one file.`);
-      return { task: v.task, why, full: v.full === true };
+      return typeof v.task === "string" && TASK_ID.test(v.task) && v.file === undefined ? [{ task: v.task, why, full: v.full === true }] : [];
     }
-    const file = safeRelativePath(v.file);
-    if (!file) throw new Error(`Task ${id}, reference ${i + 1}: "${String(v.file ?? "")}" is not a plain relative file name in the project.`);
-    return { file, why, full: v.full === true };
-  });
+    // A file named the way the planner saw it ("./x", "<folder id>/x") is turned into the plain name it means.
+    const file = repairDeliverables([v.file], "x", false)[0];
+    return file && !/^notes\/x\.md$/.test(file) ? [{ file, why, full: v.full === true }] : [];
+  }).slice(0, MAX_REFERENCES);
   return {
     deliverable: str(h.deliverable, 600) ?? "",
     decisions: list(h.decisions, `Task ${id}'s decisions`),
@@ -189,22 +215,26 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
     if (!roles.includes(role)) throw new Error(`Task ${id} needs the role ${role}, which no agent in the tree has.`);
     const dependsOn = Array.isArray(t.dependsOn) ? t.dependsOn : [];
     if (!dependsOn.every((d) => typeof d === "string" && TASK_ID.test(d))) throw new Error(`Task ${id} has an invalid dependency.`);
-    const deliverables = Array.isArray(t.deliverables) ? t.deliverables.map(safeRelativePath) : [];
-    if (deliverables.length < 1 || deliverables.length > MAX_FILES_PER_TASK || deliverables.some((d) => d === null)) {
+    const deliverables = repairDeliverables(t.deliverables, id);
+    if (deliverables.length < 1 || deliverables.length > MAX_FILES_PER_TASK) {
       throw new Error(`Task ${id} must deliver 1 to ${MAX_FILES_PER_TASK} files with plain relative names.`);
     }
-    for (const file of deliverables as string[]) {
+    // A file two tasks both deliver stays with the first; the later task writes its own notes file instead.
+    for (const [i, file] of (deliverables as string[]).entries()) {
       const key = file.toLowerCase();
-      if (owners.has(key)) throw new Error(`${file} is delivered by both ${owners.get(key)} and ${id}.`);
-      owners.set(key, id);
+      if (owners.has(key)) {
+        (deliverables as string[])[i] = `notes/${id}-${i + 1}.md`;
+        owners.set((deliverables as string[])[i]!.toLowerCase(), id);
+      } else owners.set(key, id);
     }
     const handoff = parseHandoff(t.handoff, id);
     const product = typeof t.product === "string" && t.product.trim() ? t.product.trim().toLowerCase() : null;
-    if (product !== null && !productIds.has(product)) throw new Error(`Task ${id} builds the product ${product}, which the plan does not name.`);
+    // A product the plan does not name is left off the task (the task still runs).
+    const knownProduct = product !== null && productIds.has(product) ? product : null;
     const agent = str(t.agent, 48);
     const model = typeof t.model === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(t.model) ? t.model : null;
     const why = str(t.why, 160);
-    return { id, title, role, goal: taskGoal, dependsOn: dependsOn as string[], deliverables: deliverables as string[], ...(agent ? { agent } : {}), ...(why ? { why } : {}), ...(model ? { model } : {}), ...(product ? { product } : {}), ...(handoff ? { handoff } : {}) };
+    return { id, title, role, goal: taskGoal, dependsOn: dependsOn as string[], deliverables: deliverables as string[], ...(agent ? { agent } : {}), ...(why ? { why } : {}), ...(model ? { model } : {}), ...(knownProduct ? { product: knownProduct } : {}), ...(handoff ? { handoff } : {}), ...(t.panel === true ? { panel: true } : {}) };
   });
   const ids = new Set(tasks.map((t) => t.id));
   if (ids.size !== tasks.length) throw new Error("Two tasks have the same id.");
@@ -222,18 +252,26 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
   const plan: Plan = { goal, tasks, products, ...(rules.length ? { rules } : {}) };
   // References stay inside the task's scope: an earlier task it depends on, its own files, or a file
   // already in the project (checked against the folder before the run starts).
+  // A reference to what another task makes means waiting for that task: the dependency is added. When that
+  // would make a circle (the other task needs this one), the reference is dropped instead. Either way the
+  // plan stands. A Word or PDF name for a file a task writes as Markdown is read as that Markdown file.
   for (const t of tasks) {
-    const before = new Set(ancestors(plan, t).map((a) => a.id));
-    for (const ref of t.handoff?.references ?? []) {
-      if (ref.task) {
-        if (!before.has(ref.task)) throw new Error(`Task ${t.id} refers to task ${ref.task}, which it does not depend on.`);
-        continue;
+    const refs = t.handoff?.references;
+    if (!refs?.length) continue;
+    const kept = refs.filter((ref) => {
+      if (!ref.file && !ref.task) return false;
+      if (ref.file && BINARY_DOCUMENT.test(ref.file) && !fileOwner(plan, ref.file)) {
+        const md = ref.file.replace(BINARY_DOCUMENT, ".md");
+        if (fileOwner(plan, md)) ref.file = md;
       }
-      const owner = fileOwner(plan, ref.file!);
-      if (owner && owner.id !== t.id && !before.has(owner.id)) {
-        throw new Error(`Task ${t.id} refers to ${ref.file}, which task ${owner.id} delivers, but ${t.id} does not depend on ${owner.id}.`);
-      }
-    }
+      const other = ref.task ? tasks.find((x) => x.id === ref.task) : ref.file ? fileOwner(plan, ref.file) : null;
+      if (!other || other.id === t.id) return Boolean(ref.file) || false;
+      if (ancestors(plan, t).some((a) => a.id === other.id)) return true;
+      if (ancestors(plan, other).some((a) => a.id === t.id)) return false;
+      t.dependsOn.push(other.id);
+      return true;
+    });
+    t.handoff!.references = kept;
   }
   return plan;
 }

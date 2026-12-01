@@ -10,24 +10,35 @@ import { inside, listFiles, projectWorkspace } from "./team/workspace";
 import { ClaudeCodeAdapter } from "./providers/claude-code";
 import { CodexAdapter } from "./providers/codex";
 import { GeminiAdapter } from "./providers/gemini";
+import { COPILOT, KIMI, TextCliAdapter } from "./providers/text-cli";
+import type { AdapterSet } from "./providers/types";
 import { toolEnvironment } from "./providers/tool-env";
-import { LimitsStore, recordLimits } from "./providers/limits-store";
+import { sharedLimits, recordLimits } from "./providers/limits-store";
 
 // The usage windows the tools last reported (shown in the sidebar).
-export const limitsStore = new LimitsStore();
+export const limitsStore = sharedLimits;
 
 // Electron wiring for the chat: three request channels from the window and one event channel
 // back to it. Each request is accepted only from the app's own window (isTrusted).
 
 let service: ChatService | null = null;
 
-export function createAdapters(): { claude: ClaudeCodeAdapter; codex: CodexAdapter; gemini: GeminiAdapter } {
+export function createAdapters(): AdapterSet & { claude: ClaudeCodeAdapter; codex: CodexAdapter; gemini: GeminiAdapter; copilot: TextCliAdapter; kimi: TextCliAdapter } {
   limitsStore.persistTo(path.join(app.getPath("userData"), "usage-limits.json"));
   return {
     claude: recordLimits(new ClaudeCodeAdapter({ settingsDir: path.join(app.getPath("userData"), "provider-settings") }), limitsStore),
     codex: recordLimits(new CodexAdapter(), limitsStore),
     gemini: recordLimits(new GeminiAdapter(), limitsStore),
+    // Text-answering tools on the person's own GitHub and Kimi accounts. Whether a chat worked is remembered here.
+    copilot: recordLimits(new TextCliAdapter(COPILOT, { stateFile: path.join(app.getPath("userData"), "text-cli-state.json") }), limitsStore),
+    kimi: recordLimits(new TextCliAdapter(KIMI, { stateFile: path.join(app.getPath("userData"), "text-cli-state.json") }), limitsStore),
   };
+}
+
+// Work directly: which folder of a project allows changes (main/access), set in main.ts once access is wired.
+let workFolder: (projectId: string) => string | null = () => null;
+export function setWorkFolder(fn: (projectId: string) => string | null): void {
+  workFolder = fn;
 }
 
 export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, adapters = createAdapters(), teamNow: (projectId: string) => string | null = () => null): ChatService {
@@ -40,7 +51,7 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
   };
   const store = new AttachmentStore(path.join(app.getPath("userData"), "attachments"));
   store.prune();
-  service = new ChatService(adapters, cwd, Date.now, teamNow, (id) => store.get(id));
+  service = new ChatService(adapters, cwd, Date.now, teamNow, (id) => store.get(id), (id) => workFolder(id));
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
   };

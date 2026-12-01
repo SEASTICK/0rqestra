@@ -59,7 +59,9 @@ describe("attachments", () => {
     expect(claudeContent("Bara text", [])).toBe("Bara text");
     const codex = codexInput("Hjälp mig", all) as { type: string; text?: string; path?: string }[];
     expect(codex.map((b) => b.type)).toEqual(["text", "localImage"]);
-    expect(codex[0]!.text).toContain("PDFs cannot be read here");
+    // Codex gets the PDF as its text (main/pdf); the test file is not a real PDF, so it says it could not be read.
+    expect(codex[0]!.text).toContain('Attached file "kurs.pdf"');
+    expect(codex[0]!.text).toMatch(/PDF/);
     expect(codex[1]!.path).toBe(all[0]!.path);
     expect(withTextFiles("x", [])).toBe("x");
   });

@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { isProviderId, type ChatEvent, type ChatHandle, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus, type RateLimit } from "./types";
+import { isProviderId, PROVIDER_IDS, TOOL_DISPLAY, type ChatEvent, type ChatHandle, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus, type RateLimit } from "./types";
 
 // The last usage windows each tool reported in a reply. Claude Code reports them only while it
 // answers, so the window shows the latest values with their time; Codex can also be asked directly.
@@ -17,7 +17,7 @@ export class LimitsStore {
     this.file = file;
     try {
       const saved = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, { limits?: unknown; at?: unknown }>;
-      for (const id of ["claude", "codex", "gemini"] as const) {
+      for (const id of PROVIDER_IDS) {
         const v = saved[id];
         if (v && Array.isArray(v.limits) && typeof v.at === "number" && !this.latest.has(id)) {
           const limits = (v.limits as RateLimit[]).filter((l) => l && typeof l.label === "string" && typeof l.usedPercent === "number" && Number.isFinite(l.usedPercent));
@@ -44,6 +44,17 @@ export class LimitsStore {
     }
   }
 
+  // How much of its tightest open window each tool has left, in percent (windows that already started
+  // over do not count). A tool that never reported limits is missing: unknown, not empty.
+  left(nowMs: number = this.now()): Partial<Record<ProviderId, number>> {
+    const out: Partial<Record<ProviderId, number>> = {};
+    for (const [id, { limits }] of this.latest) {
+      const open = limits.filter((l) => !(typeof l.resetsAt === "number" && l.resetsAt > 0 && l.resetsAt * 1000 <= nowMs));
+      if (open.length) out[id] = Math.max(0, Math.min(100, Math.round(Math.min(...open.map((l) => 100 - l.usedPercent)))));
+    }
+    return out;
+  }
+
   get(provider: ProviderId): { limits: RateLimit[]; at: number } | null {
     return this.latest.get(provider) ?? null;
   }
@@ -58,6 +69,16 @@ export class LimitsStore {
       return { ...status, limits: seen.limits, limitsAt: seen.at };
     });
   }
+}
+
+// The one store the whole app reads: chat Auto, the Planner and team runs balance the subscriptions with it.
+export const sharedLimits = new LimitsStore();
+
+// Short text for a prompt: "Claude 15% left, ChatGPT (Codex) 80% left". Null when nothing is known.
+export function usageLeftText(left: Partial<Record<ProviderId, number>>): string | null {
+  const names = TOOL_DISPLAY;
+  const parts = (Object.keys(left) as ProviderId[]).map((id) => `${names[id]} ${left[id]}% left`);
+  return parts.length ? parts.join(", ") : null;
 }
 
 // Makes an adapter tell the store about the limits in each completed reply (chat, planning and team runs).
