@@ -348,3 +348,14 @@ describe('team boxes above the Manager', () => {
     expect(bridgeLayoutFn(manager, 1, { a: { x: NaN, y: 1 } }, ['a']).teammates[0].y).toBe(0);
   });
 });
+
+describe('unlinkedShared', () => {
+  const team = (projects) => ({ name: 'Duo', projects });
+  it('lists shared projects without a checkout on this computer', async () => {
+    const { unlinkedShared } = await import('./teams-ui.mjs');
+    const view = { status: 'signed_in', teams: [team([{ name: 'Orqestra', link: null }, { name: 'Other', link: { localProjectId: 'p1', state: 'linked' } }])] };
+    expect(unlinkedShared(view).map((u) => u.project.name)).toEqual(['Orqestra']);
+    expect(unlinkedShared({ status: 'signed_out', teams: [] })).toEqual([]);
+    expect(unlinkedShared(null)).toEqual([]);
+  });
+});
