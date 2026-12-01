@@ -10,7 +10,7 @@ import { AccessDenied, liveRoot, resolveForRead, writeInside } from "./paths";
 import { ChangeLedger, type ChangeEntry, type TaskOutcome } from "./change-ledger";
 import { gitRunner } from "../teams/git-checkout";
 import { folderOutline, SKIP } from "./folder-info";
-import { gitCommit, gitPush, gitState, insideGitFolder, type GitRunner, type GitState } from "./git";
+import { gitCommit, gitPush, gitState, gitUpdate, insideGitFolder, type GitRunner, type GitState, type PullResult } from "./git";
 
 // The boundary where agents touch this computer. Agents never get the folders themselves: they ask
 // (a need in their answer), and this service checks the agent's permission in the project and the
@@ -659,6 +659,14 @@ export class AccessService {
     if (!folder.write) throw new Error(`${folder.path} does not accept changes. Allow changes there first.`);
     if (!this.git) throw new Error("git is not available here.");
     return { folder, git: this.git };
+  }
+
+  // The Update button: brings the project's folder up to date with GitHub (fast-forward only).
+  async updateFromGithub(projectId: string): Promise<PullResult> {
+    const folder = this.directFolder(projectId) ?? this.folderPaths(projectId)[0] ?? null;
+    if (!folder) throw new Error("This project has no folder on this computer to update. Add a repository first.");
+    if (!this.git) throw new Error("git is not available here.");
+    return gitUpdate(this.git, folder);
   }
 
   async gitState(projectId: string, folderId: unknown): Promise<GitState> {

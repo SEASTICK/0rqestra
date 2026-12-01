@@ -658,6 +658,13 @@ export class TeamsService {
     return link ? { sharedProjectId: link.sharedProjectId, userId: link.userId, path: link.path } : null;
   }
 
+  // The shared project a local project is linked to, with or without a folder: work briefs (the
+  // loggbok) need only the project, not a checkout.
+  sharedLinkFor(localProjectId: string): { sharedProjectId: string; userId: string; path: string } | null {
+    const link = this.myLinks().find((l) => l.localProjectId === localProjectId);
+    return link ? { sharedProjectId: link.sharedProjectId, userId: link.userId, path: link.path } : null;
+  }
+
   // Computer access: before agent changes are applied to a checkout, a teammate's active reservation
   // over one of the paths stops it. Null when nothing overlaps (or the project is not shared).
   reservedByOthers(localProjectId: string, paths: string[]): string | null {
@@ -781,6 +788,27 @@ export class TeamsService {
         at: this.now(),
         items: rows.map((b) => ({ ...briefView(b), outcome: b.outcome, seq: b.seq, seenSeq: null, finishedAt: b.finished_at })),
       };
+    } catch (error) {
+      return { ok: false, problem: friendlyError(error) };
+    }
+  }
+
+  // The loggbok: what one person in a shared project has done, newest first. Short summaries with
+  // their outcome and when; the last 30 days, at most 40 runs. Never prompts, chat or file contents.
+  async logbook(projectId: unknown, userId: unknown): Promise<FetchResult<CatchUpItem>> {
+    const { teamId, projectId: id } = this.projectInMyTeams(projectId);
+    const team = this.teams.find((t) => t.id === teamId)!;
+    if (typeof userId !== "string" || !team.members.some((m) => m.userId === userId)) throw new Error("Unknown teammate.");
+    const since = new Date(this.now() - 30 * 24 * 3600_000).toISOString();
+    try {
+      const rows = await this.call((api, token) =>
+        api.select<BriefRow & { outcome: string | null; seq: number; finished_at: string | null }>(
+          token,
+          "work_briefs",
+          `select=${BRIEF_COLUMNS},outcome,seq,finished_at&project_id=eq.${id}&author_id=eq.${userId}&updated_at=gte.${encodeURIComponent(since)}&order=updated_at.desc&limit=40`,
+        ),
+      );
+      return { ok: true, at: this.now(), items: rows.map((b) => ({ ...briefView(b), outcome: b.outcome, seq: b.seq, seenSeq: null, finishedAt: b.finished_at })) };
     } catch (error) {
       return { ok: false, problem: friendlyError(error) };
     }

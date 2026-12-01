@@ -117,8 +117,9 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   const activity = new ActivityMonitor({ idleSeconds: () => powerMonitor.getSystemIdleTime(), onChange: (active) => hub?.setActive(active) });
   const publisher: BriefPublisher = new BriefPublisher({
     ...fileOutbox(path.join(dir(), "briefs.json")),
-    linkFor: (localProjectId) => service.linkFor(localProjectId),
-    branchOf: (folder) => service.branchOf(folder),
+    // The loggbok needs only the shared project, so a project shared without a folder also publishes.
+    linkFor: (localProjectId) => service.sharedLinkFor(localProjectId),
+    branchOf: (folder) => (folder ? service.branchOf(folder) : Promise.resolve(null)),
     send: (state) => service.publishBrief(state),
     currentUserId: () => service.currentUserId(),
     onChange: () => service.notifyLocalBriefs(),
@@ -388,6 +389,10 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   ipcMain.handle("teams:teammate-work", (event, projectId: unknown, userId: unknown) => {
     guard(event);
     return service.teammateWork(projectId, userId);
+  });
+  ipcMain.handle("teams:logbook", (event, projectId: unknown, userId: unknown) => {
+    guard(event);
+    return service.logbook(projectId, userId);
   });
   // Input in the window (throttled there): resets an automatic Idle or Away to Online.
   ipcMain.handle("teams:activity", (event) => {

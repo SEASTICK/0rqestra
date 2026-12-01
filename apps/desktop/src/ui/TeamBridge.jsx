@@ -28,7 +28,7 @@ function link(a, b) {
   return b.y + NODE_H <= a.y ? upPath(a.x + NODE_W / 2, a.y, b.x + NODE_W / 2, b.y + NODE_H) : edgePath(a.x + NODE_W, a.y + NODE_H / 2, b.x, b.y + NODE_H / 2);
 }
 
-export function TeamOverlay({ graph, linked, view, onOpen, managerAt, team, Icon, unread = 0 }) {
+export function TeamOverlay({ graph, linked, view, onOpen, onPerson, managerAt, team, Icon, unread = 0 }) {
   if (!linked) return null;
   const original = graph.nodes.find((n) => n.role === 'Manager');
   if (!original) return null;
@@ -43,6 +43,8 @@ export function TeamOverlay({ graph, linked, view, onOpen, managerAt, team, Icon
   const midY = (n) => n.y + NODE_H / 2;
   // A click opens the Team Bridge; dragging a box moves it (the position is kept for this project).
   const open = (e) => { e.stopPropagation(); if (team?.wasDragged()) return; onOpen(); };
+  // A person's box opens that person's loggbok; the bridge box opens the Team Bridge.
+  const openPerson = (p) => (e) => { e.stopPropagation(); if (team?.wasDragged()) return; if (onPerson) onPerson(p); else onOpen(); };
   const grab = (key, pos) => (team ? { onPointerDown: (e) => { e.stopPropagation(); team.down(e, key, pos); }, onPointerMove: team.move, onPointerUp: (e) => { e.stopPropagation(); team.up(); } } : { onPointerDown: (e) => e.stopPropagation() });
   return (
     <>
@@ -53,7 +55,7 @@ export function TeamOverlay({ graph, linked, view, onOpen, managerAt, team, Icon
       <div className="agent-node team-node team-bridge-node" style={{ left: bridge.x, top: bridge.y }} role="button" tabIndex={0} aria-label={`Team Bridge for ${linked.team.name}. Open project context.`}
         {...grab('bridge', bridge)} onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') open(e); }}>
         <div className="node-heading"><span className="node-avatar team-bridge-avatar"><Icon name="link" size={19}/></span><div><span className="node-role">Team Bridge</span><strong>{linked.team.name}</strong></div></div>
-        <div className="node-model">github.com/{repoName(linked.project.repo)}{linked.project.briefs?.length ? ` · ${linked.project.briefs.length} active` : ''}</div>
+        <div className="node-model">{linked.project.repo ? `github.com/${repoName(linked.project.repo)}` : 'Shared project'}{linked.project.briefs?.length ? ` · ${linked.project.briefs.length} active` : ''}</div>
         {unread > 0 && <div className="team-unread" aria-label={`${unread} new team ${unread === 1 ? 'message' : 'messages'}`}>{unread} new {unread === 1 ? 'message' : 'messages'}</div>}
         <div className="node-bottom"><span><span className={`status-dot team-dot-${view.presence?.[linked.project.id]?.connection || 'connecting'}`}/>{bridgeSummary(view, linked.team, linked.project)}</span><span className="node-bottom-actions"><span>Open</span></span></div>
       </div>
@@ -61,15 +63,15 @@ export function TeamOverlay({ graph, linked, view, onOpen, managerAt, team, Icon
         const at = layout.teammates[i];
         return (
           <div key={p.userId} className={`agent-node team-node team-person-node ${p.you ? 'is-you' : 'team-remote-node'}`} style={{ left: at.x, top: at.y }} role="button" tabIndex={0}
-            aria-label={`${p.you ? 'You' : p.name}, ${STATUS_TEXT[p.status] || p.status}. ${p.work.length ? `Working on ${p.work.map((w) => w.title).join(', ')}` : 'No active work'}. Open the Team Bridge.`}
-            {...grab(p.userId, at)} onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') open(e); }}>
+            aria-label={`${p.you ? 'You' : p.name}, ${STATUS_TEXT[p.status] || p.status}. ${p.work.length ? `Working on ${p.work.map((w) => w.title).join(', ')}` : 'No active work'}. Open the loggbok.`}
+            {...grab(p.userId, at)} onClick={openPerson(p)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') openPerson(p)(e); }}>
             <div className="node-heading"><span className="node-avatar team-person-avatar">{p.name.slice(0, 1).toUpperCase()}</span><div><span className="node-role">{p.you ? 'You' : 'Teammate'}{p.owner ? ' · owner' : ''}</span><strong>@{p.name}</strong></div></div>
             <ul className="team-person-work">
               {p.work.length === 0 && <li className="team-person-idle">No team run right now</li>}
               {p.work.map((w) => <li key={w.id} className={`team-work-${w.status}`} title={w.title}><span className="team-work-dot"/><span className="team-work-title">{w.title}</span>{w.unsynced && <em>not synced</em>}</li>)}
               {p.more > 0 && <li className="team-person-more">and {p.more} more</li>}
             </ul>
-            <div className="node-bottom"><span><span className={`status-dot team-dot-${p.status}`}/>{STATUS_TEXT[p.status] || p.status}</span><span className="node-bottom-actions"><span>{p.you ? 'This computer' : 'Their computer'}</span></span></div>
+            <div className="node-bottom"><span><span className={`status-dot team-dot-${p.status}`}/>{STATUS_TEXT[p.status] || p.status}</span><span className="node-bottom-actions"><span>Loggbok ›</span></span></div>
           </div>
         );
       })}
@@ -137,7 +139,7 @@ export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onChe
         </section>}
         <section>
           <h3>Shared repository</h3>
-          <p><strong>{project.name}</strong><br/><span className="team-muted">github.com/{repoName(project.repo)}</span></p>
+          <p><strong>{project.name}</strong><br/><span className="team-muted">{project.repo ? `github.com/${repoName(project.repo)}` : "Shared project"}</span></p>
           {project.link?.branch && <p className="team-muted">Your checkout is on branch {project.link.branch}.</p>}
         </section>
         <section>

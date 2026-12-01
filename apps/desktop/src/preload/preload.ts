@@ -164,6 +164,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     keepCatchUp: (localProjectId: string, message: unknown) => ipcRenderer.invoke("teams:keep-catch-up", String(localProjectId), message),
     keptCatchUps: () => ipcRenderer.invoke("teams:kept-catch-ups"),
     teammateWork: (sharedProjectId: string, userId: string) => ipcRenderer.invoke("teams:teammate-work", String(sharedProjectId), String(userId)),
+    logbook: (sharedProjectId: string, userId: string) => ipcRenderer.invoke("teams:logbook", String(sharedProjectId), String(userId)),
     subscribe: (listener: (message: unknown) => void) => {
       ipcRenderer.removeAllListeners("teams:event");
       ipcRenderer.on("teams:event", (_event, message: unknown) => listener(message));
@@ -213,6 +214,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     applyRun: (projectId: string, runId: string, previewId: string, paths: string[]) => ipcRenderer.invoke("access:apply-run", String(projectId), String(runId), String(previewId), Array.isArray(paths) ? paths.map(String) : []),
     forgetProject: (projectId: string) => ipcRenderer.invoke("access:forget-project", String(projectId)),
     gitState: (projectId: string, folderId: string) => ipcRenderer.invoke("access:git-state", String(projectId), String(folderId)),
+    updateProject: (projectId: string) => ipcRenderer.invoke("access:update-project", String(projectId)),
     commit: (projectId: string, folderId: string, paths: string[], message: string) => ipcRenderer.invoke("access:commit", String(projectId), String(folderId), Array.isArray(paths) ? paths.map(String) : [], String(message ?? "")),
     push: (projectId: string, folderId: string) => ipcRenderer.invoke("access:push", String(projectId), String(folderId)),
     subscribe: (listener: (event: unknown) => void) => {

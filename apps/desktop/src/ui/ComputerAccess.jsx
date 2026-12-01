@@ -246,6 +246,7 @@ export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDi
   // Publish release: the repository's own release workflow, started on GitHub from the checkout's branch.
   const [release, setRelease] = useState(null);
   const [publishing, setPublishing] = useState(false);
+  const [updating, setUpdating] = useState(false);
   const folderKey = (view?.folders || []).map((f) => f.path).join('|');
   useEffect(() => {
     if (!api?.releaseWorkflows || !folderKey) { setRelease(null); return undefined; }
@@ -260,6 +261,16 @@ export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDi
       const r = await api.publishRelease(project.id, wf.file);
       notify?.(`${r.name} started from ${r.branch}.${r.url ? ` Follow it: ${r.url}` : ' Follow it under Actions on GitHub.'}`);
     } catch (e) { notify?.(errorText(e)); } finally { setPublishing(false); }
+  };
+  // Update: brings the folder up to date with GitHub (what friends pushed) and reads the shared
+  // project's loggbok and status again.
+  const update = async () => {
+    setUpdating(true);
+    try {
+      const r = await api.updateProject(project.id);
+      void window.orqestra?.teams?.status?.(true)?.catch?.(() => {});
+      notify?.(r.message);
+    } catch (e) { notify?.(errorText(e)); } finally { setUpdating(false); }
   };
   if (!api) return null;
   const folders = view?.folders || [];
@@ -295,6 +306,7 @@ export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDi
         Use Chrome
       </label>}
       {folders.length > 0 && !folders.some((f) => f.write) && view && <button type="button" className="environment-add" disabled={busy} title={`Lets the Manager and Work directly read and edit ${folders[0].path}. Each change is still reviewed.`} onClick={() => run((a) => a.setFolderWrite(project.id, folders[0].id, true))}>Allow changes in {lastPart(folders[0].path)}</button>}
+      {folders.length > 0 && api.updateProject && <button type="button" className="environment-update" disabled={updating} title="Brings this folder up to date with GitHub: what your friends have pushed. It only adds their new work and never changes or discards yours." onClick={update}><Icon name="refresh" size={13}/> {updating ? 'Updating…' : 'Update'}</button>}
       <FolderMenu className="environment-add" disabled={busy} menuLabel="Add a repository or folder" onPick={(choice) => run((a) => a.addFolder(project.id, choice.id, true))}><Icon name="plus" size={13}/> Add repository…</FolderMenu>
       {(release?.workflows || []).slice(0, 1).map((wf) => <button key={wf.file} type="button" className="environment-publish" disabled={publishing} title={`Runs ${wf.name} on GitHub from ${release.branch || 'the current branch'}`} onClick={() => void publish(wf)}><Icon name="upload" size={13}/> {publishing ? 'Starting…' : 'Publish release'}</button>)}
       <button type="button" className="environment-edit" onClick={onOpen}>Manage</button>

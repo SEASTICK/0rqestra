@@ -101,6 +101,10 @@ export function registerAccessIpc(
   const github = new GithubClient();
   // Publish release: the project's folder (the one that allows changes, else the first) and its release workflows.
   const releaseFolder = (id: string) => service.directFolder(id) ?? service.folderPaths(id)[0] ?? null;
+  ipcMain.handle("access:update-project", async (event, projectId: unknown) => {
+    guard(event);
+    return service.updateFromGithub(project(projectId));
+  });
   ipcMain.handle("access:release-workflows", (event, projectId: unknown) => {
     guard(event);
     const folder = releaseFolder(project(projectId));

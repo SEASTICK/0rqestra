@@ -189,3 +189,19 @@ html,body,.application>.titlebar,.workspace,.main-area{background:var(--shell-bg
 .fr-invite .fr-actions { display: flex; gap: 8px; }
 .fr-shared-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(127, 127, 127, 0.18); }
 .fr-shared-row:last-child { border-bottom: 0; }
+
+/* Loggbok */
+.logbook { max-width: 560px; width: 100%; }
+.logbook-days { max-height: 52vh; overflow-y: auto; margin-top: 8px; }
+.logbook-day h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.6; margin: 14px 0 6px; }
+.logbook-day ul { list-style: none; margin: 0; padding: 0; }
+.logbook-entry { display: flex; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(127, 127, 127, 0.16); }
+.logbook-time { flex: 0 0 44px; font-size: 12px; opacity: 0.6; font-variant-numeric: tabular-nums; padding-top: 2px; }
+.logbook-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.logbook-body strong { font-size: 14px; font-weight: 600; }
+.logbook-body small { font-size: 12.5px; opacity: 0.75; }
+.logbook-failed .logbook-body small, .logbook-blocked .logbook-body small { color: #b45309; opacity: 1; }
+.logbook-note { font-size: 13.5px; opacity: 0.7; }
+.environment-update { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 8px; border: 1px solid rgba(127, 127, 127, 0.45); background: transparent; color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; }
+.environment-update:hover { background: rgba(127, 127, 127, 0.14); }
+.environment-update:disabled { opacity: 0.6; cursor: progress; }
