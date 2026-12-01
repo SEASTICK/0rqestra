@@ -1,0 +1,82 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { classifyText, COPILOT, KIMI, TextCliAdapter } from "./text-cli.js";
+import type { ChatEvent, ChatHandle, ChatRequest } from "./types.js";
+
+const node = { path: process.execPath, viaCmd: false };
+const fake = path.join(__dirname, "fake-text-cli.mjs");
+let dir: string;
+beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-textcli-")); });
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+const adapter = (spec = COPILOT, extra: Record<string, string> = {}, more: Record<string, unknown> = {}) =>
+  new TextCliAdapter(spec, { find: () => node, prefixArgs: [fake], env: { ...process.env, FAKE_LOG: path.join(dir, "log.jsonl"), GH_TOKEN: "x", GITHUB_TOKEN: "y", KIMI_API_KEY: "z", COPILOT_HOME: path.join(dir, "copilot-home"), ...extra }, stateFile: path.join(dir, "state.json"), ...more });
+const request = (over: Partial<ChatRequest> = {}): ChatRequest => ({ provider: "copilot", model: null, effort: null, history: [], text: "Hej", cwd: dir, ...over });
+async function collect(h: ChatHandle): Promise<ChatEvent[]> { const out: ChatEvent[] = []; for await (const e of h.events) out.push(e); return out; }
+const calls = () => fs.readFileSync(path.join(dir, "log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+describe("Copilot and Kimi as text tools", () => {
+  it("answers in text, keeps tokens and keys out of the process, and starts in the empty folder", async () => {
+    const events = await collect(adapter().chat(request({ text: "Vad är fotosyntes?" })));
+    expect(events.filter((e) => e.type === "delta").map((e) => (e as { text: string }).text).join("")).toBe("Hej från verktyget\n");
+    expect(events.at(-1)).toMatchObject({ type: "completed", text: "Hej från verktyget" });
+    const c = calls()[0];
+    expect(c.tokenReached).toBe(false);
+    expect(fs.realpathSync(c.cwd)).toBe(fs.realpathSync(dir));
+    // Copilot: the prompt is the documented --prompt value, every tool is excluded, and nothing may run.
+    expect(c.args.find((a: string) => a.startsWith("--prompt="))).toContain("Vad är fotosyntes?");
+    expect(c.args).toEqual(expect.arrayContaining(["--silent", "--no-ask-user", "--deny-tool=shell", "--deny-tool=write", "--deny-tool=url"]));
+    expect(c.args.find((a: string) => a.startsWith("--excluded-tools="))).toMatch(/bash.*edit.*web_fetch/);
+    expect(c.args.join(" ")).not.toMatch(/--allow/);
+    const kimi = await collect(adapter(KIMI).chat(request({ provider: "kimi" })));
+    expect(kimi.at(-1)).toMatchObject({ type: "completed" });
+    expect(calls()[1].args.slice(0, 1)).toEqual(["--prompt"]);
+    expect(calls()[1].args).toEqual(expect.arrayContaining(["--output-format", "text"]));
+    expect(calls()[1].kimiKeyReached).toBe(false);
+  });
+
+  it("reads Copilot's sign-in from its config, and otherwise needs a chat that worked", async () => {
+    const home = path.join(dir, "copilot-home");
+    expect(await adapter().status()).toMatchObject({ installed: true, signedIn: false, subscription: false, version: "1.2.3" });
+    fs.mkdirSync(home);
+    fs.writeFileSync(path.join(home, "config.json"), '// comment\n{"logged_in_users":[{"host":"https://github.com","login":"seastick"}],"last_logged_in_user":{"host":"https://github.com","login":"seastick"}}');
+    expect(await adapter().status()).toMatchObject({ signedIn: true, subscription: true, plan: "@seastick", authMethod: "subscription", problem: null });
+    fs.writeFileSync(path.join(home, "config.json"), '{"logged_in_users":[]}');
+    const out = await adapter().status();
+    expect(out).toMatchObject({ signedIn: false, problem: expect.stringMatching(/not signed in/i) });
+    // Kimi has nothing local to read: a chat that worked is what proves it, and it is remembered.
+    const k = adapter(KIMI);
+    expect((await k.status()).signedIn).toBe(false);
+    await collect(k.chat(request({ provider: "kimi" })));
+    expect(await k.status()).toMatchObject({ signedIn: true, subscription: true });
+    // A sign-in failure forgets it again.
+    await collect(adapter(KIMI, { FAKE_MODE: "signedout" }).chat(request({ provider: "kimi" })));
+    expect((await adapter(KIMI).status()).signedIn).toBe(false);
+  });
+
+  it("sorts failures: signed out, usage limit, crash, empty; and stops on request and when it goes silent", async () => {
+    expect((await collect(adapter(COPILOT, { FAKE_MODE: "signedout" }).chat(request()))).at(-1)).toMatchObject({ type: "failed", reason: "not_signed_in" });
+    expect((await collect(adapter(COPILOT, { FAKE_MODE: "quota" }).chat(request()))).at(-1)).toMatchObject({ type: "failed", reason: "usage_limit" });
+    expect((await collect(adapter(COPILOT, { FAKE_MODE: "crash" }).chat(request()))).at(-1)).toMatchObject({ type: "failed", reason: "crashed" });
+    expect((await collect(adapter(COPILOT, { FAKE_MODE: "empty" }).chat(request()))).at(-1)).toMatchObject({ type: "failed", message: expect.stringMatching(/nothing/) });
+    const quiet = await collect(adapter(COPILOT, { FAKE_MODE: "stall" }, { idleMs: 300 }).chat(request()));
+    expect(quiet.at(-1)).toMatchObject({ type: "failed", reason: "provider_error", message: expect.stringMatching(/waiting for an approval/) });
+    const handle = adapter(COPILOT, { FAKE_MODE: "stall" }).chat(request());
+    const seen: ChatEvent[] = [];
+    for await (const e of handle.events) { seen.push(e); if (e.type === "delta") handle.stop(); }
+    expect(seen.at(-1)).toMatchObject({ type: "cancelled" });
+    expect(classifyText(KIMI, "Please log in with kimi login").reason).toBe("not_signed_in");
+  });
+
+  it("refuses pictures and over-long messages, and answers as not installed when the tool is missing", async () => {
+    const png = path.join(dir, "p.png");
+    fs.writeFileSync(png, "x");
+    expect((await collect(adapter().chat(request({ attachments: [{ id: "a".repeat(24), name: "p.png", kind: "image", mediaType: "image/png", size: 1, path: png }] })))).at(-1)).toMatchObject({ type: "failed", message: expect.stringMatching(/pictures/) });
+    expect((await collect(adapter().chat(request({ text: "x".repeat(25_000) })))).at(-1)).toMatchObject({ type: "failed", message: expect.stringMatching(/too long/) });
+    const none = new TextCliAdapter(KIMI, { find: () => null });
+    expect(await none.status()).toMatchObject({ installed: false, problem: expect.stringMatching(/not installed/) });
+    expect((await collect(none.chat(request({ provider: "kimi" })))).at(-1)).toMatchObject({ type: "failed", reason: "not_installed" });
+  });
+});

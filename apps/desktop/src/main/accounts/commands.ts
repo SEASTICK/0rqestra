@@ -48,10 +48,20 @@ const INSTALL_SCRIPT: Record<ProviderId, { ps: string; sh: string; docs: string 
     docs: "irm https://antigravity.google/cli/install.ps1 | iex",
     sh: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
   },
+  copilot: {
+    ps: "winget install --id GitHub.Copilot",
+    docs: "winget install --id GitHub.Copilot",
+    sh: "curl -fsSL https://gh.io/copilot-install | bash",
+  },
+  kimi: {
+    ps: "irm https://code.kimi.com/kimi-code/install.ps1 | iex",
+    docs: "irm https://code.kimi.com/kimi-code/install.ps1 | iex",
+    sh: "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash",
+  },
 };
 
-const SIGN_IN_ARGS: Record<ProviderId, string> = { claude: "auth login", codex: "login", gemini: "" };
-const TOOL: Record<ProviderId, string> = { claude: "claude", codex: "codex", gemini: "agy" };
+const SIGN_IN_ARGS: Record<ProviderId, string> = { claude: "auth login", codex: "login", gemini: "", copilot: "login", kimi: "login" };
+const TOOL: Record<ProviderId, string> = { claude: "claude", codex: "codex", gemini: "agy", copilot: "copilot", kimi: "kimi" };
 
 const psQuote = (s: string) => `'${s.replace(/'/g, "''")}'`;
 const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;

@@ -9,8 +9,8 @@ export const STATES = {
   failed: { badge: 'Connection failed', tone: 'is-bad' },
 };
 
-const VENDOR = { claude: 'Anthropic', codex: 'OpenAI', gemini: 'Google' };
-const PLAN = { claude: 'Claude', codex: 'ChatGPT', gemini: 'Google' };
+const VENDOR = { claude: 'Anthropic', codex: 'OpenAI', gemini: 'Google', copilot: 'GitHub', kimi: 'Moonshot AI' };
+const PLAN = { claude: 'Claude', codex: 'ChatGPT', gemini: 'Google', copilot: 'GitHub Copilot', kimi: 'Kimi' };
 
 export function badgeFor(account) {
   const state = STATES[account.setup] || STATES.missing;

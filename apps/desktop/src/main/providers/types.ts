@@ -3,8 +3,10 @@ import type { Attachment } from "../attachments";
 // drive the user's own subscription tools (Claude Code, Codex, Gemini CLI); API-key adapters can be added
 // behind the same interface later (docs/backend-plan.md, phase 7).
 
-export type ProviderId = "claude" | "codex" | "gemini";
-export const PROVIDER_IDS: readonly ProviderId[] = ["claude", "codex", "gemini"];
+export type ProviderId = "claude" | "codex" | "gemini" | "copilot" | "kimi";
+export const PROVIDER_IDS: readonly ProviderId[] = ["claude", "codex", "gemini", "copilot", "kimi"];
+// The name each tool goes by in messages.
+export const TOOL_DISPLAY: Record<ProviderId, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini", copilot: "GitHub Copilot", kimi: "Kimi" };
 
 export interface ChatTurn {
   role: "user" | "assistant";
@@ -43,7 +45,7 @@ export interface ChatRequest {
 export interface TeamMember {
   name: string;
   role: string;
-  // True when the agent runs on Claude Code, Codex or Gemini; an agent without a tool cannot work yet.
+  // True when the agent runs on Claude Code, Codex, Gemini, Copilot or Kimi; an agent without a tool cannot work yet.
   ready: boolean;
   // The tool and model it runs on, so the Manager can give each task to the agent best suited for it.
   tool?: ProviderId | null;
@@ -145,7 +147,7 @@ export type AdapterSet = Record<"claude" | "codex", ProviderAdapter> & Partial<R
 export function adapterOf(set: AdapterSet, id: ProviderId): ProviderAdapter {
   const found = set[id];
   if (found) return found;
-  const name = id === "gemini" ? "Gemini CLI" : id === "codex" ? "Codex" : "Claude Code";
+  const name = TOOL_DISPLAY[id];
   const events = (): ChatHandle => {
     const queue = new EventQueue<ChatEvent>();
     queue.push({ type: "failed", reason: "not_installed", message: `${name} is not available.`, text: "" });

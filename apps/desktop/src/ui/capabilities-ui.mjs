@@ -79,7 +79,7 @@ export function connectorCatalog({ node, access, github, projectName }) {
     actions: attached ? accessText(agentAccess) : 'Read files (you can allow more)',
     defaultAccess: agentAccess || READ_ONLY,
   };
-  if (!provider) Object.assign(folderEntry, { state: 'unavailable', stateText: 'Unavailable', why: 'This agent has no AI tool yet. Choose Claude Code, Codex or Gemini in its settings first.', next: { label: 'Configure agent', action: 'configure' } });
+  if (!provider) Object.assign(folderEntry, { state: 'unavailable', stateText: 'Unavailable', why: 'This agent has no AI tool yet. Choose Claude Code, Codex, Gemini, Copilot or Kimi in its settings first.', next: { label: 'Configure agent', action: 'configure' } });
   else if (!folders.length) Object.assign(folderEntry, { state: 'needs_setup', stateText: 'Needs a folder', why: 'No folder is connected to this project yet.', next: { label: 'Connect a folder', action: 'connect_folder' } });
   else if (!reachable.length) Object.assign(folderEntry, { state: 'needs_setup', stateText: 'Folder not found', why: 'The granted folders cannot be reached on this computer.', next: { label: 'Manage folders', action: 'connect_folder' } });
   else Object.assign(folderEntry, { state: 'ready', stateText: 'Ready', why: null, next: attached ? { label: 'Manage', action: 'manage' } : { label: 'Review and add', action: 'review' } });

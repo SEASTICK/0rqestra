@@ -5,7 +5,7 @@
 export const TARGET_KEY = 'orqestra-chat-target';
 // No tool chosen or connected: nothing answers, and the window shows how to set one up.
 export const NO_TOOL = { provider: 'none', model: null, effort: null, name: '', modelLabel: '' };
-const PROVIDERS = ['claude', 'codex', 'gemini'];
+const PROVIDERS = ['claude', 'codex', 'gemini', 'copilot', 'kimi'];
 
 export function readyProviders(statuses) {
   return (Array.isArray(statuses) ? statuses : []).filter((s) => s && s.installed && s.subscription);
@@ -33,7 +33,7 @@ export function saveTarget(storage, target) {
 
 // What will actually answer: the chosen tool if it is ready, with the chosen model if it still
 // exists (otherwise the tool's default), and the chosen effort only if that model supports it.
-const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' };
+const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', kimi: 'Kimi' };
 
 export function effectiveTarget(target, statuses) {
   const ready = readyProviders(statuses);
@@ -420,7 +420,7 @@ export function settleTeamRun(run) {
 // Builders and the Manager go on the first tool; reviewers go on another tool when there is one, so
 // work is checked by a different provider. Agents the user already set to a real tool are kept.
 
-const TOOL_ORDER = ['codex', 'claude', 'gemini'];
+const TOOL_ORDER = ['codex', 'claude', 'gemini', 'copilot', 'kimi'];
 // Which tool each role starts on when both are connected (the Manager still picks per task).
 export const PREFERRED_TOOL = { Manager: 'claude', Planner: 'claude', Designer: 'claude', Writer: 'claude', 'Code Reviewer': 'claude', Reviewer: 'claude', 'Security Reviewer': 'codex', Builder: 'codex', Tester: 'codex', Debugger: 'codex' };
 
@@ -442,7 +442,8 @@ function toolFor(role, ready, nth) {
 // reader of long documents). When Gemini is the only tool, every agent runs on it.
 export function teamTools(statuses) {
   const ready = readyProviders(statuses);
-  const core = ready.filter((s) => s.provider !== 'gemini');
+  // Text-only tools (Gemini, Copilot, Kimi) are chosen by the user for an agent, not given out automatically.
+  const core = ready.filter((s) => !['gemini', 'copilot', 'kimi'].includes(s.provider));
   return core.length ? core : ready;
 }
 

@@ -60,7 +60,7 @@ export function UsagePanel({ statuses, onAccounts, onCheck, Icon }) {
   const check = () => { if (checking) return; setChecking(true); onCheck(() => setChecking(false)); };
   return <div className="connection-card usage-card">
     <div className="usage-head"><span className="connection-icon"><Icon name="link" size={15} /></span><strong>Usage left</strong></div>
-    {rows.length === 0 && <p>Connect Claude Code, Codex or Gemini to see how much of your subscription is left.</p>}
+    {rows.length === 0 && <p>Connect Claude Code, Codex, Gemini, Copilot or Kimi to see how much of your subscription is left.</p>}
     {rows.map((row) => <div key={row.provider} className="usage-tool">
       <div className="usage-tool-name"><span>{row.name}</span>{row.at && <small title="Claude Code reports this during a reply">as of {new Date(row.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>}</div>
       {row.windows.length === 0

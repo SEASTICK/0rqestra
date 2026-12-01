@@ -4,7 +4,7 @@ import { parseSkillRefs, skillsFor } from "../capabilities/registry";
 import type { ChatEvent, ChatHandle, TeamMember, Usage } from "../providers/types";
 import { extractPlan, plannerPrompt } from "./planner";
 import { listFiles } from "./workspace";
-import { adapterOf, PROVIDER_IDS, type AdapterSet, type ProviderId } from "../providers/types";
+import { adapterOf, PROVIDER_IDS, TOOL_DISPLAY, type AdapterSet, type ProviderId } from "../providers/types";
 import { directPlan, missingProjectFiles, parsePlan, type Plan } from "./plan";
 import { agentsFor, reviewerFor, TeamRun, type TeamAgent, type TeamEvent } from "./runner";
 import type { TaskReason } from "./recovery";
@@ -48,7 +48,7 @@ export function parseTeamMembers(value: unknown): TeamMember[] {
   return raw.map((member: unknown) => {
     const m = member as Record<string, unknown> | null;
     if (!m || typeof m.name !== "string" || !m.name.trim() || m.name.length > 48 || typeof m.role !== "string" || !ROLE.test(m.role)) throw new Error("Invalid team.");
-    const tool = m.tool === "claude" || m.tool === "codex" || m.tool === "gemini" ? m.tool : null;
+    const tool = typeof m.tool === "string" && (PROVIDER_IDS as readonly string[]).includes(m.tool) ? (m.tool as ProviderId) : null;
     const model = typeof m.model === "string" && MODEL_NAME.test(m.model) ? m.model : null;
     const models = Array.isArray(m.models) ? m.models.filter((x): x is string => typeof x === "string" && MODEL_NAME.test(x)).slice(0, 16) : [];
     const refs = parseSkillRefs(m);
@@ -140,7 +140,7 @@ export class TeamService {
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
     const agents = parseAgents(v.agents);
     const agent = agents.find((a) => a.id === v.agentId);
-    if (!agent) throw new Error("This agent does not run on Claude Code, Codex or Gemini yet. Set its tool first.");
+    if (!agent) throw new Error("This agent does not run on Claude Code, Codex, Gemini, Copilot or Kimi yet. Set its tool first.");
     const plan = directPlan(v.request, agent);
     if (this.runs.has(v.runId)) throw new Error("This run already exists.");
     if ([...this.runs.values()].some((r) => r.projectId === v.projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
@@ -257,7 +257,7 @@ export class TeamService {
     // Retrying with a backup checks that backup's tool; otherwise the task's agents in priority order.
     const chosen = p.switchTo ? p.agents.filter((x) => x.id === p.switchTo) : [];
     const workers = chosen.length ? chosen : agentsFor(task.role, p.agents);
-    if (!workers.length) return { kind: "agent_missing", title: `No agent in the tree has the role ${task.role} and runs on Claude Code, Codex or Gemini.`, detail: `Missing role: ${task.role}.`, role: task.role };
+    if (!workers.length) return { kind: "agent_missing", title: `No agent in the tree has the role ${task.role} and runs on Claude Code, Codex, Gemini, Copilot or Kimi.`, detail: `Missing role: ${task.role}.`, role: task.role };
     const reviewer = reviewerFor(workers[0]!, p.agents);
     const tools = [...new Set([workers[0]!.tool, ...(reviewer ? [reviewer.tool] : [])])];
     for (const tool of tools) {
@@ -274,7 +274,7 @@ export class TeamService {
       }
       if (!ready) {
         const who = tool === workers[0]!.tool ? workers[0]! : reviewer!;
-        return { kind: "signed_out", title: `${tool === "claude" ? "Claude Code" : tool === "codex" ? "Codex" : tool === "gemini" ? "Gemini" : tool} is not ready for ${who.name}. Sign in, then retry.`, detail: problem, provider: tool, agentId: who.id, agentName: who.name };
+        return { kind: "signed_out", title: `${TOOL_DISPLAY[tool]} is not ready for ${who.name}. Sign in, then retry.`, detail: problem, provider: tool, agentId: who.id, agentName: who.name };
       }
     }
     return null;

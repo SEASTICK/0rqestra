@@ -44,7 +44,7 @@ export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTre
       </ol>
       <div className="plan-actions">
         {onAutoStart && <label className="plan-auto" title="Plans in this project start as soon as they are made"><input type="checkbox" checked={autoStart} onChange={(e) => onAutoStart(e.target.checked)}/> Start plans automatically</label>}
-        {missing.length > 0 && <span className="plan-warning">Set an agent on Claude Code, Codex or Gemini for: {missing.join(', ')}</span>}
+        {missing.length > 0 && <span className="plan-warning">Set an agent on Claude Code, Codex, Gemini, Copilot or Kimi for: {missing.join(', ')}</span>}
         {missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Open team tree</button>}
         {startedRunId
           ? <span className="plan-started">Started — the team's progress is below.</span>

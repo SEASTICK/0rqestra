@@ -10,6 +10,8 @@ import { inside, listFiles, projectWorkspace } from "./team/workspace";
 import { ClaudeCodeAdapter } from "./providers/claude-code";
 import { CodexAdapter } from "./providers/codex";
 import { GeminiAdapter } from "./providers/gemini";
+import { COPILOT, KIMI, TextCliAdapter } from "./providers/text-cli";
+import type { AdapterSet } from "./providers/types";
 import { toolEnvironment } from "./providers/tool-env";
 import { sharedLimits, recordLimits } from "./providers/limits-store";
 
@@ -21,12 +23,15 @@ export const limitsStore = sharedLimits;
 
 let service: ChatService | null = null;
 
-export function createAdapters(): { claude: ClaudeCodeAdapter; codex: CodexAdapter; gemini: GeminiAdapter } {
+export function createAdapters(): AdapterSet & { claude: ClaudeCodeAdapter; codex: CodexAdapter; gemini: GeminiAdapter; copilot: TextCliAdapter; kimi: TextCliAdapter } {
   limitsStore.persistTo(path.join(app.getPath("userData"), "usage-limits.json"));
   return {
     claude: recordLimits(new ClaudeCodeAdapter({ settingsDir: path.join(app.getPath("userData"), "provider-settings") }), limitsStore),
     codex: recordLimits(new CodexAdapter(), limitsStore),
     gemini: recordLimits(new GeminiAdapter(), limitsStore),
+    // Text-answering tools on the person's own GitHub and Kimi accounts. Whether a chat worked is remembered here.
+    copilot: recordLimits(new TextCliAdapter(COPILOT, { stateFile: path.join(app.getPath("userData"), "text-cli-state.json") }), limitsStore),
+    kimi: recordLimits(new TextCliAdapter(KIMI, { stateFile: path.join(app.getPath("userData"), "text-cli-state.json") }), limitsStore),
   };
 }
 

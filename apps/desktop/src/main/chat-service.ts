@@ -98,6 +98,8 @@ export function autoModel(provider: ProviderId, payload: { text: string; history
 // ChatGPT plans), and writing, studying, planning and design to Claude. In a project the Manager hands work
 // to a team with its own markup, so there Gemini is not chosen unless it is the only tool. Only connected
 // tools are chosen.
+// Tools that only answer in text (no plan markup for a team, no files): Auto does not give them a project.
+const TEXT_ONLY_TOOLS = new Set<ProviderId>(["gemini", "copilot", "kimi"]);
 const WRITING_WORDS = /\b(write|rewrite|draft|essay|email|mail|letter|summari[sz]e|translate|plan|design|story|poem|improve|edit|skriv|skriva|skriv om|mejl|brev|uppsats|sammanfatta|översätt|planera|designa|berättelse|dikt|förbättra)\b/i;
 export const LONG_TEXT_CHARS = 12_000;
 const CODE_WORDS = /```|\b(code|coding|bug|bugs|debug|error|exception|stack ?trace|function|script|regex|sql|api|compile|refactor|unit tests?|typescript|javascript|python|java|rust|golang|c\+\+|html|css|kod|koda|kodar|bugg|buggar|felmeddelande|funktion|skript|programmera|programmering)\b/i;
@@ -113,7 +115,7 @@ function pickByTask(text: string, attachments: { kind: string }[], ready: Provid
   if (CODE_WORDS.test(text) && has("codex")) return { provider: "codex", reason: "code" };
   if (gemini && textOnly && !WRITING_WORDS.test(text) && !CODE_WORDS.test(text) && isQuick(text, history, attachments.length > 0)) return { provider: "gemini", reason: "a quick question" };
   if (has("claude")) return { provider: "claude", reason: "writing, explaining and planning" };
-  return { provider: ready.find((p) => p !== "gemini" || !inProject) ?? ready[0]!, reason: "the best connected tool" };
+  return { provider: ready.find((p) => !TEXT_ONLY_TOOLS.has(p) || !inProject) ?? ready[0]!, reason: "the best connected tool" };
 }
 
 // How much of the tightest usage window each tool has left, in percent. Windows that have already
@@ -138,7 +140,7 @@ export function pickTool(text: string, attachments: { kind: string }[], ready: P
   const pinned = attachments.some((a) => a.kind !== "text") || ready.length < 2;
   if (pinned) return base;
   const name = (p: ProviderId) => (p === "claude" ? "Claude" : p === "codex" ? "Codex" : "Gemini");
-  const eligible = ready.filter((p) => p !== "gemini" || !inProject);
+  const eligible = ready.filter((p) => !TEXT_ONLY_TOOLS.has(p) || !inProject);
   const usable = eligible.filter((p) => (left[p] ?? 100) > EXHAUSTED_PERCENT);
   const have = (p: ProviderId) => left[p] ?? null;
   if (!usable.length) return base;

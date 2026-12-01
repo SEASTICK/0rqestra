@@ -675,10 +675,10 @@ export class TeamRun {
     const missing = missingRoles(plan, agents);
     if (missing.length) {
       for (const t of plan.tasks) {
-        if (missing.includes(t.role)) this.set(t, "blocked", null, 0, `No agent with the role ${t.role}.`, { kind: "agent_missing", title: `No agent in the tree has the role ${t.role} and runs on Claude Code, Codex or Gemini.`, detail: `Missing role: ${t.role}.`, role: t.role });
+        if (missing.includes(t.role)) this.set(t, "blocked", null, 0, `No agent with the role ${t.role}.`, { kind: "agent_missing", title: `No agent in the tree has the role ${t.role} and runs on Claude Code, Codex, Gemini, Copilot or Kimi.`, detail: `Missing role: ${t.role}.`, role: t.role });
         else this.set(t, "blocked", null, 0, "Not started: the team is missing agents.", { kind: "dependency", title: "Not started: the team is missing agents for other tasks.", detail: `Missing roles: ${missing.join(", ")}.`, after: [] }, "halted");
       }
-      return this.finish("failed", `No agent in the tree runs on Claude Code, Codex or Gemini for: ${missing.join(", ")}. Set one in the tree and start again.`);
+      return this.finish("failed", `No agent in the tree runs on Claude Code, Codex, Gemini, Copilot or Kimi for: ${missing.join(", ")}. Set one in the tree and start again.`);
     }
     for (const t of plan.tasks) this.set(t, "waiting", null, 0);
     await this.schedule();

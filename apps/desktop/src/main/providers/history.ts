@@ -1,4 +1,4 @@
-import type { ChatTurn, TeamMember } from "./types";
+import { TOOL_DISPLAY, type ChatTurn, type TeamMember } from "./types";
 
 // Phase 1 keeps the conversation in 0rqestra and sends recent turns with each message, instead of
 // relying on each tool's own session store. That works the same for every provider, survives a
@@ -118,9 +118,10 @@ export const TOOL_STRENGTHS = [
   "- Claude Code (Claude): planning and structure, user interfaces and design, clear text, careful reviews, larger refactors.",
   "- Codex (ChatGPT): implementing features, algorithms and data handling, debugging, tests, precise changes to existing code.",
   "- Gemini: very long documents and large amounts of text, summarising and comparing sources, quick factual answers. It reads text and the text of PDFs here (no pictures).",
+  "- GitHub Copilot and Kimi (when present): capable general models that answer in text. Good as extra reviewers and for writing or checking code, and to spread the load when the other tools are running low. They cannot read pictures here.",
 ].join("\n");
 
-const TOOL_NAME: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini" };
+const TOOL_NAME: Record<string, string> = TOOL_DISPLAY;
 
 export function teamSection(team: TeamMember[]): string {
   const working = team.filter((m) => m.ready);
@@ -128,7 +129,7 @@ export function teamSection(team: TeamMember[]): string {
   const lines = ["Your team:"];
   lines.push(working.length
     ? working.map((m) => `- ${m.role}: ${m.name}${m.tool ? ` — ${TOOL_NAME[m.tool] ?? m.tool}${m.model ? ` (${m.model})` : ""}` : ""} (can work)`).join("\n")
-    : "- No agent can work yet; no agent in the tree runs on Claude Code, Codex or Gemini.");
+    : "- No agent can work yet; no agent in the tree runs on Claude Code, Codex, Gemini, Copilot or Kimi.");
   if (notSetUp.length) lines.push(`Agents without a tool, which cannot work yet: ${notSetUp.map((m) => `${m.name} (${m.role})`).join(", ")}.`);
   const tools = new Set(working.map((m) => m.tool).filter(Boolean));
   const offered = new Map<string, string[]>();

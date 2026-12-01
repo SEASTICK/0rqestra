@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import type { ChatEvent, ChatHandle, ChatRequest, ProviderAdapter, ProviderId, ProviderStatus, RateLimit } from "./types";
+import { PROVIDER_IDS, TOOL_DISPLAY, type ChatEvent, type ChatHandle, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus, type RateLimit } from "./types";
 
 // The last usage windows each tool reported in a reply. Claude Code reports them only while it
 // answers, so the window shows the latest values with their time; Codex can also be asked directly.
@@ -17,7 +17,7 @@ export class LimitsStore {
     this.file = file;
     try {
       const saved = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, { limits?: unknown; at?: unknown }>;
-      for (const id of ["claude", "codex", "gemini"] as const) {
+      for (const id of PROVIDER_IDS) {
         const v = saved[id];
         if (v && Array.isArray(v.limits) && typeof v.at === "number" && !this.latest.has(id)) {
           const limits = (v.limits as RateLimit[]).filter((l) => l && typeof l.label === "string" && typeof l.usedPercent === "number" && Number.isFinite(l.usedPercent));
@@ -75,7 +75,7 @@ export const sharedLimits = new LimitsStore();
 
 // Short text for a prompt: "Claude 15% left, ChatGPT (Codex) 80% left". Null when nothing is known.
 export function usageLeftText(left: Partial<Record<ProviderId, number>>): string | null {
-  const names: Record<ProviderId, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini" };
+  const names = TOOL_DISPLAY;
   const parts = (Object.keys(left) as ProviderId[]).map((id) => `${names[id]} ${left[id]}% left`);
   return parts.length ? parts.join(", ") : null;
 }
