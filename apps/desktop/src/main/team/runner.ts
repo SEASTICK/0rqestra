@@ -596,7 +596,9 @@ export class TeamRun {
     this.ledger.contextRequests += needs.length;
     this.set(task, "waiting_context", worker.id, 0, `Waiting for context: ${waiting}`);
     // Reading a real codebase takes more looks than asking an earlier task.
-    const maxRounds = this.o.computer ? MAX_COMPUTER_ROUNDS : MAX_CONTEXT_ROUNDS;
+    // A task with many source files gets more rounds: they are handed over in batches of up to six.
+    const batches = Math.ceil(Math.max(0, (task.handoff?.references.length ?? 0) - 6) / 6);
+    const maxRounds = Math.max(this.o.computer ? MAX_COMPUTER_ROUNDS : MAX_CONTEXT_ROUNDS, MAX_CONTEXT_ROUNDS + batches);
     if (round > maxRounds) {
       return this.escalate(task, `Still missing after ${maxRounds} rounds of questions: ${waiting}`);
     }

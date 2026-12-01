@@ -161,15 +161,19 @@ describe("task handoffs at the adapter boundary", () => {
     expect(parsePlan(withRefs([{ file: "../secrets.txt", why: "x" }]), roles).tasks[0]!.handoff!.references).toEqual([]);
   });
 
-  it("keeps a plan whose handoff is over-eager: too many references or notes are cut, not refused", () => {
+  it("keeps every file of a big source list, and cuts only what is unreasonable", () => {
     const t1 = handoffPlan.tasks[0]!, t2 = handoffPlan.tasks[1]!;
     const refs = Array.from({ length: 24 }, (_, i) => ({ file: `canvas/Kurs/F${i + 1}.pdf`, why: "källa" }));
     const decisions = Array.from({ length: 15 }, (_, i) => `Beslut ${i + 1}`);
     const plan = parsePlan({ ...handoffPlan, tasks: [{ ...t1, handoff: { ...t1.handoff, references: [...refs, { file: "fc24e1b5862/canvas/x.pdf" }], decisions } }, t2] }, roles);
     const h = plan.tasks[0]!.handoff!;
-    expect(h.references).toHaveLength(8);
+    // All 24 files and the one written with a folder id in front stay; notes are cut to 10.
+    expect(h.references).toHaveLength(25);
     expect(h.references[0]).toMatchObject({ file: "canvas/Kurs/F1.pdf" });
+    expect(h.references[24]).toMatchObject({ file: "canvas/x.pdf" });
     expect(h.decisions).toHaveLength(10);
+    const many = Array.from({ length: 80 }, (_, i) => ({ file: `canvas/F${i}.pdf` }));
+    expect(parsePlan({ ...handoffPlan, tasks: [{ ...t1, handoff: { ...t1.handoff, references: many } }, t2] }, roles).tasks[0]!.handoff!.references).toHaveLength(60);
   });
 
   it("includes a needed full file even when it is long", async () => {

@@ -77,7 +77,7 @@ export function resolveHandoff(plan: Plan, task: PlanTask, workspace: string, ou
     const [read] = room > 0 ? readFiles(workspace, [path], full ? room : Math.min(room, EXCERPT_CHARS)) : [];
     if (!read) {
       // Said out loud, never dropped silently.
-      attachments.push({ path, content: "[Not included: this task's context limit is reached. Ask for a smaller plan.]", source, why, full });
+      attachments.push({ path, content: `[Not included yet: the prompt is full. Ask for it with <orqestra-need>{"kind":"file","ref":"${path}","why":"..."}</orqestra-need> (up to 6 files per request) when you need it, one batch after another.]`, source, why, full });
       return;
     }
     const content = full ? read.content : read.content.replace(/\n\[\.\.\. cut to fit \.\.\.\]$/, "\n[... excerpt: the start of the file ...]");

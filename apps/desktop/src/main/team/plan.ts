@@ -96,7 +96,8 @@ function parseProducts(value: unknown): PlanProduct[] {
 }
 
 export const MAX_HANDOFF_ITEMS = 10;
-export const MAX_REFERENCES = 8;
+// Many source files are fine: what does not fit in the first prompt is given in steps, when the agent asks for it.
+export const MAX_REFERENCES = 60;
 // A plan is never thrown away for an over-eager handoff: too many references or list items are cut to the
 // limit (the first ones stay), items that cannot be used are left out, and over-long text is shortened.
 

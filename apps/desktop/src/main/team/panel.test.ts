@@ -74,3 +74,26 @@ describe("panel review: every connected AI reviews at once until all approve", (
     expect(events.filter((e) => e.type === "review")).toHaveLength(1);
   });
 });
+
+describe("many source files", () => {
+  it("hands over what does not fit in the first prompt when the agent asks, batch after batch", async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `canvas/F${String(i + 1).padStart(2, "0")}.md`);
+    const ws = path.join(dir, "ws");
+    for (const n of names) { fs.mkdirSync(path.dirname(path.join(ws, n)), { recursive: true }); fs.writeFileSync(path.join(ws, n), `# ${n}\n${`innehåll av ${n}. `.repeat(120)}END-${n}`); }
+    const codex = new Tool("codex", (p, n) => {
+      if (n === 1) return `<orqestra-need>[${names.slice(8, 12).map((f) => `{"kind":"file","ref":"${f}","why":"behövs"}`).join(",")}]</orqestra-need>`;
+      return 'Klart.\n<orqestra-file path="rapport.md">\n# Rapport\n</orqestra-file>';
+    });
+    const agents = parseAgents([{ id: "w", name: "Writer", role: "Builder", priority: 1, tool: "codex", model: null, effort: null }]);
+    const plan = parsePlan({ goal: "Rapport", tasks: [{ id: "t1", title: "Skriv", role: "Builder", goal: "Skriv rapport.md.", dependsOn: [], deliverables: ["rapport.md"], handoff: { references: names.map((f) => ({ file: f, why: "källa" })) } }] }, ["Builder"]);
+    expect(plan.tasks[0]!.handoff!.references).toHaveLength(12);
+    const events: TeamEvent[] = [];
+    await new TeamRun({ plan, agents, adapters: { codex } as never, workspace: ws, cwd: dir, emit: (e) => void events.push(e), limits: { contextChars: 9_000 } }).start();
+    // The first prompt says which files did not fit and how to ask; the second carries the asked-for files.
+    expect(codex.prompts[0]).toContain("Not included yet");
+    expect(codex.prompts[0]).toContain(`"ref":"${names[11]}"`);
+    expect(codex.prompts[1]).toContain(`END-${names[8]}`);
+    expect(codex.prompts[1]).toContain(`END-${names[11]}`);
+    expect(events.some((e) => e.type === "task" && (e as { status: string }).status === "failed")).toBe(false);
+  });
+});
