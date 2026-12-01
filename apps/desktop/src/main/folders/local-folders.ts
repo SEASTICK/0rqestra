@@ -132,7 +132,36 @@ export class FolderChoices {
       .map((x) => x.c);
   }
 
-  // A folder from the system dialog (the "Other folder…" fallback), so it can be chosen by id too.
+  // Starting points for browsing inside the app: the home folder, its usual folders and, on Windows,
+  // the drives.
+  places(): FolderChoice[] {
+    const home = this.opts.home;
+    const list = [home, ...["Desktop", "Skrivbord", "Documents", "Dokument", "Downloads", "Hämtade filer", "OneDrive"].map((n) => path.join(home, n))];
+    if (process.platform === "win32") for (const letter of "CDEFGHIJ") list.push(`${letter}:\\`);
+    else list.push("/");
+    return list.filter(isDir).map((p) => this.choice(p, false));
+  }
+
+  // The folders inside a folder from this list, for browsing level by level. Hidden and build
+  // folders are left out.
+  childrenOf(id: unknown): { folder: FolderChoice; parent: FolderChoice | null; children: FolderChoice[] } {
+    const dir = this.resolve(id);
+    const parentPath = path.dirname(dir);
+    const kids = (() => {
+      try {
+        return fs.readdirSync(dir, { withFileTypes: true })
+          .filter((e) => e.isDirectory() && !e.isSymbolicLink() && !e.name.startsWith(".") && !e.name.startsWith("$") && !SKIP.has(e.name))
+          .map((e) => path.join(dir, e.name))
+          .sort((a, b) => path.basename(a).localeCompare(path.basename(b)))
+          .slice(0, 300);
+      } catch {
+        return [];
+      }
+    })();
+    return { folder: this.choice(dir, false), parent: parentPath !== dir ? this.choice(parentPath, false) : null, children: kids.map((p) => this.choice(p, false)) };
+  }
+
+  // A folder chosen another way (kept first in the list from then on), so it can be chosen by id too.
   register(p: string): FolderChoice {
     const resolved = path.resolve(p);
     this.chosen.add(resolved);

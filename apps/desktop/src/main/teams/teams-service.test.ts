@@ -38,7 +38,7 @@ class FakeSupabase {
   teams: { id: string; name: string; owner_id: string; created_at: number }[] = [];
   members: { team_id: string; user_id: string; email: string; role: "owner" | "member" }[] = [];
   invites: { id: string; team_id: string; email: string; code: string; expires_at: number; redeemed_at: string | null; revoked_at: string | null; created_at: number }[] = [];
-  projects: { id: string; team_id: string; name: string; repo_owner: string; repo_name: string; repo_key: string }[] = [];
+  projects: { id: string; team_id: string; name: string; repo_owner: string | null; repo_name: string | null; repo_key: string | null }[] = [];
   briefs: { id: string; project_id: string; run_id: string; title: string; status: string; author_id: string; author_name: string; branch: string | null; paths: string[]; updated_at: string; seq: number; outcome: string | null; finished_at: string | null }[] = [];
   reads = new Map<string, number>();
   reservations: { id: string; project_id: string; run_id: string; reserved_by: string; reserved_by_name: string; summary: string; branch: string | null; paths: string[]; expires_at: string }[] = [];
@@ -428,8 +428,9 @@ class FakeSupabase {
       const teamId = crypto.randomUUID();
       this.teams.push({ id: teamId, name: String(body.p_name).trim(), owner_id: me, created_at: this.now });
       this.members.push({ team_id: teamId, user_id: me, email: myEmail, role: "owner" });
-      const repo_key = `github.com/${body.p_repo_owner}/${body.p_repo_name}`.toLowerCase();
-      const project = { id: crypto.randomUUID(), team_id: teamId, name: String(body.p_name).trim(), repo_owner: String(body.p_repo_owner), repo_name: String(body.p_repo_name), repo_key };
+      const hasRepo = body.p_repo_owner != null && body.p_repo_name != null;
+      const repo_key = hasRepo ? `github.com/${body.p_repo_owner}/${body.p_repo_name}`.toLowerCase() : null;
+      const project = { id: crypto.randomUUID(), team_id: teamId, name: String(body.p_name).trim(), repo_owner: hasRepo ? String(body.p_repo_owner) : null, repo_name: hasRepo ? String(body.p_repo_name) : null, repo_key };
       this.projects.push(project);
       const r = createProjectInvite(project.id, invitee);
       if (typeof r !== "string") return r;
@@ -699,7 +700,7 @@ describe("Teams, phase 1", () => {
     await expect(a.service.registerProject({ teamId, selectionId: pick.id, localProjectId: "p", name: "Orq" })).rejects.toThrow(/Choose the remote/);
     expect(a.service.describeSelection(pick.id, "upstream").repo).toMatchObject({ key: "github.com/seastick/orq", remote: "upstream" });
     const view = await a.service.registerProject({ teamId, selectionId: pick.id, remote: "upstream", localProjectId: "p", name: "Orq" });
-    expect(view.teams[0]!.projects[0]!.repo.key).toBe("github.com/seastick/orq");
+    expect(view.teams[0]!.projects[0]!.repo!.key).toBe("github.com/seastick/orq");
     expect((await a.service.inspectFolder(none)).problem).toMatch(/no Git remote/);
     expect((await a.service.inspectFolder(path.join(tmp, "does-not-exist"))).problem).toMatch(/not a Git checkout/);
   });
@@ -797,7 +798,7 @@ describe("Teams, phase 4", () => {
   it("tells the Manager what a teammate is working on right now, and drops it when the run finishes", async () => {
     const { server, a, b, project, aId, bId } = await twoPeople();
     // B links a checkout of the same repository to its local project "lb".
-    const pickB = await b.service.inspectFolder(checkout(`p4b-${crypto.randomUUID().slice(0, 6)}`, { origin: `https://github.com/${project.repo.owner}/${project.repo.name}.git` }));
+    const pickB = await b.service.inspectFolder(checkout(`p4b-${crypto.randomUUID().slice(0, 6)}`, { origin: `https://github.com/${project.repo!.owner}/${project.repo!.name}.git` }));
     await b.service.linkCheckout({ sharedProjectId: project.id, selectionId: pickB.id, localProjectId: "lb" });
     expect(b.service.teamNow("not-linked")).toBeNull();
     let note = b.service.teamNow("lb")!;
@@ -1147,6 +1148,39 @@ describe("usernames, friends and team invitations", () => {
     await a.service.sendFriendRequest("bob_user");
     expect((await b.service.sendFriendRequest("ann_user")).outcome).toBe("accepted");
     expect(server.friendships).toEqual([expect.objectContaining({ status: "accepted" })]);
+  });
+
+  it("shares a project without a repository: invite, accept and link without a folder", async () => {
+    const server = new FakeSupabase();
+    const a = computer("na", server);
+    const b = computer("nb", server);
+    await signIn(a.service, "ann@example.test");
+    await signIn(b.service, "bob@example.test");
+    const bobId = server.users.get("bob@example.test")!;
+    await a.service.sendFriendRequest("bob_user");
+    await b.service.refreshSocial();
+    await b.service.respondFriend(b.service.view().friends[0]!.requestId, true);
+    await a.service.refreshSocial();
+
+    const va = await a.service.startProjectTogether({ friendUserId: bobId, localProjectId: "local-a", name: "KU2 tillsammans" });
+    const team = va.teams.find((t) => t.name === "KU2 tillsammans")!;
+    expect(team.projects[0]).toMatchObject({ repo: null, link: { localProjectId: "local-a", state: "linked", path: "" } });
+    // No checkout means no folder for access, briefs or reservations.
+    expect(a.service.linkFor("local-a")).toBeNull();
+
+    await b.service.refreshSocial();
+    const invite = b.service.view().projectInvites[0]!;
+    expect(invite).toMatchObject({ projectName: "KU2 tillsammans", repo: null });
+    const r = await b.service.respondProjectInvite(invite.id, true);
+    const vb = await b.service.linkWithoutCheckout(r.projectId, "local-b");
+    expect(vb.teams[0]!.projects[0]).toMatchObject({ repo: null, link: { localProjectId: "local-b", state: "linked" } });
+    // Linking a "checkout" of a project without a repository links the local project the same way.
+    const again = await b.service.linkCheckout({ sharedProjectId: r.projectId, localProjectId: "local-b" });
+    expect(again.teams[0]!.projects[0]!.link).toMatchObject({ localProjectId: "local-b", state: "linked" });
+    // Both are in the project: the Manager hears about the team for it.
+    await a.service.refreshSocial();
+    expect(a.service.teamNow("local-a")).toContain("KU2 tillsammans");
+    expect(b.service.teamNow("local-b")).toContain("KU2 tillsammans");
   });
 
   it("starts a project together from Friends: invite, accept once, both see each other; decline, cancel and strangers", async () => {

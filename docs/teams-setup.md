@@ -77,6 +77,10 @@ Without the CLI, paste each file into the dashboard's SQL Editor and run it once
 The shared project has all of them applied (`…_accounts_friends.sql` on 2026-11-19). The local file names carry
 the versions recorded there, so `db push` sees them as done.
 
+`…_projects_without_repo.sql` (2026-12-01) lets friends share a project without a GitHub
+repository: `repo_owner` and `repo_name` may both be empty. Until it is applied, inviting a friend
+to a project without a repository fails on the server.
+
 The database tests in `supabase/tests/` run against a local stack
 (`supabase start`, then `supabase test db`; this needs Docker).
 

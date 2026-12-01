@@ -43,7 +43,7 @@ export function TeamInvitesInbox({ api, view, notify, onView }) {
   );
 }
 
-const repoLine = (repo) => (repo ? `github.com/${repoName(repo)}` : 'No GitHub repository linked');
+const repoLine = (repo) => (repo ? `github.com/${repoName(repo)}` : 'Shared without a repository');
 
 // "Start a project together": choose an existing shared project that is alone in its team, or make
 // a new shared project of its own from a project and its GitHub checkout. The summary shows what
@@ -60,14 +60,15 @@ function StartTogether({ api, friend, view, projects, onCreateProject, notify, o
   const label = friendLabel(friend).name;
   const existing = choices.find((c) => c.id === chosen && c.ok);
   const locals = projectChoices(projects, view.teams);
-  const newName = name.trim() || selection?.repo?.name || '';
-  const canSend = mode === 'existing' ? Boolean(existing) : Boolean(local && selection?.id && selection.repo && newName);
-  const summary = mode === 'existing' ? (existing ? { name: existing.name, repo: existing.repo } : null) : (selection?.repo && newName ? { name: newName, repo: selection.repo } : null);
+  const newName = name.trim() || '';
+  const canSend = mode === 'existing' ? Boolean(existing) : Boolean(local && newName);
+  const summary = mode === 'existing' ? (existing ? { name: existing.name, repo: existing.repo } : null) : (newName ? { name: newName, repo: selection?.repo || null } : null);
   const send = () => run(async () => {
     if (mode === 'existing') onView(await api.startProjectTogether({ friendUserId: friend.userId, sharedProjectId: existing.id }));
     else {
       const localProjectId = local === '__new__' ? onCreateProject(newName) : local;
-      onView(await api.startProjectTogether({ friendUserId: friend.userId, localProjectId, selectionId: selection.id, name: newName, remote: selection.repo.remote }));
+      // A project with its own git checkout shares that repository too; any other project is shared as it is.
+      onView(await api.startProjectTogether(selection?.id && selection.repo ? { friendUserId: friend.userId, localProjectId, selectionId: selection.id, name: newName, remote: selection.repo.remote } : { friendUserId: friend.userId, localProjectId, name: newName }));
     }
     notify?.(`Invitation sent to ${label}.`);
     onDone();
@@ -94,10 +95,9 @@ function StartTogether({ api, friend, view, projects, onCreateProject, notify, o
         ) : <p className="provider-line">You own no shared projects yet. Start a new one.</p>
       ) : (
         <>
-          <ProjectSelect choices={locals} value={local} onChange={(v) => { setLocal(v); const p = projects.find((x) => x.id === v); if (p && !name) setName(p.name); }} newName={newName || 'Shared project'}/>
-          <CheckoutPicker api={api} notify={notify} selection={selection} onSelection={(sel) => { setSelection(sel); if (sel?.repo && !name) setName(sel.repo.name); }}/>
+          <ProjectSelect choices={locals} value={local} onChange={(v) => { setLocal(v); setSelection(null); const p = projects.find((x) => x.id === v); if (p && !name) setName(p.name); if (p && api.projectCheckout) api.projectCheckout(p.id).then((s) => { if (s?.repo) setSelection(s); }).catch(() => {}); }} newName={newName || 'Shared project'}/>
           <label className="teams-field">Shared project name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={80}/></label>
-          <p className="provider-line">It gets a team of its own, so {label} sees only this project. Your folder and branch stay on this computer.</p>
+          <p className="provider-line">{label} sees only this project: its group chat, checklist and what each of you works on. No GitHub repository is needed; files stay on each computer.</p>
         </>
       )}
       {summary && <p className="friends-together-summary">Invite <strong>{label}</strong> to <strong>{summary.name}</strong> · {repoLine(summary.repo)}</p>}
@@ -342,7 +342,7 @@ export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, pr
               <span className="fr-handle">@{view.username}</span>
               <button type="button" className="fr-secondary fr-small" onClick={copy} aria-live="polite">{copied ? 'Copied' : 'Copy'}</button>
             </span>
-            <MoreMenu label="More" items={[{ label: 'Teams', onSelect: onTeams }, { label: 'Back to projects', onSelect: onBack }]}/>
+            <MoreMenu label="More" items={[{ label: 'Back to projects', onSelect: onBack }]}/>
           </span>
         </div>
         {view.serverProblem && <div className="setup-error" role="alert"><span>Could not reach the 0rqestra server: {view.serverProblem}</span></div>}
@@ -441,7 +441,11 @@ export function FriendsPage({ view, onView: setView, onBack, notify, onTeams, pr
                         const r = await api.respondProjectInvite(i.id, true);
                         onView(r.view);
                         // The project shows in the sidebar at once; its page asks for the checkout.
-                        if (r.projectId && onCreateProject) onCreateProject(i.projectName, r.projectId);
+                        if (r.projectId && onCreateProject) {
+                          const localId = onCreateProject(i.projectName, r.projectId);
+                          // Linked at once, without a folder: the project's group chat and checklist work right away.
+                          try { onView(await api.linkWithoutCheckout(r.projectId, localId)); } catch { /* the project page offers it again */ }
+                        }
                         notify?.(`You joined ${i.projectName}. It is in your projects now.`);
                         setTab('all'); setSelectedId(i.userId); setStarting(false); setDetailOpen(true);
                       })}>Accept</button>

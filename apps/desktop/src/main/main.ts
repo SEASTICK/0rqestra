@@ -139,7 +139,7 @@ registerSandboxIpc(isFromMainWindow, () => mainWindow);
 // What teammates do now, and the code this project works on (Computer access), for the Manager and the Planner.
 teamNow = (projectId) => [teams.service.teamNow(projectId), accessService()?.overview(projectId) ?? null].filter(Boolean).join("\n\n") || null;
 // Computer access stays on this computer; Teams only answers which checkout is linked and what is reserved.
-registerFolderIpc(isFromMainWindow, () => mainWindow);
+registerFolderIpc(isFromMainWindow);
 const access = registerAccessIpc(isFromMainWindow, () => mainWindow, { linkFor: (id) => teams.service.linkFor(id), reservedByOthers: (id, paths) => teams.service.reservedByOthers(id, paths) });
 setProjectFolders((id) => access.folderPaths(id));
 // Work directly: the project's folder that allows changes, else the project's own folder in the app (the

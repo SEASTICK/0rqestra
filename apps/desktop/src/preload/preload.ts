@@ -95,8 +95,8 @@ contextBridge.exposeInMainWorld("orqestra", {
   // folders are chosen in the system dialog and referred to by the id that comes back.
   // This computer's folders for the in-app folder menus; the window chooses by id, never by path.
   folders: {
-    list: (kind?: string) => ipcRenderer.invoke("folders:list", kind === "roots" ? "roots" : "folders"),
-    browse: (title?: string) => ipcRenderer.invoke("folders:browse", typeof title === "string" ? title.slice(0, 100) : undefined),
+    list: (kind?: string) => ipcRenderer.invoke("folders:list", kind === "roots" || kind === "places" ? kind : "folders"),
+    open: (id: string) => ipcRenderer.invoke("folders:open", String(id)),
   },
   teams: {
     status: (refresh?: boolean) => ipcRenderer.invoke("teams:status", refresh === true),
@@ -150,6 +150,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     chooseRemote: (selectionId: string, remote: string) => ipcRenderer.invoke("teams:choose-remote", String(selectionId), String(remote)),
     registerProject: (payload: unknown) => ipcRenderer.invoke("teams:register-project", payload),
     linkCheckout: (payload: unknown) => ipcRenderer.invoke("teams:link-checkout", payload),
+    linkWithoutCheckout: (sharedProjectId: string, localProjectId: string) => ipcRenderer.invoke("teams:link-without-checkout", String(sharedProjectId), String(localProjectId)),
     unlink: (sharedProjectId: string) => ipcRenderer.invoke("teams:unlink", String(sharedProjectId)),
     removeMember: (teamId: string, userId: string) => ipcRenderer.invoke("teams:remove-member", String(teamId), String(userId)),
     leaveTeam: (teamId: string) => ipcRenderer.invoke("teams:leave-team", String(teamId)),

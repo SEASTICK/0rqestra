@@ -27,16 +27,21 @@ export function ProjectHome({ project, chats, agents, linked, unlinked, Icon, re
         {linked && <button type="button" className="button" title={`Chat with ${linked.team.name} about this project`} onClick={onGroupChat}><Icon name="chat" size={14} /> Group chat</button>}
       </div>
       {waiting && <div className="project-home-shared" role="note">
-        <strong>You joined {waiting.project.name} with {waiting.team.name}</strong>
-        <span>Link your own checkout of github.com/{repoName(waiting.project.repo)} so the team and you work in the same project.</span>
-        {linking && teamsApi
+        <strong>You joined {waiting.project.name}</strong>
+        {waiting.project.repo
+          ? <span>It also has a GitHub repository, github.com/{repoName(waiting.project.repo)}. Choose your clone of it to share code changes, or just connect the project.</span>
+          : <span>Connect it to start working together: the group chat, checklist and what each of you works on.</span>}
+        {linking && teamsApi && waiting.project.repo
           ? <LinkCheckout api={teamsApi} project={waiting.project} teams={teams} projects={projects} localProjectId={project.id} notify={notify} onView={onTeamsView} onDone={() => setLinking(false)} />
-          : <button type="button" className="button primary-button" onClick={() => setLinking(true)}>Link my checkout</button>}
+          : <span className="project-home-buttons">
+            <button type="button" className="button primary-button" onClick={() => teamsApi?.linkWithoutCheckout(waiting.project.id, project.id).then(onTeamsView).catch((e) => notify?.(e?.message || 'Could not connect the project.'))}>Connect</button>
+            {waiting.project.repo && <button type="button" className="button" onClick={() => setLinking(true)}>Choose my clone</button>}
+          </span>}
       </div>}
       {unlinked.length > 0 && <div className="project-home-shared" role="note">
         <strong>{unlinked.length === 1 ? `${unlinked[0].project.name} is shared with you` : 'Projects are shared with you'}</strong>
-        <span>{unlinked.map((u) => `${u.project.name} (${u.team.name})`).join(', ')}. Link your own checkout of it to work in the same project.</span>
-        <button type="button" className="button" onClick={onLink}>Link my checkout</button>
+        <span>{unlinked.map((u) => u.project.name).join(', ')}. Add it to your projects to work in it together.</span>
+        <button type="button" className="button" onClick={() => onLink(unlinked[0])}>Add to my projects</button>
       </div>}
       <h2 className="project-home-heading">Chats</h2>
       {chats.length === 0

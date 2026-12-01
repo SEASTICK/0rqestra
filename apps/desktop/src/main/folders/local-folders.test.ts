@@ -42,4 +42,16 @@ describe("local folder choices", () => {
     expect(c.resolve(r.id)).toBe(other);
     expect(c.list()[0]).toMatchObject({ path: other, known: true });
   });
+  it("browses folder by folder inside the app", () => {
+    mk("Documents", "Skola", "KU2");
+    mk("Documents", ".secret");
+    const c = new FolderChoices({ home, known: () => [] });
+    const docs = c.places().find((p) => p.name === "Documents")!;
+    const level = c.childrenOf(docs.id);
+    expect(level.children.map((x) => x.name)).toEqual(["Skola"]);
+    const deeper = c.childrenOf(level.children[0]!.id);
+    expect(deeper.children.map((x) => x.name)).toEqual(["KU2"]);
+    expect(deeper.parent?.path).toBe(path.join(home, "Documents"));
+    expect(c.resolve(deeper.children[0]!.id)).toBe(path.join(home, "Documents", "Skola", "KU2"));
+  });
 });

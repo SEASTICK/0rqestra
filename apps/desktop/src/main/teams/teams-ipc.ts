@@ -327,6 +327,10 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return service.registerProject(payload);
   });
+  ipcMain.handle("teams:link-without-checkout", (event, sharedProjectId: unknown, localProjectId: unknown) => {
+    guard(event);
+    return service.linkWithoutCheckout(sharedProjectId, localProjectId);
+  });
   ipcMain.handle("teams:link-checkout", (event, payload: unknown) => {
     guard(event);
     return service.linkCheckout(payload);
