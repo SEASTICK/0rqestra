@@ -9,7 +9,7 @@ const node = { path: process.execPath, viaCmd: false };
 const fake = path.join(__dirname, "fake-text-cli.mjs");
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-textcli-")); });
-afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 }));
 
 const adapter = (spec = COPILOT, extra: Record<string, string> = {}, more: Record<string, unknown> = {}) =>
   new TextCliAdapter(spec, { find: () => node, prefixArgs: [fake], env: { ...process.env, FAKE_LOG: path.join(dir, "log.jsonl"), GH_TOKEN: "x", GITHUB_TOKEN: "y", KIMI_API_KEY: "z", COPILOT_HOME: path.join(dir, "copilot-home"), ...extra }, stateFile: path.join(dir, "state.json"), ...more });
