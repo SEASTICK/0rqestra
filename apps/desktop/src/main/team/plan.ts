@@ -97,6 +97,8 @@ function parseProducts(value: unknown): PlanProduct[] {
 
 export const MAX_HANDOFF_ITEMS = 10;
 export const MAX_REFERENCES = 8;
+// A plan is never thrown away for an over-eager handoff: too many references or list items are cut to the
+// limit (the first ones stay), items that cannot be used are left out, and over-long text is shortened.
 
 // A safe relative file path inside the project folder: plain segments, no "..", no absolute paths,
 // no drive letters, no hidden files. Returns the normalised path or null.
@@ -127,32 +129,30 @@ const str = (v: unknown, max: number): string | null => (typeof v === "string" &
 
 function list(v: unknown, what: string, max = 600): string[] {
   if (v === undefined || v === null) return [];
-  if (!Array.isArray(v) || v.length > MAX_HANDOFF_ITEMS) throw new Error(`${what} must be a list of at most ${MAX_HANDOFF_ITEMS} items.`);
-  return v.map((item) => {
-    const text = str(item, max);
-    if (!text) throw new Error(`${what} has an empty or too long item.`);
-    return text;
-  });
+  if (!Array.isArray(v)) throw new Error(`${what} must be a list.`);
+  return v.flatMap((item) => {
+    const text = typeof item === "string" ? item.trim().slice(0, max) : "";
+    return text ? [text] : [];
+  }).slice(0, MAX_HANDOFF_ITEMS);
 }
 
 function parseHandoff(raw: unknown, id: string): Handoff | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (typeof raw !== "object" || Array.isArray(raw)) throw new Error(`Task ${id} has an unreadable handoff.`);
   const h = raw as Record<string, unknown>;
-  const refs = h.references ?? [];
-  if (!Array.isArray(refs) || refs.length > MAX_REFERENCES) throw new Error(`Task ${id} can refer to at most ${MAX_REFERENCES} files or tasks.`);
+  const rawRefs = h.references ?? [];
+  if (!Array.isArray(rawRefs)) throw new Error(`Task ${id}'s references must be a list.`);
   const skills = Array.isArray(h.skills) ? [...new Set(h.skills.filter((s): s is string => typeof s === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(s)))].slice(0, 6) : [];
-  const references = refs.map((r: unknown, i: number): Reference => {
+  const references = rawRefs.flatMap((r: unknown): Reference[] => {
     const v = (r ?? {}) as Record<string, unknown>;
-    const why = str(v.why, 400) ?? "";
+    const why = typeof v.why === "string" ? v.why.trim().slice(0, 400) : "";
     if (v.task !== undefined) {
-      if (typeof v.task !== "string" || !TASK_ID.test(v.task) || v.file !== undefined) throw new Error(`Task ${id}, reference ${i + 1}: refer to one task id or one file.`);
-      return { task: v.task, why, full: v.full === true };
+      return typeof v.task === "string" && TASK_ID.test(v.task) && v.file === undefined ? [{ task: v.task, why, full: v.full === true }] : [];
     }
-    const file = safeRelativePath(v.file);
-    if (!file) throw new Error(`Task ${id}, reference ${i + 1}: "${String(v.file ?? "")}" is not a plain relative file name in the project.`);
-    return { file, why, full: v.full === true };
-  });
+    // A file named the way the planner saw it ("./x", "<folder id>/x") is turned into the plain name it means.
+    const file = repairDeliverables([v.file], "x")[0];
+    return file && !/^notes\/x\.md$/.test(file) ? [{ file, why, full: v.full === true }] : [];
+  }).slice(0, MAX_REFERENCES);
   return {
     deliverable: str(h.deliverable, 600) ?? "",
     decisions: list(h.decisions, `Task ${id}'s decisions`),

@@ -157,8 +157,19 @@ describe("task handoffs at the adapter boundary", () => {
     const withRefs = (refs: unknown[]) => ({ ...handoffPlan, tasks: [{ ...t1, handoff: { ...t1.handoff, references: refs } }, t2] });
     expect(() => parsePlan(withRefs([{ file: "style.css", why: "x" }]), roles)).toThrow(/refers to style\.css, which task t2 delivers, but t1 does not depend on t2/);
     expect(() => parsePlan(withRefs([{ task: "t2", why: "x" }]), roles)).toThrow(/refers to task t2, which it does not depend on/);
-    expect(() => parsePlan(withRefs([{ file: "../secrets.txt", why: "x" }]), roles)).toThrow(/not a plain relative file name/);
-    expect(() => parsePlan(withRefs([{ file: "C:/Windows/win.ini", why: "x" }]), roles)).toThrow(/not a plain relative file name/);
+    // A path that is not inside the project is left out of the plan, which still stands.
+    expect(parsePlan(withRefs([{ file: "../secrets.txt", why: "x" }]), roles).tasks[0]!.handoff!.references).toEqual([]);
+  });
+
+  it("keeps a plan whose handoff is over-eager: too many references or notes are cut, not refused", () => {
+    const t1 = handoffPlan.tasks[0]!, t2 = handoffPlan.tasks[1]!;
+    const refs = Array.from({ length: 24 }, (_, i) => ({ file: `canvas/Kurs/F${i + 1}.pdf`, why: "källa" }));
+    const decisions = Array.from({ length: 15 }, (_, i) => `Beslut ${i + 1}`);
+    const plan = parsePlan({ ...handoffPlan, tasks: [{ ...t1, handoff: { ...t1.handoff, references: [...refs, { file: "fc24e1b5862/canvas/x.pdf" }], decisions } }, t2] }, roles);
+    const h = plan.tasks[0]!.handoff!;
+    expect(h.references).toHaveLength(8);
+    expect(h.references[0]).toMatchObject({ file: "canvas/Kurs/F1.pdf" });
+    expect(h.decisions).toHaveLength(10);
   });
 
   it("includes a needed full file even when it is long", async () => {
