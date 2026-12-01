@@ -114,13 +114,17 @@ export function safeRelativePath(value: unknown): string | null {
 // Each is turned into the plain relative name it means; what cannot be one is left out. A task left with
 // no file at all (a review or a report) writes its findings to notes/<task id>.md, so one odd name never
 // throws away the whole plan.
-export function repairDeliverables(raw: unknown, taskId: string): string[] {
+const BINARY_DOCUMENT = /\.(docx?|odt|rtf|pdf)$/i;
+
+export function repairDeliverables(raw: unknown, taskId: string, toMarkdown = true): string[] {
   const out: string[] = [];
   for (const item of Array.isArray(raw) ? raw : []) {
     if (typeof item !== "string") continue;
     let v = item.trim().replace(/\\/g, "/").replace(/^[A-Za-z]:\//, "/");
     v = v.replace(/^(\.\/)+/, "").replace(/^\/+/, "").replace(/^f[0-9a-z]{6,}\//i, "").replace(/\/+$/, "");
-    const safe = safeRelativePath(v);
+    // The agents write text: a Word, PDF or OpenDocument file named as a deliverable is written as Markdown
+    // (the app saves a report as Word from it).
+    const safe = safeRelativePath(toMarkdown ? v.replace(BINARY_DOCUMENT, ".md") : v);
     if (safe && !out.includes(safe)) out.push(safe);
   }
   return out.length ? out.slice(0, MAX_FILES_PER_TASK) : [`notes/${taskId}.md`];
@@ -151,7 +155,7 @@ function parseHandoff(raw: unknown, id: string): Handoff | undefined {
       return typeof v.task === "string" && TASK_ID.test(v.task) && v.file === undefined ? [{ task: v.task, why, full: v.full === true }] : [];
     }
     // A file named the way the planner saw it ("./x", "<folder id>/x") is turned into the plain name it means.
-    const file = repairDeliverables([v.file], "x")[0];
+    const file = repairDeliverables([v.file], "x", false)[0];
     return file && !/^notes\/x\.md$/.test(file) ? [{ file, why, full: v.full === true }] : [];
   }).slice(0, MAX_REFERENCES);
   return {
@@ -210,18 +214,22 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
     if (deliverables.length < 1 || deliverables.length > MAX_FILES_PER_TASK) {
       throw new Error(`Task ${id} must deliver 1 to ${MAX_FILES_PER_TASK} files with plain relative names.`);
     }
-    for (const file of deliverables as string[]) {
+    // A file two tasks both deliver stays with the first; the later task writes its own notes file instead.
+    for (const [i, file] of (deliverables as string[]).entries()) {
       const key = file.toLowerCase();
-      if (owners.has(key)) throw new Error(`${file} is delivered by both ${owners.get(key)} and ${id}.`);
-      owners.set(key, id);
+      if (owners.has(key)) {
+        (deliverables as string[])[i] = `notes/${id}-${i + 1}.md`;
+        owners.set((deliverables as string[])[i]!.toLowerCase(), id);
+      } else owners.set(key, id);
     }
     const handoff = parseHandoff(t.handoff, id);
     const product = typeof t.product === "string" && t.product.trim() ? t.product.trim().toLowerCase() : null;
-    if (product !== null && !productIds.has(product)) throw new Error(`Task ${id} builds the product ${product}, which the plan does not name.`);
+    // A product the plan does not name is left off the task (the task still runs).
+    const knownProduct = product !== null && productIds.has(product) ? product : null;
     const agent = str(t.agent, 48);
     const model = typeof t.model === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(t.model) ? t.model : null;
     const why = str(t.why, 160);
-    return { id, title, role, goal: taskGoal, dependsOn: dependsOn as string[], deliverables: deliverables as string[], ...(agent ? { agent } : {}), ...(why ? { why } : {}), ...(model ? { model } : {}), ...(product ? { product } : {}), ...(handoff ? { handoff } : {}), ...(t.panel === true ? { panel: true } : {}) };
+    return { id, title, role, goal: taskGoal, dependsOn: dependsOn as string[], deliverables: deliverables as string[], ...(agent ? { agent } : {}), ...(why ? { why } : {}), ...(model ? { model } : {}), ...(knownProduct ? { product: knownProduct } : {}), ...(handoff ? { handoff } : {}), ...(t.panel === true ? { panel: true } : {}) };
   });
   const ids = new Set(tasks.map((t) => t.id));
   if (ids.size !== tasks.length) throw new Error("Two tasks have the same id.");
@@ -239,18 +247,26 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
   const plan: Plan = { goal, tasks, products, ...(rules.length ? { rules } : {}) };
   // References stay inside the task's scope: an earlier task it depends on, its own files, or a file
   // already in the project (checked against the folder before the run starts).
+  // A reference to what another task makes means waiting for that task: the dependency is added. When that
+  // would make a circle (the other task needs this one), the reference is dropped instead. Either way the
+  // plan stands. A Word or PDF name for a file a task writes as Markdown is read as that Markdown file.
   for (const t of tasks) {
-    const before = new Set(ancestors(plan, t).map((a) => a.id));
-    for (const ref of t.handoff?.references ?? []) {
-      if (ref.task) {
-        if (!before.has(ref.task)) throw new Error(`Task ${t.id} refers to task ${ref.task}, which it does not depend on.`);
-        continue;
+    const refs = t.handoff?.references;
+    if (!refs?.length) continue;
+    const kept = refs.filter((ref) => {
+      if (!ref.file && !ref.task) return false;
+      if (ref.file && BINARY_DOCUMENT.test(ref.file) && !fileOwner(plan, ref.file)) {
+        const md = ref.file.replace(BINARY_DOCUMENT, ".md");
+        if (fileOwner(plan, md)) ref.file = md;
       }
-      const owner = fileOwner(plan, ref.file!);
-      if (owner && owner.id !== t.id && !before.has(owner.id)) {
-        throw new Error(`Task ${t.id} refers to ${ref.file}, which task ${owner.id} delivers, but ${t.id} does not depend on ${owner.id}.`);
-      }
-    }
+      const other = ref.task ? tasks.find((x) => x.id === ref.task) : ref.file ? fileOwner(plan, ref.file) : null;
+      if (!other || other.id === t.id) return Boolean(ref.file) || false;
+      if (ancestors(plan, t).some((a) => a.id === other.id)) return true;
+      if (ancestors(plan, other).some((a) => a.id === t.id)) return false;
+      t.dependsOn.push(other.id);
+      return true;
+    });
+    t.handoff!.references = kept;
   }
   return plan;
 }

@@ -32,7 +32,8 @@ describe("plan", () => {
 
   it("refuses products that are unclear", () => {
     const withProducts = (products: unknown, product?: string) => ({ ...planValue, products, tasks: [{ ...planValue.tasks[0], ...(product ? { product } : {}) }, planValue.tasks[1]] });
-    expect(() => parsePlan(withProducts([{ id: "a", name: "A" }], "b"), roles)).toThrow(/product b/);
+    // A task naming a product the plan does not list just runs without a product.
+    expect(parsePlan(withProducts([{ id: "a", name: "A" }], "b"), roles).tasks[0]!.product).toBeUndefined();
     expect(() => parsePlan(withProducts([{ id: "a", name: "A", folder: "x" }, { id: "a", name: "B", folder: "y" }]), roles)).toThrow(/same id/);
     expect(() => parsePlan(withProducts([{ id: "a", name: "A", folder: "x" }, { id: "b", name: "B", folder: "X" }]), roles)).toThrow(/same folder/);
     expect(() => parsePlan(withProducts([{ id: "a", name: "A", folder: "../out" }]), roles)).toThrow(/plain folder/);
@@ -55,7 +56,8 @@ describe("plan", () => {
     expect(repaired(["../evil.sh"])).toEqual([`notes/${parsePlan(task({ deliverables: ["x.md"] }), roles).tasks[0]!.id}.md`]);
     expect(repaired([])[0]).toMatch(/^notes\/.+\.md$/);
     expect(repaired(["fc24e1b5862/docs/report.md", "./a.md", "/b.md", "C:\\c.md", "../x"])).toEqual(["docs/report.md", "a.md", "b.md", "c.md"]);
-    expect(() => parsePlan({ ...planValue, tasks: [planValue.tasks[0], { ...planValue.tasks[1], deliverables: ["INDEX.html"] }] }, roles)).toThrow(/both/);
+    // Two tasks delivering the same file: the first keeps it, the second writes a notes file.
+    expect(parsePlan({ ...planValue, tasks: [planValue.tasks[0], { ...planValue.tasks[1], deliverables: ["INDEX.html"] }] }, roles).tasks[1]!.deliverables).toEqual(["notes/t2-1.md"]);
     expect(() => parsePlan({ ...planValue, tasks: [{ ...planValue.tasks[0], dependsOn: ["t2"] }, planValue.tasks[1]] }, roles)).toThrow(/circle/);
     expect(() => parsePlan({ goal: "x", tasks: [] }, roles)).toThrow(/1 to 8/);
     expect(() => parsePlan(null, roles)).toThrow();

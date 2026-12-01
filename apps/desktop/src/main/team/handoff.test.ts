@@ -152,13 +152,32 @@ describe("task handoffs at the adapter boundary", () => {
     expect(() => service.start({ runId: "run-1", projectId: "p1", agents: [builder, reviewer], plan: handoffPlan }, () => {})).toThrow(/not in the project folder: notes\.md \(task t1\)/);
   });
 
-  it("refuses references outside the task's scope", () => {
+  it("makes a task wait for the task whose file it reads, and drops a reference that would make a circle", () => {
     const t1 = handoffPlan.tasks[0]!, t2 = handoffPlan.tasks[1]!;
-    const withRefs = (refs: unknown[]) => ({ ...handoffPlan, tasks: [{ ...t1, handoff: { ...t1.handoff, references: refs } }, t2] });
-    expect(() => parsePlan(withRefs([{ file: "style.css", why: "x" }]), roles)).toThrow(/refers to style\.css, which task t2 delivers, but t1 does not depend on t2/);
-    expect(() => parsePlan(withRefs([{ task: "t2", why: "x" }]), roles)).toThrow(/refers to task t2, which it does not depend on/);
+    const withRefs = (refs: unknown[], extra = {}) => ({ ...handoffPlan, tasks: [{ ...t1, handoff: { ...t1.handoff, references: refs }, ...extra }, { ...t2, dependsOn: [] }] });
+    // t1 reads style.css, which t2 delivers: t1 now depends on t2 (t2 does not depend on t1 here).
+    const waits = parsePlan(withRefs([{ file: "style.css", why: "x" }], { dependsOn: [] }), roles);
+    expect(waits.tasks[0]!.dependsOn).toContain("t2");
+    expect(waits.tasks[0]!.handoff!.references).toHaveLength(1);
+    // The same reference to a task: same repair.
+    expect(parsePlan(withRefs([{ task: "t2", why: "x" }], { dependsOn: [] }), roles).tasks[0]!.dependsOn).toContain("t2");
+    // t2 already depends on t1 and t1 reads t2's file: a circle, so the reference is dropped.
+    const circle = parsePlan({ ...handoffPlan, tasks: [{ ...t1, dependsOn: [], handoff: { ...t1.handoff, references: [{ file: "style.css", why: "x" }] } }, { ...t2, dependsOn: ["t1"] }] }, roles);
+    expect(circle.tasks[0]!.dependsOn).not.toContain("t2");
+    expect(circle.tasks[0]!.handoff!.references).toEqual([]);
     // A path that is not inside the project is left out of the plan, which still stands.
     expect(parsePlan(withRefs([{ file: "../secrets.txt", why: "x" }]), roles).tasks[0]!.handoff!.references).toEqual([]);
+  });
+
+  it("keeps the plan from the KU2 run: t3 reads a report t4 writes, planned as .docx", () => {
+    const plan = parsePlan({ goal: "KU2", tasks: [
+      { id: "t3", title: "Granska", role: "Builder", goal: "Kontrollera rapporten.", dependsOn: [], deliverables: ["notes/granskning.md"], handoff: { references: [{ file: "rapport/KU2_Rapport_G9.docx", why: "rapporten" }] } },
+      { id: "t4", title: "Skriv rapporten", role: "Builder", goal: "Skriv rapporten.", dependsOn: [], deliverables: ["rapport/KU2_Rapport_G9.docx"], panel: true },
+    ] }, roles);
+    // The Word name becomes Markdown (agents write text; the app saves it as Word), and t3 waits for t4.
+    expect(plan.tasks[1]!.deliverables).toEqual(["rapport/KU2_Rapport_G9.md"]);
+    expect(plan.tasks[0]!.handoff!.references).toEqual([{ file: "rapport/KU2_Rapport_G9.md", why: "rapporten", full: false }]);
+    expect(plan.tasks[0]!.dependsOn).toEqual(["t4"]);
   });
 
   it("keeps every file of a big source list, and cuts only what is unreasonable", () => {
