@@ -127,6 +127,11 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
           <label className="fr-field">Shared project name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={80}/></label>
         </div>}
         {friend && (linked || repoReady) && <p className="share-summary">Invite <strong>{friendLabel(friend).name}</strong> to <strong>{linked ? linked.project.name : (name.trim() || project.name)}</strong> · github.com/{repoName(linked ? linked.project.repo : selection.repo)}. They can accept the next time they open 0rqestra; they do not need to be online now.</p>}
+        {!pending && (!friend || (!linked && !repoReady)) && <p className="share-why" role="note">{!friend
+          ? 'Choose the friend to invite.'
+          : selection?.id && !selection.repo
+            ? 'This folder has no GitHub repository. Choose the folder of your clone of the project’s GitHub repository.'
+            : 'Choose your checkout folder first: the folder on this computer with your clone of the project’s GitHub repository (for 0rqestra, your 0rqestra folder). The invitation shares that repository.'}</p>}
         <div className="share-actions">
           <button type="button" className="fr-primary" disabled={pending || !friend || (!linked && !repoReady)} onClick={sendInvite}>Send invitation</button>
           <button type="button" className="fr-secondary" onClick={onClose}>Close</button>
