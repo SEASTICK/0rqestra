@@ -253,7 +253,7 @@ export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDi
     return () => { live = false; };
   }, [project.id, folderKey]);
   const publish = async (wf) => {
-    if (!window.confirm(`Start “${wf.name}” on GitHub from the branch ${release?.branch || 'main'}?\n\nIt builds and publishes a new release of the app from what is pushed there. Changes on this computer that are not pushed are not included.${wf.approves ? '\n\nThis click is also the approval: when the build is done the update goes out to everyone, with no approval issue to answer.' : ''}`)) return;
+    if (!window.confirm(`Start “${wf.name}” on GitHub from the branch ${release?.branch || 'main'}?\n\nIt builds and publishes a new release of the app from what is pushed there. Changes on this computer that are not pushed are not included.\n\nThis click is also the approval: when the build is done the update goes out to everyone, with no approval issue to answer.`)) return;
     setPublishing(true);
     try {
       const r = await api.publishRelease(project.id, wf.file);

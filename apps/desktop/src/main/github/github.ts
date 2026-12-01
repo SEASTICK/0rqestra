@@ -219,8 +219,13 @@ export class GithubClient {
     if (!wf) throw new Error("That release workflow is not in this project.");
     const branch = currentBranch(folder);
     if (!branch) throw new Error("The folder is not on a branch, so there is nothing to publish from.");
-    // The person confirmed in the app: for a workflow that supports it, that is the approval too.
-    const r = await this.run(["workflow", "run", wf.file, "--ref", branch, ...(wf.approves ? ["-f", "approved_by_starter=true"] : [])], { cwd: folder, timeoutMs: 60_000 });
+    // The person confirmed in the app: that is the approval too. It is always offered, because the workflow
+    // GitHub runs is the one on the branch there, not this checkout's copy (which may be older); a workflow
+    // that does not take the input refuses it, and then it is started without.
+    let r = await this.run(["workflow", "run", wf.file, "--ref", branch, "-f", "approved_by_starter=true"], { cwd: folder, timeoutMs: 60_000 });
+    if (r.code !== 0 && /unexpected input|approved_by_starter|422/i.test(`${r.stderr} ${r.error ?? ""}`)) {
+      r = await this.run(["workflow", "run", wf.file, "--ref", branch], { cwd: folder, timeoutMs: 60_000 });
+    }
     if (r.code !== 0) {
       const why = `${r.stderr} ${r.error ?? ""}`.trim();
       throw new Error(/not logged|auth login|authentication/i.test(why) ? "GitHub CLI is not signed in. Sign in with gh auth login first." : /not installed/i.test(why) ? "GitHub CLI (gh) is not installed." : `GitHub did not start the release: ${why.slice(0, 300) || `exit ${r.code}`}`);

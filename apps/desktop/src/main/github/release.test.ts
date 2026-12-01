@@ -39,6 +39,15 @@ describe("Publish release", () => {
     expect(r).toEqual({ name: "Publish 0rqestra release", branch: "main", url: "https://github.com/SEASTICK/0rqestra/actions/runs/1" });
     expect(calls[0]).toEqual(["workflow", "run", "desktop-release.yml", "--ref", "main", "-f", "approved_by_starter=true"]);
     await expect(gh.runRelease(folder, "ci.yml")).rejects.toThrow(/not in this project/);
+    // A workflow on GitHub that does not take the input yet: started again without it.
+    const calls2: string[][] = [];
+    const old = new GithubClient((async (args: string[]) => {
+      calls2.push(args);
+      if (args.includes("-f")) return { code: 1, stdout: "", stderr: "could not create workflow dispatch event: HTTP 422: Unexpected inputs provided: [\"approved_by_starter\"]", error: null };
+      return { code: 0, stdout: args[0] === "run" ? "https://github.com/SEASTICK/0rqestra/actions/runs/2\n" : "", stderr: "", error: null };
+    }) as never);
+    expect((await old.runRelease(folder, "desktop-release.yml")).url).toBe("https://github.com/SEASTICK/0rqestra/actions/runs/2");
+    expect(calls2.slice(0, 2)).toEqual([["workflow", "run", "desktop-release.yml", "--ref", "main", "-f", "approved_by_starter=true"], ["workflow", "run", "desktop-release.yml", "--ref", "main"]]);
     await expect(gh.runRelease(folder, "../x.yml")).rejects.toThrow(/not in this project/);
   }, 15_000);
 });
