@@ -70,19 +70,31 @@ export function displayName(name) {
   return local.length > 24 ? `${local.slice(0, 23)}…` : local;
 }
 
-// One person's status on the bridge. Presence is about being online only, never about work.
+// One person's status on the bridge: Online (connected and active), Away (connected, computer idle) or
+// Offline (disconnected, or their presence expired). Presence is about the app connection only, never
+// about whether their agents are running.
 export function memberStatus(view, projectId, userId) {
   const p = view?.presence?.[projectId];
   if (!p) return 'connecting';
   if (userId === view.userId) return p.publishing ? 'online' : p.connection === 'live' ? 'away' : p.connection;
   if (p.connection !== 'live') return p.connection;
-  return p.online.includes(userId) ? 'online' : 'offline';
+  if (!p.online.includes(userId)) return 'offline';
+  return (p.away || []).includes(userId) ? 'away' : 'online';
+}
+
+// The name above a member's Manager: their display name, or their username when they have none.
+export function memberLabel(view, member) {
+  if (!member) return 'Teammate';
+  if (member.userId === view?.userId && view?.displayName) return view.displayName.slice(0, 40);
+  const friend = (view?.friends || []).find((f) => f.userId === member.userId);
+  const name = friend?.displayName || member.displayName;
+  return name ? String(name).slice(0, 40) : `@${displayName(member.name)}`;
 }
 
 export const STATUS_TEXT = {
   online: 'Online',
   offline: 'Offline',
-  away: 'Offline · inactive',
+  away: 'Away',
   connecting: 'Connecting…',
   reconnecting: 'Reconnecting…',
   unavailable: 'Status unavailable',
@@ -108,6 +120,37 @@ export function bridgeLayout(manager, teammateCount, saved = {}, ids = []) {
   const base = { x: manager.x + NODE_W + 90 + NODE_W + 90, y: manager.y };
   const teammates = Array.from({ length: teammateCount }, (_, i) => at(saved[ids[i]]) || { x: base.x, y: base.y + i * (NODE_H + 30) });
   return { bridge, teammates };
+}
+
+// The team canvas: my tree (as it is), the Team Bridge to the right of my Manager, and each teammate's own
+// tree to the right of the bridge, read-only, with their Manager on the same row as mine. Each teammate's
+// tree keeps its own shape; it is only moved as a whole. `saved` holds positions the user dragged:
+// { bridge: {x,y}, [userId]: {x,y} } where a userId's position is where that teammate's Manager sits.
+export const TREE_GAP = 120;
+export function teamCanvasLayout(manager, members = [], saved = {}) {
+  if (!manager) return null;
+  const at = (p) => (p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: p.x, y: p.y } : null);
+  const bridge = at(saved.bridge) || { x: manager.x + NODE_W + 90, y: manager.y };
+  let left = bridge.x + NODE_W + 90;
+  const trees = members.map((m) => {
+    const nodes = (m.graph?.nodes || []).filter((n) => n && typeof n.id === 'string');
+    const theirManager = nodes.find((n) => n.role === 'Manager') || null;
+    const xs = nodes.map((n) => (Number.isFinite(n.x) ? n.x : 0));
+    const minX = xs.length ? Math.min(...xs) : 0;
+    const maxX = xs.length ? Math.max(...xs) + NODE_W : NODE_W;
+    const mx = theirManager && Number.isFinite(theirManager.x) ? theirManager.x : minX;
+    const my = theirManager && Number.isFinite(theirManager.y) ? theirManager.y : 0;
+    // Where their Manager goes: dragged there, or the next free column, level with my Manager.
+    const target = at(saved[m.userId]) || { x: left + (mx - minX), y: manager.y };
+    const dx = target.x - mx;
+    const dy = target.y - my;
+    left = Math.max(left, maxX + dx) + TREE_GAP;
+    const placed = nodes.map((n) => ({ ...n, x: (Number.isFinite(n.x) ? n.x : mx) + dx, y: (Number.isFinite(n.y) ? n.y : my) + dy }));
+    const managerBox = theirManager ? placed.find((n) => n.id === theirManager.id) : { id: 'manager', role: 'Manager', name: 'Manager', x: target.x, y: target.y, placeholder: true };
+    const ids = new Set(placed.map((n) => n.id));
+    return { userId: m.userId, nodes: theirManager ? placed : [managerBox], edges: (m.graph?.edges || []).filter((e) => ids.has(e.from) && ids.has(e.to)), manager: managerBox };
+  });
+  return { bridge, trees };
 }
 
 export const TEAM_GAP = 40;

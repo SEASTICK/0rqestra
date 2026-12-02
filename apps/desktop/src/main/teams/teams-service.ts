@@ -83,7 +83,9 @@ export interface ChecklistItemView {
 export interface ChecklistView { items: ChecklistItemView[]; at: number | null; problem: string | null; needsUpdate: boolean }
 export interface TeamChatView { messages: TeamMessageView[]; at: number | null; problem: string | null; needsUpdate: boolean }
 // The project's agent tree as stored on the server (nodes and edges), with its version.
-export interface TreeView { graph: { nodes: unknown[]; edges: unknown[] } | null; version: number; updatedBy: string | null; updatedAt: string | null; at: number | null; problem: string | null; needsUpdate: boolean }
+// Each member's agent tree in a shared project, by user id, and the one shared tree from before (read-only).
+export interface MemberTree { graph: { nodes: unknown[]; edges: unknown[] } | null; version: number; updatedAt: string | null }
+export interface TreeView { members: Record<string, MemberTree>; legacy: MemberTree | null; at: number | null; problem: string | null; needsUpdate: boolean }
 // This computer's copy of a shared project's repository while it is being opened, and its last update.
 export interface CheckoutStateView {
   state: "idle" | "working" | "ready" | "failed";
@@ -264,6 +266,8 @@ const CHECKLIST_MESSAGES: Record<string, string> = {
   blocked_reason_required: "Say what you need to unblock it.",
   too_many_checklist_items: "This checklist has 500 open items. Archive some first.",
   not_project_member: "You are not a member of this shared project.",
+  not_tree_owner: "You can only change your own agent tree.",
+  project_tree_read_only: "The earlier shared tree is read-only now.",
   invalid_status: "Unknown status.",
   invalid_run: "Unknown run.",
 };
@@ -275,9 +279,11 @@ export function isMissingChecklist(error: unknown): boolean {
   return error instanceof SupabaseError && (error.code === "42P01" || error.code === "PGRST205" || error.code === "PGRST202" || error.code === "42883" || (error.status === 404 && /checklist/.test(error.message)));
 }
 
-interface TreeRow { project_id: string; tree: unknown; version: number; updated_by: string | null; updated_at: string | null }
-interface TreeSaveRow { outcome: string; version: number; tree: unknown; updated_by: string | null; updated_at: string | null }
-const TREE_MISSING = "The 0rqestra server does not store shared trees yet. The owner of the server applies its database update (supabase/migrations/20261201183834_shared_project_tree.sql).";
+interface MemberTreeRow { project_id: string; user_id: string; tree: unknown; version: number; updated_at: string | null }
+interface MemberTreeSaveRow { outcome: string; version: number; tree: unknown; updated_at: string | null }
+interface LegacyTreeRow { project_id: string; tree: unknown; version: number; updated_at: string | null }
+const legacyOf = (rows: LegacyTreeRow[], id: string): MemberTree | null => { const r = rows.find((x) => x.project_id === id); return r ? { graph: treeGraph(r.tree), version: r.version, updatedAt: r.updated_at } : null; };
+const TREE_MISSING = "The 0rqestra server does not store each member's tree yet. The owner of the server applies its database update (supabase/migrations/20261201202041_member_trees.sql).";
 const TREE_MESSAGES: Record<string, string> = {
   not_project_member: "You are not a member of this shared project.",
   invalid_tree: "The tree could not be read.",
@@ -1522,46 +1528,56 @@ export class TeamsService {
     return this.changed();
   }
 
-  // ---- The shared agent tree -------------------------------------------------------------------
-  // One tree per shared project, stored on the server. Members read it; editors save it with the
-  // version they started from, and the server refuses a save based on an older version (returning
-  // the current tree), so the window merges both people's edits instead of overwriting them.
+  // ---- Each member's agent tree ------------------------------------------------------------------
+  // Every member has their own Manager and agents in the shared project, stored on the server per
+  // member. Everyone reads all of them (teammates' trees show read-only); each person saves only their
+  // own, with the version they started from (save_member_tree). The one shared tree from before is
+  // read as a read-only reference ("legacy"): it is never assigned to anyone here.
 
   async refreshTrees(projectId?: string): Promise<void> {
     if (!this.session || !this.configured()) return;
     const ids = this.teams.flatMap((t) => t.projects.map((p) => p.id)).filter((id) => !projectId || id === projectId);
     if (!ids.length) return;
+    const at = this.now();
+    let legacy: LegacyTreeRow[] = [];
+    try {
+      legacy = await this.call((api, token) => api.select<LegacyTreeRow>(token, "project_trees", `select=project_id,tree,version,updated_at&project_id=in.(${ids.join(",")})`));
+    } catch {
+      /* an older server without project_trees: no earlier shared tree */
+    }
     try {
       const rows = await this.call((api, token) =>
-        api.select<TreeRow>(token, "project_trees", `select=project_id,tree,version,updated_by,updated_at&project_id=in.(${ids.join(",")})`),
+        api.select<MemberTreeRow>(token, "member_trees", `select=project_id,user_id,tree,version,updated_at&project_id=in.(${ids.join(",")})`),
       );
-      const at = this.now();
       for (const id of ids) {
-        const r = rows.find((x) => x.project_id === id);
-        this.trees = { ...this.trees, [id]: r ? { graph: treeGraph(r.tree), version: r.version, updatedBy: r.updated_by, updatedAt: r.updated_at, at, problem: null, needsUpdate: false } : { graph: null, version: 0, updatedBy: null, updatedAt: null, at, problem: null, needsUpdate: false } };
+        const members: Record<string, MemberTree> = {};
+        for (const r of rows.filter((x) => x.project_id === id)) members[r.user_id] = { graph: treeGraph(r.tree), version: r.version, updatedAt: r.updated_at };
+        this.trees = { ...this.trees, [id]: { members, legacy: legacyOf(legacy, id), at, problem: null, needsUpdate: false } };
       }
     } catch (error) {
-      const missing = isMissingTable(error) || (error instanceof SupabaseError && /project_trees/.test(error.message));
+      const missing = isMissingTable(error) || (error instanceof SupabaseError && /member_trees/.test(error.message));
       if (!missing) this.noteNetwork(error);
       for (const id of ids) {
-        const old = this.trees[id] ?? { graph: null, version: 0, updatedBy: null, updatedAt: null, at: null, problem: null, needsUpdate: false };
-        this.trees = { ...this.trees, [id]: { ...old, needsUpdate: missing, problem: missing ? TREE_MISSING : friendlyError(error) } };
+        const old = this.trees[id] ?? { members: {}, legacy: null, at: null, problem: null, needsUpdate: false };
+        this.trees = { ...this.trees, [id]: { ...old, legacy: legacyOf(legacy, id) ?? old.legacy, needsUpdate: missing, problem: missing ? TREE_MISSING : friendlyError(error) } };
       }
     }
     this.changed();
   }
 
-  async saveTree(projectId: unknown, rawGraph: unknown, baseVersion: unknown): Promise<{ outcome: "saved" | "conflict"; version: number; graph: TreeView["graph"]; view: TeamsView }> {
+  // Saves my own tree. The server checks again that it is mine, that I am a member and not a viewer.
+  async saveTree(projectId: unknown, rawGraph: unknown, baseVersion: unknown): Promise<{ outcome: "saved" | "conflict"; version: number; graph: MemberTree["graph"]; view: TeamsView }> {
     const id = this.checklistProject(projectId);
+    const me = this.userId();
     const graph = treeGraph(rawGraph);
     if (!graph) throw new Error("The tree could not be read.");
     if (JSON.stringify(graph).length > 500_000) throw new Error(TREE_MESSAGES.tree_too_large!);
     if (typeof baseVersion !== "number" || !Number.isInteger(baseVersion) || baseVersion < 0) throw new Error("The tree could not be saved: unknown version.");
-    let rows: TreeSaveRow[];
+    let rows: MemberTreeSaveRow[];
     try {
-      rows = await this.call((api, token) => api.rpc<TreeSaveRow[]>(token, "save_project_tree", { p_project_id: id, p_tree: graph, p_base_version: baseVersion }));
+      rows = await this.call((api, token) => api.rpc<MemberTreeSaveRow[]>(token, "save_member_tree", { p_project_id: id, p_tree: graph, p_base_version: baseVersion }));
     } catch (error) {
-      if (isMissingTable(error) || (error instanceof SupabaseError && /save_project_tree/.test(error.message))) {
+      if (isMissingTable(error) || (error instanceof SupabaseError && /save_member_tree/.test(error.message))) {
         await this.refreshTrees(id);
         throw new Error(TREE_MISSING, { cause: error });
       }
@@ -1571,9 +1587,9 @@ export class TeamsService {
     }
     const row = Array.isArray(rows) ? rows[0] : undefined;
     if (!row) throw new Error("The server did not answer the save.");
-    const at = this.now();
     const stored = row.outcome === "saved" ? graph : treeGraph(row.tree);
-    this.trees = { ...this.trees, [id]: { graph: stored, version: row.version, updatedBy: row.updated_by, updatedAt: row.updated_at, at, problem: null, needsUpdate: false } };
+    const old = this.trees[id] ?? { members: {}, legacy: null, at: null, problem: null, needsUpdate: false };
+    this.trees = { ...this.trees, [id]: { ...old, members: { ...old.members, [me]: { graph: stored, version: row.version, updatedAt: row.updated_at } }, at: this.now(), problem: null, needsUpdate: false } };
     return { outcome: row.outcome === "saved" ? "saved" : "conflict", version: row.version, graph: stored, view: this.changed() };
   }
 

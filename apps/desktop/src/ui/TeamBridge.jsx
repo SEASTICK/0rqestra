@@ -1,78 +1,144 @@
-// The Team Bridge in the tree (Teams phase 2): Your Manager ↔ Team Bridge ↔ everyone in the shared project
-// (you first), each with the team runs they have going right now, for a project linked to a shared team project. These nodes are drawn next to the tree,
-// never saved into it: a teammate's Manager is read-only here and cannot be edited or run from
-// this computer. Solo projects do not show any of this.
+// The Team Bridge in the tree: each member of a shared project has their own Manager and agents. My tree is
+// the project's tree here (editable as always); the Team Bridge sits beside my Manager, and every teammate's
+// own tree hangs off the bridge, read-only: it is drawn from the server (member_trees), never saved into my
+// tree, and cannot be edited or run from this computer. A compact name and live status sit above each Manager.
+// Solo projects do not show any of this.
 import React, { useEffect, useRef, useState } from 'react';
-import { BRIEF_STATUS_TEXT, NODE_H, NODE_W, STATUS_TEXT, ago, bridgeLayout, briefsNotice, unsyncedBriefs, bridgeSummary, displayName, memberStatus, personBoxes, repoName, bridgeBackend, checklistProgress } from './teams-ui.mjs';
+import { LiveTestSection } from './LiveTest.jsx';
+import { LiveAgentBadge, LiveWorkSection } from './LiveWork.jsx';
+import { BRIEF_STATUS_TEXT, NODE_H, NODE_W, STATUS_TEXT, ago, briefsNotice, unsyncedBriefs, bridgeSummary, displayName, memberLabel, memberStatus, personBoxes, repoName, bridgeBackend, checklistProgress, teamCanvasLayout } from './teams-ui.mjs';
 
-// The boxes the tree's "fit" should include, in tree coordinates.
-export function overlayBoxes(graph, linked, view) {
-  if (!linked) return [];
-  const manager = graph.nodes.find((n) => n.role === 'Manager');
-  const people = personBoxes(view, linked);
-  const layout = bridgeLayout(manager, people.length, linked.saved || {}, people.map((p) => p.userId));
-  return layout ? [layout.bridge, ...layout.teammates] : [];
+// The teammates whose trees are drawn: everyone in the project but me, with their tree from the server (null
+// until they have one), plus the earlier shared tree when it is shown as a reference.
+export function teammateTrees(view, linked, { showLegacy = false } = {}) {
+  if (!view || !linked) return [];
+  const trees = view.trees?.[linked.project.id];
+  const people = (linked.team.members || []).filter((m) => m.userId !== view.userId)
+    .sort((a, b) => memberLabel(view, a).localeCompare(memberLabel(view, b)))
+    .map((m) => ({ userId: m.userId, member: m, graph: trees?.members?.[m.userId]?.graph || null }));
+  if (showLegacy && trees?.legacy?.graph) people.push({ userId: 'legacy', legacy: true, graph: trees.legacy.graph });
+  return people;
+}
+
+function layoutFor(graph, linked, view, managerAt, opts) {
+  const original = graph.nodes.find((n) => n.role === 'Manager');
+  if (!linked || !original) return null;
+  const manager = managerAt ? managerAt(original) : original;
+  const people = teammateTrees(view, linked, opts);
+  return { manager, people, layout: teamCanvasLayout(manager, people, linked.saved || {}) };
+}
+
+// The boxes the tree's "fit" should include, in tree coordinates: the bridge and every teammate's tree.
+export function overlayBoxes(graph, linked, view, opts = {}) {
+  const l = layoutFor(graph, linked, view, null, opts);
+  if (!l?.layout) return [];
+  return [l.layout.bridge, ...l.layout.trees.flatMap((t) => t.nodes.map((n) => ({ x: n.x, y: n.y - 34 })))];
 }
 
 function edgePath(ax, ay, bx, by) {
   const mid = (ax + bx) / 2;
   return `M ${ax} ${ay} C ${mid} ${ay}, ${mid} ${by}, ${bx} ${by}`;
 }
-// From the top of the lower box to the bottom of the box above it.
-function upPath(ax, ay, bx, by) {
+// Manager → its agents, the way the tree draws its own connections (from the bottom to the top).
+function downPath(a, b) {
+  const ax = a.x + NODE_W / 2, ay = a.y + NODE_H, bx = b.x + NODE_W / 2, by = b.y;
   const mid = (ay + by) / 2;
   return `M ${ax} ${ay} C ${ax} ${mid}, ${bx} ${mid}, ${bx} ${by}`;
 }
-// A line between two boxes: sideways when the second is beside the first, upwards when it sits above.
-function link(a, b) {
-  return b.y + NODE_H <= a.y ? upPath(a.x + NODE_W / 2, a.y, b.x + NODE_W / 2, b.y + NODE_H) : edgePath(a.x + NODE_W, a.y + NODE_H / 2, b.x, b.y + NODE_H / 2);
+const side = (a, b) => (b.x >= a.x ? edgePath(a.x + NODE_W, a.y + NODE_H / 2, b.x, b.y + NODE_H / 2) : edgePath(a.x, a.y + NODE_H / 2, b.x + NODE_W, b.y + NODE_H / 2));
+const runsOn = (n) => [n.provider || (n.agent ? String(n.agent) : null), n.model].filter(Boolean).join(' · ') || 'No AI tool chosen';
+
+// The compact label above a Manager: the person's name and a live status, always with text.
+function ManagerLabel({ at, name, status, you, title }) {
+  return (
+    <div className={`manager-label ${you ? 'is-you' : ''}`} style={{ left: at.x, top: at.y - 30, width: NODE_W }} title={title || undefined}>
+      <span className={`status-dot team-dot-${status}`} aria-hidden="true"/>
+      <span className="manager-label-name">{name}</span>
+      <span className="manager-label-status">{STATUS_TEXT[status] || status}</span>
+    </div>
+  );
 }
 
-export function TeamOverlay({ graph, linked, view, onOpen, managerAt, team, Icon, unread = 0 }) {
-  if (!linked) return null;
-  const original = graph.nodes.find((n) => n.role === 'Manager');
-  if (!original) return null;
-  const manager = managerAt ? managerAt(original) : original;
-  // Everyone in the project, you included, hangs on the bridge with the work they run now.
-  const people = personBoxes(view, linked);
-  const raw = bridgeLayout(manager, people.length, linked.saved || {}, people.map((p) => p.userId));
-  // A box being dragged follows the pointer.
+export function TeamOverlay({ graph, linked, view, onOpen, managerAt, team, Icon, unread = 0, showLegacy = false }) {
+  const [inspect, setInspect] = useState(null);
+  const l = layoutFor(graph, linked, view, managerAt, { showLegacy });
+  if (!l?.layout) return null;
+  const { manager, people } = l;
+  // A dragged bridge or tree follows the pointer (the position is kept for this project).
   const place = (key, pos) => (team ? team.at(key, pos) : pos);
-  const layout = { bridge: place('bridge', raw.bridge), teammates: raw.teammates.map((t, i) => place(people[i].userId, t)) };
-  const { bridge } = layout;
-  const midY = (n) => n.y + NODE_H / 2;
-  // A click opens the Team Bridge; dragging a box moves it (the position is kept for this project).
+  const bridge = place('bridge', l.layout.bridge);
+  const trees = l.layout.trees.map((t) => {
+    const to = place(t.userId, { x: t.manager.x, y: t.manager.y });
+    const dx = to.x - t.manager.x, dy = to.y - t.manager.y;
+    const move = (n) => ({ ...n, x: n.x + dx, y: n.y + dy });
+    return { ...t, nodes: t.nodes.map(move), manager: move(t.manager) };
+  });
   const open = (e) => { e.stopPropagation(); if (team?.wasDragged()) return; onOpen(); };
   const grab = (key, pos) => (team ? { onPointerDown: (e) => { e.stopPropagation(); team.down(e, key, pos); }, onPointerMove: team.move, onPointerUp: (e) => { e.stopPropagation(); team.up(); } } : { onPointerDown: (e) => e.stopPropagation() });
+  const me = (linked.team.members || []).find((m) => m.userId === view.userId) || { userId: view.userId, name: view.username || 'you' };
+  const work = Object.fromEntries(personBoxes(view, linked).map((p) => [p.userId, p]));
+  const workText = (userId) => { const p = work[userId]; return p?.work.length ? `Working on ${p.work.map((w) => w.title).join(', ')}${p.more ? ` and ${p.more} more` : ''}` : 'No team run right now'; };
+  const shown = inspect && trees.find((t) => t.userId === inspect.userId)?.nodes.find((n) => n.id === inspect.nodeId);
+  const owner = inspect && people.find((p) => p.userId === inspect.userId);
   return (
     <>
       <svg className="edges team-edges" width="5000" height="4000" aria-hidden="true">
-        <path className="edge-line team-edge" d={link(manager, bridge)}/>
-        {layout.teammates.map((t, i) => <path key={i} className="edge-line team-edge" d={link(bridge, t)}/>)}
+        <path className="edge-line team-edge" d={side(manager, bridge)}/>
+        {trees.map((t) => (
+          <g key={t.userId}>
+            {!people.find((p) => p.userId === t.userId)?.legacy && <path className="edge-line team-edge" d={side(bridge, t.manager)}/>}
+            {t.edges.map((e) => { const a = t.nodes.find((n) => n.id === e.from); const b = t.nodes.find((n) => n.id === e.to); return a && b ? <path key={e.id || `${e.from}-${e.to}`} className="edge-line team-remote-edge" d={downPath(a, b)}/> : null; })}
+          </g>
+        ))}
       </svg>
-      <div className="agent-node team-node team-bridge-node" style={{ left: bridge.x, top: bridge.y }} role="button" tabIndex={0} aria-label={`Team Bridge for ${linked.team.name}. Open project context.`}
+      <ManagerLabel at={manager} you name={`${memberLabel(view, me)} (you)`} status={memberStatus(view, linked.project.id, view.userId)} title={workText(view.userId)}/>
+      <div className="agent-node team-node team-bridge-node" style={{ left: bridge.x, top: bridge.y }} role="button" tabIndex={0} aria-label={`Team Bridge for ${linked.project.name}. Open project context.`}
         {...grab('bridge', bridge)} onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') open(e); }}>
-        <div className="node-heading"><span className="node-avatar team-bridge-avatar"><Icon name="link" size={19}/></span><div><span className="node-role">Team Bridge</span><strong>{linked.team.name}</strong></div></div>
+        <div className="node-heading"><span className="node-avatar team-bridge-avatar"><Icon name="link" size={19}/></span><div><span className="node-role">Team Bridge</span><strong>{linked.project.name}</strong></div></div>
         <div className="node-model">github.com/{repoName(linked.project.repo)}{linked.project.briefs?.length ? ` · ${linked.project.briefs.length} active` : ''}</div>
         {unread > 0 && <div className="team-unread" aria-label={`${unread} new team ${unread === 1 ? 'message' : 'messages'}`}>{unread} new {unread === 1 ? 'message' : 'messages'}</div>}
         <div className="node-bottom"><span><span className={`status-dot team-dot-${view.presence?.[linked.project.id]?.connection || 'connecting'}`}/>{bridgeSummary(view, linked.team, linked.project)}</span><span className="node-bottom-actions"><span>Open</span></span></div>
       </div>
-      {people.map((p, i) => {
-        const at = layout.teammates[i];
+      {trees.map((t) => {
+        const who = people.find((p) => p.userId === t.userId);
+        const name = who?.legacy ? 'Earlier shared tree' : memberLabel(view, who?.member);
+        const status = who?.legacy ? 'reference' : memberStatus(view, linked.project.id, t.userId);
         return (
-          <div key={p.userId} className={`agent-node team-node team-person-node ${p.you ? 'is-you' : 'team-remote-node'}`} style={{ left: at.x, top: at.y }} role="button" tabIndex={0}
-            aria-label={`${p.you ? 'You' : p.name}, ${STATUS_TEXT[p.status] || p.status}. ${p.work.length ? `Working on ${p.work.map((w) => w.title).join(', ')}` : 'No active work'}. Open the Team Bridge.`}
-            {...grab(p.userId, at)} onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') open(e); }}>
-            <div className="node-heading"><span className="node-avatar team-person-avatar">{p.name.slice(0, 1).toUpperCase()}</span><div><span className="node-role">{p.you ? 'You' : 'Teammate'}{p.owner ? ' · owner' : ''}</span><strong>@{p.name}</strong></div></div>
-            <ul className="team-person-work">
-              {p.work.length === 0 && <li className="team-person-idle">No team run right now</li>}
-              {p.work.map((w) => <li key={w.id} className={`team-work-${w.status}`} title={w.title}><span className="team-work-dot"/><span className="team-work-title">{w.title}</span>{w.unsynced && <em>not synced</em>}</li>)}
-              {p.more > 0 && <li className="team-person-more">and {p.more} more</li>}
-            </ul>
-            <div className="node-bottom"><span><span className={`status-dot team-dot-${p.status}`}/>{STATUS_TEXT[p.status] || p.status}</span><span className="node-bottom-actions"><span>{p.you ? 'This computer' : 'Their computer'}</span></span></div>
-          </div>
+          <React.Fragment key={t.userId}>
+            {who?.legacy
+              ? <div className="manager-label is-reference" style={{ left: t.manager.x, top: t.manager.y - 30, width: NODE_W }}><span className="manager-label-name">Earlier shared tree</span><span className="manager-label-status">Read-only</span></div>
+              : <ManagerLabel at={t.manager} name={name} status={status} title={workText(t.userId)}/>}
+            {t.nodes.map((n) => {
+              const isManager = n.id === t.manager.id;
+              const label = n.placeholder ? `${name}'s Manager (no tree yet)` : `${n.name || n.role}${isManager ? '' : ` (${n.role})`}`;
+              return (
+                <div key={n.id} className={`agent-node team-node team-remote-agent ${isManager ? 'team-remote-manager' : ''} ${who?.legacy ? 'is-reference' : ''} ${n.placeholder ? 'is-placeholder' : ''}`} style={{ left: n.x, top: n.y }}
+                  role="button" tabIndex={0} aria-label={`${label}, in ${name}'s tree. Read-only.`}
+                  {...(isManager && !who?.legacy ? grab(t.userId, t.manager) : { onPointerDown: (e) => e.stopPropagation() })}
+                  onClick={(e) => { e.stopPropagation(); if (team?.wasDragged()) return; if (!n.placeholder) setInspect({ userId: t.userId, nodeId: n.id }); }}
+                  onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && !n.placeholder) { e.preventDefault(); setInspect({ userId: t.userId, nodeId: n.id }); } }}>
+                  <div className="node-heading"><span className="node-avatar team-person-avatar">{String(n.name || n.role || '?').slice(0, 1).toUpperCase()}</span><div><span className="node-role">{n.role || 'Agent'}</span><strong>{n.placeholder ? 'Not set up yet' : (n.name || n.role)}</strong></div></div>
+                  <div className="node-model">{n.placeholder ? `${name} has not opened this project yet.` : runsOn(n)}</div>
+                  <div className="node-bottom">{who?.legacy || n.placeholder ? <span>Read-only</span> : <LiveAgentBadge projectId={linked.project.id} userId={t.userId} agentId={n.id}/>}<span className="node-bottom-actions"><span>{who?.legacy ? 'Reference' : 'Their tree'}</span></span></div>
+                </div>
+              );
+            })}
+          </React.Fragment>
         );
       })}
+      {shown && (
+        <div className="team-inspect" style={{ left: shown.x + NODE_W + 12, top: shown.y }} role="dialog" aria-label={`${shown.name || shown.role}, read-only`} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
+          <div className="team-inspect-head"><strong>{shown.name || shown.role}</strong><button type="button" className="icon-button" aria-label="Close" onClick={() => setInspect(null)}><Icon name="close" size={13}/></button></div>
+          <dl>
+            <dt>Belongs to</dt><dd>{owner?.legacy ? 'Nobody (earlier shared tree)' : memberLabel(view, owner?.member)}</dd>
+            <dt>Role</dt><dd>{shown.role || '—'}</dd>
+            <dt>Runs on</dt><dd>{runsOn(shown)}</dd>
+            {shown.effort && <><dt>Effort</dt><dd>{shown.effort}</dd></>}
+            {Number.isFinite(shown.priority) && <><dt>Priority</dt><dd>{shown.priority}</dd></>}
+          </dl>
+          <p className="team-muted">{owner?.legacy ? 'A reference from before each person had their own tree. It belongs to nobody and cannot be changed.' : 'Read-only. Only its owner can change or run it; their Manager gives it work.'}</p>
+        </div>
+      )}
     </>
   );
 }
@@ -131,6 +197,8 @@ export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onChe
             <button type="button" className="button" onClick={onChecklist}>Open checklist</button>
           </section>;
         })()}
+        <LiveTestSection projectId={project.id} nameOf={nameOf}/>
+        <LiveWorkSection projectId={project.id} nameOf={nameOf} selfId={view.userId}/>
         {onSend && <section>
           <h3>Team chat</h3>
           <TeamChat chat={view.chat?.[project.id]} view={view} onSend={onSend} onSort={onSort}/>

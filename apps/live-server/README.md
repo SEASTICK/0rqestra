@@ -1,0 +1,152 @@
+# 0rqestra Live Event Server (Live Sync)
+
+Lets the 0rqestra apps of everyone in a shared project exchange events in real time, without a
+commit, push or pull. Phase 1 carries a minimal, validated **test event** (`live.test`) to prove the
+transport, authentication and channel isolation. Phase 2 carries **what each person's agents are
+doing**: agent status, the current task, an activity feed and checklist changes. Each person keeps
+their own Manager, agents and AI subscriptions; only short status lines travel. Manager Bridge, file
+sync, Live Preview and GitHub publishing come in later phases (see the roadmap at the end).
+
+## How it works
+
+- **Transport:** one WebSocket per app session at `wss://<host>/v1/live` (Node.js 24, TypeScript,
+  the `ws` package). JSON frames; the protocol is described at the top of `src/protocol.ts`.
+- **Authentication:** the app sends its 0rqestra (Supabase) access token in the first frame, never in
+  the URL. The server asks Supabase Auth (`GET /auth/v1/user`) whether the session is valid and takes
+  the user's identity from that answer. Missing, invalid, signed-out and expired sessions are refused
+  (close codes 4008, 4001, 4002). The connection is closed when the token expires unless the app has
+  sent a renewed one. Tokens are never logged.
+- **Project channels:** one channel per shared project. Joining checks membership through Supabase
+  with the user's own token, under the same row-level security as the app (`shared_projects`,
+  `team_members`). The server holds **no secret key** and needs no database change.
+- **Permission per event:** every published event re-checks the sender's membership, and every
+  delivery re-checks the recipient's. Owners and editors may publish; viewers only receive (the
+  existing role model, `…_project_roles.sql`). Revoked access ends the subscription (`revoked`) and
+  refuses publishing. Because a signed-out token still passes the Data API until it expires, the
+  session itself is re-checked with Supabase Auth before publishing and delivering (reused for at
+  most 10 s), and a sweep every 15 s re-verifies quiet sessions and memberships. Supabase being
+  unreachable fails closed.
+- **Heartbeat and recovery:** the server pings every 15 s and drops connections that do not answer;
+  the app pings every 15 s and treats a missing pong (10 s) as a dead connection, then reconnects with
+  exponential backoff (1 s → 30 s, jitter), authenticates again and rejoins each project once, through
+  the membership check.
+- **Missed events:** the server numbers events per project and keeps the last 200 (10 minutes) in
+  memory. A rejoining app sends its epoch and last sequence number and gets what it missed; if the
+  server restarted or the gap is older, it answers `resync` and the app reloads the project's state
+  from Supabase, which stays the source of truth. Events are de-duplicated by id.
+
+## Phase 2: agents, activity and checklist
+
+- **Event kinds** (`src/protocol.ts`; any other field is refused):
+  - `agent.status`: run, task and agent ids, the agent's name and role, the engine's own task status
+    (`waiting`, `working`, `waiting_context`, `reviewing`, `done`, `unverified`, `failed`,
+    `blocked`, `stopped`), the task's title (160 characters) and a short description from the plan
+    (300), the attempt, and `rev`, an ordering number.
+  - `activity`: a task started, finished, failed, was blocked or stopped, or a run started or
+    finished, with the run, the task and agent names and the title.
+  - `checklist.changed`: a checklist item's id and new version only. Receivers re-read the checklist
+    from Supabase (`checklist_items`), which stays the source of truth.
+- **What stays on the computer:** chat and Manager conversations, prompts, terminal and model
+  output, file contents, local paths (scrubbed from titles), credentials. A task given to one agent
+  directly from its panel is a private request and travels only as "Direct request". The desktop
+  side (`apps/desktop/src/main/teams/live-work.ts`) only reads events the agent engine already
+  produces: no AI calls.
+- **Work state:** the server keeps, per project, the latest `agent.status` per task (a lower `rev`
+  never replaces a higher one) and the last 50 activity events, and sends them as `state` right
+  after each join, behind the same membership check. Finished tasks are dropped after 30 minutes,
+  everything after 12 hours. After a server restart the state is rebuilt as the apps rejoin: each
+  app sends its current agent status again on every (re)join, under stable event ids.
+- **Ordering and duplicates:** events have stable ids (a hash of their content's identity), so a
+  republished or replayed event is kept once by the server and by the apps. The apps order agent
+  status by `rev` and the feed by time. Incoming changes are never published again: only the
+  engine's own events and the user's own checklist changes are sent.
+- **Reconnecting:** while an app is disconnected its Team Bridge says the information may be out of
+  date. On rejoin it gets the work state, re-reads the checklist and briefs, and resends its own
+  agent status.
+
+## Why no Redis (yet)
+
+Phase 1 runs as a single instance: channels and the short replay history fit in memory, and a
+restart is covered by `resync`. Redis (pub/sub between instances and a shared history) becomes
+necessary when more than one instance runs; the droplet runs exactly one container.
+
+## Run locally
+
+```powershell
+npm run build -w @0rqestra/live-server
+```
+
+```powershell
+$env:SUPABASE_URL="https://wlwspolislzdkdqukdfd.supabase.co"; $env:SUPABASE_PUBLISHABLE_KEY="sb_publishable_..."; $env:PORT="8080"; npm start -w @0rqestra/live-server
+```
+
+Point an app at it with `ORQESTRA_LIVE_URL=ws://localhost:8080` (or `"liveUrl": "wss://…"` in
+`teams-config.json`). Without a configured address, Live Sync is off and the app works as before.
+The app's main process exposes `teams:live-test` / `teams:live-state` and pushes `teams:live`
+messages to the window (preload: `orqestra.teams.liveTest`, `liveState`, `onLive`).
+
+Environment: `PORT` (8080), `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and optionally
+`LIVE_ACCESS_TTL_MS` (reuse membership answers for up to this long; default 0 = check every event).
+
+## Deploy (DigitalOcean droplet)
+
+The service runs on the 0rqestra droplet (tag "Orqestra", FRA1) as one Docker container started by
+systemd (`deploy/orqestra-live.service`), listening on 127.0.0.1:8787 only. Caddy terminates TLS on
+443 with an automatic Let's Encrypt certificate and proxies to it (`deploy/Caddyfile`); ufw allows
+only 22, 80 and 443. No secrets are involved: the container gets the public Supabase URL and
+publishable key from `/etc/orqestra-live/env`.
+
+```sh
+# on this computer, from the repository root
+sh apps/live-server/deploy/bundle.sh > live-server-src.tar.gz
+scp live-server-src.tar.gz root@<droplet>:/opt/orqestra-live/
+# on the droplet, in /opt/orqestra-live after unpacking
+LIVE_HOST=<host> sh apps/live-server/deploy/setup-server.sh   # once
+sh apps/live-server/deploy/deploy.sh <tag>                    # build, start-test on :8788, switch
+```
+
+**Deploy on push to main:** `.github/workflows/live-server-deploy.yml` runs the server's tests and
+then deploys when a push to main changes `apps/live-server/**`. It streams the bundle over SSH with
+a deploy key that may only run `deploy/ci-deploy.sh` (installed as `/usr/local/bin/orqestra-live-deploy`
+and set as a forced command with `restrict` in root's `authorized_keys`), which unpacks it and runs
+`deploy.sh gh-<commit>`. It needs the repository secrets `LIVE_DEPLOY_SSH_KEY` (the deploy key's
+private half) and `LIVE_DEPLOY_KNOWN_HOSTS` (the droplet's host key line); until they exist the
+deploy step is skipped.
+
+**Restore:** `sh apps/live-server/deploy/deploy.sh --rollback` switches back to the previous image
+tag (kept in `/etc/orqestra-live/image.previous`) and restarts. `systemctl stop orqestra-live` takes
+the service down; the apps then stay in "Reconnecting…" and everything else keeps working. The
+droplet has weekly DigitalOcean backups, and the setup can be redone from these files on a fresh
+Ubuntu 24.04.
+
+## Tests
+
+`npm test` runs `src/server.test.ts` (real sockets, the real Supabase verifier against a stand-in
+Supabase over HTTP), `src/live-sync.e2e.test.mjs` (the desktop client against this server, with a
+TCP proxy that simulates a network outage), `src/live-work.e2e.test.mjs` (phase 2: two desktop apps'
+publisher and store, wired as in the app, exchanging agent status, activity and checklist changes,
+with an outage, an outsider and a removed member) and `src/protocol.test.ts`.
+
+## Roadmap and status
+
+Status words: *implemented* (code in the repository), *verified locally* (automated tests on this
+Windows computer against a stand-in Supabase), *verified live* (run against the deployed service and
+the real Supabase project, with who, where and when).
+
+- **Phase 1, Live Event Server:** implemented, verified locally (2026-12-02). Deployed on the
+  droplet at the test address `wss://201-79-3-175.sslip.io` (sslip.io: test only; production needs
+  `live.<domain>`). Verified live (2026-12-02, one Windows computer, two app profiles, two real
+  test accounts): `/healthz`, TLS, forged token refused by the real Supabase, both accounts
+  connected and exchanged test events in both directions; when the service was restarted for the
+  phase 2 deploy, both apps reconnected and authenticated again by themselves. **Not yet verified
+  live:** reconnect after a real network outage (the attempt did not reach the apps), timing of
+  revoked membership and of sign-out, and an outside account being refused.
+- **Phase 2, agents, activity and checklist:** implemented, verified locally (2026-12-02: protocol,
+  server, desktop unit tests and an end-to-end test of two apps against the real server, including
+  an outage, an outsider and a removed member). Deployed on the droplet (2026-12-02, image
+  `orqestra-live:p2-202612021855`; the phase 1 image is kept for `--rollback`): `/healthz`, TLS and
+  a forged token refused by the real Supabase checked from outside. **Not yet verified live** with
+  two real accounts on two computers running a phase 2 build of the app.
+- **Phase 3, Manager Bridge:** not started.
+- **Phase 4, file sync and Live Preview:** not started.
+- **Phase 5, GitHub publishing:** not started.

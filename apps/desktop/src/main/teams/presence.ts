@@ -32,8 +32,11 @@ export type ConnectionState = "connecting" | "live" | "reconnecting" | "unavaila
 
 export interface ProjectPresence {
   connection: ConnectionState;
-  // Only meaningful when connection is "live".
+  // Only meaningful when connection is "live". online: everyone connected now; away: those of them
+  // whose computer is idle (still connected). Presence is about the app connection only, never about
+  // whether their agents are running.
   online: string[];
+  away: string[];
   // Whether this computer is publishing presence (signed in and not idle).
   publishing: boolean;
   problem: string | null;
@@ -95,6 +98,8 @@ interface Channel {
   synced: boolean;
   presence: Map<string, unknown[]>;
   tracked: boolean;
+  // The state last tracked on a project channel ("online" or "away").
+  trackedState?: string | undefined;
   problem: string | null;
 }
 
@@ -209,8 +214,8 @@ export class PresenceHub {
     this.changed();
   }
 
-  // Whether this person is active on this computer. Inactive withdraws their presence everywhere
-  // (they show offline) but keeps watching their teammates.
+  // Whether this person is active on this computer. Inactive keeps their presence, marked Away, and
+  // keeps watching their teammates.
   setActive(active: boolean): void {
     if (this.active === active) return;
     this.active = active;
@@ -249,6 +254,7 @@ export class PresenceHub {
       out[t.projectId] = {
         connection,
         online: connection === "live" ? chans.filter((c) => c.kind === "presence" && [...c.presence.values()].some((metas) => metas.length > 0)).map((c) => c.memberId) : [],
+        away: connection === "live" ? chans.filter((c) => c.kind === "presence" && !c.isSelf && isAway([...c.presence.values()].flat())).map((c) => c.memberId) : [],
         publishing: this.active && this.open && chans.some((c) => c.isSelf && c.tracked),
         problem: denied?.problem ?? (connection === "unavailable" ? "The connection to the Teams server is down." : null),
       };
@@ -349,6 +355,7 @@ export class PresenceHub {
     ch.synced = false;
     ch.joinRef = null;
     ch.tracked = false;
+    ch.trackedState = undefined;
     ch.presence.clear();
   }
 
@@ -422,12 +429,13 @@ export class PresenceHub {
       }
       return;
     }
-    if (this.active && !ch.tracked) {
-      this.push(ch.topic, "presence", { type: "presence", event: "track", payload: { session: this.deps.sessionKey } }, ch.joinRef);
+    // Connected: always tracked, Online while active and Away while this computer is idle. Tracking again
+    // replaces this session's state; disconnecting, or the presence expiring, is Offline.
+    const state = this.active ? "online" : "away";
+    if (!ch.tracked || ch.trackedState !== state) {
+      this.push(ch.topic, "presence", { type: "presence", event: "track", payload: { session: this.deps.sessionKey, state } }, ch.joinRef);
       ch.tracked = true;
-    } else if (!this.active && ch.tracked) {
-      this.push(ch.topic, "presence", { type: "presence", event: "untrack" }, ch.joinRef);
-      ch.tracked = false;
+      ch.trackedState = state;
     }
   }
 
@@ -491,7 +499,7 @@ export class PresenceHub {
         if (ch.kind === "inbox" && payload.event === "friends_changed") this.deps.onFriendsChanged?.();
         if (ch.kind === "briefs" && payload.event === "message_added") this.deps.onChat?.(ch.projectId);
         if (ch.kind === "briefs" && payload.event === "checklist_changed") this.deps.onChecklist?.(ch.projectId);
-        if (ch.kind === "briefs" && payload.event === "tree_changed") this.deps.onTree?.(ch.projectId);
+        if (ch.kind === "briefs" && (payload.event === "tree_changed" || payload.event === "member_tree_changed")) this.deps.onTree?.(ch.projectId);
         return;
       case "presence_diff": {
         if (ch.kind !== "presence") return;
@@ -572,6 +580,12 @@ export class PresenceHub {
       this.deps.onFriends?.(friends);
     }
   }
+}
+
+// A teammate is Away on the bridge when every session they have is idle; one active session is Online.
+// Sessions from an older app (no state) count as Online.
+export function isAway(metas: unknown[]): boolean {
+  return metas.length > 0 && metas.every((m) => (m as { state?: unknown } | null)?.state === "away");
 }
 
 function metasOf(value: unknown): unknown[] {

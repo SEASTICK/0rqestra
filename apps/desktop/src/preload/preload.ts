@@ -167,6 +167,16 @@ contextBridge.exposeInMainWorld("orqestra", {
       ipcRenderer.removeAllListeners("teams:event");
       ipcRenderer.on("teams:event", (_event, message: unknown) => listener(message));
     },
+    // Live Sync phase 1 (main/teams/live-sync.ts): a test event to a shared project, the connection
+    // state, and incoming events ({ type: "event" | "state" | "resync" }).
+    liveTest: (sharedProjectId: string, message: string) => ipcRenderer.invoke("teams:live-test", String(sharedProjectId), String(message ?? "").slice(0, 500)),
+    liveState: () => ipcRenderer.invoke("teams:live-state"),
+    // Live Sync phase 2: teammates' agents and the activity feed of a shared project.
+    liveWork: (sharedProjectId: string) => ipcRenderer.invoke("teams:live-work", String(sharedProjectId)),
+    onLive: (listener: (message: unknown) => void) => {
+      ipcRenderer.removeAllListeners("teams:live");
+      ipcRenderer.on("teams:live", (_event, message: unknown) => listener(message));
+    },
   },
   // An agent's Capabilities tab (main/capabilities): skills on this computer and which agent has them,
   // by the agent's permanent key. Files are chosen in the system dialog or dropped as text.

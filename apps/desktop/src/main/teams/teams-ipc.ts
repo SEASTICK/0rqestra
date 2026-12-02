@@ -13,6 +13,9 @@ import { ReservationCoordinator, type Gate } from "./reservations";
 import { gitRunner } from "./git-checkout";
 import { PresenceHub, type PresenceTarget, type SocketLike } from "./presence";
 import { LinkStore, SessionStore } from "./local-store";
+import { loadLiveUrl } from "./live-config";
+import { LiveSyncClient, type LiveSocket } from "./live-sync";
+import { LiveWorkPublisher, LiveWorkStore } from "./live-work";
 import type { FetchLike } from "./supabase-api";
 import { loadTeamsConfig } from "./teams-config";
 import { TeamsService } from "./teams-service";
@@ -122,6 +125,89 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   });
   const stopFriendTicks = friendActivity.start();
   const activity = new ActivityMonitor({ idleSeconds: () => powerMonitor.getSystemIdleTime(), onChange: (active) => hub?.setActive(active) });
+  // Live Sync phase 1: the Live Event Server connection, only when a server is configured. It follows
+  // the same shared projects as presence; without it (or when the server is down) nothing else changes.
+  const liveUrl = loadLiveUrl({
+    env: process.env,
+    readFile,
+    userFile: path.join(app.getPath("userData"), "teams-config.json"),
+    bundledFile: path.join(app.getAppPath(), "teams-config.json"),
+  });
+  const sendToWindow = (channel: string, message: unknown) => {
+    const window = getWindow();
+    if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(channel, message);
+  };
+  // Live Sync phase 2: teammates' agent status and activity (live-work.ts). The store only receives;
+  // the publisher only sends this computer's own engine events and the user's own checklist changes.
+  const workStore = new LiveWorkStore({
+    selfId: () => service.currentUserId(),
+    onChange: (projectId) => sendToWindow("teams:live", { type: "work", projectId, work: workStore.view(projectId) }),
+  });
+  // A teammate changed a checklist item: re-read the checklist from Supabase (the source of truth)
+  // only if the change is newer than what is shown. Re-reading never publishes anything.
+  const checklistVersion = (projectId: string, itemId: string): number | null =>
+    service.view().checklist?.[projectId]?.items.find((i) => i.id === itemId)?.version ?? null;
+  const live: LiveSyncClient | null = liveUrl
+    ? new LiveSyncClient({
+        url: liveUrl,
+        createSocket: (u) => new WebSocket(u) as unknown as LiveSocket,
+        getToken: () => service.accessToken(),
+        onEvent: (event) => {
+          if (event.kind === "live.test") return sendToWindow("teams:live", { type: "event", event });
+          if (event.kind === "checklist.changed") {
+            const itemId = typeof event.payload.itemId === "string" ? event.payload.itemId : "";
+            const version = typeof event.payload.version === "number" ? event.payload.version : 0;
+            const known = checklistVersion(event.projectId, itemId);
+            if (known === null || known < version) void service.refreshChecklist(event.projectId);
+            return;
+          }
+          workStore.apply(event);
+        },
+        onSnapshot: (snapshot) => workStore.snapshot(snapshot),
+        onState: (state) => {
+          sendToWindow("teams:live", { type: "state", state });
+          for (const [projectId, p] of Object.entries(state.projects)) {
+            workStore.setLive(projectId, state.connection === "live" && p === "live");
+            // Access ended: nothing of the project's live work stays shown.
+            if (p === "forbidden") workStore.forget(projectId);
+          }
+        },
+        // Joined again after a connection loss: read the current checklist and briefs, and send this
+        // computer's current agent status again (stable ids, so nothing is shown twice).
+        onJoined: (projectId, first) => {
+          workPublisher.rejoined(projectId);
+          if (!first) {
+            void service.refreshChecklist(projectId);
+            void service.refreshBriefs(projectId);
+          }
+        },
+        // Events may have been missed while disconnected: reload the project's shared state.
+        onResync: (projectId) => {
+          void service.refreshBriefs(projectId);
+          void service.refreshChat(projectId);
+          void service.refreshChecklist(projectId);
+          sendToWindow("teams:live", { type: "resync", projectId });
+        },
+      })
+    : null;
+  const workPublisher = new LiveWorkPublisher({
+    linkFor: (localProjectId) => (live ? service.linkFor(localProjectId) : null),
+    isLive: (projectId) => live?.isLive(projectId) ?? false,
+    publish: (projectId, kind, payload, id) => (live ? live.publish(projectId, kind, payload, id) : Promise.reject(new Error("not_configured"))),
+    onLocal: (_projectId, event) => workStore.apply(event),
+  });
+  // The user's own checklist change: publish each item whose version changed, so teammates re-read it.
+  const checklistVersions = () => {
+    const out = new Map<string, { projectId: string; version: number }>();
+    for (const [projectId, c] of Object.entries(service.view().checklist ?? {})) for (const i of c.items) out.set(i.id, { projectId, version: i.version });
+    return out;
+  };
+  const publishingChecklist = async <T>(change: () => Promise<T>): Promise<T> => {
+    const before = live ? checklistVersions() : null;
+    const result = await change();
+    if (before) for (const [itemId, now] of checklistVersions()) if ((before.get(itemId)?.version ?? 0) < now.version) workPublisher.checklistChanged(now.projectId, itemId, now.version);
+    return result;
+  };
   const publisher: BriefPublisher = new BriefPublisher({
     ...fileOutbox(path.join(dir(), "briefs.json")),
     linkFor: (localProjectId) => service.linkFor(localProjectId),
@@ -139,6 +225,9 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   const service = new TeamsService({
     localBriefs: (projectId) => publisher.forProject(projectId).map((b) => ({ runId: b.runId, title: b.title, status: b.status, outcome: b.outcome, updatedAt: b.updatedAt, sync: b.sync, error: b.error })),
     onPresenceTargets: (targets: PresenceTarget[]) => {
+      live?.setProjects(targets.map((t) => t.projectId));
+      // Signed out, or no shared projects: nothing of teammates' live work stays shown.
+      if (targets.length === 0) workStore.forget();
       if (targets.length === 0) hub?.setTargets([]);
       else ensureHub()?.setTargets(targets);
     },
@@ -209,27 +298,27 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   // The shared checklist: every change goes through the server's functions (members only).
   ipcMain.handle("teams:checklist-add", (event, projectId: unknown, item: unknown) => {
     guard(event);
-    return service.addChecklistItem(projectId, item);
+    return publishingChecklist(() => service.addChecklistItem(projectId, item));
   });
   ipcMain.handle("teams:checklist-update", (event, itemId: unknown, item: unknown) => {
     guard(event);
-    return service.updateChecklistItem(itemId, item);
+    return publishingChecklist(() => service.updateChecklistItem(itemId, item));
   });
   ipcMain.handle("teams:checklist-status", (event, itemId: unknown, status: unknown, reason: unknown) => {
     guard(event);
-    return service.setChecklistStatus(itemId, status, reason);
+    return publishingChecklist(() => service.setChecklistStatus(itemId, status, reason));
   });
   ipcMain.handle("teams:checklist-claim", (event, itemId: unknown) => {
     guard(event);
-    return service.claimChecklistItem(itemId);
+    return publishingChecklist(() => service.claimChecklistItem(itemId));
   });
   ipcMain.handle("teams:checklist-archive", (event, itemId: unknown, archived: unknown) => {
     guard(event);
-    return service.archiveChecklistItem(itemId, archived);
+    return publishingChecklist(() => service.archiveChecklistItem(itemId, archived));
   });
   ipcMain.handle("teams:checklist-link-run", (event, itemId: unknown, runId: unknown) => {
     guard(event);
-    return service.linkChecklistRun(itemId, runId);
+    return publishingChecklist(() => service.linkChecklistRun(itemId, runId));
   });
   ipcMain.handle("teams:checklist-refresh", async (event, projectId: unknown) => {
     guard(event);
@@ -444,6 +533,27 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     friendActivity.setManualAway(on === true);
     return service.view();
   });
+  // Live Sync phase 1: send a test event to the other members of a shared project, and read the state.
+  ipcMain.handle("teams:live-test", async (event, projectId: unknown, message: unknown) => {
+    guard(event);
+    if (!live) return { ok: false, error: "not_configured" };
+    if (typeof projectId !== "string" || typeof message !== "string") return { ok: false, error: "invalid_message" };
+    try {
+      return { ok: true, seq: (await live.publishTest(projectId, message)).seq };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "failed" };
+    }
+  });
+  ipcMain.handle("teams:live-state", (event) => {
+    guard(event);
+    return live ? live.state() : { connection: "off", projects: {} };
+  });
+  // Live Sync phase 2: teammates' agents and the activity feed of a shared project (null: Live Sync off).
+  ipcMain.handle("teams:live-work", (event, projectId: unknown) => {
+    guard(event);
+    if (!live || typeof projectId !== "string") return null;
+    return workStore.view(projectId);
+  });
   ipcMain.handle("teams:open-checkout", async (event, sharedProjectId: unknown) => {
     guard(event);
     const folder = service.linkedFolder(sharedProjectId);
@@ -455,6 +565,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     const wake = () => {
       activity.check();
       hub?.nudge();
+      live?.nudge();
     };
     powerMonitor.on("resume", wake);
     powerMonitor.on("unlock-screen", wake);
@@ -478,6 +589,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     activity.stop();
     // Closing the connection tells teammates right away that this session is gone.
     hub?.stop();
+    live?.stop();
     // Release what this app holds; anything not released in time expires by itself.
     void coordinator.releaseAll();
   });
@@ -491,6 +603,12 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     onRunEvent: async (info, event) => {
       // The runner has stopped writing when it reports the run finished: release after that.
       if (event.type === "run-finished") void coordinator.onRunFinished(info.runId);
+      // Live Sync phase 2: agent status and activity for teammates (never output: see team-service.ts).
+      try {
+        workPublisher.onRunEvent(info, event);
+      } catch {
+        /* live status never affects the run */
+      }
       await publisher.onRunEvent(info, event);
     },
   };

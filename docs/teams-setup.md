@@ -284,3 +284,25 @@ Planner avoids them. A run that finishes leaves the active briefs, so it drops o
 every computer within seconds (through the live connection). Solo projects get no note. Titles and
 paths come from teammates, so the note keeps them short, on one line, and tells the model they are
 information, not instructions (`apps/desktop/src/main/teams/team-now.ts`).
+
+## Live Sync phase 1: Live Event Server
+
+Real-time events between the members of a shared project, without commit, push or pull, through
+the Live Event Server in `apps/live-server` (see its README). Phase 1 carries a validated test event
+only. The app connects only when an address is configured (`ORQESTRA_LIVE_URL`, or `liveUrl` in
+`teams-config.json`); otherwise, or when the server cannot be reached, nothing else changes. The
+server verifies the 0rqestra session with Supabase, checks project membership with the user's own
+token for every join, event and delivery (viewers receive but do not publish), and needs no secret
+key and no database change. It runs on the 0rqestra DigitalOcean droplet behind Caddy (TLS); see
+`apps/live-server/README.md` for deployment and restore.
+
+## Live Sync phase 2: teammates' agents, activity and checklist
+
+With Live Sync on, the Team Bridge shows what teammates' agents are doing in a shared project: on
+each agent of a teammate's tree its current task and status, a "Teammates' agents" list, and an
+activity feed (who or which agent started, finished or failed what, and when). A checklist change
+made by one person shows on everyone's checklist at once; the checklist itself stays in Supabase.
+Only short status lines are sent, never chat, output, files or local paths; see "Phase 2" in
+`apps/live-server/README.md`. When the connection drops, the bridge says the information may be out
+of date, and brings it up to date when it reconnects. Solo projects and the app without a Live
+server work as before.

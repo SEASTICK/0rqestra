@@ -1,0 +1,62 @@
+name: Deploy Live Event Server
+
+# Deploys apps/live-server to the 0rqestra droplet when main changes it, after its tests pass.
+# The deploy key may only run /usr/local/bin/orqestra-live-deploy on the droplet (a forced command),
+# which start-tests the new image before switching; a rollback is deploy.sh --rollback on the droplet.
+# Until the repository secrets LIVE_DEPLOY_SSH_KEY and LIVE_DEPLOY_KNOWN_HOSTS exist, the deploy step
+# is skipped. See apps/live-server/README.md, "Deploy on push to main".
+
+on:
+  push:
+    branches: [main]
+    paths: ['apps/live-server/**', '.github/workflows/live-server-deploy.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-server-deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck -w @0rqestra/live-server
+      - run: npx vitest run apps/live-server
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HAS_KEY: ${{ secrets.LIVE_DEPLOY_SSH_KEY != '' && secrets.LIVE_DEPLOY_KNOWN_HOSTS != '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Deploy key not set up yet
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::LIVE_DEPLOY_SSH_KEY / LIVE_DEPLOY_KNOWN_HOSTS are not set; the Live Event Server was not deployed."
+      - name: Deploy to the droplet
+        if: env.HAS_KEY == 'true'
+        env:
+          KEY: ${{ secrets.LIVE_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.LIVE_DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ vars.LIVE_DEPLOY_HOST || '201.79.3.175' }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          sh apps/live-server/deploy/bundle.sh | ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "root@$HOST" "gh-${GITHUB_SHA::12}"
+          rm -f ~/.ssh/deploy_key
+      - name: Check the deployed service
+        if: env.HAS_KEY == 'true'
+        run: curl -fsS --retry 5 --retry-delay 3 "${{ vars.LIVE_HEALTH_URL || 'https://201-79-3-175.sslip.io/healthz' }}"

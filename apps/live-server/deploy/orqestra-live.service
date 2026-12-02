@@ -1,0 +1,25 @@
+# systemd unit for the 0rqestra Live Event Server on the droplet. The container listens on
+# 127.0.0.1:8787 only; Caddy terminates TLS on 443 and proxies to it. The image tag to run is in
+# /etc/orqestra-live/image (IMAGE=orqestra-live:<tag>), so a rollback is: set the previous tag, restart.
+[Unit]
+Description=0rqestra Live Event Server
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/orqestra-live/image
+ExecStartPre=-/usr/bin/docker rm -f orqestra-live
+ExecStart=/usr/bin/docker run --rm --name orqestra-live \
+  --env-file /etc/orqestra-live/env \
+  -p 127.0.0.1:8787:8080 \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  --memory 512m --pids-limit 256 \
+  --log-driver journald \
+  ${IMAGE}
+ExecStop=/usr/bin/docker stop -t 10 orqestra-live
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

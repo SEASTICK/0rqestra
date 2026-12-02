@@ -176,7 +176,26 @@
 .team-bridge-avatar{background:light-dark(#eef3fb,#253042);color:light-dark(#2f5b9a,#9fbde8)}
 .team-node .node-bottom{margin-top:8px}
 .team-dot-online{background:light-dark(#2f9a55,#5fcf8a)!important}
-.team-dot-offline,.team-dot-away{background:light-dark(#b9b9b9,#5a5a5a)!important}
+.team-dot-offline{background:light-dark(#b9b9b9,#5a5a5a)!important}
+.team-dot-away{background:light-dark(#d29a2a,#e6b955)!important}
+/* Each member's own tree: a compact name and status above every Manager; teammates' trees read-only. */
+.manager-label{position:absolute;display:flex;align-items:center;justify-content:center;gap:6px;height:22px;font-size:11.5px;line-height:22px;white-space:nowrap;pointer-events:none;z-index:2}
+.manager-label .status-dot{width:7px;height:7px;flex:none}
+.manager-label-name{font-weight:600;max-width:150px;overflow:hidden;text-overflow:ellipsis}
+.manager-label-status{color:var(--shell-muted)}
+.manager-label.is-reference .manager-label-name{font-weight:500;color:var(--shell-muted)}
+.team-remote-agent{cursor:default;border-style:dashed;opacity:.94}
+.team-remote-agent:focus-visible{outline:2px solid var(--accent,#3a7);outline-offset:2px}
+.team-remote-manager{cursor:grab}
+.team-remote-agent.is-reference{opacity:.7}
+.team-remote-agent.is-placeholder{opacity:.7}
+.team-remote-edge{stroke-dasharray:3 4;opacity:.75}
+.team-inspect{position:absolute;z-index:5;width:240px;padding:10px 12px;border:1px solid var(--shell-line);border-radius:10px;background:var(--shell-surface,Canvas);box-shadow:0 6px 24px rgba(0,0,0,.14);font-size:12px}
+.team-inspect-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.team-inspect dl{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;margin:0 0 6px}
+.team-inspect dt{color:var(--shell-muted)}
+.team-inspect dd{margin:0;overflow-wrap:anywhere}
+.legacy-tree-note{position:absolute;left:50%;bottom:52px;transform:translateX(-50%);z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:min(720px,calc(100% - 32px));padding:8px 12px;border:1px solid var(--shell-line);border-radius:10px;background:var(--shell-surface,Canvas);font-size:12px}
 .team-dot-connecting,.team-dot-reconnecting{background:light-dark(#c99a2e,#e2bd64)!important}
 .team-dot-unavailable{background:light-dark(#c25b4a,#e48b7c)!important}
 .team-bridge-body section{padding:12px 0;border-bottom:1px solid var(--shell-line)}

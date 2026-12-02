@@ -1,0 +1,6 @@
+# /etc/caddy/Caddyfile. {$LIVE_HOST} is set in /etc/default/caddy (for example
+# 201-79-3-175.sslip.io for testing, live.<domain> in production; its DNS must point at the droplet).
+# Caddy fetches and renews the Let's Encrypt certificate and proxies WebSockets as they are.
+{$LIVE_HOST} {
+	reverse_proxy 127.0.0.1:8787
+}

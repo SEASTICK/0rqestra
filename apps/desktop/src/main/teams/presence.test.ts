@@ -130,16 +130,28 @@ describe("presence over private Realtime channels", () => {
     expect(h.last()[P]!.online).toEqual([ANN]);
   });
 
-  it("withdraws presence when inactive and publishes again when active, without leaving", async () => {
+  it("stays connected while idle and marks itself Away, then Online again, without leaving", async () => {
     const h = await connected();
     h.s.acceptJoins();
+    expect(h.s.sent.filter((m) => m.event === "presence").at(-1)).toMatchObject({ payload: { event: "track", payload: { state: "online" } } });
     h.hub.setActive(false);
-    expect(h.s.sent.at(-1)).toMatchObject({ event: "presence", payload: { event: "untrack" } });
+    expect(h.s.sent.at(-1)).toMatchObject({ event: "presence", payload: { event: "track", payload: { state: "away" } } });
+    expect(h.s.sent.some((m) => m.event === "presence" && (m.payload as { event?: string }).event === "untrack")).toBe(false);
     expect(h.last()[P]).toMatchObject({ connection: "live", publishing: false });
     expect(h.s.sent.some((m) => m.event === "phx_leave")).toBe(false);
     h.hub.setActive(true);
-    expect(h.s.sent.at(-1)).toMatchObject({ event: "presence", payload: { event: "track" } });
+    expect(h.s.sent.at(-1)).toMatchObject({ event: "presence", payload: { event: "track", payload: { state: "online" } } });
     expect(h.last()[P]!.publishing).toBe(true);
+  });
+
+  it("shows a teammate Away while all their sessions are idle, Online with one active, Offline when gone", async () => {
+    const h = await connected();
+    h.s.acceptJoins({ [`realtime:${presenceTopic(P, ANN)}`]: { a: { metas: [{ phx_ref: "r1", session: "s1", state: "away" }] } } });
+    expect(h.last()[P]).toMatchObject({ online: [ANN], away: [ANN] });
+    h.s.serverSends({ topic: `realtime:${presenceTopic(P, ANN)}`, event: "presence_diff", payload: { joins: { b: { metas: [{ phx_ref: "r2", session: "s2", state: "online" }] } }, leaves: {} } });
+    expect(h.last()[P]).toMatchObject({ online: [ANN], away: [] });
+    h.s.serverSends({ topic: `realtime:${presenceTopic(P, ANN)}`, event: "presence_diff", payload: { joins: {}, leaves: { a: { metas: [{ phx_ref: "r1" }] }, b: { metas: [{ phx_ref: "r2" }] } } } });
+    expect(h.last()[P]).toMatchObject({ online: [], away: [] });
   });
 
   it("shows Reconnecting when the connection drops, Status unavailable after a while, and recovers", async () => {

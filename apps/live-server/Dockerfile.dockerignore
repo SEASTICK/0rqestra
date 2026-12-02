@@ -1,0 +1,6 @@
+# Used by BuildKit for apps/live-server/Dockerfile (paths are relative to the repository root).
+**/node_modules
+**/dist
+**/release
+apps/desktop
+.git

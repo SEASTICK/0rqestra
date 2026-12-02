@@ -1,0 +1,19 @@
+{
+  "name": "@0rqestra/live-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "0rqestra Live Event Server: authenticated real-time project channels for shared projects (Live Sync phase 1).",
+  "main": "dist/main.js",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "ws": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/ws": "8.18.2"
+  }
+}
