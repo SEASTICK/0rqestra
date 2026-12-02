@@ -45,6 +45,8 @@ export interface TextCliOptions {
   idleMs?: number;
   // Where "a chat worked" is remembered between starts (a small JSON file). Optional.
   stateFile?: string;
+  // Written by the sign-in window when the tool's own login command finished without an error.
+  signInMarker?: string;
 }
 
 export const MAX_TEXT_PROMPT_CHARS = 24_000;
@@ -162,7 +164,8 @@ export class TextCliAdapter implements ProviderAdapter {
     }
     const local = spec.localLogin(this.options.env ?? toolEnvironment.env());
     const verified = this.verified();
-    const signedIn = verified || Boolean(local);
+    const marked = Boolean(this.options.signInMarker && fs.existsSync(this.options.signInMarker));
+    const signedIn = verified || marked || Boolean(local);
     return {
       ...base, ...found, installed: true, version: versionText, signedIn, subscription: signedIn,
       plan: local && local.who ? `@${local.who}` : null,
@@ -237,11 +240,19 @@ export class TextCliAdapter implements ProviderAdapter {
         return finish({ type: "completed", text: answer, usage: null, limits: [] });
       }
       const c = classifyText(spec, `${stderr}\n${answer}`);
-      if (c.reason === "not_signed_in") this.remember(false);
+      if (c.reason === "not_signed_in") {
+        this.remember(false);
+        if (this.options.signInMarker) try { fs.rmSync(this.options.signInMarker, { force: true }); } catch { /* status says signed in until it is gone */ }
+      }
       if (code === 0 && !answer) return finish({ type: "failed", reason: "provider_error", message: `${spec.name} answered with nothing.`, text });
       finish({ type: "failed", reason: c.reason === "provider_error" && code !== null && code !== 0 ? "crashed" : c.reason, message: c.reason === "provider_error" ? `${spec.name} stopped without an answer (exit ${code}). ${c.message}`.trim() : c.message, text });
     });
     child.stdin?.on("error", () => {});
     child.stdin?.end();
   }
+}
+
+// Where the sign-in window marks a finished `kimi login` (see accounts/terminal.ts).
+export function kimiSignInMarker(userData: string): string {
+  return path.join(userData, "kimi-signed-in.marker");
 }

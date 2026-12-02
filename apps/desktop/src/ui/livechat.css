@@ -180,6 +180,7 @@
 .team-dot-away{background:light-dark(#d29a2a,#e6b955)!important}
 /* Each member's own tree: a compact name and status above every Manager; teammates' trees read-only. */
 .manager-label{position:absolute;display:flex;align-items:center;justify-content:center;gap:6px;height:22px;font-size:11.5px;line-height:22px;white-space:nowrap;pointer-events:none;z-index:2}
+.manager-label.is-clickable{pointer-events:auto;cursor:pointer;border-radius:6px}.manager-label.is-clickable:hover,.manager-label.is-clickable:focus-visible{text-decoration:underline}
 .manager-label .status-dot{width:7px;height:7px;flex:none}
 .manager-label-name{font-weight:600;max-width:150px;overflow:hidden;text-overflow:ellipsis}
 .manager-label-status{color:var(--shell-muted)}

@@ -1,7 +1,8 @@
+import { folderChoices } from "../folders/folders-ipc";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { app, clipboard, dialog, ipcMain, net, powerMonitor, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { app, clipboard, ipcMain, net, powerMonitor, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { toolEnvironment } from "../providers/tool-env";
 import type { Plan } from "../team/plan";
 import type { TeamEvent } from "../team/runner";
@@ -23,7 +24,7 @@ import { gitSpawner } from "./shared-checkout";
 import { reposFolder } from "../github/repos-folder";
 
 // Electron wiring for Teams. Every request is accepted only from the app's own window. The window
-// never sends a folder path: folders are chosen in the system dialog opened here, and the window
+// never sends a folder path: folders are chosen in the app's folder menu (main lists them, the window sends an id), and the window
 // refers to the result by an id. Tokens stay in this process; the session is encrypted with the
 // operating system's key store (safeStorage) before it is written to disk.
 
@@ -210,8 +211,9 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   };
   const publisher: BriefPublisher = new BriefPublisher({
     ...fileOutbox(path.join(dir(), "briefs.json")),
-    linkFor: (localProjectId) => service.linkFor(localProjectId),
-    branchOf: (folder) => service.branchOf(folder),
+    // The loggbok needs only the shared project, so a project shared without a folder also publishes.
+    linkFor: (localProjectId) => service.sharedLinkFor(localProjectId),
+    branchOf: (folder) => (folder ? service.branchOf(folder) : Promise.resolve(null)),
     send: (state) => service.publishBrief(state),
     currentUserId: () => service.currentUserId(),
     onChange: () => service.notifyLocalBriefs(),
@@ -417,15 +419,10 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     await service.refreshTrees(typeof sharedProjectId === "string" ? sharedProjectId : undefined);
     return service.view();
   });
-  // Opens the system folder dialog. Returns null when the user cancels.
-  ipcMain.handle("teams:choose-checkout", async (event) => {
+  // The checkout chosen in the app's own folder menu (by id; the window never sends a path).
+  ipcMain.handle("teams:choose-checkout", async (event, choiceId: unknown) => {
     guard(event);
-    const window = getWindow();
-    const options = { title: "Choose your checkout of the repository", properties: ["openDirectory" as const] };
-    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
-    const folder = result.filePaths[0];
-    if (result.canceled || result.filePaths.length !== 1 || !folder) return null;
-    return service.inspectFolder(folder);
+    return service.inspectFolder(folderChoices.resolve(choiceId));
   });
   // The project's own git checkout, from the folders it already works in: no folder dialog. Null when
   // none of them is a git repository with a GitHub remote.
@@ -450,6 +447,33 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   ipcMain.handle("teams:register-project", (event, payload: unknown) => {
     guard(event);
     return service.registerProject(payload);
+  });
+  // The loggbok line for work done with the Manager in a shared project (a short title, and when it
+  // ends a short outcome). Best effort: a failure never disturbs the chat.
+  ipcMain.handle("teams:log-activity", async (event, localProjectId: unknown, runId: unknown, seq: unknown, status: unknown, title: unknown, outcome: unknown) => {
+    guard(event);
+    if (typeof localProjectId !== "string" || typeof runId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(runId)) return false;
+    if (typeof seq !== "number" || !Number.isInteger(seq) || seq < 1 || seq > 100) return false;
+    if (typeof status !== "string" || !["in_progress", "completed", "stopped", "failed"].includes(status)) return false;
+    const cleanTitle = typeof title === "string" ? title.replace(/\s+/g, " ").trim().slice(0, 140) : "";
+    if (!cleanTitle) return false;
+    const cleanOutcome = typeof outcome === "string" ? outcome.replace(/\s+/g, " ").trim().slice(0, 300) || null : null;
+    const link = service.sharedLinkFor(localProjectId);
+    if (!link) return false;
+    try {
+      await service.publishBrief({ projectId: link.sharedProjectId, runId, seq, status, title: cleanTitle, branch: null, paths: [], outcome: cleanOutcome });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  ipcMain.handle("teams:set-avatar", (event, avatar: unknown) => {
+    guard(event);
+    return service.setMyAvatar(avatar);
+  });
+  ipcMain.handle("teams:link-without-checkout", (event, sharedProjectId: unknown, localProjectId: unknown) => {
+    guard(event);
+    return service.linkWithoutCheckout(sharedProjectId, localProjectId);
   });
   ipcMain.handle("teams:link-checkout", (event, payload: unknown) => {
     guard(event);
@@ -508,6 +532,10 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   ipcMain.handle("teams:teammate-work", (event, projectId: unknown, userId: unknown) => {
     guard(event);
     return service.teammateWork(projectId, userId);
+  });
+  ipcMain.handle("teams:logbook", (event, projectId: unknown, userId: unknown) => {
+    guard(event);
+    return service.logbook(projectId, userId);
   });
   // Input in the window (throttled there): resets an automatic Idle or Away to Online.
   ipcMain.handle("teams:activity", (event) => {

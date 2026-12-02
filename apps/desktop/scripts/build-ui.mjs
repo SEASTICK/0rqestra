@@ -67,9 +67,11 @@ modules.updateGate = compile('update-gate.mjs', plain);
 modules.storageKeys = compile('storage-keys.mjs', plain);
 modules.accountsUI = compile('AccountsSetup.jsx', jsx);
 modules.accountSetup = compile('account-setup.mjs', plain);
-modules.teamsUI = compile('TeamsPage.jsx', jsx);
 modules.friendsUI = compile('FriendsPage.jsx', jsx);
 modules.projectHomeUI = compile('ProjectHome.jsx', jsx);
+modules.avatarsUI = compile('Avatars.jsx', jsx);
+modules.logbookUI = compile('Logbook.jsx', jsx);
+modules.folderMenuUI = compile('FolderMenu.jsx', jsx);
 modules.teamsText = compile('teams-ui.mjs', plain);
 modules.teamBridge = compile('TeamBridge.jsx', jsx);
 modules.liveTestUI = compile('LiveTest.jsx', jsx);
@@ -90,7 +92,6 @@ modules.paneLayout = compile('pane-layout.mjs', plain);
 modules.menuPlacement = compile('menu-placement.mjs', plain);
 modules.workSteps = compile('work-steps.mjs', plain);
 modules.runReviewUI = compile('RunReview.jsx', jsx);
-modules.teamsCheckoutUI = compile('TeamsCheckout.jsx', jsx);
 modules.sharedTree = compile('shared-tree.mjs', plain);
 modules.checklistUI = compile('ChecklistPanel.jsx', jsx);
 modules.shareProjectUI = compile('ShareProject.jsx', jsx);
@@ -98,7 +99,6 @@ modules.canvasImportUI = compile('CanvasImport.jsx', jsx);
 modules.backupAgentsUI = compile('BackupAgents.jsx', jsx);
 modules.backupHelpers = compile('backup-ui.mjs', plain);
 modules.capabilitiesHelpers = compile('capabilities-ui.mjs', plain);
-modules.getStartedUI = compile('GetStarted.jsx', jsx);
 modules.onboarding = compile('onboarding.mjs', plain);
 modules.addAIUI = compile('AddAI.jsx', jsx);
 modules.addAIHelpers = compile('add-ai-ui.mjs', plain);
@@ -106,7 +106,7 @@ modules.agentsUI = compile('AgentsPage.jsx', jsx);
 modules.agentsHelpers = compile('agents-ui.mjs', plain);
 
 const aliases = {
-  './UpdateDialog.jsx': 'updateUI', './camera.mjs': 'camera', './tree-rules.mjs': 'treeRules', './update-gate.mjs': 'updateGate', './storage-keys.mjs': 'storageKeys', './Shell.jsx': 'shell', './theme.mjs': 'theme', './launch.mjs': 'launch', './LiveChat.jsx': 'liveChatUI', './live-chat.mjs': 'liveChat', './AgentRuntime.jsx': 'agentRuntime', './TeamRun.jsx': 'teamRun', './Preview.jsx': 'previewUI', './tree-layout.mjs': 'treeLayout', './Activity.jsx': 'activityUI', './AgentPanel.jsx': 'agentPanelUI', './Capabilities.jsx': 'capabilitiesUI', './Markdown.jsx': 'markdownUI', './Attachments.jsx': 'attachmentsUI', './Memory.jsx': 'memoryUI', './chats.mjs': 'chats', './chat-io.mjs': 'chatIO', './markdown.mjs': 'markdown', './AccountsSetup.jsx': 'accountsUI', './account-setup.mjs': 'accountSetup', './TeamsPage.jsx': 'teamsUI', './FriendsPage.jsx': 'friendsUI', './teams-ui.mjs': 'teamsText', './TeamBridge.jsx': 'teamBridge', './LiveTest.jsx': 'liveTestUI', './LiveWork.jsx': 'liveWorkUI', './live-work-ui.mjs': 'liveWorkText', './team-catchup.mjs': 'teamCatchUp', './migrate-demo.mjs': 'migrateDemo', './AccountWelcome.jsx': 'accountWelcome', './account-ui.mjs': 'accountUI', './ProjectMenu.jsx': 'projectMenuUI', './FolderSetup.jsx': 'folderSetupUI', './GithubSetup.jsx': 'githubSetupUI', './ImportChats.jsx': 'importChatsUI', './github-repos.mjs': 'githubRepos', './project-removal.mjs': 'projectRemoval', './ComputerAccess.jsx': 'computerAccessUI', './pane-layout.mjs': 'paneLayout', './menu-placement.mjs': 'menuPlacement', './work-steps.mjs': 'workSteps', 'react-dom/client': 'react-dom-client', './RunReview.jsx': 'runReviewUI', './TeamsCheckout.jsx': 'teamsCheckoutUI', './shared-tree.mjs': 'sharedTree', './ChecklistPanel.jsx': 'checklistUI', './ShareProject.jsx': 'shareProjectUI', './CanvasImport.jsx': 'canvasImportUI', './BackupAgents.jsx': 'backupAgentsUI', './backup-ui.mjs': 'backupHelpers', './capabilities-ui.mjs': 'capabilitiesHelpers', './GetStarted.jsx': 'getStartedUI', './onboarding.mjs': 'onboarding', './AddAI.jsx': 'addAIUI', './add-ai-ui.mjs': 'addAIHelpers', './AgentsPage.jsx': 'agentsUI', './agents-ui.mjs': 'agentsHelpers', './ProjectHome.jsx': 'projectHomeUI',
+  './UpdateDialog.jsx': 'updateUI', './camera.mjs': 'camera', './tree-rules.mjs': 'treeRules', './update-gate.mjs': 'updateGate', './storage-keys.mjs': 'storageKeys', './Shell.jsx': 'shell', './theme.mjs': 'theme', './launch.mjs': 'launch', './LiveChat.jsx': 'liveChatUI', './live-chat.mjs': 'liveChat', './AgentRuntime.jsx': 'agentRuntime', './TeamRun.jsx': 'teamRun', './Preview.jsx': 'previewUI', './tree-layout.mjs': 'treeLayout', './Activity.jsx': 'activityUI', './AgentPanel.jsx': 'agentPanelUI', './Capabilities.jsx': 'capabilitiesUI', './Markdown.jsx': 'markdownUI', './Attachments.jsx': 'attachmentsUI', './Memory.jsx': 'memoryUI', './chats.mjs': 'chats', './chat-io.mjs': 'chatIO', './markdown.mjs': 'markdown', './AccountsSetup.jsx': 'accountsUI', './account-setup.mjs': 'accountSetup', './FriendsPage.jsx': 'friendsUI', './teams-ui.mjs': 'teamsText', './TeamBridge.jsx': 'teamBridge', './LiveTest.jsx': 'liveTestUI', './LiveWork.jsx': 'liveWorkUI', './live-work-ui.mjs': 'liveWorkText', './shared-tree.mjs': 'sharedTree', './team-catchup.mjs': 'teamCatchUp', './migrate-demo.mjs': 'migrateDemo', './AccountWelcome.jsx': 'accountWelcome', './account-ui.mjs': 'accountUI', './ProjectMenu.jsx': 'projectMenuUI', './FolderSetup.jsx': 'folderSetupUI', './GithubSetup.jsx': 'githubSetupUI', './ImportChats.jsx': 'importChatsUI', './github-repos.mjs': 'githubRepos', './project-removal.mjs': 'projectRemoval', './ComputerAccess.jsx': 'computerAccessUI', './pane-layout.mjs': 'paneLayout', './menu-placement.mjs': 'menuPlacement', './work-steps.mjs': 'workSteps', 'react-dom/client': 'react-dom-client', './RunReview.jsx': 'runReviewUI', './ChecklistPanel.jsx': 'checklistUI', './ShareProject.jsx': 'shareProjectUI', './CanvasImport.jsx': 'canvasImportUI', './BackupAgents.jsx': 'backupAgentsUI', './backup-ui.mjs': 'backupHelpers', './capabilities-ui.mjs': 'capabilitiesHelpers', './onboarding.mjs': 'onboarding', './AddAI.jsx': 'addAIUI', './add-ai-ui.mjs': 'addAIHelpers', './AgentsPage.jsx': 'agentsUI', './agents-ui.mjs': 'agentsHelpers', './ProjectHome.jsx': 'projectHomeUI', './Avatars.jsx': 'avatarsUI', './Logbook.jsx': 'logbookUI', './FolderMenu.jsx': 'folderMenuUI',
   'next/dist/compiled/react': 'react', 'next/dist/compiled/react-dom': 'react-dom', 'next/dist/compiled/scheduler': 'scheduler',
 };
 // Every local import must resolve inside the bundle. A missing entry above compiles fine but throws

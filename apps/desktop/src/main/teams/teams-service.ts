@@ -66,7 +66,7 @@ export type FetchResult<T> = { ok: true; items: T[]; at: number } | { ok: false;
 export interface LocalBriefView { runId: string; title: string; status: string; outcome: string | null; updatedAt: number; sync: "pending" | "synced" | "failed"; error: string | null }
 // An active path reservation (phase 5).
 export interface ReservationView { id: string; runId: string; userId: string; name: string; task: string; branch: string | null; paths: string[]; expiresAt: string }
-export interface SharedProjectView { id: string; name: string; repo: { owner: string; name: string; key: string }; branch: string; repoUrl: string; createdBy: string | null; link: LinkView | null; briefs: BriefView[]; reservations: ReservationView[] }
+export interface SharedProjectView { id: string; name: string; repo: { owner: string; name: string; key: string } | null; branch: string; repoUrl: string | null; createdBy: string | null; link: LinkView | null; briefs: BriefView[]; reservations: ReservationView[] }
 // One message in a shared project's team chat. "summary": a Manager summary a member chose to share.
 export interface TeamMessageView { id: string; authorId: string; authorName: string; kind: "message" | "summary"; body: string; createdAt: string }
 // A shared project's team chat: the latest messages, when they were read, and why they could not be.
@@ -134,6 +134,8 @@ export interface TeamsView {
   myStatus: MyStatus;
   // When the active briefs were last read from the server (ms), per shared project (phase 3).
   briefsAt: Record<string, number>;
+  // Profile pictures of me, my friends and my teammates, as small JPEG data URLs, by user id.
+  avatars: Record<string, string>;
   // This computer's own briefs per shared project, with their sync state (phase 3).
   localBriefs: Record<string, LocalBriefView[]>;
   // The team chat per shared project.
@@ -159,7 +161,9 @@ export interface CheckoutSelection {
 
 export interface CreatedInvite { id: string; teamId: string; teamName: string; email: string; code: string; expiresAt: string; shareText: string }
 
-interface TeamRow { id: string; name: string; owner_id: string; team_members: { user_id: string; username: string | null; role: "owner" | "member" | "viewer" }[]; shared_projects: { id: string; name: string; repo_owner: string; repo_name: string; repo_key: string; default_branch?: string; created_by?: string }[] }
+const validAvatar = (v: unknown): v is string => typeof v === "string" && v.length <= 60_000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(v);
+
+interface TeamRow { id: string; name: string; owner_id: string; team_members: { user_id: string; username: string | null; role: "owner" | "member" | "viewer" }[]; shared_projects: { id: string; name: string; repo_owner: string | null; repo_name: string | null; repo_key: string | null; default_branch?: string; created_by?: string }[] }
 interface BriefRow { id: string; project_id: string; run_id: string; title: string; status: string; author_id: string; author_name: string | null; branch: string | null; paths: string[] | null; updated_at: string }
 interface CatchUpRow { brief_id: string; run_id: string; author_id: string; author_name: string | null; title: string; status: string; branch: string | null; paths: string[] | null; outcome: string | null; seq: number; seen_seq: number | null; updated_at: string; finished_at: string | null }
 const catchUpItem = (r: CatchUpRow): CatchUpItem => ({
@@ -375,6 +379,9 @@ export class TeamsService {
   private lastInbox: string | null | undefined = undefined;
   private lastFriendTargets = "";
   private friendsPresence: FriendsPresence = { connection: "off", online: [], statuses: {}, problem: null };
+  private avatars: Record<string, string> = {};
+  private avatarKey = "";
+  private avatarsAt = 0;
   private myStatus: MyStatus = { state: "online", manual: false };
   private readonly now: () => number;
 
@@ -432,6 +439,7 @@ export class TeamsService {
       friendsPresence: status === "signed_in" ? this.friendsPresence : { connection: "off", online: [], statuses: {}, problem: null },
       myStatus: this.myStatus,
       briefsAt: status === "signed_in" ? this.briefsAt : {},
+      avatars: status === "signed_in" ? this.avatars : {},
       localBriefs: status === "signed_in" && this.deps.localBriefs
         ? Object.fromEntries(this.teams.flatMap((t) => t.projects).map((p) => [p.id, this.deps.localBriefs!(p.id)]))
         : {},
@@ -703,6 +711,14 @@ export class TeamsService {
 
   // Shared project and folder for a local project linked on this computer (for briefs).
   linkFor(localProjectId: string): { sharedProjectId: string; userId: string; path: string } | null {
+    // A project shared without a folder (no repository) has no checkout to coordinate.
+    const link = this.myLinks().find((l) => l.localProjectId === localProjectId && l.path);
+    return link ? { sharedProjectId: link.sharedProjectId, userId: link.userId, path: link.path } : null;
+  }
+
+  // The shared project a local project is linked to, with or without a folder: work briefs (the
+  // loggbok) need only the project, not a checkout.
+  sharedLinkFor(localProjectId: string): { sharedProjectId: string; userId: string; path: string } | null {
     const link = this.myLinks().find((l) => l.localProjectId === localProjectId);
     return link ? { sharedProjectId: link.sharedProjectId, userId: link.userId, path: link.path } : null;
   }
@@ -734,7 +750,7 @@ export class TeamsService {
     const at = this.briefsAt[project.id];
     return teamNowText({
       projectName: project.name,
-      repoKey: project.repo.key,
+      repoKey: project.repo?.key ?? "",
       me: this.session.user.id,
       members: team.members.map((m) => ({ userId: m.userId, name: m.name })),
       briefs: project.briefs,
@@ -830,6 +846,27 @@ export class TeamsService {
         at: this.now(),
         items: rows.map((b) => ({ ...briefView(b), outcome: b.outcome, seq: b.seq, seenSeq: null, finishedAt: b.finished_at })),
       };
+    } catch (error) {
+      return { ok: false, problem: friendlyError(error) };
+    }
+  }
+
+  // The loggbok: what one person in a shared project has done, newest first. Short summaries with
+  // their outcome and when; the last 30 days, at most 40 runs. Never prompts, chat or file contents.
+  async logbook(projectId: unknown, userId: unknown): Promise<FetchResult<CatchUpItem>> {
+    const { teamId, projectId: id } = this.projectInMyTeams(projectId);
+    const team = this.teams.find((t) => t.id === teamId)!;
+    if (typeof userId !== "string" || !team.members.some((m) => m.userId === userId)) throw new Error("Unknown teammate.");
+    const since = new Date(this.now() - 30 * 24 * 3600_000).toISOString();
+    try {
+      const rows = await this.call((api, token) =>
+        api.select<BriefRow & { outcome: string | null; seq: number; finished_at: string | null }>(
+          token,
+          "work_briefs",
+          `select=${BRIEF_COLUMNS},outcome,seq,finished_at&project_id=eq.${id}&author_id=eq.${userId}&updated_at=gte.${encodeURIComponent(since)}&order=updated_at.desc&limit=40`,
+        ),
+      );
+      return { ok: true, at: this.now(), items: rows.map((b) => ({ ...briefView(b), outcome: b.outcome, seq: b.seq, seenSeq: null, finishedAt: b.finished_at })) };
     } catch (error) {
       return { ok: false, problem: friendlyError(error) };
     }
@@ -994,11 +1031,54 @@ export class TeamsService {
     this.presence = {};
     this.friendsPresence = { connection: "off", online: [], statuses: {}, problem: null };
     this.briefsAt = {};
+    this.avatars = {};
+    this.avatarKey = "";
+    this.avatarsAt = 0;
     this.chat = {};
     this.checklist = {};
     this.createdInvites.clear();
     this.resetAccountData();
     this.deps.sessions.clear();
+  }
+
+  // Profile pictures of me, my friends and my teammates. Read again when the group of people changes
+  // and every five minutes; an older server without pictures just gives none.
+  async refreshAvatars(force = false): Promise<void> {
+    const me = this.session?.user.id;
+    if (!me) return;
+    const ids = [...new Set([me, ...this.friends.filter((f) => f.state === "friend").map((f) => f.userId), ...this.teams.flatMap((t) => t.members.map((m) => m.userId))])].sort();
+    const key = ids.join(",");
+    if (!force && key === this.avatarKey && this.now() - this.avatarsAt < 300_000) return;
+    this.avatarKey = key;
+    this.avatarsAt = this.now();
+    try {
+      const found: Record<string, string> = {};
+      for (let i = 0; i < ids.length; i += 50) {
+        const chunk = ids.slice(i, i + 50);
+        const rows = await this.call((api, token) => api.rpc<{ user_id: string; avatar: string }[]>(token, "get_avatars", { p_user_ids: chunk }));
+        for (const r of Array.isArray(rows) ? rows : []) if (typeof r.user_id === "string" && validAvatar(r.avatar)) found[r.user_id] = r.avatar;
+      }
+      if (this.session?.user.id !== me) return;
+      if (JSON.stringify(found) !== JSON.stringify(this.avatars)) {
+        this.avatars = found;
+        this.changed();
+      }
+    } catch {
+      /* no pictures from this server (yet): initials are shown */
+    }
+  }
+
+  // My own picture, from the window: a small JPEG, or null to remove it.
+  async setMyAvatar(raw: unknown): Promise<TeamsView> {
+    const value = raw === null ? null : validAvatar(raw) ? raw : undefined;
+    if (value === undefined) throw new Error("Choose a smaller picture.");
+    try {
+      await this.call((api, token) => api.rpc(token, "set_my_avatar", { p_avatar: value }));
+    } catch (error) {
+      throw new Error(friendlyError(error), { cause: error });
+    }
+    await this.refreshAvatars(true);
+    return this.view();
   }
 
   private resetAccountData(): void {
@@ -1109,6 +1189,7 @@ export class TeamsService {
       .map((f) => ({ requestId: f.request_id, userId: f.user_id, username: f.username, displayName: cleanDisplayName(f.display_name), state: f.state as FriendView["state"], lastActive: f.state === "friend" && typeof f.last_active === "string" ? f.last_active : null }));
     this.notes = (Array.isArray(notes) ? notes : []).map((n) => ({ id: n.id, projectId: n.project_id, senderId: n.sender_id, recipientId: n.recipient_id, body: n.body, createdAt: n.created_at, readAt: n.read_at ?? null }));
     this.shareLastActive = Array.isArray(share) && share[0]?.share_last_active === true;
+    void this.refreshAvatars();
     this.teamInvites = (Array.isArray(invites) ? invites : [])
       .filter((i) => i.direction === "incoming" || i.direction === "outgoing")
       .map((i) => ({ id: i.invite_id, teamId: i.team_id, teamName: i.team_name, userId: i.user_id, username: i.username, direction: i.direction as TeamInviteView["direction"] }));
@@ -1171,8 +1252,8 @@ export class TeamsService {
             .sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "owner" ? -1 : 1)),
           invites: invites.filter((i) => i.team_id === t.id).map((i) => ({ id: i.id, email: i.email, expiresAt: i.expires_at, state: inviteState(i, now) })),
           projects: await Promise.all(
-            t.shared_projects.map(async (p) => ({ id: p.id, name: p.name, repo: { owner: p.repo_owner, name: p.repo_name, key: p.repo_key },
-              branch: p.default_branch ?? "main", repoUrl: `https://github.com/${p.repo_owner}/${p.repo_name}.git`, createdBy: p.created_by ?? null, link: await this.linkView(p.id, p.repo_key),
+            t.shared_projects.map(async (p) => ({ id: p.id, name: p.name, repo: p.repo_owner && p.repo_name && p.repo_key ? { owner: p.repo_owner, name: p.repo_name, key: p.repo_key } : null,
+              branch: p.default_branch ?? "main", repoUrl: p.repo_owner && p.repo_name ? `https://github.com/${p.repo_owner}/${p.repo_name}.git` : null, createdBy: p.created_by ?? null, link: await this.linkView(p.id, p.repo_key),
               briefs: briefs.filter((b) => b.project_id === p.id).map(briefView),
               reservations: reservations.filter((r) => r.project_id === p.id).map(reservationView),
             })),
@@ -1184,6 +1265,7 @@ export class TeamsService {
       await this.refreshChat();
       await this.refreshChecklist();
       await this.refreshTrees();
+      void this.refreshAvatars();
     } catch (error) {
       if (!this.session) return;
       this.noteNetwork(error);
@@ -1199,9 +1281,11 @@ export class TeamsService {
   }
 
   // Checks a saved link against the folder as it is now.
-  private async linkView(sharedProjectId: string, repoKey: string): Promise<LinkView | null> {
+  private async linkView(sharedProjectId: string, repoKey: string | null): Promise<LinkView | null> {
     const link = this.myLinks().find((l) => l.sharedProjectId === sharedProjectId);
     if (!link) return null;
+    // Shared without a folder: the local project is the link, there is no checkout to check.
+    if (!link.path || !repoKey) return { localProjectId: link.localProjectId, path: "", branch: null, state: "linked", problem: null };
     const read = await readCheckout(link.path, this.deps.git);
     if (!read.ok) {
       const missing = /not a Git checkout/.test(read.problem);
@@ -1442,6 +1526,18 @@ export class TeamsService {
     const localProjectId = this.localId(v.localProjectId);
     const name = typeof v.name === "string" ? v.name.trim() : "";
     if (name.length < 1 || name.length > 80) throw new Error("Give the shared project a name of 1 to 80 characters.");
+    if (typeof v.selectionId !== "string" || !v.selectionId) {
+      // No folder: the project is shared as itself (chat, team tree, checklist), without a repository.
+      const rows = await this.social((api, token) =>
+        api.rpc<{ invite_id: string; project_id: string; team_id: string; repo_key: string | null }[]>(token, "start_project_together", { p_name: name, p_repo_owner: null, p_repo_name: null, p_user_id: friendId }),
+        PROJECT_INVITE_MESSAGES,
+      );
+      const row = Array.isArray(rows) ? rows[0] : undefined;
+      if (!row) throw new Error("The server did not create the shared project.");
+      this.saveLink(localProjectId, row.project_id, row.team_id, "", "");
+      await this.load();
+      return this.changed();
+    }
     const remote = typeof v.remote === "string" && v.remote ? v.remote : null;
     const facts = await this.freshSelection(v.selectionId);
     const r = resolveIdentity(facts.remotes, remote);
@@ -1633,17 +1729,21 @@ export class TeamsService {
   }
 
   private async openJob(team: TeamView, project: SharedProjectView): Promise<{ localProjectId: string; path: string; reused: boolean }> {
+    // A project without a repository has nothing to clone: it is added without a folder (linkWithoutCheckout).
+    const repo = project.repo;
+    const repoUrl = project.repoUrl;
+    if (!repo || !repoUrl) throw new Error("This shared project has no repository to open. Add it to your projects instead.");
     this.setCheckout(project.id, { state: "working", problem: null, progress: { phase: "checking", percent: null, message: "Opening the project…" } });
     try {
       const existing = this.myLinks().find((l) => l.sharedProjectId === project.id);
       let folder: string | null = null;
       let reused = true;
-      if (existing && (await this.linkView(project.id, project.repo.key))?.state === "linked") folder = existing.path;
+      if (existing && (await this.linkView(project.id, repo.key))?.state === "linked") folder = existing.path;
       if (!folder) {
         if (!this.deps.reposFolder || !this.deps.spawnGit) throw new Error("This copy of 0rqestra cannot clone repositories. Link your checkout instead.");
         const r = await prepareCheckout({
           parent: this.deps.reposFolder(),
-          repo: { owner: project.repo.owner, name: project.repo.name, key: project.repo.key, url: project.repoUrl, branch: project.branch },
+          repo: { owner: repo.owner, name: repo.name, key: repo.key, url: repoUrl, branch: project.branch },
           sharedProjectId: project.id,
           read: this.deps.git,
           git: this.deps.spawnGit,
@@ -1655,7 +1755,7 @@ export class TeamsService {
         reused = r.reused;
       }
       const localProjectId = existing?.localProjectId ?? `shared-${project.id}`;
-      this.saveLink(localProjectId, project.id, team.id, project.repo.key, folder);
+      this.saveLink(localProjectId, project.id, team.id, repo.key, folder);
       this.deps.grantCheckout?.(localProjectId, folder);
       await this.load();
       this.setCheckout(project.id, { state: "ready", progress: null, problem: null });
@@ -1689,9 +1789,11 @@ export class TeamsService {
     const link = this.myLinks().find((l) => l.sharedProjectId === id);
     if (!link) throw new Error("This project has no copy on this computer yet. Open it first.");
     if (!this.deps.spawnGit) throw new Error("git is not available here.");
+    const repo = found.project.repo;
+    if (!repo) throw new Error("This shared project has no repository to update from.");
     const old = this.checkouts[id]?.state;
     this.setCheckout(id, { state: old === "failed" ? "failed" : "ready", progress: { phase: "updating", percent: null, message: `Updating from origin/${found.project.branch}…` } });
-    const r = await updateFromOrigin(this.deps.spawnGit, link.path, found.project.branch, found.project.repo);
+    const r = await updateFromOrigin(this.deps.spawnGit, link.path, found.project.branch, repo);
     this.setCheckout(id, { progress: null, sync: { ...r, at: this.now() } });
     return this.view();
   }
@@ -1758,9 +1860,22 @@ export class TeamsService {
   private saveLink(localProjectId: string, sharedProjectId: string, teamId: string, repoKey: string, folder: string): void {
     const config = this.configured()!;
     const me = this.userId();
-    const clash = this.myLinks().find((l) => l.localProjectId !== localProjectId && l.sharedProjectId !== sharedProjectId && sameFolder(l.path, folder, this.deps.caseInsensitivePaths ?? false));
+    const clash = folder ? this.myLinks().find((l) => l.localProjectId !== localProjectId && l.sharedProjectId !== sharedProjectId && l.path && sameFolder(l.path, folder, this.deps.caseInsensitivePaths ?? false)) : undefined;
     if (clash) throw new Error("This folder is already linked to another shared project.");
     this.deps.links.put({ localProjectId, sharedProjectId, teamId, repoKey, path: folder, userId: me, server: config.url, linkedAt: new Date(this.now()).toISOString() });
+  }
+
+  // After accepting a project: links it to the local project made for it, without a folder. A
+  // project with a repository can still get its checkout linked later (that replaces this link).
+  async linkWithoutCheckout(rawShared: unknown, rawLocal: unknown): Promise<TeamsView> {
+    const sharedProjectId = this.uuid(rawShared, "shared project");
+    const localProjectId = this.localId(rawLocal);
+    const team = this.teams.find((t) => t.projects.some((p) => p.id === sharedProjectId));
+    if (!team) throw new Error("Unknown shared project.");
+    if (this.myLinks().some((l) => l.sharedProjectId === sharedProjectId && l.path)) return this.view();
+    this.saveLink(localProjectId, sharedProjectId, team.id, team.projects.find((p) => p.id === sharedProjectId)?.repo?.key ?? "", "");
+    await this.load();
+    return this.changed();
   }
 
   // Owner: registers the checkout's GitHub repository as a shared project and links this checkout.
@@ -1775,7 +1890,7 @@ export class TeamsService {
     const facts = await this.freshSelection(v.selectionId);
     const r = resolveIdentity(facts.remotes, remote);
     if (r.status !== "ok") throw new Error(r.problem);
-    if (team.projects.some((p) => p.repo.key === r.identity.key)) throw new Error(`${r.identity.owner}/${r.identity.name} is already a shared project in ${team.name}. Link your checkout to it instead.`);
+    if (team.projects.some((p) => p.repo?.key === r.identity.key)) throw new Error(`${r.identity.owner}/${r.identity.name} is already a shared project in ${team.name}. Link your checkout to it instead.`);
     let row: { id: string; repo_key: string };
     try {
       row = await this.call((api, token) =>
@@ -1798,13 +1913,16 @@ export class TeamsService {
     const team = this.teams.find((t) => t.projects.some((p) => p.id === v.sharedProjectId));
     const project = team?.projects.find((p) => p.id === v.sharedProjectId);
     if (!team || !project) throw new Error("Unknown shared project.");
+    // A project shared without a repository has no checkout to link: it is linked to the local project.
+    if (!project.repo) return this.linkWithoutCheckout(project.id, localProjectId);
+    const repo = project.repo;
     const facts = await this.freshSelection(v.selectionId);
-    if (!remoteMatching(facts.remotes, project.repo.key)) {
+    if (!remoteMatching(facts.remotes, repo.key)) {
       const found = resolveIdentity(facts.remotes);
       const what = found.status === "ok" ? `points to ${found.identity.owner}/${found.identity.name}` : `has no remote for it (${found.problem})`;
-      throw new Error(`This checkout is not ${project.repo.owner}/${project.repo.name}: it ${what}. Choose a clone of ${project.repo.owner}/${project.repo.name}.`);
+      throw new Error(`This checkout is not ${repo.owner}/${repo.name}: it ${what}. Choose a clone of ${repo.owner}/${repo.name}.`);
     }
-    this.saveLink(localProjectId, project.id, team.id, project.repo.key, facts.root);
+    this.saveLink(localProjectId, project.id, team.id, repo.key, facts.root);
     await this.load();
     return this.changed();
   }

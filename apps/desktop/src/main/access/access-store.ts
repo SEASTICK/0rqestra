@@ -61,6 +61,11 @@ export class AccessStore {
     return this.view(projectId);
   }
 
+  // Every folder granted to any project, for the in-app folder menus.
+  allFolderPaths(): string[] {
+    return Object.values(this.read().projects).flatMap((p) => (p.folders || []).map((f) => f.path));
+  }
+
   project(projectId: string): ProjectAccess {
     checkProject(projectId);
     return this.read().projects[projectId] ?? { folders: [], agents: {}, commands: [] };

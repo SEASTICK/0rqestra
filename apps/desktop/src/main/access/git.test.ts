@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AccessService } from "./access-service.js";
 import { AccessStore } from "./access-store.js";
-import { gitCommit, gitPush, gitRunner, gitState, insideGitFolder } from "./git.js";
+import { gitCommit, gitPush, gitRunner, gitState, gitUpdate, insideGitFolder } from "./git.js";
 
 let dir: string;
 let repo: string;
@@ -89,5 +89,52 @@ describe("commit and push what the user applied", () => {
     expect(preview.items[0]).toMatchObject({ status: "blocked" });
     expect(service.apply("p1", preview.previewId, [".git/hooks/pre-push"]).applied).toEqual([]);
     expect(fs.existsSync(path.join(repo, ".git", "hooks", "pre-push"))).toBe(false);
+  });
+});
+
+describe("update from GitHub", () => {
+  const clone = () => {
+    const other = path.join(dir, "teammate");
+    execFileSync("git", ["clone", "-q", "-b", "main", remote, other]);
+    git(other, "config", "user.email", "friend@example.com");
+    git(other, "config", "user.name", "Friend");
+    return other;
+  };
+  it("brings in a teammate's pushed commits, and says when there is nothing new", async () => {
+    const run = gitRunner(path.join(dir, "none"));
+    git(repo, "push", "-q", "-u", "origin", "main");
+    expect(await gitUpdate(run, repo)).toMatchObject({ updated: false, message: "Already up to date." });
+    const other = clone();
+    fs.writeFileSync(path.join(other, "friend.md"), "hej\n");
+    git(other, "add", "-A");
+    git(other, "commit", "-q", "-m", "friend work");
+    git(other, "push", "-q", "origin", "main");
+    const r = await gitUpdate(run, repo);
+    expect(r).toMatchObject({ updated: true, commits: 1, branch: "main" });
+    expect(fs.existsSync(path.join(repo, "friend.md"))).toBe(true);
+  });
+  it("never merges: a diverged branch is left exactly as it was, with an explanation", async () => {
+    const run = gitRunner(path.join(dir, "none"));
+    git(repo, "push", "-q", "-u", "origin", "main");
+    const other = clone();
+    fs.writeFileSync(path.join(other, "friend.md"), "hej\n");
+    git(other, "add", "-A");
+    git(other, "commit", "-q", "-m", "friend work");
+    git(other, "push", "-q", "origin", "main");
+    fs.writeFileSync(path.join(repo, "mine.md"), "mitt\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "my work");
+    const head = git(repo, "rev-parse", "HEAD");
+    await expect(gitUpdate(run, repo)).rejects.toThrow(/commits of its own/);
+    expect(git(repo, "rev-parse", "HEAD")).toBe(head);
+    expect(fs.existsSync(path.join(repo, "friend.md"))).toBe(false);
+  });
+  it("explains a folder that is not a repository or has no remote", async () => {
+    const run = gitRunner(path.join(dir, "none"));
+    const plain = path.join(dir, "plain");
+    fs.mkdirSync(plain);
+    await expect(gitUpdate(run, plain)).rejects.toThrow(/not a git repository/);
+    git(repo, "remote", "remove", "origin");
+    await expect(gitUpdate(run, repo)).rejects.toThrow(/no remote/);
   });
 });

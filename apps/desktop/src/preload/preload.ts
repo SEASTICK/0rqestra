@@ -93,6 +93,11 @@ contextBridge.exposeInMainWorld("orqestra", {
   // Teams (main/teams/teams-ipc.ts): sign in with an email code, create and join teams, and link
   // this computer's checkout to a shared project. The page never sends a folder path or a token:
   // folders are chosen in the system dialog and referred to by the id that comes back.
+  // This computer's folders for the in-app folder menus; the window chooses by id, never by path.
+  folders: {
+    list: (kind?: string) => ipcRenderer.invoke("folders:list", kind === "roots" || kind === "places" ? kind : "folders"),
+    open: (id: string) => ipcRenderer.invoke("folders:open", String(id)),
+  },
   teams: {
     status: (refresh?: boolean) => ipcRenderer.invoke("teams:status", refresh === true),
     sendCode: (email: string, options?: { mode?: string; username?: string }) =>
@@ -145,11 +150,14 @@ contextBridge.exposeInMainWorld("orqestra", {
     syncShared: (sharedProjectId: string) => ipcRenderer.invoke("teams:sync-shared", String(sharedProjectId)),
     saveTree: (sharedProjectId: string, graph: unknown, baseVersion: number) => ipcRenderer.invoke("teams:save-tree", String(sharedProjectId), graph, Number(baseVersion)),
     refreshTree: (sharedProjectId?: string) => ipcRenderer.invoke("teams:refresh-tree", sharedProjectId === undefined ? undefined : String(sharedProjectId)),
-    chooseCheckout: () => ipcRenderer.invoke("teams:choose-checkout"),
+    chooseCheckout: (choiceId: string) => ipcRenderer.invoke("teams:choose-checkout", String(choiceId)),
     projectCheckout: (localProjectId: string) => ipcRenderer.invoke("teams:project-checkout", String(localProjectId)),
     chooseRemote: (selectionId: string, remote: string) => ipcRenderer.invoke("teams:choose-remote", String(selectionId), String(remote)),
     registerProject: (payload: unknown) => ipcRenderer.invoke("teams:register-project", payload),
     linkCheckout: (payload: unknown) => ipcRenderer.invoke("teams:link-checkout", payload),
+    logActivity: (localProjectId: string, runId: string, seq: number, status: string, title: string, outcome: string | null) => ipcRenderer.invoke("teams:log-activity", String(localProjectId), String(runId), Number(seq), String(status), String(title), outcome === null ? null : String(outcome)),
+    setAvatar: (avatar: string | null) => ipcRenderer.invoke("teams:set-avatar", avatar === null ? null : String(avatar)),
+    linkWithoutCheckout: (sharedProjectId: string, localProjectId: string) => ipcRenderer.invoke("teams:link-without-checkout", String(sharedProjectId), String(localProjectId)),
     unlink: (sharedProjectId: string) => ipcRenderer.invoke("teams:unlink", String(sharedProjectId)),
     removeMember: (teamId: string, userId: string) => ipcRenderer.invoke("teams:remove-member", String(teamId), String(userId)),
     leaveTeam: (teamId: string) => ipcRenderer.invoke("teams:leave-team", String(teamId)),
@@ -163,6 +171,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     keepCatchUp: (localProjectId: string, message: unknown) => ipcRenderer.invoke("teams:keep-catch-up", String(localProjectId), message),
     keptCatchUps: () => ipcRenderer.invoke("teams:kept-catch-ups"),
     teammateWork: (sharedProjectId: string, userId: string) => ipcRenderer.invoke("teams:teammate-work", String(sharedProjectId), String(userId)),
+    logbook: (sharedProjectId: string, userId: string) => ipcRenderer.invoke("teams:logbook", String(sharedProjectId), String(userId)),
     subscribe: (listener: (message: unknown) => void) => {
       ipcRenderer.removeAllListeners("teams:event");
       ipcRenderer.on("teams:event", (_event, message: unknown) => listener(message));
@@ -195,18 +204,18 @@ contextBridge.exposeInMainWorld("orqestra", {
   },
   access: {
     view: (projectId: string) => ipcRenderer.invoke("access:view", String(projectId)),
-    addFolder: (projectId: string) => ipcRenderer.invoke("access:add-folder", String(projectId)),
+    addFolder: (projectId: string, choiceId: string, write?: boolean) => ipcRenderer.invoke("access:add-folder", String(projectId), String(choiceId), write === true),
     releaseWorkflows: (projectId: string) => ipcRenderer.invoke("access:release-workflows", String(projectId)),
     publishRelease: (projectId: string, file: string) => ipcRenderer.invoke("access:publish-release", String(projectId), String(file)),
     addCheckout: (projectId: string) => ipcRenderer.invoke("access:add-checkout", String(projectId)),
-    setupFolder: (projectId: string) => ipcRenderer.invoke("access:setup-folder", String(projectId)),
+    setupFolder: (projectId: string, choiceId: string) => ipcRenderer.invoke("access:setup-folder", String(projectId), String(choiceId)),
     github: {
       status: () => ipcRenderer.invoke("github:status"),
       repos: (refresh?: boolean) => ipcRenderer.invoke("github:repos", refresh === true),
       openTerminal: (kind: "install" | "signIn") => ipcRenderer.invoke("github:open-terminal", kind === "install" ? "install" : "signIn"),
       clone: (projectId: string, fullName: string) => ipcRenderer.invoke("github:clone", String(projectId), String(fullName)),
       folder: () => ipcRenderer.invoke("github:folder"),
-      chooseFolder: () => ipcRenderer.invoke("github:choose-folder"),
+      chooseFolder: (choiceId: string) => ipcRenderer.invoke("github:choose-folder", String(choiceId)),
     },
     openProjectFolder: (projectId: string) => ipcRenderer.invoke("access:open-project-folder", String(projectId)),
     setFolderWrite: (projectId: string, folderId: string, write: boolean) => ipcRenderer.invoke("access:set-folder-write", String(projectId), String(folderId), write === true),
@@ -222,6 +231,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     applyRun: (projectId: string, runId: string, previewId: string, paths: string[]) => ipcRenderer.invoke("access:apply-run", String(projectId), String(runId), String(previewId), Array.isArray(paths) ? paths.map(String) : []),
     forgetProject: (projectId: string) => ipcRenderer.invoke("access:forget-project", String(projectId)),
     gitState: (projectId: string, folderId: string) => ipcRenderer.invoke("access:git-state", String(projectId), String(folderId)),
+    updateProject: (projectId: string) => ipcRenderer.invoke("access:update-project", String(projectId)),
     commit: (projectId: string, folderId: string, paths: string[], message: string) => ipcRenderer.invoke("access:commit", String(projectId), String(folderId), Array.isArray(paths) ? paths.map(String) : [], String(message ?? "")),
     push: (projectId: string, folderId: string) => ipcRenderer.invoke("access:push", String(projectId), String(folderId)),
     subscribe: (listener: (event: unknown) => void) => {

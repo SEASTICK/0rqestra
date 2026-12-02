@@ -47,6 +47,7 @@ export function terminalScript(request: TerminalRequest): string {
     "Write-Host ''",
     ...(request.confirm ? ["$null = Read-Host 'Press Enter to run it, or close this window to cancel'"] : []),
     request.command,
+    ...(request.doneFile ? [`if ($? -and ($LASTEXITCODE -eq $null -or $LASTEXITCODE -eq 0)) { Set-Content -LiteralPath ${psQuote(request.doneFile)} -Value 'signed-in' }`] : []),
     "Write-Host ''",
     "Write-Host 'Finished. You can close this window. 0rqestra notices the change by itself.' -ForegroundColor Green",
   ].join("\n");
@@ -65,6 +66,7 @@ export function shellTerminalScript(request: TerminalRequest): string {
     "echo",
     ...(request.confirm ? ["read -r -p 'Press Enter to run it, or close this window to cancel '"] : []),
     request.command,
+    ...(request.doneFile ? [`if [ $? -eq 0 ]; then printf 'signed-in' > ${shQuote(request.doneFile)}; fi`] : []),
     "echo",
     "echo 'Finished. You can close this window. 0rqestra notices the change by itself.'",
   ].join("\n");

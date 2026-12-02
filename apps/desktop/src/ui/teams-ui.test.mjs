@@ -414,3 +414,24 @@ describe('unlinkedShared', () => {
     expect(unlinkedShared(null)).toEqual([]);
   });
 });
+
+describe('logbookEntries', () => {
+  it('groups work by day, newest first, with short summaries', async () => {
+    const { logbookEntries } = await import('./teams-ui.mjs');
+    const now = new Date(2026, 11, 1, 15, 0).getTime();
+    const at = (d, h) => new Date(2026, 11, d, h, 30).toISOString();
+    const days = logbookEntries([
+      { id: 'a', title: 'Fix the login page', status: 'completed', outcome: 'Login works again.\n\nTwo files changed.', updatedAt: at(1, 9), finishedAt: at(1, 10) },
+      { id: 'b', title: 'Write the report', status: 'in_progress', outcome: null, updatedAt: at(1, 13), finishedAt: null },
+      { id: 'c', title: 'Old run', status: 'failed', outcome: 'x'.repeat(300), updatedAt: new Date(2026, 10, 15, 8, 30).toISOString(), finishedAt: null },
+      { id: 'd', title: 'Yesterday run', status: 'stopped', outcome: null, updatedAt: at(0, 17), finishedAt: null },
+    ], now);
+    expect(days.map((d) => d.label)[0]).toBe('Today');
+    expect(days[0].entries.map((e) => e.id)).toEqual(['b', 'a']);
+    expect(days[0].entries[1]).toMatchObject({ statusText: 'Finished', summary: 'Login works again. Two files changed.' });
+    expect(days[0].entries[0]).toMatchObject({ statusText: 'Working on', summary: '' });
+    expect(days.length).toBe(3);
+    expect(days[2].entries[0].summary.length).toBeLessThanOrEqual(200);
+    expect(logbookEntries(null)).toEqual([]);
+  });
+});

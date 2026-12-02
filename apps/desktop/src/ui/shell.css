@@ -157,3 +157,55 @@ html,body,.application>.titlebar,.workspace,.main-area{background:var(--shell-bg
 .project-home-shared { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; margin: 14px 0; padding: 12px 14px; border: 1px solid rgba(127, 127, 127, 0.35); border-radius: 12px; font-size: 14px; }
 .nav-shared-note { display: flex; gap: 8px; align-items: flex-start; margin: 6px 12px; padding: 8px 10px; border: 1px solid rgba(127, 127, 127, 0.35); border-radius: 10px; background: none; color: inherit; font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
 .nav-shared-note:hover { background: rgba(127, 127, 127, 0.12); }
+
+/* In-app folder menu (instead of the system's file explorer) */
+.folder-menu { display: inline-flex; position: relative; }
+.folder-menu-list.profile-menu { display: flex; flex-direction: column; overflow-y: auto; z-index: 1000; padding: 6px; bottom: auto; right: auto; transform: none; animation: none; }
+.folder-menu-search { margin: 2px 2px 6px; padding: 7px 10px; border-radius: 8px; border: 1px solid rgba(127, 127, 127, 0.35); background: transparent; color: inherit; font: inherit; font-size: 13px; }
+.folder-menu-item { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; padding: 7px 10px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; cursor: pointer; min-width: 0; flex-shrink: 0; }
+.folder-menu-item:hover, .folder-menu-item:focus-visible { background: rgba(127, 127, 127, 0.14); }
+.folder-menu-item strong { font-size: 13px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-menu-item small { font-size: 11.5px; opacity: 0.65; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-menu-repo { font-weight: 400; opacity: 0.7; }
+.folder-menu-other { border-top: 1px solid rgba(127, 127, 127, 0.25); border-radius: 0 0 8px 8px; margin-top: 4px; }
+.folder-menu-note { margin: 6px 10px; font-size: 12.5px; opacity: 0.7; }
+.share-why { margin: 8px 0 0; font-size: 13px; opacity: 0.8; }
+.project-home-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.folder-menu-row { display: flex; align-items: stretch; gap: 2px; flex-shrink: 0; }
+.folder-menu-row .folder-menu-item { flex: 1; }
+.folder-menu-open { flex: 0 0 34px; border: 0; border-radius: 8px; background: none; color: inherit; font-size: 18px; cursor: pointer; opacity: 0.7; }
+.folder-menu-open:hover { background: rgba(127, 127, 127, 0.14); opacity: 1; }
+.folder-menu-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 2px 4px; flex-shrink: 0; }
+.folder-menu-back { border: 0; background: none; color: inherit; font: inherit; font-size: 13px; cursor: pointer; padding: 6px 6px; border-radius: 8px; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-menu-back:hover { background: rgba(127, 127, 127, 0.14); }
+.folder-menu-use { padding: 6px 12px; font-size: 12.5px; }
+.folder-menu-here { margin: 0 8px 4px; font-size: 11.5px; opacity: 0.65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
+
+/* Friends: invite form and shared project rows */
+.fr-invite { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 4px; }
+.fr-invite .fr-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.fr-invite select { padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(127, 127, 127, 0.4); background: transparent; color: inherit; font: inherit; font-size: 14px; }
+.fr-invite .fr-actions { display: flex; gap: 8px; }
+.fr-shared-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(127, 127, 127, 0.18); }
+.fr-shared-row:last-child { border-bottom: 0; }
+
+/* Loggbok */
+.logbook { max-width: 560px; width: 100%; }
+.logbook-days { max-height: 52vh; overflow-y: auto; margin-top: 8px; }
+.logbook-day h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.6; margin: 14px 0 6px; }
+.logbook-day ul { list-style: none; margin: 0; padding: 0; }
+.logbook-entry { display: flex; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(127, 127, 127, 0.16); }
+.logbook-time { flex: 0 0 44px; font-size: 12px; opacity: 0.6; font-variant-numeric: tabular-nums; padding-top: 2px; }
+.logbook-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.logbook-body strong { font-size: 14px; font-weight: 600; }
+.logbook-body small { font-size: 12.5px; opacity: 0.75; }
+.logbook-failed .logbook-body small, .logbook-blocked .logbook-body small { color: #b45309; opacity: 1; }
+.logbook-note { font-size: 13.5px; opacity: 0.7; }
+.environment-update { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 8px; border: 1px solid rgba(127, 127, 127, 0.45); background: transparent; color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; }
+.environment-update:hover { background: rgba(127, 127, 127, 0.14); }
+.environment-update:disabled { opacity: 0.6; cursor: progress; }
+
+/* Profile pictures of friends and teammates */
+.fr-avatar.has-picture img, .nav-friend-avatar.has-picture img, .node-avatar.has-picture img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
+.fr-avatar.has-picture, .nav-friend-avatar.has-picture, .node-avatar.has-picture { overflow: visible; background: none; padding: 0; }

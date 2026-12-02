@@ -47,11 +47,10 @@ export function ProjectMenu({ project, link, Icon, onAction }) {
           <button type="button" role="menuitem" onClick={pick('access')}><Icon name="link" size={14}/> Computer access</button>
           <button type="button" role="menuitem" onClick={pick('canvas')}><Icon name="download" size={14}/> Add from Canvas…</button>
           <button type="button" role="menuitem" onClick={pick('memory')}><Icon name="spark" size={14}/> Memory{project.memory?.length ? ` (${project.memory.length})` : ''}</button>
-          <button type="button" role="menuitem" onClick={pick('onboarding')}><Icon name="spark" size={14}/> Get started</button>
           <button type="button" role="menuitem" onClick={pick('share')}><Icon name="user" size={14}/> Access…</button>
           <div className="project-menu-line" role="separator"/>
-          {link && <button type="button" role="menuitem" onClick={pick('unlink')}>Unlink checkout from this computer</button>}
-          {link?.team.isOwner && <button type="button" role="menuitem" className="danger-button" onClick={pick('remove-team')}>Remove from team…</button>}
+          {link && <button type="button" role="menuitem" onClick={pick('unlink')}>Disconnect from the shared project</button>}
+          {link?.team.isOwner && <button type="button" role="menuitem" className="danger-button" onClick={pick('remove-team')}>Stop sharing…</button>}
           <button type="button" role="menuitem" className="danger-button" onClick={pick('remove')}>Remove from 0rqestra…</button>
         </div>
       )}
@@ -67,16 +66,16 @@ const TEXT = {
     button: 'Remove from 0rqestra',
   },
   unlink: {
-    title: (p) => `Unlink your checkout of “${p.name}”?`,
-    gone: ['The link between this computer’s checkout and the shared project'],
-    kept: ['The checkout folder, its files and Git changes', 'The shared project: your teammates still see it, and you stay in the team', 'This project in your sidebar; you can link a checkout again from Teams'],
-    button: 'Unlink checkout',
+    title: (p) => `Disconnect “${p.name}” on this computer?`,
+    gone: ['The connection between this project and the shared project, on this computer'],
+    kept: ['Your files and folders', 'The shared project: your friends still see it, and you are still in it', 'This project in your sidebar, as a project of your own'],
+    button: 'Disconnect',
   },
   'remove-team': {
-    title: (p, link) => `Remove “${link?.project.name || p.name}” from ${link?.team.name || 'the team'}?`,
-    gone: ['The shared project, for every member of the team', 'Its shared briefs and file reservations', 'Every member’s link to it'],
-    kept: ['Every member’s checkout, with its files and Git changes', 'The GitHub repository', 'This project in your sidebar, as a project of your own'],
-    button: 'Remove from team',
+    title: (p, link) => `Stop sharing “${link?.project.name || p.name}”?`,
+    gone: ['The shared project, for everyone you shared it with', 'Its group chat, checklist, briefs and file reservations'],
+    kept: ['Everyone’s own files and folders', 'Any GitHub repository', 'This project in your sidebar, as a project of your own'],
+    button: 'Stop sharing',
   },
 };
 

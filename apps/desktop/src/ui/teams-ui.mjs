@@ -525,3 +525,30 @@ export function unlinkedShared(view) {
   for (const team of view.teams || []) for (const project of team.projects || []) if (!project.link) out.push({ team, project });
   return out;
 }
+
+// The loggbok: one person's work in a shared project as short lines grouped by day, newest first.
+// An item is a work brief: its title, its outcome (a short summary) and when it last changed.
+const LOG_STATUS = { in_progress: 'Working on', blocked: 'Blocked', completed: 'Finished', stopped: 'Stopped', failed: 'Failed' };
+const startOfDay = (ms) => { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+export function logbookEntries(items, now = Date.now()) {
+  const rows = (items || [])
+    .map((i) => {
+      const at = Date.parse(i.finishedAt || i.updatedAt) || 0;
+      const outcome = typeof i.outcome === 'string' ? i.outcome.replace(/\s+/g, ' ').trim() : '';
+      const title = String(i.title || '').replace(/\s+/g, ' ').trim();
+      return { id: i.id || i.runId, at, status: i.status, statusText: LOG_STATUS[i.status] || i.status, title: title.length > 120 ? `${title.slice(0, 117)}…` : title, summary: outcome.length > 200 ? `${outcome.slice(0, 197)}…` : outcome };
+    })
+    .sort((a, b) => b.at - a.at);
+  const days = [];
+  for (const r of rows) {
+    const key = startOfDay(r.at);
+    let day = days.find((d) => d.key === key);
+    if (!day) {
+      const diff = Math.round((startOfDay(now) - key) / 86_400_000);
+      day = { key, label: diff <= 0 ? 'Today' : diff === 1 ? 'Yesterday' : new Date(r.at).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' }), entries: [] };
+      days.push(day);
+    }
+    day.entries.push({ ...r, time: new Date(r.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) });
+  }
+  return days;
+}

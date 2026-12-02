@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import type { ChildProcess } from "node:child_process";
 import { adapterOf, PROVIDER_IDS, TOOL_DISPLAY, type AdapterSet, type ChatEvent, type FailureReason, type ProviderId, type ProviderStatus } from "../providers/types";
 import { officialCommands, type CommandKind, type OfficialCommands } from "./commands";
@@ -107,6 +108,9 @@ export interface TerminalRequest {
   command: string;
   // True: the window waits for Enter before running it.
   confirm: boolean;
+  // A file the window writes when the command ends without an error: proof of a finished sign-in for
+  // a tool that leaves nothing else the app can read (Kimi).
+  doneFile?: string;
 }
 
 export interface AccountsDeps {
@@ -125,6 +129,8 @@ export interface AccountsDeps {
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => { cancel(): void };
   killTree?: (child: ChildProcess) => void;
+  // Where a finished sign-in leaves its mark for a tool (see TerminalRequest.doneFile).
+  signInMarker?: (provider: ProviderId) => string | null;
 }
 
 interface Entry {
@@ -322,9 +328,12 @@ export class AccountsService {
     const commands = officialCommands(provider, this.platform, entry.status.binaryPath ?? null, entry.status.source ?? null);
     const open = this.deps.openTerminal;
     const name = entry.status.name;
+    const marker = kind === "signIn" ? this.deps.signInMarker?.(provider) ?? null : null;
+    // An old mark must not count for this sign-in.
+    if (marker) try { fs.rmSync(marker, { force: true }); } catch { /* checked again below */ }
     const opened = open !== null && open(kind === "install"
       ? { title: `0rqestra: install ${name}`, intro: [`This window runs the official ${name} installer from ${{ claude: "Anthropic", gemini: "Google", codex: "OpenAI", copilot: "GitHub (Microsoft)", kimi: "Moonshot AI" }[provider]}:`], command: commands.terminalInstall, confirm: true }
-      : { title: `0rqestra: sign in to ${name}`, intro: [`This window runs ${name}'s own sign-in. 0rqestra never sees your password or tokens.`, signInHint(provider)], command: commands.terminalSignIn, confirm: false });
+      : { title: `0rqestra: sign in to ${name}`, intro: [`This window runs ${name}'s own sign-in. 0rqestra never sees your password or tokens.`, signInHint(provider)], command: commands.terminalSignIn, confirm: false, ...(marker ? { doneFile: marker } : {}) });
     if (kind === "install") {
       this.watch(provider, "waiting_install", INSTALL_WAIT_MS, (s) => s.installed, {
         message: `${name} was not found after 15 minutes.`, advice: "If the installer finished, choose Check again. Otherwise run the command again.",

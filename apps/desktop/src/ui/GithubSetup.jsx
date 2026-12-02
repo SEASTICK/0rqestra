@@ -2,6 +2,7 @@
 // Sign in to gh once in the browser; then pick a repository, choose where to put it, and it is cloned and set up
 // for the team like any folder (FolderSetup). 0rqestra never sees a password or a token.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { FolderMenu } from './FolderMenu.jsx';
 import { filterRepos, when } from './github-repos.mjs';
 
 const errorText = (e) => String(e?.message || e || 'That did not work.').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -71,7 +72,7 @@ export function GithubSetup({ project, Icon, onClose, onCloned }) {
     </div>}
     {status?.signedIn && <>
       <div className="github-account"><Icon name="check" size={14}/> Signed in{status.account ? ` as ${status.account}` : ''}</div>
-      {folder && <div className="github-folder"><span>Clones into <code title={folder.path}>{folder.path}</code></span><button type="button" className="provider-text-link" disabled={Boolean(busy)} onClick={() => api.chooseFolder().then(setFolder).catch((e) => setError(errorText(e)))}>Change</button></div>}
+      {folder && <div className="github-folder"><span>Clones into <code title={folder.path}>{folder.path}</code></span><FolderMenu className="provider-text-link" disabled={Boolean(busy)} kind="roots" menuLabel="Where cloned repositories go" onPick={(choice) => api.chooseFolder(choice.id).then(setFolder).catch((e) => setError(errorText(e)))}>Change</FolderMenu></div>}
       {folder?.synced && <div className="import-note" role="note">This folder is synced by a cloud service such as OneDrive. A repository has thousands of small files, so syncing it is slow. Choose a folder outside it, like C:\\Users\\you\\repos.</div>}
       <input className="github-search" type="search" placeholder="Search repositories" aria-label="Search repositories" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus/>
       {!repos && !error && <p className="agent-muted">Loading your repositories…</p>}

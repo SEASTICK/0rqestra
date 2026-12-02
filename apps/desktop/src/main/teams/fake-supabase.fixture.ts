@@ -12,7 +12,8 @@ export class FakeSupabase {
   teams: { id: string; name: string; owner_id: string; created_at: number }[] = [];
   members: { team_id: string; user_id: string; email: string; role: "owner" | "member" }[] = [];
   invites: { id: string; team_id: string; email: string; code: string; expires_at: number; redeemed_at: string | null; revoked_at: string | null; created_at: number }[] = [];
-  projects: { id: string; team_id: string; name: string; repo_owner: string; repo_name: string; repo_key: string }[] = [];
+  avatars = new Map<string, string>();
+  projects: { id: string; team_id: string; name: string; repo_owner: string | null; repo_name: string | null; repo_key: string | null }[] = [];
   briefs: { id: string; project_id: string; run_id: string; title: string; status: string; author_id: string; author_name: string; branch: string | null; paths: string[]; updated_at: string; seq: number; outcome: string | null; finished_at: string | null }[] = [];
   reads = new Map<string, number>();
   reservations: { id: string; project_id: string; run_id: string; reserved_by: string; reserved_by_name: string; summary: string; branch: string | null; paths: string[]; expires_at: string }[] = [];
@@ -423,14 +424,23 @@ export class FakeSupabase {
       const r = createProjectInvite(String(body.p_project_id), String(body.p_user_id));
       return typeof r === "string" ? reply(200, r) : r;
     }
+    if (u.pathname === "/rest/v1/rpc/set_my_avatar") {
+      this.avatars.set(me, body.p_avatar == null ? "" : String(body.p_avatar));
+      return reply(204, null);
+    }
+    if (u.pathname === "/rest/v1/rpc/get_avatars") {
+      const ids = (body.p_user_ids as string[]) ?? [];
+      return reply(200, ids.filter((id) => this.avatars.get(id) && (id === me || pair(me, id)?.status === "accepted")).map((id) => ({ user_id: id, avatar: this.avatars.get(id) })));
+    }
     if (u.pathname === "/rest/v1/rpc/start_project_together") {
       const invitee = String(body.p_user_id);
       if (pair(me, invitee)?.status !== "accepted") return pgError(403, "42501", "not_friends");
       const teamId = crypto.randomUUID();
       this.teams.push({ id: teamId, name: String(body.p_name).trim(), owner_id: me, created_at: this.now });
       this.members.push({ team_id: teamId, user_id: me, email: myEmail, role: "owner" });
-      const repo_key = `github.com/${body.p_repo_owner}/${body.p_repo_name}`.toLowerCase();
-      const project = { id: crypto.randomUUID(), team_id: teamId, name: String(body.p_name).trim(), repo_owner: String(body.p_repo_owner), repo_name: String(body.p_repo_name), repo_key };
+      const hasRepo = body.p_repo_owner != null && body.p_repo_name != null;
+      const repo_key = hasRepo ? `github.com/${body.p_repo_owner}/${body.p_repo_name}`.toLowerCase() : null;
+      const project = { id: crypto.randomUUID(), team_id: teamId, name: String(body.p_name).trim(), repo_owner: hasRepo ? String(body.p_repo_owner) : null, repo_name: hasRepo ? String(body.p_repo_name) : null, repo_key };
       this.projects.push(project);
       const r = createProjectInvite(project.id, invitee);
       if (typeof r !== "string") return r;

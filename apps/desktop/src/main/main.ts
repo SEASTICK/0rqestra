@@ -38,6 +38,7 @@ const ensureDir = (dir: string): string => {
 };
 import { registerSandboxIpc } from "./sandbox/sandbox-ipc";
 import { registerAccessIpc } from "./access/access-ipc";
+import { registerFolderIpc } from "./folders/folders-ipc";
 import { accessService } from "./access/registry";
 import { handlePreviewScheme, isPreviewUrl, registerPreviewScheme, watchPreviewProblems } from "./preview/preview-protocol";
 import {
@@ -138,6 +139,7 @@ registerSandboxIpc(isFromMainWindow, () => mainWindow);
 // What teammates do now, and the code this project works on (Computer access), for the Manager and the Planner.
 teamNow = (projectId) => [teams.service.teamNow(projectId), accessService()?.overview(projectId) ?? null].filter(Boolean).join("\n\n") || null;
 // Computer access stays on this computer; Teams only answers which checkout is linked and what is reserved.
+registerFolderIpc(isFromMainWindow);
 const access = registerAccessIpc(isFromMainWindow, () => mainWindow, { linkFor: (id) => teams.service.linkFor(id), reservedByOthers: (id, paths) => teams.service.reservedByOthers(id, paths) });
 setProjectFolders((id) => access.folderPaths(id));
 setCheckoutGrant((id, folder) => access.grantCheckout(id, folder));

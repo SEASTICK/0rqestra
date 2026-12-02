@@ -4,6 +4,7 @@
 // tree, and cannot be edited or run from this computer. A compact name and live status sit above each Manager.
 // Solo projects do not show any of this.
 import React, { useEffect, useRef, useState } from 'react';
+import { Pic } from './Avatars.jsx';
 import { LiveTestSection } from './LiveTest.jsx';
 import { LiveAgentBadge, LiveWorkSection } from './LiveWork.jsx';
 import { BRIEF_STATUS_TEXT, NODE_H, NODE_W, STATUS_TEXT, ago, briefsNotice, unsyncedBriefs, bridgeSummary, displayName, memberLabel, memberStatus, personBoxes, repoName, bridgeBackend, checklistProgress, teamCanvasLayout } from './teams-ui.mjs';
@@ -49,9 +50,10 @@ const side = (a, b) => (b.x >= a.x ? edgePath(a.x + NODE_W, a.y + NODE_H / 2, b.
 const runsOn = (n) => [n.provider || (n.agent ? String(n.agent) : null), n.model].filter(Boolean).join(' · ') || 'No AI tool chosen';
 
 // The compact label above a Manager: the person's name and a live status, always with text.
-function ManagerLabel({ at, name, status, you, title }) {
+function ManagerLabel({ at, name, status, you, title, onClick }) {
   return (
-    <div className={`manager-label ${you ? 'is-you' : ''}`} style={{ left: at.x, top: at.y - 30, width: NODE_W }} title={title || undefined}>
+    <div className={`manager-label ${you ? 'is-you' : ''} ${onClick ? 'is-clickable' : ''}`} style={{ left: at.x, top: at.y - 30, width: NODE_W }} title={title || undefined}
+      {...(onClick ? { role: 'button', tabIndex: 0, 'aria-label': `${name}: open the logbook`, onPointerDown: (e) => e.stopPropagation(), onClick, onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') onClick(e); } } : {})}>
       <span className={`status-dot team-dot-${status}`} aria-hidden="true"/>
       <span className="manager-label-name">{name}</span>
       <span className="manager-label-status">{STATUS_TEXT[status] || status}</span>
@@ -59,7 +61,7 @@ function ManagerLabel({ at, name, status, you, title }) {
   );
 }
 
-export function TeamOverlay({ graph, linked, view, onOpen, managerAt, team, Icon, unread = 0, showLegacy = false }) {
+export function TeamOverlay({ graph, linked, view, onOpen, onPerson, managerAt, team, Icon, unread = 0, showLegacy = false }) {
   const [inspect, setInspect] = useState(null);
   const l = layoutFor(graph, linked, view, managerAt, { showLegacy });
   if (!l?.layout) return null;
@@ -74,6 +76,8 @@ export function TeamOverlay({ graph, linked, view, onOpen, managerAt, team, Icon
     return { ...t, nodes: t.nodes.map(move), manager: move(t.manager) };
   });
   const open = (e) => { e.stopPropagation(); if (team?.wasDragged()) return; onOpen(); };
+  // A person's box opens that person's loggbok; the bridge box opens the Team Bridge.
+  const openPerson = (p) => (e) => { e.stopPropagation(); if (team?.wasDragged()) return; if (onPerson) onPerson(p); else onOpen(); };
   const grab = (key, pos) => (team ? { onPointerDown: (e) => { e.stopPropagation(); team.down(e, key, pos); }, onPointerMove: team.move, onPointerUp: (e) => { e.stopPropagation(); team.up(); } } : { onPointerDown: (e) => e.stopPropagation() });
   const me = (linked.team.members || []).find((m) => m.userId === view.userId) || { userId: view.userId, name: view.username || 'you' };
   const work = Object.fromEntries(personBoxes(view, linked).map((p) => [p.userId, p]));
@@ -91,11 +95,11 @@ export function TeamOverlay({ graph, linked, view, onOpen, managerAt, team, Icon
           </g>
         ))}
       </svg>
-      <ManagerLabel at={manager} you name={`${memberLabel(view, me)} (you)`} status={memberStatus(view, linked.project.id, view.userId)} title={workText(view.userId)}/>
+      <ManagerLabel at={manager} you name={`${memberLabel(view, me)} (you)`} status={memberStatus(view, linked.project.id, view.userId)} title={workText(view.userId)} onClick={openPerson({ userId: view.userId, name: memberLabel(view, me), you: true })}/>
       <div className="agent-node team-node team-bridge-node" style={{ left: bridge.x, top: bridge.y }} role="button" tabIndex={0} aria-label={`Team Bridge for ${linked.project.name}. Open project context.`}
         {...grab('bridge', bridge)} onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') open(e); }}>
         <div className="node-heading"><span className="node-avatar team-bridge-avatar"><Icon name="link" size={19}/></span><div><span className="node-role">Team Bridge</span><strong>{linked.project.name}</strong></div></div>
-        <div className="node-model">github.com/{repoName(linked.project.repo)}{linked.project.briefs?.length ? ` · ${linked.project.briefs.length} active` : ''}</div>
+        <div className="node-model">{linked.project.repo ? `github.com/${repoName(linked.project.repo)}` : 'Shared project'}{linked.project.briefs?.length ? ` · ${linked.project.briefs.length} active` : ''}</div>
         {unread > 0 && <div className="team-unread" aria-label={`${unread} new team ${unread === 1 ? 'message' : 'messages'}`}>{unread} new {unread === 1 ? 'message' : 'messages'}</div>}
         <div className="node-bottom"><span><span className={`status-dot team-dot-${view.presence?.[linked.project.id]?.connection || 'connecting'}`}/>{bridgeSummary(view, linked.team, linked.project)}</span><span className="node-bottom-actions"><span>Open</span></span></div>
       </div>
@@ -107,7 +111,7 @@ export function TeamOverlay({ graph, linked, view, onOpen, managerAt, team, Icon
           <React.Fragment key={t.userId}>
             {who?.legacy
               ? <div className="manager-label is-reference" style={{ left: t.manager.x, top: t.manager.y - 30, width: NODE_W }}><span className="manager-label-name">Earlier shared tree</span><span className="manager-label-status">Read-only</span></div>
-              : <ManagerLabel at={t.manager} name={name} status={status} title={workText(t.userId)}/>}
+              : <ManagerLabel at={t.manager} name={name} status={status} title={workText(t.userId)} onClick={openPerson({ userId: t.userId, name })}/>}
             {t.nodes.map((n) => {
               const isManager = n.id === t.manager.id;
               const label = n.placeholder ? `${name}'s Manager (no tree yet)` : `${n.name || n.role}${isManager ? '' : ` (${n.role})`}`;
@@ -117,7 +121,7 @@ export function TeamOverlay({ graph, linked, view, onOpen, managerAt, team, Icon
                   {...(isManager && !who?.legacy ? grab(t.userId, t.manager) : { onPointerDown: (e) => e.stopPropagation() })}
                   onClick={(e) => { e.stopPropagation(); if (team?.wasDragged()) return; if (!n.placeholder) setInspect({ userId: t.userId, nodeId: n.id }); }}
                   onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && !n.placeholder) { e.preventDefault(); setInspect({ userId: t.userId, nodeId: n.id }); } }}>
-                  <div className="node-heading"><span className="node-avatar team-person-avatar">{String(n.name || n.role || '?').slice(0, 1).toUpperCase()}</span><div><span className="node-role">{n.role || 'Agent'}</span><strong>{n.placeholder ? 'Not set up yet' : (n.name || n.role)}</strong></div></div>
+                  <div className="node-heading">{isManager && !who?.legacy ? <Pic userId={t.userId} text={String(name || '?').slice(0, 1).toUpperCase()} className="node-avatar team-person-avatar"/> : <span className="node-avatar team-person-avatar">{String(n.name || n.role || '?').slice(0, 1).toUpperCase()}</span>}<div><span className="node-role">{n.role || 'Agent'}</span><strong>{n.placeholder ? 'Not set up yet' : (n.name || n.role)}</strong></div></div>
                   <div className="node-model">{n.placeholder ? `${name} has not opened this project yet.` : runsOn(n)}</div>
                   <div className="node-bottom">{who?.legacy || n.placeholder ? <span>Read-only</span> : <LiveAgentBadge projectId={linked.project.id} userId={t.userId} agentId={n.id}/>}<span className="node-bottom-actions"><span>{who?.legacy ? 'Reference' : 'Their tree'}</span></span></div>
                 </div>
@@ -205,7 +209,7 @@ export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onChe
         </section>}
         <section>
           <h3>Shared repository</h3>
-          <p><strong>{project.name}</strong><br/><span className="team-muted">github.com/{repoName(project.repo)}</span></p>
+          <p><strong>{project.name}</strong><br/><span className="team-muted">{project.repo ? `github.com/${repoName(project.repo)}` : "Shared project"}</span></p>
           {project.link?.branch && <p className="team-muted">Your checkout is on branch {project.link.branch}.</p>}
         </section>
         <section>

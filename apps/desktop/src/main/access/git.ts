@@ -107,3 +107,32 @@ export async function gitPush(run: GitRunner, folder: string): Promise<{ branch:
   }
   return { branch: state.branch, output: r.out.trim() };
 }
+
+// "Update": brings the current branch up to date with GitHub, the way a teammate's pushed work
+// reaches this computer. Fast-forward only: it never merges, never rewrites anything and never
+// discards a change. When that is not possible it says why and leaves the folder as it was.
+export interface PullResult { branch: string | null; updated: boolean; commits: number; message: string }
+export async function gitUpdate(run: GitRunner, folder: string): Promise<PullResult> {
+  const cwd = liveRoot(folder);
+  const state = await gitState(run, folder);
+  if (!state.repo) throw new Error(state.problem ?? "This folder is not a git repository.");
+  if (!state.branch) throw new Error("No branch is checked out, so there is nothing to update.");
+  if (!state.remote) throw new Error("This repository has no remote on GitHub to update from.");
+  const before = (await run(cwd, ["rev-parse", "HEAD"])).out.trim();
+  const fetched = await run(cwd, ["fetch", "--prune"], 120_000);
+  if (fetched.code !== 0) {
+    const auth = /authentication|permission denied|could not read username|403|401/i.test(fetched.out);
+    throw new Error(auth ? `git could not sign in to GitHub. Fetch once in a terminal to sign in, then try again.\n${fetched.out.trim()}` : `Could not reach GitHub: ${fetched.out.trim()}`);
+  }
+  if (!state.upstream) return { branch: state.branch, updated: false, commits: 0, message: `Fetched. ${state.branch} has no branch on GitHub to follow yet, so nothing was changed.` };
+  const merged = await run(cwd, ["merge", "--ff-only", "@{u}"], 120_000);
+  if (merged.code !== 0) {
+    if (/not possible to fast-forward|diverging|refusing/i.test(merged.out)) throw new Error("This branch has commits of its own that are not on GitHub, and GitHub has new ones too. Nothing was changed. Ask the Manager to merge them, or run git pull yourself.");
+    if (/would be overwritten|local changes|untracked working tree/i.test(merged.out)) throw new Error("Some files you have changed would be overwritten by the update. Nothing was changed. Commit or stash those changes first.");
+    throw new Error(`git could not update: ${merged.out.trim()}`);
+  }
+  const after = (await run(cwd, ["rev-parse", "HEAD"])).out.trim();
+  if (after === before) return { branch: state.branch, updated: false, commits: 0, message: "Already up to date." };
+  const commits = Number((await run(cwd, ["rev-list", "--count", `${before}..${after}`])).out.trim()) || 0;
+  return { branch: state.branch, updated: true, commits, message: `Updated ${state.branch}: ${commits} new ${commits === 1 ? "commit" : "commits"} from GitHub.` };
+}

@@ -79,4 +79,14 @@ describe("Copilot and Kimi as text tools", () => {
     expect(await none.status()).toMatchObject({ installed: false, problem: expect.stringMatching(/not installed/) });
     expect((await collect(none.chat(request({ provider: "kimi" })))).at(-1)).toMatchObject({ type: "failed", reason: "not_installed" });
   });
+  it("counts Kimi as signed in once its own login finished, until a chat says otherwise", async () => {
+    const marker = path.join(dir, "kimi-signed-in.marker");
+    const k = (mode = "ok") => adapter(KIMI, { FAKE_MODE: mode }, { signInMarker: marker, stateFile: path.join(dir, "state.json") });
+    expect((await k().status()).signedIn).toBe(false);
+    fs.writeFileSync(marker, "signed-in");
+    expect(await k().status()).toMatchObject({ signedIn: true, problem: null });
+    await collect(k("signedout").chat(request({ provider: "kimi" })));
+    expect(fs.existsSync(marker)).toBe(false);
+    expect((await k().status()).signedIn).toBe(false);
+  });
 });

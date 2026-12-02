@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { app, clipboard, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { kimiSignInMarker } from "../providers/text-cli";
 import { killTree, providerEnv } from "../providers/process";
 import { toolEnvironment } from "../providers/tool-env";
 import type { AdapterSet } from "../providers/types";
@@ -36,6 +37,8 @@ export function registerAccountsIpc(
       if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("accounts:event", { accounts });
     },
     killTree,
+    // Only Kimi needs the mark: the others leave their own sign-in on disk.
+    signInMarker: (provider) => (provider === "kimi" ? kimiSignInMarker(app.getPath("userData")) : null),
   });
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
