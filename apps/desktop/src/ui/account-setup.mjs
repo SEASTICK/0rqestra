@@ -36,6 +36,7 @@ export function mainAction(account) {
   if (activity) {
     if (activity.kind === 'testing') return { kind: 'busy', label: 'Testing…' };
     if (activity.kind === 'installing') return { kind: 'cancel', label: 'Stop installing' };
+    if (activity.kind === 'signing_in') return { kind: 'cancel', label: 'Stop signing in' };
     return { kind: 'cancel', label: 'Stop waiting' };
   }
   switch (account.setup) {
@@ -61,6 +62,11 @@ export function activityText(account) {
   switch (activity.kind) {
     case 'installing': return `Installing ${account.name} with ${vendor}'s official installer. The download can take a minute and shows little progress.`;
     case 'waiting_install': return 'Waiting for the installer in the terminal window. This card checks again every few seconds.';
+    case 'signing_in':
+      if (!activity.link) return `Starting ${account.name}'s sign-in…`;
+      return activity.code
+        ? 'Sign in in your browser and enter the code below. This card updates by itself when you are done.'
+        : 'Sign in in your browser. This card updates by itself when you are done.';
     case 'waiting_sign_in': return 'Waiting for you to finish signing in, in the terminal window and the browser. This card updates by itself.';
     case 'testing': return `Sending one short test request through ${account.name}…`;
     default: return '';
@@ -86,7 +92,8 @@ export function stateLine(account) {
       if (account.provider === 'gemini') return 'Antigravity CLI (agy) is not installed. 0rqestra installs it with Google\'s own installer, and then you sign in with your Google account (choose Google OAuth), for example with Google AI Pro.';
       return `${account.name} is not installed. 0rqestra installs it with ${VENDOR[account.provider]}'s official installer, and then you sign in with your ${plan} subscription.`;
     case 'signed_out':
-      return `${account.name} is installed but not signed in. Sign in opens ${account.name}'s own sign-in in a terminal window; your password and tokens stay with ${VENDOR[account.provider]}.`;
+      if (account.provider === 'gemini') return `${account.name} is installed but not signed in. Sign in opens ${account.name}'s own sign-in in a window; your password and tokens stay with ${VENDOR[account.provider]}.`;
+      return `${account.name} is installed but not signed in. Sign in opens ${VENDOR[account.provider]}'s sign-in page in your browser; your password and tokens stay with ${VENDOR[account.provider]}.`;
     case 'api_key':
       // Gemini: signed in with Google, but the CLI did not accept 0rqestra's safety settings (folder permissions).
       if (account.provider === 'gemini' && account.authMethod === 'subscription' && account.problem) return account.problem;

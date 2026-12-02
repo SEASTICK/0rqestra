@@ -59,6 +59,9 @@ const BUNDLED_DIRS = [
   /[\\/]AppData[\\/]Roaming[\\/]Claude([\\/]|$)/i,
   /[\\/]Claude\.app[\\/]/i,
   /[\\/]Codex\.app[\\/]/i,
+  // VS Code's "copilot" is only a launcher that looks for the real Copilot CLI and offers to install it.
+  // Counting it as installed hides the Install button and every chat then fails.
+  /[\\/]copilot-shim([\\/]|$)/i,
 ];
 
 export function isBundledDir(dir: string): boolean {
@@ -236,5 +239,5 @@ export function runShort(spec: SpawnSpec, timeoutMs = 20_000): Promise<{ code: n
 }
 
 // Model names go on the command line, so only plain names are accepted.
-export const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:\-[\]]{0,79}$/;
+export const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/\-[\]]{0,79}$/;
 export const EFFORT_NAME = /^[a-z]{1,16}$/;

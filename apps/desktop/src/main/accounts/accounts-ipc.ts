@@ -1,12 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
-import { app, clipboard, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import os from "node:os";
+import { app, clipboard, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { kimiSignInMarker } from "../providers/text-cli";
-import { killTree, providerEnv } from "../providers/process";
+import { findBinary, killTree, providerEnv, spawnTool } from "../providers/process";
 import { toolEnvironment } from "../providers/tool-env";
 import type { AdapterSet } from "../providers/types";
 import { AccountsService, parseKind, parseProvider } from "./accounts-service";
-import { installScript } from "./commands";
+import { installScript, signInCommand } from "./commands";
 import { openTerminalWindow, startInstallerProcess } from "./terminal";
 
 // Electron wiring for AI accounts. Every request is accepted only from the app's own window, and
@@ -39,6 +40,15 @@ export function registerAccountsIpc(
     killTree,
     // Only Kimi needs the mark: the others leave their own sign-in on disk.
     signInMarker: (provider) => (provider === "kimi" ? kimiSignInMarker(app.getPath("userData")) : null),
+    // The tool's own sign-in, hidden: the card shows the page and code it prints. Fixed arguments only.
+    startSignIn: (provider) => {
+      const command = signInCommand(provider);
+      const bin = command ? findBinary(command.tool, toolEnvironment.env()) : null;
+      if (!command || !bin) return null;
+      return spawnTool({ bin, args: command.args, cwd: os.homedir(), env: { ...env(), NO_COLOR: "1" } });
+    },
+    // Only links the service took from the tool's output, on the provider's own sites, reach this.
+    openUrl: (url) => { if (/^https:\/\//.test(url)) void shell.openExternal(url); },
   });
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
@@ -58,6 +68,14 @@ export function registerAccountsIpc(
   ipcMain.handle("accounts:open-terminal", (event, provider: unknown, kind: unknown) => {
     guard(event);
     return service.openTerminal(provider, kind);
+  });
+  ipcMain.handle("accounts:open-sign-in-page", (event, provider: unknown) => {
+    guard(event);
+    return service.openSignInPage(provider);
+  });
+  ipcMain.handle("accounts:sign-in-code", (event, provider: unknown, code: unknown) => {
+    guard(event);
+    return service.sendSignInCode(provider, code);
   });
   ipcMain.handle("accounts:cancel", (event, provider: unknown) => {
     guard(event);

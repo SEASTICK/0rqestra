@@ -35,6 +35,9 @@ export interface TextCliSpec {
   notSignedIn: RegExp;
   quota: RegExp;
   signInText: string;
+  // When the tool's own default model fails with this message (and nothing was answered), the chat is tried once
+  // more with the fallback model, and the model that worked is remembered for next time.
+  fallback?: { when: RegExp; model: string };
 }
 
 export interface TextCliOptions {
@@ -96,7 +99,13 @@ export const KIMI: TextCliSpec = {
   name: "Kimi",
   binary: "kimi",
   blockedEnv: /^(KIMI_.*|MOONSHOT_.*)$/,
-  models: [{ id: "default", label: "Default", efforts: [], isDefault: true }],
+  models: [
+    { id: "default", label: "Default", efforts: [], isDefault: true },
+    { id: "kimi-code/kimi-for-coding", label: "Kimi for Coding", efforts: [], isDefault: false },
+  ],
+  // Kimi Code's default (kimi-code/k3, highest effort) is not open to every membership. It then only says
+  // "Prompt turn ended with reason: failed", so the model that every Kimi Code membership has is tried instead.
+  fallback: { when: /turn ended with reason:\s*failed|model.*(not (available|found|supported)|unavailable)/i, model: "kimi-code/kimi-for-coding" },
   chatArgs: (model, prompt) => ["--prompt", prompt, "--output-format", "text", ...(model && model !== "default" ? ["--model", model] : [])],
   localLogin: () => null,
   notSignedIn: /not (logged|signed) in|\/login|kimi login|authenticat|unauthori[sz]ed|\b401\b|api key|credential|no (provider|model)|please (log|sign) in/i,
@@ -145,6 +154,32 @@ export class TextCliAdapter implements ProviderAdapter {
         /* first time */
       }
       all[this.spec.id] = on;
+      fs.writeFileSync(this.options.stateFile, JSON.stringify(all));
+    } catch {
+      /* kept for this run only */
+    }
+  }
+
+  private savedModel(): string | null {
+    try {
+      const v = this.options.stateFile ? (JSON.parse(fs.readFileSync(this.options.stateFile, "utf8")) as Record<string, unknown>)[`${this.spec.id}:model`] : null;
+      return typeof v === "string" && MODEL_NAME.test(v) ? v : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private saveModel(model: string | null): void {
+    if (!this.options.stateFile) return;
+    try {
+      let all: Record<string, unknown> = {};
+      try {
+        all = JSON.parse(fs.readFileSync(this.options.stateFile, "utf8")) as Record<string, unknown>;
+      } catch {
+        /* first time */
+      }
+      if (model) all[`${this.spec.id}:model`] = model;
+      else delete all[`${this.spec.id}:model`];
       fs.writeFileSync(this.options.stateFile, JSON.stringify(all));
     } catch {
       /* kept for this run only */
@@ -200,7 +235,10 @@ export class TextCliAdapter implements ProviderAdapter {
       queue.end();
       return;
     }
-    const child = spawnTool({ bin, prefixArgs: this.options.prefixArgs, args: spec.chatArgs(request.model, prompt), cwd: request.cwd, env: this.baseEnv() });
+    const asked = request.model && request.model !== "default" ? request.model : null;
+    const first = asked ?? this.savedModel();
+    let child = spawnTool({ bin, prefixArgs: this.options.prefixArgs, args: spec.chatArgs(first, prompt), cwd: request.cwd, env: this.baseEnv() });
+    let usedModel = first;
     let finished = false;
     let stderr = "";
     let lastOutput = Date.now();
@@ -223,6 +261,7 @@ export class TextCliAdapter implements ProviderAdapter {
     }, Math.min(2000, Math.max(50, Math.floor(idleMs / 4))));
     watchdog.unref?.();
     control.stop = () => { killTree(child); finish({ type: "cancelled", text }); };
+    const attach = () => {
     child.stdout?.setEncoding("utf8");
     child.stderr?.setEncoding("utf8");
     child.stdout?.on("data", (d: string) => {
@@ -235,8 +274,22 @@ export class TextCliAdapter implements ProviderAdapter {
     child.on("close", (code) => {
       if (control.stopped) return finish({ type: "cancelled", text });
       const answer = text.replace(ANSI, "").trim();
+      const fb = spec.fallback;
+      const failedLine = fb ? `${stderr}\n${answer}`.split(/\r?\n/).some((l) => fb.when.test(l)) : false;
+      const realAnswer = fb ? answer.split(/\r?\n/).filter((l) => !fb.when.test(l)).join("\n").trim() : answer;
+      if (fb && !asked && usedModel !== fb.model && failedLine && !realAnswer) {
+        // The default model is not open to this account: try the fallback once, in the same chat.
+        usedModel = fb.model;
+        stderr = "";
+        text = "";
+        lastOutput = Date.now();
+        child = spawnTool({ bin, prefixArgs: this.options.prefixArgs, args: spec.chatArgs(fb.model, prompt), cwd: request.cwd, env: this.baseEnv() });
+        attach();
+        return;
+      }
       if (code === 0 && answer) {
         this.remember(true);
+        if (!asked) this.saveModel(usedModel);
         return finish({ type: "completed", text: answer, usage: null, limits: [] });
       }
       const c = classifyText(spec, `${stderr}\n${answer}`);
@@ -249,6 +302,8 @@ export class TextCliAdapter implements ProviderAdapter {
     });
     child.stdin?.on("error", () => {});
     child.stdin?.end();
+    };
+    attach();
   }
 }
 

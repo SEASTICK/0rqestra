@@ -83,6 +83,8 @@ contextBridge.exposeInMainWorld("orqestra", {
     signIn: (provider: string) => ipcRenderer.invoke("accounts:sign-in", String(provider)),
     openTerminal: (provider: string, kind: string) => ipcRenderer.invoke("accounts:open-terminal", String(provider), String(kind)),
     cancel: (provider: string) => ipcRenderer.invoke("accounts:cancel", String(provider)),
+    openSignInPage: (provider: string) => ipcRenderer.invoke("accounts:open-sign-in-page", String(provider)),
+    sendSignInCode: (provider: string, code: string) => ipcRenderer.invoke("accounts:sign-in-code", String(provider), String(code)),
     test: (provider: string) => ipcRenderer.invoke("accounts:test", String(provider)),
     copy: (provider: string, kind: string) => ipcRenderer.invoke("accounts:copy", String(provider), String(kind)),
     subscribe: (listener: (message: unknown) => void) => {

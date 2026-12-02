@@ -121,6 +121,15 @@
 @keyframes setup-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.setup-spinner{animation:none}}
 .setup-log{margin:0;max-height:150px;overflow:auto;font-size:10.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word;color:var(--shell-muted)}
+.signin-box{display:flex;flex-direction:column;gap:10px}
+.signin-code{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:9px;background:var(--shell-card);border:1px solid var(--shell-line)}
+.signin-code span{font-size:12px;color:var(--shell-muted)}
+.signin-code strong{flex:1;font-size:20px;letter-spacing:.12em;font-variant-numeric:tabular-nums;color:var(--shell-text);user-select:all}
+.signin-link{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.signin-link small{color:var(--shell-muted);font-size:11.5px}
+.signin-paste{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--shell-muted)}
+.signin-paste div{display:flex;gap:8px}
+.signin-paste input{flex:1;min-width:0;padding:7px 9px;border-radius:7px;border:1px solid var(--shell-line);background:var(--shell-card);color:var(--shell-text);font:inherit}
 .setup-error{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-radius:10px;font-size:12px;line-height:1.5;background:light-dark(#fdf1f1,#2e1b1b);color:light-dark(#7a2121,#f2b8b8)}
 .setup-actions{display:flex;flex-wrap:wrap;gap:8px}
 .setup-fallback{font-size:12px;color:var(--shell-muted)}

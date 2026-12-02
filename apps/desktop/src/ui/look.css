@@ -365,7 +365,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .nav-project{display:flex;flex-wrap:wrap;align-items:center}
 .nav-project>.project-button{flex:1;min-width:0}
 .nav-project>.project-children{flex-basis:100%}
-.nav-project .project-color{display:none}
+.nav-project .project-color{width:16px;height:1px;background:none;flex:0 0 auto}
+.shared-mark{--shared-mark-ring:light-dark(#f7f7f7,#262626);flex:0 0 auto;margin-right:-1px}
 .nav-pinned{margin-bottom:4px}
 .nav-search-button{margin-left:auto}
 /* The project's ⋯ sits in the row's flow beside the pin, not on top of it. The menu itself still

@@ -89,4 +89,15 @@ describe("Copilot and Kimi as text tools", () => {
     expect(fs.existsSync(marker)).toBe(false);
     expect((await k().status()).signedIn).toBe(false);
   });
+  it("tries Kimi for Coding when Kimi's default model fails, and keeps using it", async () => {
+    const k = adapter(KIMI, { FAKE_MODE: "k3only" });
+    expect((await collect(k.chat(request({ provider: "kimi" })))).at(-1)).toMatchObject({ type: "completed" });
+    const runs = calls();
+    expect(runs).toHaveLength(2);
+    expect(runs[0].args).not.toContain("--model");
+    expect(runs[1].args).toEqual(expect.arrayContaining(["--model", "kimi-code/kimi-for-coding"]));
+    await collect(k.chat(request({ provider: "kimi" })));
+    expect(calls()).toHaveLength(3);
+    expect(calls()[2].args).toEqual(expect.arrayContaining(["--model", "kimi-code/kimi-for-coding"]));
+  });
 });

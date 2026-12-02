@@ -34,6 +34,44 @@ function CommandFallback({ account, kind, api, notify }) {
   );
 }
 
+// In-app sign-in: the provider's page (opened in the browser) and the one-time code, read from the tool's own output.
+function SignInBox({ account, api, notify }) {
+  const { link, code, asksForCode, log } = account.activity;
+  const [pasted, setPasted] = useState('');
+  const copyCode = async () => {
+    try { await navigator.clipboard.writeText(code); notify?.('Code copied.'); } catch { notify?.('Copy the code by hand.'); }
+  };
+  const send = async (e) => {
+    e.preventDefault();
+    try { await api.sendSignInCode(account.provider, pasted); setPasted(''); } catch (error) { notify?.(message(error)); }
+  };
+  if (!link) return log.length > 0 ? <pre className="setup-log">{log.slice(-3).join('\n')}</pre> : null;
+  return (
+    <div className="signin-box">
+      {code && (
+        <div className="signin-code">
+          <span>Your code</span>
+          <strong>{code}</strong>
+          <button type="button" className="button" onClick={copyCode}>Copy code</button>
+        </div>
+      )}
+      <div className="signin-link">
+        <button type="button" className="button primary-button" onClick={() => api.openSignInPage(account.provider).catch((error) => notify?.(message(error)))}>Open sign-in page</button>
+        <small title={link}>{new URL(link).hostname}</small>
+      </div>
+      {asksForCode && (
+        <form className="signin-paste" onSubmit={send}>
+          <label htmlFor={`signin-code-${account.provider}`}>Did the page show a code? Paste it here.</label>
+          <div>
+            <input id={`signin-code-${account.provider}`} value={pasted} onChange={(e) => setPasted(e.target.value)} autoComplete="off" spellCheck="false"/>
+            <button type="submit" className="button" disabled={!pasted.trim()}>Send</button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
 function UseChoices({ account, managerProvider, agents, onUseForManager, onUseForAgent }) {
   const [agent, setAgent] = useState('');
   const choices = agentChoices(agents);
@@ -85,7 +123,8 @@ function AccountCard({ account, api, now, notify, refresh, use, focused }) {
       {activity && (
         <div className="setup-activity" role="status" aria-live="polite">
           <div className="setup-activity-head"><span className="setup-spinner" aria-hidden="true"/><span>{activityText(account)}</span><em>{elapsed(now - activity.startedAt)}</em></div>
-          {activity.log.length > 0 && <pre className="setup-log">{activity.log.join('\n')}</pre>}
+          {activity.kind === 'signing_in' ? <SignInBox account={account} api={api} notify={notify}/>
+            : activity.log.length > 0 && <pre className="setup-log">{activity.log.join('\n')}</pre>}
         </div>
       )}
       {account.error && (
@@ -109,11 +148,14 @@ function AccountCard({ account, api, now, notify, refresh, use, focused }) {
         {account.setup === 'failed' && !account.checkFailed && !activity && (
           <button type="button" className="button" disabled={pending} onClick={() => run(() => api.signIn(account.provider))}>Sign in again</button>
         )}
+        {account.installed && account.provider !== 'gemini' && account.canOpenTerminal && !activity && (account.error || ['signed_out', 'api_key'].includes(account.setup)) && (
+          <button type="button" className="button" disabled={pending} onClick={() => run(() => api.openTerminal(account.provider, 'signIn'))}>Sign in in a window</button>
+        )}
       </div>
       {showSignInHelp && account.provider === 'claude' && <p className="provider-line">In the browser, choose your Claude account (Pro, Max, Team or Enterprise), not Anthropic Console: Console is billed per use.</p>}
       {showSignInHelp && account.provider === 'gemini' && <p className="provider-line">In the screen that opens, choose Google OAuth (not Use a Google Cloud project) and your Google account, for example the one with Google AI Pro. When it says you are signed in, type /quit.</p>}
-      {showSignInHelp && account.provider === 'copilot' && <p className="provider-line">Sign in with the GitHub account that has Copilot (a browser opens, or you enter a code at github.com/login/device). Then press Test: Copilot cannot be checked without sending one small message.</p>}
-      {showSignInHelp && account.provider === 'kimi' && <p className="provider-line">Choose Kimi Code (your Kimi membership) and confirm the code in the browser. Do not use a Platform API key: it is billed per use. Then press Test: Kimi cannot be checked without sending one small message.</p>}
+      {showSignInHelp && account.provider === 'copilot' && <p className="provider-line">Sign in with the GitHub account that has Copilot. Afterwards 0rqestra sends one small test message by itself, because Copilot cannot be checked any other way.</p>}
+      {showSignInHelp && account.provider === 'kimi' && <p className="provider-line">Choose Kimi Code (your Kimi membership) and confirm the code in the browser. Do not use a Platform API key: it is billed per use. Afterwards 0rqestra sends one small test message by itself.</p>}
       {showSignInHelp && account.provider === 'codex' && <p className="provider-line">Choose Sign in with ChatGPT, not an API key: an API key is billed per use.</p>}
       {showInstallHelp && <CommandFallback account={account} kind="install" api={api} notify={notify}/>}
       {showSignInHelp && account.installed && <CommandFallback account={account} kind="signIn" api={api} notify={notify}/>}
