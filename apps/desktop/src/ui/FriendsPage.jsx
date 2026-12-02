@@ -225,9 +225,13 @@ export function FriendsPage({ view, onView: setView, onBack, notify, projects = 
   const layout = friendsLayout(width);
   const groups = friendGroups(view);
   const projectInvites = incomingProjectInvites(view);
-  const selected = groups.friends.find((f) => f.userId === selectedId) || (layout === 'two' ? groups.friends[0] : null) || null;
+  // No friend is open until you click one; clicking the open friend again closes it.
+  const selected = (detailOpen && groups.friends.find((f) => f.userId === selectedId)) || null;
   const respond = async (requestId, accept) => onView(await api.respondFriend(requestId, accept));
-  const select = (f) => { setSelectedId(f.userId); setInviting(false); setDetailOpen(true); };
+  const select = (f) => {
+    if (detailOpen && selectedId === f.userId) { setDetailOpen(false); setInviting(false); return; }
+    setSelectedId(f.userId); setInviting(false); setDetailOpen(true);
+  };
   const remove = (f) => {
     if (!window.confirm(`Remove @${f.username} from your friends? Pending invitations between you are cancelled. Projects you already share stay.`)) return;
     void run(async () => { onView(await api.removeFriend(f.userId)); if (selectedId === f.userId) { setSelectedId(null); setDetailOpen(false); } notify?.(`@${f.username} is no longer your friend.`); });
