@@ -220,8 +220,8 @@ function App() {
   // Send my picture to the server when I change it, and once after signing in if the server has none.
   // Only a change made on this computer is sent, so two computers never overwrite each other in turn.
   useEffect(()=>{const api=window.orqestra?.teams;if(teamsView?.status!=='signed_in'||!api?.setAvatar)return;const mine=teamsView.avatars?.[teamsView.userId]||null;const now=avatar||null;
-    if(avatarSent.current===undefined){avatarSent.current=now;if(now&&!mine)api.setAvatar(now).then(v=>v?.status&&setTeamsView(v)).catch(()=>{});return;}
-    if(now===avatarSent.current)return;avatarSent.current=now;api.setAvatar(now).then(v=>v?.status&&setTeamsView(v)).catch(()=>setToast('Your picture could not be shared with your friends yet. It stays on this computer.'));
+    if(avatarSent.current===undefined){avatarSent.current=now;if(now&&!mine)api.setAvatar(now).then(v=>v?.status&&setTeamsView(v)).catch(e=>{avatarSent.current=undefined;setToast(String(e?.message||e).replace(/^Error invoking remote method '[^']+': (Error: )?/,''));});return;}
+    if(now===avatarSent.current)return;avatarSent.current=now;api.setAvatar(now).then(v=>v?.status&&setTeamsView(v)).catch(e=>{avatarSent.current=undefined;const why=String(e?.message||e).replace(/^Error invoking remote method '[^']+': (Error: )?/,'');setToast(/profile pictures/.test(why)?why:'Your picture could not be shared with your friends yet. It stays on this computer.');});
   },[avatar,teamsView?.status]);
   const [bridgeOpen,setBridgeOpen]=useState(false);
   // The shared project's checklist drawer (ChecklistPanel.jsx); one drawer at a time with the Team Bridge.

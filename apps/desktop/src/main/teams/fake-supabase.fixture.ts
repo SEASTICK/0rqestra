@@ -43,6 +43,8 @@ export class FakeSupabase {
   workspaceRevocations: { project_id: string; user_id: string }[] = [];
   workspaceTickets = new Map<string, { project_id: string; user_id: string; audience: string; expires_at: number }>();
   workspacesMissing = false;
+  // A server without the …_profile_avatars migration.
+  avatarsMissing = false;
   // Notes and last active (migration …_friends_notes_last_active.sql); notesMissing: an older server.
   notes: { id: string; project_id: string; sender_id: string; recipient_id: string; body: string; created_at: string; read_at: string | null }[] = [];
   shareLast = new Set<string>();
@@ -645,6 +647,7 @@ export class FakeSupabase {
       const r = createProjectInvite(String(body.p_project_id), String(body.p_user_id));
       return typeof r === "string" ? reply(200, r) : r;
     }
+    if (this.avatarsMissing && /\/rpc\/(set_my_avatar|get_avatars)$/.test(u.pathname)) return pgError(404, "PGRST202", "Could not find the function public.set_my_avatar in the schema cache");
     if (u.pathname === "/rest/v1/rpc/set_my_avatar") {
       this.avatars.set(me, body.p_avatar == null ? "" : String(body.p_avatar));
       return reply(204, null);

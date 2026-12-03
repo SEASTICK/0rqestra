@@ -201,6 +201,7 @@ interface NoteRow { id: string; project_id: string; sender_id: string; recipient
 interface CandidateRow { user_id: string; username: string; display_name: string | null; relation: string; request_id: string | null }
 const cleanDisplayName = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim().slice(0, 60) : null);
 // A database function this server does not have yet (its migration is not applied).
+export const AVATARS_MISSING = "Your friends cannot see your picture yet: the Teams server does not have profile pictures. The owner of the server applies its database update (supabase/migrations/20261201130000_profile_avatars.sql). Until then the picture stays on this computer.";
 const missingFunction = (error: unknown) => error instanceof SupabaseError && (error.code === "PGRST202" || error.code === "42883");
 interface ProjectInviteRow { invite_id: string; project_id: string; team_id: string; project_name: string; repo_owner: string | null; repo_name: string | null; user_id: string; username: string; display_name: string | null; direction: string }
 interface TeamInviteRow { invite_id: string; team_id: string; team_name: string; user_id: string; username: string; direction: string }
@@ -1144,6 +1145,7 @@ export class TeamsService {
     try {
       await this.call((api, token) => api.rpc(token, "set_my_avatar", { p_avatar: value }));
     } catch (error) {
+      if (missingFunction(error)) throw new Error(AVATARS_MISSING, { cause: error });
       throw new Error(friendlyError(error), { cause: error });
     }
     await this.refreshAvatars(true);
