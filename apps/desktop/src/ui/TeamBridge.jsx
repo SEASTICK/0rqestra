@@ -283,7 +283,7 @@ export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onChe
 export function TeamInfoMessage({ m, Icon }) {
   return (
     <div className="message message-manager team-info-message" role="note">
-      <div className="message-author"><span className="mini-avatar green"><Icon name="tree" size={14}/></span>Manager<span>{m.infoType === 'catch-up' ? 'Team catch-up' : 'Team status'}</span></div>
+      <div className="message-author"><span className="mini-avatar green"><Icon name="tree" size={14}/></span>Manager<span>{m.infoType === 'catch-up' ? 'Team catch-up' : m.infoType === 'team' ? 'Team for this work' : 'Team status'}</span></div>
       <div className="message-body team-info-body">{m.text}</div>
     </div>
   );

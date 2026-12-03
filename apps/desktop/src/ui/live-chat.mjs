@@ -585,7 +585,7 @@ export function replanMessage(run) {
     `The team run "${run.goal}" did not finish. ${run.summary || ''}`.trim(),
     'Tasks:', ...tasks,
     `Files already in the project folder: ${files.length ? files.join(', ') : 'none'}.`,
-    'Make a new plan for what is left. Build on the files that exist, and change them only where needed. Reply in the language I used earlier in this conversation.',
+    'Make a new plan for what is left. Build on the files that exist, and change them only where needed. Fit the team to what went wrong (for example a Debugger after failed reviews, a Tester after bugs). Reply in the language I used earlier in this conversation.',
   ].join('\n');
 }
 
@@ -1019,14 +1019,15 @@ const STARTER_NAMES = { planner: 'The architect', builder: 'Code builder', 'buil
 export function planTeam(value) {
   if (!Array.isArray(value)) return [];
   const out = [];
-  for (const a of value.slice(0, 8)) {
+  for (const a of value.slice(0, 12)) {
     const role = typeof a?.role === 'string' ? a.role.trim() : '';
     const name = typeof a?.name === 'string' ? a.name.replace(/\s+/g, ' ').trim().slice(0, 48) : '';
+    const why = typeof a?.why === 'string' ? a.why.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
     if (!TEAM_ROLES.includes(role) || !TEAM_NAME.test(name)) continue;
     if (out.some((o) => o.name.toLowerCase() === name.toLowerCase())) continue;
-    out.push({ role, name });
+    out.push({ role, name, ...(why ? { why } : {}) });
   }
-  return out.slice(0, 6);
+  return out.slice(0, 8);
 }
 
 export const madeByApp = (n) => n.role !== 'Manager' && !n.profileId && (n.auto === true || STARTER_NAMES[n.id] === n.name);
@@ -1170,4 +1171,19 @@ const ACTIVE_NOW = new Set(['working', 'waiting_context', 'reviewing']);
 export function workingNow(run, toolOf = () => null) {
   const agents = [...new Set((run?.tasks || []).filter((t) => ACTIVE_NOW.has(t.status) && t.agentId).map((t) => t.agentId))];
   return { agents: agents.length, tools: new Set(agents.map((a) => toolOf(a) || a)).size };
+}
+
+// What changed in the team for a piece of work, for the chat: who joined and why, and who left. null when nothing did.
+export function teamChangeText(before, after, plan) {
+  const old = new Map((before?.nodes || []).map((n) => [n.id, n]));
+  const now = new Set((after?.nodes || []).map((n) => n.id));
+  const why = (name) => (plan?.team || []).find((m) => m.name.toLowerCase() === String(name).toLowerCase())?.why;
+  const joined = (after?.nodes || []).filter((n) => !old.has(n.id) && n.role !== 'Manager');
+  const left = [...old.values()].filter((n) => !now.has(n.id) && n.role !== 'Manager');
+  if (!joined.length && !left.length) return null;
+  const tool = (n) => TOOL_NAMES[n.agent?.tool] || null;
+  const lines = ['The team for this work:'];
+  for (const n of joined) lines.push(`+ ${n.name} (${n.role}${tool(n) ? `, ${tool(n)}` : ''})${why(n.name) ? `: ${why(n.name)}` : ''}`);
+  for (const n of left) lines.push(`− ${n.name} (${n.role}): not needed for this work`);
+  return lines.join('\n');
 }

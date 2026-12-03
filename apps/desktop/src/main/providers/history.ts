@@ -33,7 +33,7 @@ const PREAMBLE = [
 // each planning call (input) and in what it writes back (output).
 export const PLAN_FORMAT = [
   "<orqestra-plan>",
-  '{"goal": "A simple workout log", "rules": ["Swedish interface text"], "team": [{"role": "Builder", "name": "Page builder"}, {"role": "Code Reviewer", "name": "Fresh eyes"}], "products": [{"id": "workout-log", "name": "Workout log", "folder": "workout-log"}], "tasks": [' +
+  '{"goal": "A simple workout log", "rules": ["Swedish interface text"], "team": [{"role": "Builder", "name": "Page builder", "why": "Builds the page"}, {"role": "Code Reviewer", "name": "Fresh eyes", "why": "Checks the work"}], "products": [{"id": "workout-log", "name": "Workout log", "folder": "workout-log"}], "tasks": [' +
     '{"id": "t1", "title": "Build the page", "role": "Builder", "product": "workout-log", "goal": "Concrete instructions.", "dependsOn": [], "deliverables": ["workout-log/index.html"], ' +
     '"handoff": {"decisions": ["Save sets in localStorage"], "acceptance": ["A new set shows in the list", "The list survives a reload"]}}, ' +
     '{"id": "t2", "title": "Style it", "role": "Builder", "product": "workout-log", "goal": "...", "dependsOn": ["t1"], "deliverables": ["workout-log/style.css"], ' +
@@ -75,12 +75,21 @@ export const DOCUMENT_RULES = [
 
 export const TEAM_ROLES = ["Builder", "Tester", "Debugger", "Code Reviewer", "Security Reviewer"];
 export const TEAM_RULES = [
-  "Choose the team this work needs in \"team\": 2 to 6 agents, each {\"role\", \"name\"}. Roles: Builder (writes code, pages",
-  "and text), Tester, Debugger, Code Reviewer, Security Reviewer. Give each a short name for its job in the user's language",
-  "(for example \"Game builder\", \"Text writer\", \"Fresh eyes\"). Fit the team to the task: one Builder for a small page, several",
-  "for parallel parts, a Tester for apps with logic. Always include one reviewer. Every task's role must be in the team; give",
-  "a task to one of them with \"agent\": \"<name>\". Keep agents already in the team (same name) when they fit. The app creates the",
-  "agents that are missing and removes the ones it made for earlier work that this work does not need.",
+  "Choose the team this work needs in \"team\": 2 to 8 agents, each {\"role\", \"name\", \"why\"}. Roles: Builder (writes code,",
+  "pages and text), Tester, Debugger, Code Reviewer, Security Reviewer. Give each a short name for its job in the user's language",
+  "(for example \"Game builder\", \"Text writer\", \"Fresh eyes\") and in \"why\" a few words on why this work needs it.",
+  "Fit the team to this work, not to a template:",
+  "- One Builder per part that can be done side by side (page, logic, data; or each section of a document), so several AIs work at",
+  "  once. A small change needs one Builder.",
+  "- A Tester when there is logic to check (calculations, forms, game rules, data handling); none for plain text or a static page.",
+  "- A Security Reviewer when the work touches sign-in, passwords, payments, personal data, uploads or anything run on a server.",
+  "- A Debugger when the work is fixing a bug, or when the last run failed its review or tests.",
+  "- Always one Code Reviewer.",
+  "Change the team when the work changes: after a run, look at how it went (in this chat) and add what was missing (a Debugger after",
+  "failed reviews, a Tester after bugs, more Builders for more parts), drop agents the next work does not need, and keep agents",
+  "that did well (same name). Every task's role must be in the team; give a task to one of them with \"agent\": \"<name>\".",
+  "The app creates the agents that are missing, gives them different AIs, and removes the ones it made for earlier work that this",
+  "work does not need; the user sees the change in the chat.",
 ].join("\n");
 
 export const PLAN_RULES = [
