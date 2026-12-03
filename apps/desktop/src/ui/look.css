@@ -508,3 +508,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 /* A notice (something to do, or something that did not happen) instead of a confirmation. */
 .toast.toast-notice{font-size:12px}
 .toast.toast-notice>svg{color:light-dark(#d8c8ff,#5b21b6)}
+
+/* Pointing at a project in the sidebar: a light gray row, like Claude and Codex. The project you are in stays darker. */
+.nav-project{border-radius:10px;transition:background-color .12s}
+.nav-project:not(.nav-project-current):hover{background:var(--shell-hover);--shared-mark-ring:var(--shell-hover)}
+.nav-project>.project-button:hover{filter:none}
