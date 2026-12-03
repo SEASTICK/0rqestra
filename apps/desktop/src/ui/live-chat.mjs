@@ -323,7 +323,8 @@ export function parsePlan(raw) {
     // A task without files is kept: the main process gives it notes/<id>.md (main/team/plan.ts).
     if (parsed.some((t) => !t.id || !t.title || !t.role || !t.goal)) return { body: source, plan: null };
     const rules = Array.isArray(value?.rules) ? value.rules.filter((r) => typeof r === 'string') : [];
-    return { body, plan: { goal, tasks: parsed, products: planProducts(value?.products), ...(rules.length ? { rules } : {}) } };
+    const team = planTeam(value?.team);
+    return { body, plan: { goal, tasks: parsed, products: planProducts(value?.products), ...(rules.length ? { rules } : {}), ...(team.length ? { team } : {}) } };
   } catch {
     return { body: source, plan: null };
   }
@@ -384,7 +385,7 @@ export function planAssignments(plan, graph, statuses = []) {
     const agent = named || agents.filter((a) => a.role === t.role).sort(byPriority)[0] || null;
     // The model this task runs on: the Manager's choice when the agent's tool offers it, else the agent's own.
     const runsOn = t.model && agent?.models?.includes(t.model) ? t.model : agent?.model || null;
-    return { ...t, chosen: Boolean(named), agent, runsOn, modelChosen: Boolean(t.model && runsOn === t.model) };
+    return { ...t, planned: typeof t.agent === 'string' ? t.agent : null, chosen: Boolean(named), agent, runsOn, modelChosen: Boolean(t.model && runsOn === t.model) };
   });
 }
 
@@ -987,3 +988,89 @@ export function greeting(name, hour = new Date().getHours()) {
   return n && n !== 'My workspace' ? `${part}, ${n.split(/\s+/)[0]}` : part;
 }
 
+// ---- The team for a plan -----------------------------------------------------------------------
+// The Manager chooses the team for each piece of work ("team" in the plan): the app adds the agents that are
+// missing and removes agents it made itself earlier that this work does not need. Agents the user made or
+// changed are never removed. Pure, so it is unit-tested.
+
+export const TEAM_ROLES = ['Builder', 'Tester', 'Debugger', 'Code Reviewer', 'Security Reviewer'];
+const TEAM_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ,.'&-]{0,47}$/u;
+// The starter team older versions made for every project: made by the app, so the same as auto.
+const STARTER_NAMES = { planner: 'The architect', builder: 'Code builder', 'builder-2': 'Interface builder', reviewer: 'Fresh eyes' };
+
+export function planTeam(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (const a of value.slice(0, 8)) {
+    const role = typeof a?.role === 'string' ? a.role.trim() : '';
+    const name = typeof a?.name === 'string' ? a.name.replace(/\s+/g, ' ').trim().slice(0, 48) : '';
+    if (!TEAM_ROLES.includes(role) || !TEAM_NAME.test(name)) continue;
+    if (out.some((o) => o.name.toLowerCase() === name.toLowerCase())) continue;
+    out.push({ role, name });
+  }
+  return out.slice(0, 6);
+}
+
+export const madeByApp = (n) => n.role !== 'Manager' && !n.profileId && (n.auto === true || STARTER_NAMES[n.id] === n.name);
+
+export function teamForPlan(graph, plan, statuses, makeId = (i) => `a${Date.now().toString(36)}${i}`) {
+  const nodes = graph?.nodes || [];
+  const wanted = [...(plan?.team || [])];
+  // Every role a task needs is in the team, and someone reviews the work.
+  for (const t of plan?.tasks || []) {
+    if (!wanted.some((w) => w.role === t.role) && !nodes.some((n) => n.role === t.role && !madeByApp(n))) {
+      if (TEAM_ROLES.includes(t.role)) wanted.push({ role: t.role, name: t.role === 'Builder' ? 'Builder' : t.role });
+    }
+  }
+  if (!wanted.length) return { graph, plan, added: [], removed: [] };
+  if (!wanted.some((w) => w.role === 'Code Reviewer' || w.role === 'Security Reviewer' || w.role === 'Tester') && !nodes.some((n) => ['Code Reviewer', 'Security Reviewer', 'Tester'].includes(n.role) && !madeByApp(n))) {
+    wanted.push({ role: 'Code Reviewer', name: 'Reviewer' });
+  }
+  const used = new Set();
+  const rename = new Map();
+  const missing = [];
+  for (const w of wanted) {
+    const same = nodes.find((n) => !used.has(n.id) && n.role === w.role && String(n.name).toLowerCase() === w.name.toLowerCase());
+    // The user's own agent with this role does the work under its own name.
+    const own = same || nodes.find((n) => !used.has(n.id) && n.role === w.role && !madeByApp(n) && n.role !== 'Manager');
+    if (own) {
+      used.add(own.id);
+      if (own.name !== w.name) rename.set(w.name.toLowerCase(), own.name);
+    } else {
+      missing.push(w);
+    }
+  }
+  const removed = nodes.filter((n) => madeByApp(n) && !used.has(n.id)).map((n) => n.id);
+  const gone = new Set(removed);
+  const manager = nodes.find((n) => n.role === 'Manager');
+  const kept = nodes.filter((n) => !gone.has(n.id));
+  const added = missing.map((w, i) => {
+    const priority = 1 + kept.filter((n) => n.role === w.role).length + missing.slice(0, i).filter((m) => m.role === w.role).length;
+    return { id: makeId(i), name: w.name, role: w.role, priority, auto: true, agent: null, x: 100 + i * 280, y: 300 };
+  });
+  const edges = [
+    ...(graph?.edges || []).filter((e) => !gone.has(e.from) && !gone.has(e.to)),
+    ...(manager ? added.map((a) => ({ id: `e-${a.id}`, from: manager.id, to: a.id })) : []),
+  ];
+  const { graph: withTools } = autoTeam({ ...graph, nodes: [...kept, ...added], edges }, statuses);
+  const tasks = (plan.tasks || []).map((t) => (t.agent && rename.has(t.agent.toLowerCase()) ? { ...t, agent: rename.get(t.agent.toLowerCase()) } : t));
+  return { graph: withTools, plan: { ...plan, tasks }, added: added.map((a) => a.id), removed };
+}
+
+// How far a product has come in the latest run that works on it, in percent: done tasks count fully, a task
+// in review most of the way, one being worked on half. null when no run has worked on it.
+const TASK_WEIGHT = { done: 1, unverified: 1, reviewing: 0.8, working: 0.45, waiting_context: 0.45 };
+export function productProgress(product, messages) {
+  for (const m of [...(messages || [])].reverse()) {
+    if (m.kind !== 'team' || !m.run) continue;
+    const tasks = (m.run.tasks || []).filter((t) => {
+      const files = [...(t.deliverables || []), ...(t.files || []).map((f) => f.path)];
+      return (t.product && (product.plannedIds || []).includes(t.product)) || files.some((f) => inProduct(f, product));
+    });
+    if (!tasks.length) continue;
+    if (m.run.status === 'done') return 100;
+    const sum = tasks.reduce((n, t) => n + (TASK_WEIGHT[t.status] ?? 0), 0);
+    return Math.max(0, Math.min(99, Math.round((sum / tasks.length) * 100)));
+  }
+  return null;
+}

@@ -78,6 +78,24 @@ export interface Plan {
   // Project rules every agent must follow.
   rules?: string[];
   products?: PlanProduct[];
+  // The team this work needs, chosen by the Manager or the Planner; the window creates the missing agents.
+  team?: { role: string; name: string }[];
+}
+
+export const TEAM_ROLES = ["Builder", "Tester", "Debugger", "Code Reviewer", "Security Reviewer"];
+const TEAM_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ,.'&-]{0,47}$/u;
+
+export function parseTeam(value: unknown): { role: string; name: string }[] {
+  if (!Array.isArray(value)) return [];
+  const out: { role: string; name: string }[] = [];
+  for (const raw of value.slice(0, 8)) {
+    const a = (raw ?? {}) as Record<string, unknown>;
+    const role = typeof a.role === "string" ? a.role.trim() : "";
+    const name = typeof a.name === "string" ? a.name.replace(/\s+/g, " ").trim().slice(0, 48) : "";
+    if (!TEAM_ROLES.includes(role) || !TEAM_NAME.test(name) || out.some((o) => o.name.toLowerCase() === name.toLowerCase())) continue;
+    out.push({ role, name });
+  }
+  return out.slice(0, 6);
 }
 
 export const MAX_PRODUCTS = 6;
@@ -249,7 +267,8 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
     for (const t of next) done.add(t.id);
   }
   const rules = list(v.rules, "The plan's rules", 400);
-  const plan: Plan = { goal, tasks, products, ...(rules.length ? { rules } : {}) };
+  const team = parseTeam(v.team);
+  const plan: Plan = { goal, tasks, products, ...(rules.length ? { rules } : {}), ...(team.length ? { team } : {}) };
   // References stay inside the task's scope: an earlier task it depends on, its own files, or a file
   // already in the project (checked against the folder before the run starts).
   // A reference to what another task makes means waiting for that task: the dependency is added. When that

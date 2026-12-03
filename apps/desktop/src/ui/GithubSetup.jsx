@@ -46,11 +46,10 @@ export function GithubSetup({ project, Icon, onClose, onCloned }) {
       if (info) onCloned(info);
     } catch (e) { setError(errorText(e)); } finally { if (live.current) setBusy(null); }
   };
-  if (!api) return <div><h2 id="dialog-title">From GitHub</h2><p className="dialog-description">This works in the installed app.</p></div>;
+  if (!api) return <div><h2 id="dialog-title">From GitHub</h2></div>;
   return <div className="github-setup">
     <div className="dialog-heading"><span className="dialog-icon"><Icon name="code" size={21}/></span><button className="icon-button" type="button" aria-label="Close GitHub" onClick={onClose}><Icon name="close"/></button></div>
     <h2 id="dialog-title">From GitHub</h2>
-    <p className="dialog-description">Pick one of your repositories. It is cloned to a folder you choose, and the team can then read the code and propose changes that you review. 0rqestra uses GitHub’s own tool, <code>gh</code>: it never sees your password or token.</p>
     {!status && !error && <p className="agent-muted">Looking for GitHub CLI…</p>}
     {status && !status.installed && <div className="github-step">
       <strong>Install GitHub CLI</strong>
@@ -63,7 +62,7 @@ export function GithubSetup({ project, Icon, onClose, onCloned }) {
     </div>}
     {status && status.installed && !status.signedIn && <div className="github-step">
       <strong>Sign in to GitHub</strong>
-      <small>A terminal opens with GitHub’s own sign-in. Choose GitHub.com, HTTPS and Login with a web browser, and say yes to authenticating git. This also lets 0rqestra push later with your sign-in.</small>
+      <small>Choose GitHub.com, HTTPS and web browser.</small>
       <div className="setup-actions">
         <button type="button" className="button primary-button" onClick={() => terminal('signIn')} disabled={waiting === 'signIn'}>{waiting === 'signIn' ? 'Waiting for the sign-in…' : 'Sign in to GitHub'}</button>
         <button type="button" className="button" onClick={load}>Check again</button>
@@ -75,7 +74,7 @@ export function GithubSetup({ project, Icon, onClose, onCloned }) {
       {folder && <div className="github-folder"><span>Clones into <code title={folder.path}>{folder.path}</code></span><FolderMenu className="provider-text-link" disabled={Boolean(busy)} kind="roots" menuLabel="Where cloned repositories go" onPick={(choice) => api.chooseFolder(choice.id).then(setFolder).catch((e) => setError(errorText(e)))}>Change</FolderMenu></div>}
       {folder?.synced && <div className="import-note" role="note">This folder is synced by a cloud service such as OneDrive. A repository has thousands of small files, so syncing it is slow. Choose a folder outside it, like C:\\Users\\you\\repos.</div>}
       <input className="github-search" type="search" placeholder="Search repositories" aria-label="Search repositories" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus/>
-      {!repos && !error && <p className="agent-muted">Loading your repositories…</p>}
+      {!repos && !error && <p className="agent-muted">Loading…</p>}
       {repos && <ul className="github-list" role="listbox" aria-label="Your repositories">
         {shown.length === 0 && <li className="agent-muted github-empty">{repos.length ? 'No repository matches.' : 'No repositories found for this account.'}</li>}
         {shown.map((r) => <li key={r.fullName}><button type="button" role="option" aria-selected="false" disabled={Boolean(busy)} onClick={() => clone(r)} title={r.description || r.fullName}>

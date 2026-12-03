@@ -8,7 +8,7 @@ import { adapterOf, isConnectionId, isToolId, PROVIDER_IDS, type AdapterSet, typ
 
 // Model ids: a connection's may have a slash (hosted models) and never reach a command line.
 const modelPattern = (tool: unknown) => (isConnectionId(tool) ? MODEL_ID : MODEL_NAME);
-import { directPlan, missingProjectFiles, parsePlan, type Plan } from "./plan";
+import { directPlan, missingProjectFiles, parsePlan, TEAM_ROLES, type Plan } from "./plan";
 import { agentsFor, reviewerFor, TeamRun, type TeamAgent, type TeamEvent } from "./runner";
 import { toolLabel, type TaskReason } from "./recovery";
 import { MODEL_ID } from "../connections/openai-compatible";
@@ -345,7 +345,8 @@ export class TeamService {
     if (last?.type !== "completed") throw new Error(`${planner!.name} gave no answer.`);
     const { summary, value } = extractPlan(last.text);
     // The Planner's usage, so the run can show what planning cost (Stage 3).
-    return { plan: assignAgents(parsePlan(value, [...new Set(agents.map((a) => a.role))]), agents), summary, usage: last.usage ?? null };
+    // The Planner may choose the team for the work: its roles are allowed, the window creates those agents before the start.
+    return { plan: assignAgents(parsePlan(value, [...new Set([...agents.map((a) => a.role), ...TEAM_ROLES])]), agents), summary, usage: last.usage ?? null };
   }
 
   stopPlan(requestId: unknown): boolean {

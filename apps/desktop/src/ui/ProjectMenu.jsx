@@ -120,7 +120,7 @@ export function RenameProjectForm({ project, Icon, onSave, onClose }) {
     <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) onSave(name.trim()); }}>
       <div className="dialog-heading"><span className="dialog-icon"><Icon name="settings" size={21}/></span><button className="icon-button" type="button" aria-label="Close" onClick={onClose}><Icon name="close"/></button></div>
       <h2 id="dialog-title">Rename project</h2>
-      <p className="dialog-description">Only the name in 0rqestra changes. The folder and the repository keep their names.</p>
+      
       <div className="form-fields"><label>Project name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={50} required/></label></div>
       <div className="dialog-footer"><button className="button" type="button" onClick={onClose}>Cancel</button><button className="button primary-button" type="submit" disabled={!name.trim() || name.trim() === project.name}>Rename</button></div>
     </form>

@@ -830,3 +830,61 @@ describe("the Manager's own skill references (Capabilities)", () => {
     expect(managerSkillRefs({ nodes: [] })).toEqual({});
   });
 });
+
+import { planTeam, productProgress, teamForPlan } from './live-chat.mjs';
+
+describe('the team fits the task', () => {
+  const manager = { id: 'm', name: 'Manager', role: 'Manager' };
+  const tools = [{ ...claude, signedIn: true, status: 'ready' }];
+  const plan = (team, tasks) => ({ goal: 'g', team, tasks });
+
+  it('keeps only known roles and valid names in the plan team', () => {
+    expect(planTeam([{ role: 'Builder', name: 'Sidbyggaren' }, { role: 'Wizard', name: 'X' }, { role: 'Tester' }])).toEqual([{ role: 'Builder', name: 'Sidbyggaren' }]);
+    expect(planTeam('nej')).toEqual([]);
+  });
+
+  it('creates the agents the plan asks for and adds a reviewer', () => {
+    const p = plan([{ role: 'Builder', name: 'Sidbyggaren' }, { role: 'Builder', name: 'Logikbyggaren' }], [{ id: 't1', role: 'Builder', agent: 'Sidbyggaren' }]);
+    let i = 0;
+    const out = teamForPlan({ nodes: [manager], edges: [] }, p, tools, () => `n${i++}`);
+    const names = out.graph.nodes.map((n) => `${n.role}:${n.name}`);
+    expect(names).toEqual(expect.arrayContaining(['Builder:Sidbyggaren', 'Builder:Logikbyggaren', 'Code Reviewer:Reviewer']));
+    expect(out.added).toHaveLength(3);
+    expect(out.graph.edges.filter((e) => e.from === 'm')).toHaveLength(3);
+  });
+
+  it('removes app-made agents the task does not need, but keeps the user’s own and uses its name', () => {
+    const graph = { nodes: [manager, { id: 'a', name: 'Old', role: 'Debugger', auto: true }, { id: 'b', name: 'Min byggare', role: 'Builder' }], edges: [{ id: 'e', from: 'm', to: 'a' }] };
+    const p = plan([{ role: 'Builder', name: 'Sidbyggaren' }, { role: 'Tester', name: 'Testaren' }], [{ id: 't1', role: 'Builder', agent: 'Sidbyggaren' }]);
+    const out = teamForPlan(graph, p, tools, (k) => `n${k}`);
+    expect(out.removed).toEqual(['a']);
+    expect(out.graph.nodes.some((n) => n.id === 'b')).toBe(true);
+    expect(out.graph.edges.some((e) => e.to === 'a')).toBe(false);
+    expect(out.plan.tasks[0].agent).toBe('Min byggare');
+    expect(out.graph.nodes.filter((n) => n.role === 'Builder')).toHaveLength(1);
+  });
+
+  it('leaves the team alone when the plan names none and the roles are covered', () => {
+    const graph = { nodes: [manager, { id: 'b', name: 'B', role: 'Builder' }, { id: 'r', name: 'R', role: 'Code Reviewer' }], edges: [] };
+    const out = teamForPlan(graph, plan(undefined, [{ id: 't1', role: 'Builder' }]), tools);
+    expect(out.added).toEqual([]);
+    expect(out.removed).toEqual([]);
+  });
+});
+
+describe('how far a product has come', () => {
+  const product = { plannedIds: ['p1'], files: [] };
+  const run = (status, tasks) => ({ kind: 'team', run: { status, tasks } });
+
+  it('is null before any run worked on it', () => {
+    expect(productProgress(product, [])).toBeNull();
+    expect(productProgress(product, [run('working', [{ product: 'other', status: 'done' }])])).toBeNull();
+  });
+
+  it('counts done tasks fully and working ones partly, and is 100 only when the run is done', () => {
+    const tasks = [{ product: 'p1', status: 'done' }, { product: 'p1', status: 'working' }, { product: 'p1', status: 'waiting' }, { product: 'p1', status: 'reviewing' }];
+    expect(productProgress(product, [run('working', tasks)])).toBe(56);
+    expect(productProgress(product, [run('working', tasks.map((t) => ({ ...t, status: 'done' })))])).toBe(99);
+    expect(productProgress(product, [run('done', tasks)])).toBe(100);
+  });
+});

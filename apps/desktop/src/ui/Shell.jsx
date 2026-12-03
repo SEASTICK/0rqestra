@@ -136,7 +136,7 @@ export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, name, onNa
             {tab === 'general' && <>
               <h3>General</h3>
               <label className="settings-row"><span><strong>Workspace name</strong><small>Shown at the bottom left.</small></span><input className="settings-input" value={name} maxLength={40} onChange={(e) => onName(e.target.value)} onBlur={(e) => { if (!e.target.value.trim()) onName('My workspace'); }}/></label>
-              <div className="settings-row"><span><strong>Where your work is kept</strong><small>Projects, chats and settings are saved on this device only.</small></span></div>
+              <div className="settings-row"><span><strong>Where your work is kept</strong></span></div>
             </>}
             {tab === 'appearance' && <>
               <h3>Appearance</h3>
@@ -148,12 +148,12 @@ export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, name, onNa
                   </button>
                 ))}
               </div>
-              <p className="settings-note">System follows the light or dark setting of your computer. Animations follow its "reduce motion" setting.</p>
+              
             </>}
             {tab === 'updates' && <>
               <h3>Updates</h3>
               <div className="settings-row"><span><strong>Current version</strong><small>{version ? `0rqestra ${version}` : 'Interface preview (not the installed app)'}</small></span>{status && <span className={`settings-pill ${updates.snapshot?.status === 'ready' ? 'is-ready' : ''}`}>{status}</span>}</div>
-              <div className="settings-row"><span><strong>Automatic updates</strong><small>0rqestra looks for a new version when it starts, every 30 minutes, and when you come back to the window. A new version downloads in the background and is verified before you are asked to restart.</small></span></div>
+              <div className="settings-row"><span><strong>Automatic updates</strong></span></div>
               <div className="settings-actions"><button className="shell-button primary" disabled={!updates.enabled} onClick={() => { onClose(); updates.check(); }}><ShellIcon name="refresh" size={14}/> Check for updates</button></div>
             </>}
             {tab === 'about' && <>

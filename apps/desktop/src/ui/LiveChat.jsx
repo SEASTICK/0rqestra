@@ -5,7 +5,7 @@ import { Working } from './Activity.jsx';
 import { Markdown } from './Markdown.jsx';
 import { liveLabel, splitSteps, stepsLabel } from './work-steps.mjs';
 import { parseRemember } from './live-chat.mjs';
-import { answersFor, FAILURE_HELP, parsePlan, parsePlanRequest, parseQuestion, readyProviders, usageLine, visibleText } from './live-chat.mjs';
+import { answersFor, parsePlan, parsePlanRequest, parseQuestion, readyProviders, usageLine, visibleText } from './live-chat.mjs';
 
 // Who answers, as a menu like the model menus of Claude and ChatGPT: Auto or one tool, then the level
 // (Auto or one model) and, where the model has it, the effort. Opens upward from the message box.
@@ -46,19 +46,19 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts }) {
       </button>
       {open && <div className="picker-menu" role="menu" aria-label="Who answers">
         <button type="button" role="menuitemradio" aria-checked={auto} onClick={() => { set({ provider: 'auto', model: 'auto', effort: null }); setOpen(false); }}>
-          <span className="picker-text"><strong>Auto</strong><small>{TOOL_INFO.auto}</small></span><Check on={auto} />
+          <span className="picker-text" title={TOOL_INFO.auto}><strong>Auto</strong></span><Check on={auto} />
         </button>
         {ready.map((t) => <button type="button" role="menuitemradio" key={t.provider} aria-checked={target.provider === t.provider} onClick={() => set({ provider: t.provider, model: 'auto', effort: null })}>
-          <span className="picker-text"><strong>{t.name}</strong><small>{TOOL_INFO[t.provider] || ''}</small></span><Check on={target.provider === t.provider} />
+          <span className="picker-text" title={TOOL_INFO[t.provider] || ''}><strong>{t.name}</strong></span><Check on={target.provider === t.provider} />
         </button>)}
         {current && current.models.length > 0 && <>
           <div className="picker-line" />
           <div className="picker-head">{current.name} level</div>
           <button type="button" role="menuitemradio" aria-checked={target.model === 'auto'} onClick={() => { set({ model: 'auto', effort: null }); setOpen(false); }}>
-            <span className="picker-text"><strong>Auto</strong><small>Light for quick questions, stronger for work</small></span><Check on={target.model === 'auto'} />
+            <span className="picker-text"><strong>Auto</strong></span><Check on={target.model === 'auto'} />
           </button>
           {current.models.map((m) => <button type="button" role="menuitemradio" key={m.id} aria-checked={target.model === m.id} onClick={() => { set({ model: m.id, effort: null }); if (!m.efforts.length) setOpen(false); }}>
-            <span className="picker-text"><strong>{m.label}</strong>{modelInfo(m) && <small>{modelInfo(m)}</small>}</span><Check on={target.model === m.id} />
+            <span className="picker-text" title={modelInfo(m) || undefined}><strong>{m.label}</strong></span><Check on={target.model === m.id} />
           </button>)}
         </>}
         {model && model.efforts.length > 0 && <div className="picker-effort" role="group" aria-label="Effort">
@@ -120,7 +120,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPl
       {m.status === 'stopped' && <div className="live-note">Stopped.</div>}
       {m.status === 'failed' && (
         <div className="live-note live-error" role="alert">
-          <strong>{m.error || 'The reply failed.'}</strong> {FAILURE_HELP[m.reason] || ''}
+          <strong>{m.error || 'The reply failed.'}</strong>
           {['not_installed', 'not_signed_in', 'not_subscription'].includes(m.reason) && <button type="button" className="chat-connect" onClick={onAccounts}>Open AI accounts</button>}
         </div>
       )}
@@ -129,10 +129,9 @@ export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPl
       {brief && renderPlanRequest && renderPlanRequest(brief, m)}
       {question && !m.answered && <QuestionCard questions={questions} disabled={busy} onAnswer={(choices) => onAnswer(m.id, answersFor(questions, choices), answeredSummary(questions, choices))}/>}
       {question && m.answered && <div className="question-answered-list">{(m.answered.items || [{ question: question.question, answer: m.answered.kind === 'skip' ? 'Skipped — the Manager decides' : m.answered.label }]).map((item, i) => <div key={i} className="question-answered"><span>{item.question}</span><strong>{item.answer}</strong></div>)}</div>}
-      {remembered.facts.length > 0 && <div className="memory-saved"><Icon name="spark" size={13}/> Saved to project memory: {remembered.facts.join(' · ')}</div>}
-      {direct && m.status === 'done' && onContinueTeam && <button type="button" className="continue-team" onClick={onContinueTeam} title="The team writes the result from the files in the project folder, and every connected AI reviews it until all approve">Continue with the team · all AIs review</button>}
-      {m.status !== 'streaming' && <MessageActions text={body} usage={usage} label={[who, label].filter(Boolean).join(' · ')} onRetry={onRetry} onShare={onShare} Icon={Icon} />}
-      {m.status === 'streaming' && <div className="message-who">{[who, label].filter(Boolean).join(' · ')}</div>}
+      {remembered.facts.length > 0 && <div className="memory-saved" title={remembered.facts.join('\n')}><Icon name="spark" size={13}/> Remembered</div>}
+      {direct && m.status === 'done' && onContinueTeam && <button type="button" className="continue-team" onClick={onContinueTeam} title="The team writes the result from the files in the project folder, and every connected AI reviews it until all approve">Continue with the team</button>}
+      {m.status !== 'streaming' && <MessageActions text={body} usage={[who, label, usage].filter(Boolean).join(' · ')} label={m.providerName || ''} onRetry={onRetry} onShare={onShare} Icon={Icon} />}
     </div>
   );
 }

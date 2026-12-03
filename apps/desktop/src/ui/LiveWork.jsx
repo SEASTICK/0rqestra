@@ -67,7 +67,7 @@ export function LiveWorkSection({ projectId, nameOf, selfId }) {
         </ul>}
       <h3>Activity</h3>
       {feed.length === 0
-        ? <p className="team-muted">Nothing has happened in this project since you opened 0rqestra.</p>
+        ? <p className="team-muted">Nothing yet.</p>
         : <ol className="team-briefs live-work-feed" aria-label="Project activity">
           {feed.map((item) => <li key={item.id} data-activity={item.action}>
             <time>{timeText(item.sentAt)}</time> {activityText(item, who(item.userId))}

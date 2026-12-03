@@ -70,7 +70,7 @@ function ConnectionForm({ vendor, method, initial, api, notify, onSaved, onCance
       )}
       <label>{method.keyRequired ? 'API key' : 'API key (optional)'}
         <input type="password" autoComplete="off" spellCheck={false} value={draft.key} placeholder={draft.hasKey && !draft.removeKey ? 'Saved · leave empty to keep it' : 'Paste the key'} onChange={(e) => set({ key: e.target.value, removeKey: false })}/>
-        <small>Kept encrypted by your operating system on this computer. Never shown again, never in projects, logs or shared projects.</small>
+        
         {draft.hasKey && !method.keyRequired && <span className="addai-inline"><input type="checkbox" checked={draft.removeKey} onChange={(e) => set({ removeKey: e.target.checked, key: '' })}/> Remove the saved key</span>}
       </label>
       <label>Model
@@ -127,6 +127,7 @@ export function AddAIPage({ statuses = [], projects = [], nodes = [], chatTool =
   const [catalog, setCatalog] = useState([]);
   const [connections, setConnections] = useState([]);
   const [picked, setPicked] = useState(null);
+  const [showOther, setShowOther] = useState(false);
   const [form, setForm] = useState(null);
   const [now, setNow] = useState(Date.now());
   const load = async () => {
@@ -152,25 +153,24 @@ export function AddAIPage({ statuses = [], projects = [], nodes = [], chatTool =
     <section className="accounts-page addai-page" aria-label="Add AI">
       <div className="accounts-heading">
         <div>
-          <div className="eyebrow">ADD AI</div>
-          <h1>Add AI<span className="account-heading-dot">.</span></h1>
-          <p>Connect a provider or your own model, then choose it for the Manager or any agent. Subscriptions sign in through the providers' own tools. API keys are billed separately by the provider, per use.</p>
+          <h1>AI accounts</h1>
         </div>
         <div className="accounts-actions"><button className={`button${backLabel ? ' primary-button' : ''}`} onClick={onBack}>{backLabel || 'Back'}</button></div>
       </div>
 
-      {!api && <div className="simulated-notice" role="note"><strong>Preview</strong><h2>Connections work in the installed app.</h2></div>}
+      {children}
 
       {connections.length > 0 && <>
         <h2 className="addai-section">Your connections</h2>
         <div className="addai-cards">{connections.map((c) => <ConnectionCard key={c.id} c={c} api={api} now={now} notify={notify} nodes={nodes} projects={projects} chatTool={chatTool} onUseForManager={onUseForManager} onUseForAgent={onUseForAgent} onEdit={edit} onChanged={changed}/>)}</div>
       </>}
 
-      <h2 className="addai-section">Choose a provider</h2>
+      <button type="button" className="button addai-other-toggle" aria-expanded={showOther || Boolean(form)} onClick={() => setShowOther(!showOther)}>{showOther ? 'Hide other AIs' : 'Add another AI'}</button>
+      {(showOther || form) && <>
       <div className="addai-vendors" role="list">
         {tiles.map((t) => (
           <button key={t.id} role="listitem" type="button" className={`addai-vendor ${picked === t.id ? 'is-picked' : ''} ${t.available ? '' : 'is-unavailable'} ${t.connected ? 'is-connected' : ''}`} aria-pressed={picked === t.id} onClick={() => { setPicked(t.id); setForm(null); }}>
-            <strong>{t.name}</strong><span>{t.product}</span><small>{t.line}</small>
+            <strong>{t.name}</strong><span>{t.product}</span>
           </button>
         ))}
       </div>
@@ -183,14 +183,13 @@ export function AddAIPage({ statuses = [], projects = [], nodes = [], chatTool =
             return (
               <div key={m.id} className={`addai-method ${m.supported ? '' : 'is-unavailable'}`}>
                 <div className="addai-method-head">
-                  <div><strong>{m.label}</strong><small>{m.supported ? `${BILLING_TEXT[m.billing]} · ${platformText(m)}` : 'Not available in 0rqestra yet'}</small></div>
+                  <div title={m.supported ? `${BILLING_TEXT[m.billing]} · ${platformText(m)}. ${m.note}` : m.note}><strong>{m.label}</strong>{!m.supported && <small>Not available yet</small>}</div>
                   {m.supported ? (m.kind === 'cli'
                     ? <span className="addai-inline"><span className={`tone-${state.tone}`}>{state.text}</span><button type="button" className="button" onClick={() => openCli(m.tool)}>{cli?.subscription ? 'Check connection' : 'Set up'}</button></span>
                     : <button type="button" className="button primary-button" onClick={() => setForm({ vendor, method: m, initial: draftFor(vendor, m) })}>Connect</button>)
                     : null}
                 </div>
-                <p>{m.note} <a href={m.docs} onClick={(e) => { e.preventDefault(); void window.orqestra?.chat?.openLink?.(m.docs); }}>Official docs</a></p>
-                {m.supported && <Roles roles={m.roles}/>}
+
               </div>
             );
           })}
@@ -204,8 +203,7 @@ export function AddAIPage({ statuses = [], projects = [], nodes = [], chatTool =
         setTimeout(() => document.getElementById(`connection-${saved.id}`)?.scrollIntoView?.({ block: 'center' }), 50);
       }}/>}
 
-      <h2 className="addai-section">Subscription tools</h2>
-      {children}
+      </>}
     </section>
   );
 }

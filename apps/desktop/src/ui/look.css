@@ -14,8 +14,11 @@
   --look-orange:#c96442;
   --look-orange-hover:#b5573a;
   --look-bubble:light-dark(#f3f3f5,#141413);
-  --look-serif:"Tiempos Text","Iowan Old Style","Palatino Linotype",Georgia,Cambria,"Times New Roman",serif;
-  --look-sans:"Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
+  /* Claude's own fonts and, where they are not installed, the same fallbacks Claude uses: system sans for
+     the interface and Georgia for answers and headings. */
+  --look-serif:"Anthropic Serif","Copernicus","Tiempos Text",ui-serif,Georgia,Cambria,"Times New Roman",Times,serif;
+  --look-sans:"Anthropic Sans","Styrene B",ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --font-ui:var(--look-sans);
   font-family:var(--look-sans);
   color:var(--shell-text);
 }
@@ -34,7 +37,7 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 /* The top of the page: quieter, like Claude's thin bar */
 .application>.titlebar{border-bottom-color:transparent}
 .project-header{height:auto;min-height:0;padding:10px 28px 6px}
-.project-header h1{font-size:15px;font-weight:500;letter-spacing:0;margin:0}
+.project-header h1{font-family:var(--look-serif);font-size:17px;font-weight:500;letter-spacing:-.1px;margin:0}
 
 /* The chat sits on the page, not in a card */
 .chat-panel{background:var(--shell-bg);border-color:transparent;box-shadow:none;border-radius:0;position:relative}

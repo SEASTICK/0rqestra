@@ -152,8 +152,8 @@ export function CapabilitiesTab({ node, graph, projectId, Icon, notify, onPatchN
   useEffect(() => { if (picker === 'connector' && accessApi?.github && !github) accessApi.github.status().then(setGithub).catch(() => setGithub({ signedIn: false })); }, [picker]);
   const run = async (fn) => { setBusy(true); try { return await fn(); } catch (e) { notify?.(errorText(e)); return undefined; } finally { setBusy(false); } };
 
-  if (!api) return <p className="agent-muted">Capabilities work in the installed app.</p>;
-  if (!key) return <p className="agent-muted">Save this agent first; then you can add skills and connectors to it.</p>;
+  if (!api) return null;
+  if (!key) return <p className="agent-muted">Save the agent first.</p>;
 
   const rows = skillRows(library, installed, graph?.skills || [], node.skillsOff);
   const off = new Set(node.skillsOff || []);

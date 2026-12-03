@@ -140,7 +140,7 @@ export function ChecklistPanel({ linked, view, runs = [], onView, onClose, onPla
           {!adding && !showArchived && api && <button type="button" className="button primary-button" onClick={() => setAdding(true)}>Add item</button>}
         </div>
         {adding && api && <ItemForm members={team.members} saveLabel="Add" onCancel={() => setAdding(false)} onSave={async (v) => { if (await act(() => api.add(project.id, v))) setAdding(false); }}/>}
-        {!api ? <p className="team-muted">The checklist works in the installed app.</p>
+        {!api ? null
           : items.length === 0 ? <p className="team-muted">{showArchived ? 'Nothing archived.' : mine ? 'No items are assigned to you.' : 'No items yet. Add what the team needs to do.'}</p>
           : <ul className="checklist-list">{items.map((i) => <ChecklistItem key={i.id} item={i} me={view.userId} members={team.members} nameOf={nameOf} runs={runs} act={act} onPlan={onPlan}/>)}</ul>}
         <p className="team-muted checklist-foot">Status is set by people: a finished run offers “Mark done”, and you decide. Everyone in {team.name} sees changes live.</p>

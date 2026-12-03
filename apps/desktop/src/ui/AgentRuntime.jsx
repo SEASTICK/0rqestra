@@ -26,10 +26,9 @@ export function AgentRunsOn({ run, onChange, tools, canAuto = false, problem = n
           {canAuto && tools.length > 0 && <option value="auto">Auto (0rqestra picks the tool and level)</option>}
           {tools.map((t) => <option key={t.provider} value={t.provider}>{t.name}{t.billing === 'api' ? ' · API key, billed per use' : t.billing === 'local' ? ' · your own model' : ''}</option>)}
         </select>
-        {run.provider === 'auto' && <small>For each message, 0rqestra picks one of your connected tools and how strong a model, from the task. Code goes to Codex; quick questions and very long texts to Gemini; PDFs and pictures to Claude; writing and planning to Claude. A subscription that is nearly used up hands its work to one with more left.</small>}
         {problem && <small className="tone-warn" role="status">{problem}</small>}
-        {roles && <small>Can do: {roles.map((r) => ROLE_WORDS[r]).filter(Boolean).join(', ')}. It answers in text; 0rqestra applies edits and runs checks only through this project's permissions.</small>}
-        {tools.length === 0 && <small>Connect Claude Code, Codex, Gemini, Copilot, Kimi, an API provider or your own model under Add AI to run an agent on a real model.</small>}
+        {roles && <small>Can do: {roles.map((r) => ROLE_WORDS[r]).filter(Boolean).join(', ')}.</small>}
+        {tools.length === 0 && <small>Connect an AI first.</small>}
       </label>
       {status && (
         <div className="field-row">
@@ -69,7 +68,7 @@ export function TryAgent({ run, onTest }) {
   return (
     <div className="agent-try">
       <div className="agent-try-head">
-        <span><strong>Try this agent</strong><small>Sends one short request to the chosen model and shows the answer. It uses a little of your plan.</small></span>
+        <span><strong>Try this agent</strong></span>
         {running
           ? <button type="button" className="button" onClick={() => handle.current?.stop()}>Stop</button>
           : <button type="button" className="button" onClick={start}>Try</button>}

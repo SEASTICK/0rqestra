@@ -2,11 +2,11 @@
 // (main/accounts/accounts-service.ts). Kept free of React so it is unit-tested.
 
 export const STATES = {
-  missing: { badge: 'CLI missing', tone: 'is-off' },
-  signed_out: { badge: 'Installed · signed out', tone: 'is-off' },
-  api_key: { badge: 'Signed in with an API key', tone: 'is-warn' },
+  missing: { badge: 'Not installed', tone: 'is-off' },
+  signed_out: { badge: 'Not signed in', tone: 'is-off' },
+  api_key: { badge: 'API key', tone: 'is-warn' },
   signed_in: { badge: 'Signed in', tone: 'is-ready' },
-  failed: { badge: 'Connection failed', tone: 'is-bad' },
+  failed: { badge: 'Not working', tone: 'is-bad' },
 };
 
 const VENDOR = { claude: 'Anthropic', codex: 'OpenAI', gemini: 'Google', copilot: 'GitHub', kimi: 'Moonshot AI' };
@@ -35,18 +35,16 @@ export function mainAction(account) {
   const activity = account.activity;
   if (activity) {
     if (activity.kind === 'testing') return { kind: 'busy', label: 'Testing…' };
-    if (activity.kind === 'installing') return { kind: 'cancel', label: 'Stop installing' };
-    if (activity.kind === 'signing_in') return { kind: 'cancel', label: 'Stop signing in' };
-    return { kind: 'cancel', label: 'Stop waiting' };
+    return { kind: 'cancel', label: 'Stop' };
   }
   switch (account.setup) {
-    case 'missing': return { kind: 'install', label: `Install ${account.name}` };
+    case 'missing': return { kind: 'install', label: 'Install' };
     case 'signed_out': return { kind: 'signIn', label: 'Sign in' };
-    case 'api_key': return { kind: 'signIn', label: `Sign in with your ${PLAN[account.provider] || ''} plan`.replace('  ', ' ') };
+    case 'api_key': return { kind: 'signIn', label: 'Sign in' };
     case 'failed':
       if (account.checkFailed) return { kind: 'refresh', label: 'Check again' };
       return { kind: 'test', label: 'Test again' };
-    default: return { kind: 'test', label: 'Test connection' };
+    default: return { kind: 'test', label: 'Test' };
   }
 }
 
@@ -58,19 +56,29 @@ export function elapsed(ms) {
 export function activityText(account) {
   const activity = account.activity;
   if (!activity) return '';
-  const vendor = VENDOR[account.provider] || 'the provider';
   switch (activity.kind) {
-    case 'installing': return `Installing ${account.name} with ${vendor}'s official installer. The download can take a minute and shows little progress.`;
-    case 'waiting_install': return 'Waiting for the installer in the terminal window. This card checks again every few seconds.';
+    case 'installing': return 'Installing…';
+    case 'waiting_install': return 'Waiting for the installer…';
+    case 'waiting_sign_in': return 'Waiting for you to sign in…';
     case 'signing_in':
-      if (!activity.link) return `Starting ${account.name}'s sign-in…`;
-      return activity.code
-        ? 'Sign in in your browser and enter the code below. This card updates by itself when you are done.'
-        : 'Sign in in your browser. This card updates by itself when you are done.';
-    case 'waiting_sign_in': return 'Waiting for you to finish signing in, in the terminal window and the browser. This card updates by itself.';
-    case 'testing': return `Sending one short test request through ${account.name}…`;
+      if (!activity.link) return 'Starting sign-in…';
+      return activity.code ? 'Enter this code on the sign-in page.' : 'Sign in in your browser.';
+    case 'testing': return 'Testing…';
     default: return '';
   }
+}
+
+// The card's title: the plan people know (Claude, ChatGPT), not the tool's name.
+export function cardTitle(account) {
+  return PLAN[account.provider] || account.name;
+}
+
+// One short line under the title, only when something needs saying.
+export function shortLine(account) {
+  if (account.activity) return '';
+  if (account.setup === 'api_key') return 'Signed in with an API key. Sign in with your subscription instead.';
+  if (account.setup === 'failed') return account.checkFailed ? 'Could not check it.' : 'The test did not work.';
+  return '';
 }
 
 export function sourceLabel(source) {

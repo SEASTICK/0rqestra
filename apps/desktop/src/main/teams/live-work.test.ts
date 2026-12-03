@@ -170,11 +170,13 @@ describe("LiveWorkStore", () => {
     sentAt: "2026-12-02T18:00:00.000Z",
     ...over,
   });
+  // A fixed clock just after the events, so the test does not depend on today's date.
+  const NOW = Date.parse("2026-12-02T18:10:00.000Z");
   const st = (over: Record<string, unknown> = {}) => ({ runId: "run_9", taskId: "t1", agentId: "sam-builder", agentName: "Builder", role: "Builder", status: "working", title: "Fix tests", summary: "", attempt: 1, rev: 10, ...over });
 
   it("shows each teammate agent with its current task, and newer status always wins", () => {
     const changes: string[] = [];
-    const store = new LiveWorkStore({ selfId: () => ME, onChange: (p) => changes.push(p) });
+    const store = new LiveWorkStore({ selfId: () => ME, now: () => NOW, onChange: (p) => changes.push(p) });
     store.setLive(SHARED, true);
     expect(store.apply(ev("agent.status", st({ rev: 20, status: "done" })))).toBe(true);
     // An older status arriving late (replay or slow delivery) does not overwrite the newer one.
@@ -187,13 +189,13 @@ describe("LiveWorkStore", () => {
   });
 
   it("does not list this user's own agents as teammates'", () => {
-    const store = new LiveWorkStore({ selfId: () => ME });
+    const store = new LiveWorkStore({ selfId: () => ME, now: () => NOW });
     store.apply(ev("agent.status", st(), { senderId: ME }));
     expect(store.view(SHARED).agents).toEqual([]);
   });
 
   it("keeps each feed line once, in time order, however often it arrives", () => {
-    const store = new LiveWorkStore({ selfId: () => ME });
+    const store = new LiveWorkStore({ selfId: () => ME, now: () => NOW });
     const started = ev("activity", { action: "task_started", runId: "run_9", taskId: "t1", agentName: "Builder", title: "Fix tests" }, { sentAt: "2026-12-02T18:00:00.000Z" });
     const done = ev("activity", { action: "task_done", runId: "run_9", taskId: "t1", agentName: "Builder", title: "Fix tests" }, { sentAt: "2026-12-02T18:05:00.000Z" });
     store.apply(done);
@@ -204,7 +206,7 @@ describe("LiveWorkStore", () => {
   });
 
   it("refuses payloads with unexpected values", () => {
-    const store = new LiveWorkStore({ selfId: () => ME });
+    const store = new LiveWorkStore({ selfId: () => ME, now: () => NOW });
     expect(store.apply(ev("agent.status", st({ status: "pwned" })))).toBe(false);
     expect(store.apply(ev("agent.status", st({ title: "x".repeat(500) })))).toBe(false);
     expect(store.apply(ev("activity", { action: "rm_rf", runId: "r", title: "t" }))).toBe(false);
@@ -212,7 +214,7 @@ describe("LiveWorkStore", () => {
   });
 
   it("marks the information stale while disconnected and forgets a project whose access ended", () => {
-    const store = new LiveWorkStore({ selfId: () => ME });
+    const store = new LiveWorkStore({ selfId: () => ME, now: () => NOW });
     store.snapshot({ projectId: SHARED, agents: [ev("agent.status", st())], activity: [] });
     expect(store.view(SHARED).stale).toBe(false);
     store.setLive(SHARED, false);
