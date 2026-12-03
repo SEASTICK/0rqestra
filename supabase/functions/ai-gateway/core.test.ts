@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chargeFor, configFrom, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type Usage } from "./core.ts";
+import { anthropicMessages, chargeFor, configFrom, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
 
 // A fake AI company and a fake database: no real requests, no real keys. Rates are made-up test numbers, in USD per
 // million tokens.
@@ -7,6 +7,8 @@ const RATES = JSON.stringify({
   "claude-x": { provider: "anthropic", input: 3, output: 15 },
   "gpt-x": { provider: "openai", input: 1.25, output: 10, cache_read: 0.125 },
   "tiny-x": { provider: "openai", input: 0.05, output: 0.4 },
+  "plain-x": { provider: "openai", input: 1, output: 2, tools: false, vision: false, pdf: false },
+  "think-x": { provider: "openai", input: 1, output: 2, reasoning: true },
   "bad model!": { provider: "anthropic", input: 1, output: 1 },
   "other-x": { provider: "other", input: 1, output: 1 },
 });
@@ -14,17 +16,17 @@ const ENV: Record<string, string> = { GATEWAY_ENABLED: "true", GATEWAY_RATES: RA
 const config = (over: Partial<GatewayConfig> = {}, env: Record<string, string> = {}): GatewayConfig => ({ ...configFrom((n) => ({ ...ENV, ...env })[n]), ...over });
 const noSleep = async () => {};
 
-interface Settled { hold: string; outcome: Outcome; usage: Usage; cost: number; charged: number }
+interface Settled { hold: string; outcome: Outcome; usage: Usage; cost: number; charged: number; info: SettleInfo }
 
 function fakeDb(balance = 1_000_000, opts: { settleFailures?: number; refuse?: string } = {}) {
-  const reserved: { micros: number; providerMicros: number; provider: string; model: string; project: string | null }[] = [];
+  const reserved: { micros: number; providerMicros: number; provider: string; model: string; project: string | null; agent: string | null; task: string | null }[] = [];
   const settled: Settled[] = [];
   const holds = new Map<string, number>();
   let left = balance;
   let failures = opts.settleFailures ?? 0;
   const db: Database = {
-    async reserve(_user, provider, model, project, micros, providerMicros) {
-      reserved.push({ micros, providerMicros, provider, model, project });
+    async reserve(_user, provider, model, project, micros, providerMicros, agent, task) {
+      reserved.push({ micros, providerMicros, provider, model, project, agent, task });
       if (opts.refuse) return { ok: false, reason: opts.refuse };
       if (micros > left) return { ok: false, reason: "no_credits", balance_micros: left };
       left -= micros;
@@ -32,9 +34,9 @@ function fakeDb(balance = 1_000_000, opts: { settleFailures?: number; refuse?: s
       holds.set(id, micros);
       return { ok: true, hold_id: id, balance_micros: left };
     },
-    async settle(hold, outcome, usage, cost, charged) {
+    async settle(hold, outcome, usage, cost, charged, info) {
       if (failures-- > 0) throw new Error("database down");
-      settled.push({ hold, outcome, usage, cost, charged });
+      settled.push({ hold, outcome, usage, cost, charged, info });
       left += holds.get(hold)! - charged;
       return { settled: true, balance_micros: left };
     },
@@ -108,7 +110,9 @@ const bodyOf = (r: Reply) => ("body" in r ? r.body : {}) as Record<string, any>;
 describe("rates and requests", () => {
   it("keeps only valid rates for known AI companies, with cache prices", () => {
     const rates = parseRates(RATES);
-    expect(Object.keys(rates)).toEqual(["claude-x", "gpt-x", "tiny-x"]);
+    expect(Object.keys(rates)).toEqual(["claude-x", "gpt-x", "tiny-x", "plain-x", "think-x"]);
+    expect(rates["claude-x"]).toMatchObject({ tools: true, vision: true, pdf: true, reasoning: false });
+    expect(rates["plain-x"]).toMatchObject({ tools: false, vision: false, pdf: false });
     expect(rates["claude-x"]).toMatchObject({ input: 3, cacheRead: 0.3, cacheWrite: 3.75 });
     expect(rates["gpt-x"]).toMatchObject({ cacheRead: 0.125, cacheWrite: 1.25 });
     expect(rates["tiny-x"]).toMatchObject({ cacheRead: 0.05 });
@@ -120,14 +124,17 @@ describe("rates and requests", () => {
     expect(config({}, { GATEWAY_MARKUP: "0.5" }).markup).toBe(1);
     expect(config({}, { GATEWAY_MARKUP: "50" }).markup).toBe(1);
   });
-  it("lists only models whose AI company has a key, and none while switched off", () => {
-    expect(modelList(config())).toEqual({ object: "list", data: [{ id: "claude-x", object: "model", owned_by: "anthropic" }, { id: "gpt-x", object: "model", owned_by: "openai" }, { id: "tiny-x", object: "model", owned_by: "openai" }] });
+  it("lists only models whose AI company has a key, with what they can do and cost, and none while switched off", () => {
+    const list = modelList(config({ markup: 2 })).data as Record<string, unknown>[];
+    expect(list.map((m) => m.id)).toEqual(["claude-x", "gpt-x", "tiny-x", "plain-x", "think-x"]);
+    expect(list[0]).toEqual({ id: "claude-x", object: "model", owned_by: "anthropic", orqestra: { tools: true, vision: true, pdf: true, reasoning: false, input_per_million: 6, output_per_million: 30 } });
+    expect(list[3]).toMatchObject({ orqestra: { tools: false, vision: false, pdf: false } });
     expect((modelList(config({ keys: { anthropic: "test-a" } })).data as unknown[]).length).toBe(1);
     expect(modelList(config({ enabled: false })).data).toEqual([]);
   });
   it("reads the OpenAI format: system and developer messages become the system text", () => {
     const r = parseRequest({ model: "gpt-x", messages: [{ role: "system", content: "A" }, { role: "developer", content: "B" }, { role: "user", content: "Hej" }], max_completion_tokens: 50, stream: true, metadata: { project_id: "p2" } }, config());
-    expect(r).toEqual({ model: "gpt-x", system: "A\n\nB", messages: [{ role: "user", content: "Hej" }], maxTokens: 50, stream: true, projectId: "p2" });
+    expect(r).toEqual({ model: "gpt-x", system: "A\n\nB", messages: [{ role: "user", content: [{ type: "text", text: "Hej" }] }], tools: [], toolChoice: "auto", reasoning: null, maxTokens: 50, stream: true, projectId: "p2", agent: null, task: null });
   });
   it("refuses a model without a rate, broken messages and a request that does not end with the person", () => {
     const c = config();
@@ -164,8 +171,8 @@ describe("cost", () => {
   it("holds the most a request can cost: every byte as a token at the dearest input price, and the full answer", () => {
     const req = parseRequest({ ...ask, messages: [{ role: "user", content: "Hejå" }] }, config());
     if ("error" in req) throw new Error(req.error);
-    expect(inputBound(req)).toBe(9 + 5 + 8 + 32); // "Be brief." 9 bytes, "Hejå" 5 bytes
-    expect(maxProviderMicros(rates["claude-x"]!, req)).toBe(Math.ceil(54 * 3.75 + 1000 * 15));
+    expect(inputBound(req)).toBe(9 + 5 + 8 + 32 + 2); // "Be brief." 9 bytes, "Hejå" 5 bytes, no tools "[]"
+    expect(maxProviderMicros(rates["claude-x"]!, req)).toBe(Math.ceil(56 * 3.75 + 1000 * 15));
   });
 });
 
@@ -189,13 +196,13 @@ describe("handle, not streamed", () => {
     const r = await handle("u1", long, { config: config({ markup: 2 }), db, fetch: ai.fetch, sleep: noSleep });
     expect(r.status).toBe(200);
     const cost = 15_000 + 3000 + 12_000;
-    expect(bodyOf(r)).toMatchObject({ object: "chat.completion", choices: [{ message: { role: "assistant", content: "Hej!" }, finish_reason: "end_turn" }], usage: { prompt_tokens: 15_000, completion_tokens: 800, prompt_tokens_details: { cached_tokens: 10_000 } }, orqestra: { charged_micros: cost * 2 } });
+    expect(bodyOf(r)).toMatchObject({ object: "chat.completion", choices: [{ message: { role: "assistant", content: "Hej!" }, finish_reason: "stop" }], usage: { prompt_tokens: 15_000, completion_tokens: 800, prompt_tokens_details: { cached_tokens: 10_000 } }, orqestra: { charged_micros: cost * 2 } });
     expect(ai.sent[0]!.url).toBe("https://api.anthropic.com/v1/messages");
     expect(ai.sent[0]!.headers["x-api-key"]).toBe("test-a");
     expect(ai.sent[0]!.body).toMatchObject({ model: "claude-x", max_tokens: 1000, system: "Be brief.", stream: true });
     expect(reserved[0]).toMatchObject({ provider: "anthropic", model: "claude-x", project: "p1" });
     expect(reserved[0]!.micros).toBe(reserved[0]!.providerMicros * 2);
-    expect(settled).toEqual([{ hold: "h1", outcome: "ok", usage: { input: 5000, output: 800, cacheRead: 10_000, cacheWrite: 0 }, cost, charged: cost * 2 }]);
+    expect(settled).toEqual([{ hold: "h1", outcome: "ok", usage: { input: 5000, output: 800, cacheRead: 10_000, cacheWrite: 0 }, cost, charged: cost * 2, info: { estimated: false, status: null } }]);
     expect(left()).toBe(1_000_000 - cost * 2);
     expect(bodyOf(r).orqestra.balance_micros).toBe(left());
   });
@@ -210,12 +217,13 @@ describe("handle, not streamed", () => {
     expect(settled[0]!.usage).toEqual({ input: 100, output: 50, cacheRead: 8000, cacheWrite: 0 });
     expect(settled[0]!.cost).toBe(Math.ceil(100 * 1.25 + 8000 * 0.125 + 50 * 10));
   });
-  it("never charges more than was held", async () => {
+  it("records the real cost even above the hold, and never charges the person more than was held", async () => {
     const { db, reserved, settled } = fakeDb();
     const ai = fakeAI({ events: anthropicStream(["x"], { input: 9_000_000, output: 0 }) });
     await handle("u1", ask, { config: config(), db, fetch: ai.fetch, sleep: noSleep });
     expect(settled[0]!.charged).toBe(reserved[0]!.micros);
-    expect(settled[0]!.cost).toBe(reserved[0]!.providerMicros);
+    expect(settled[0]!.cost).toBe(27_000_000);
+    expect(settled[0]!.cost).toBeGreaterThan(reserved[0]!.providerMicros);
   });
   it("refuses with the database's reason, before anything is sent", async () => {
     const cases: [string, number][] = [["no_credits", 402], ["budget", 402], ["rate_limited", 429], ["too_many_open", 429], ["unconfirmed", 403], ["service_cap", 503], ["free_cap", 503]];
@@ -232,10 +240,20 @@ describe("handle, not streamed", () => {
     const r = await handle("u1", ask, { config: config(), db, fetch: fakeAI({ status: 401, events: [{ error: { message: "invalid x-api-key test-a" } }] }).fetch });
     expect(r.status).toBe(502);
     expect(JSON.stringify(bodyOf(r))).not.toContain("test-a");
-    expect(settled.map((s) => [s.outcome, s.charged])).toEqual([["failed", 0]]);
+    expect(settled.map((s) => [s.outcome, s.charged, s.info.status])).toEqual([["failed", 0, 401]]);
     expect(left()).toBe(1_000_000);
     const busy = await handle("u1", ask, { config: config(), db, fetch: fakeAI({ status: 429 }).fetch });
     expect([busy.status, bodyOf(busy).error.code]).toEqual([503, "provider_busy"]);
+    expect(settled[1]).toMatchObject({ outcome: "failed", info: { status: 429 } });
+  });
+  it("a server error from the AI company may have cost something: 'unknown' with its status, free for the person", async () => {
+    for (const status of [500, 502, 504, 529]) {
+      const { db, settled, left } = fakeDb();
+      const r = await handle("u1", ask, { config: config(), db, fetch: fakeAI({ status }).fetch });
+      expect(r.status).toBe(status === 529 ? 503 : 502);
+      expect(settled).toEqual([expect.objectContaining({ outcome: "unknown", charged: 0, cost: 0, info: { estimated: false, status } })]);
+      expect(left()).toBe(1_000_000);
+    }
   });
   it("a broken connection is 'unknown': free for the person, recorded for follow-up", async () => {
     const { db, settled, left } = fakeDb();
@@ -302,7 +320,166 @@ describe("handle, streamed", () => {
     await reader.cancel();
     await new Promise((done) => setTimeout(done, 10));
     expect(ai.sent[0]!.signal!.aborted).toBe(true);
-    // "Hello there, " is 13 bytes: 4 tokens out. OpenAI had not reported the input: 52 bytes, so 13 tokens.
-    expect(settled[0]).toMatchObject({ outcome: "cancelled", usage: { input: 13, output: 4 }, cost: Math.ceil(13 * 1.25 + 4 * 10), charged: 57 });
+    // "Hello there, " is 13 bytes: 4 tokens out. OpenAI had not reported the input: 54 bytes, so 14 tokens.
+    expect(settled[0]).toMatchObject({ outcome: "cancelled", usage: { input: 14, output: 4 }, cost: Math.ceil(14 * 1.25 + 4 * 10), charged: 58, info: { estimated: true } });
+  });
+});
+
+// A tiny PNG and a one-page PDF, as base64 (made-up test files).
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const PDF = btoa("%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n%%EOF");
+const TOOLS = [{ type: "function", function: { name: "read_file", description: "Read a file in the project.", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } } }];
+
+describe("tool calls", () => {
+  const conversation = [
+    { role: "user", content: "What is in a.txt?" },
+    { role: "assistant", content: "I will look.", tool_calls: [{ id: "call_1", type: "function", function: { name: "read_file", arguments: "{\"path\":\"a.txt\"}" } }] },
+    { role: "tool", tool_call_id: "call_1", content: "hello" },
+  ];
+  it("reads tools, earlier tool calls and tool results into the gateway's own standard", () => {
+    const r = parseRequest({ model: "claude-x", messages: conversation, tools: TOOLS, tool_choice: { type: "function", function: { name: "read_file" } } }, config());
+    if ("error" in r) throw new Error(r.error);
+    expect(r.tools).toEqual([{ name: "read_file", description: "Read a file in the project.", parameters: TOOLS[0]!.function.parameters }]);
+    expect(r.toolChoice).toEqual({ name: "read_file" });
+    expect(r.messages[1]).toEqual({ role: "assistant", content: "I will look.", toolCalls: [{ id: "call_1", name: "read_file", arguments: "{\"path\":\"a.txt\"}" }] });
+    expect(r.messages[2]).toEqual({ role: "tool", toolCallId: "call_1", content: "hello" });
+  });
+  it("refuses broken tools, tool calls and a tool choice for a tool that is not offered", () => {
+    const c = config();
+    expect(parseRequest({ ...ask, tools: [{ type: "function", function: { name: "bad name" } }] }, c)).toEqual({ error: "invalid_tools" });
+    expect(parseRequest({ ...ask, tools: [...TOOLS, ...TOOLS] }, c)).toEqual({ error: "invalid_tools" });
+    expect(parseRequest({ ...ask, tools: TOOLS, tool_choice: { type: "function", function: { name: "rm" } } }, c)).toEqual({ error: "invalid_tool_choice" });
+    expect(parseRequest({ ...ask, messages: [{ role: "assistant", tool_calls: [{ id: "x y", function: { name: "read_file" } }] }, { role: "user", content: "a" }] }, c)).toEqual({ error: "invalid_tool_calls" });
+    expect(parseRequest({ ...ask, model: "plain-x", tools: TOOLS }, c)).toEqual({ error: "model_without_tools" });
+    expect(parseRequest({ ...ask, model: "plain-x", messages: conversation }, c)).toEqual({ error: "model_without_tools" });
+  });
+  it("turns the conversation into Anthropic's format: tool_use in the assistant turn, tool_result in a user turn", () => {
+    const r = parseRequest({ model: "claude-x", messages: [...conversation, { role: "user", content: "Thanks" }] }, config());
+    if ("error" in r) throw new Error(r.error);
+    expect(anthropicMessages(r.messages)).toEqual([
+      { role: "user", content: [{ type: "text", text: "What is in a.txt?" }] },
+      { role: "assistant", content: [{ type: "text", text: "I will look." }, { type: "tool_use", id: "call_1", name: "read_file", input: { path: "a.txt" } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "call_1", content: "hello" }, { type: "text", text: "Thanks" }] },
+    ]);
+  });
+  it("Anthropic: sends the tools, and passes its tool call back in the OpenAI format, streamed", async () => {
+    const { db, settled, reserved } = fakeDb();
+    const events = [
+      { type: "message_start", message: { usage: { input_tokens: 300, output_tokens: 1 } } },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Looking." } },
+      { type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "toolu_9", name: "read_file", input: {} } },
+      { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: "{\"path\":" } },
+      { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: "\"a.txt\"}" } },
+      { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 40 } },
+      { type: "message_stop" },
+    ];
+    const ai = fakeAI({ events });
+    const r = await handle("u1", { model: "claude-x", messages: [{ role: "user", content: "Read a.txt" }], tools: TOOLS, tool_choice: "required", stream: true, metadata: { project_id: "p1", agent: "Builder 1", task: "t-42" } }, { config: config(), db, fetch: ai.fetch, sleep: noSleep });
+    expect(ai.sent[0]!.body).toMatchObject({ tools: [{ name: "read_file", description: "Read a file in the project.", input_schema: TOOLS[0]!.function.parameters }], tool_choice: { type: "any" } });
+    const got = await chunks(r);
+    const deltas = got.map((c) => (c.choices as { delta: Record<string, unknown> }[])[0]!.delta);
+    expect(deltas).toEqual([
+      { content: "Looking." },
+      { tool_calls: [{ index: 0, id: "toolu_9", type: "function", function: { name: "read_file", arguments: "" } }] },
+      { tool_calls: [{ index: 0, function: { arguments: "{\"path\":" } }] },
+      { tool_calls: [{ index: 0, function: { arguments: "\"a.txt\"}" } }] },
+      {},
+    ]);
+    expect(got.at(-1)).toMatchObject({ choices: [{ finish_reason: "tool_calls" }] });
+    expect(reserved[0]).toMatchObject({ agent: "Builder 1", task: "t-42" });
+    expect(settled[0]).toMatchObject({ outcome: "ok", usage: { input: 300, output: 40 }, info: { estimated: false } });
+  });
+  it("OpenAI: passes tools on as they are and gathers its tool calls into one answer, not streamed", async () => {
+    const { db } = fakeDb();
+    const events = [
+      { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_a", type: "function", function: { name: "read_file", arguments: "" } }] }, finish_reason: null }] },
+      { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: "{\"path\":\"a.txt\"}" } }] }, finish_reason: null }] },
+      { choices: [{ index: 0, delta: { tool_calls: [{ index: 1, id: "call_b", type: "function", function: { name: "read_file", arguments: "{\"path\":\"b.txt\"}" } }] }, finish_reason: null }] },
+      { choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+      { choices: [], usage: { prompt_tokens: 200, completion_tokens: 30 } },
+      "[DONE]",
+    ];
+    const ai = fakeAI({ events });
+    const r = await handle("u1", { model: "gpt-x", messages: conversation, tools: TOOLS }, { config: config(), db, fetch: ai.fetch, sleep: noSleep });
+    expect(ai.sent[0]!.body).toMatchObject({ tools: TOOLS, tool_choice: "auto" });
+    expect(ai.sent[0]!.body.messages).toEqual([
+      { role: "user", content: "What is in a.txt?" },
+      { role: "assistant", content: "I will look.", tool_calls: [{ id: "call_1", type: "function", function: { name: "read_file", arguments: "{\"path\":\"a.txt\"}" } }] },
+      { role: "tool", tool_call_id: "call_1", content: "hello" },
+    ]);
+    expect(bodyOf(r).choices[0]).toEqual({ index: 0, finish_reason: "tool_calls", message: { role: "assistant", content: null, tool_calls: [
+      { id: "call_a", type: "function", function: { name: "read_file", arguments: "{\"path\":\"a.txt\"}" } },
+      { id: "call_b", type: "function", function: { name: "read_file", arguments: "{\"path\":\"b.txt\"}" } },
+    ] } });
+  });
+  it("passes a reasoning level on only to a model that takes one", () => {
+    expect(parseRequest({ ...ask, model: "think-x", reasoning_effort: "high" }, config())).toMatchObject({ reasoning: "high" });
+    expect(parseRequest({ ...ask, model: "gpt-x", reasoning_effort: "high" }, config())).toMatchObject({ reasoning: null });
+    expect(parseRequest({ ...ask, model: "think-x", reasoning_effort: "extreme" }, config())).toMatchObject({ reasoning: null });
+  });
+});
+
+describe("pictures and PDFs", () => {
+  const withFiles = (model = "claude-x") => ({ model, messages: [{ role: "user", content: [
+    { type: "text", text: "What is this?" },
+    { type: "image_url", image_url: { url: `data:image/png;base64,${PNG}` } },
+    { type: "file", file: { filename: "spec.pdf", file_data: `data:application/pdf;base64,${PDF}` } },
+  ] }] });
+  it("reads inline pictures and PDFs, and refuses links, other file types and models that cannot read them", () => {
+    const c = config();
+    const r = parseRequest(withFiles(), c);
+    if ("error" in r) throw new Error(r.error);
+    expect(r.messages[0]).toEqual({ role: "user", content: [{ type: "text", text: "What is this?" }, { type: "image", mediaType: "image/png", data: PNG }, { type: "pdf", name: "spec.pdf", data: PDF }] });
+    const one = (part: unknown) => parseRequest({ ...ask, messages: [{ role: "user", content: [part] }] }, c);
+    expect(one({ type: "image_url", image_url: { url: "https://example.com/a.png" } })).toEqual({ error: "invalid_image" });
+    expect(one({ type: "image_url", image_url: { url: `data:image/svg+xml;base64,${PNG}` } })).toEqual({ error: "invalid_image" });
+    expect(one({ type: "file", file: { file_data: `data:text/plain;base64,${PNG}` } })).toEqual({ error: "invalid_file" });
+    expect(one({ type: "image_url", image_url: { url: `data:image/png;base64,${"A".repeat(27_000_000)}` } })).toEqual({ error: "file_too_large" });
+    expect(parseRequest({ ...ask, messages: [{ role: "user", content: Array.from({ length: 21 }, () => ({ type: "image_url", image_url: { url: `data:image/png;base64,${PNG}` } })) }] }, c)).toEqual({ error: "too_many_files" });
+    expect(parseRequest(withFiles("plain-x"), c)).toEqual({ error: "model_cannot_see" });
+  });
+  it("holds enough for a picture and for every PDF page", () => {
+    const r = parseRequest(withFiles(), config());
+    if ("error" in r) throw new Error(r.error);
+    expect(inputBound(r)).toBe(32 + 2 + 8 + 13 + 6000 + 5000);
+  });
+  it("Anthropic gets an image block and a document block; OpenAI gets them as they came", async () => {
+    const a = fakeAI({ events: anthropicStream(["A cat."], { input: 2000, output: 5 }) });
+    await handle("u1", withFiles(), { config: config(), db: fakeDb().db, fetch: a.fetch, sleep: noSleep });
+    expect((a.sent[0]!.body.messages as { content: unknown[] }[])[0]!.content).toEqual([
+      { type: "text", text: "What is this?" },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: PNG } },
+      { type: "document", source: { type: "base64", media_type: "application/pdf", data: PDF }, title: "spec.pdf" },
+    ]);
+    const o = fakeAI({ events: openaiStream(["A cat."], { prompt: 2000, completion: 5 }) });
+    await handle("u1", withFiles("gpt-x"), { config: config(), db: fakeDb().db, fetch: o.fetch, sleep: noSleep });
+    expect((o.sent[0]!.body.messages as { content: unknown }[])[0]!.content).toEqual(withFiles().messages[0]!.content);
+  });
+});
+
+describe("incomplete token counts", () => {
+  it("a finished answer without an output count is estimated from what was written, and marked", async () => {
+    const { db, settled } = fakeDb();
+    const events = anthropicStream(["x".repeat(400)], { input: 100, output: 0 }).filter((e) => e.type !== "message_delta");
+    events.splice(-1, 0, { type: "message_delta", delta: { stop_reason: "end_turn" } } as never);
+    const r = await handle("u1", ask, { config: config(), db, fetch: fakeAI({ events }).fetch, sleep: noSleep });
+    expect(r.status).toBe(200);
+    expect(settled[0]).toMatchObject({ outcome: "ok", usage: { input: 100, output: 100 }, info: { estimated: true } });
+    expect(bodyOf(r).orqestra.estimated).toBe(true);
+  });
+  it("an OpenAI stream that never reports usage is estimated from the request and the answer", async () => {
+    const { db, settled } = fakeDb();
+    const events = openaiStream(["Hej då"], { prompt: 0, completion: 0 }).filter((e) => typeof e === "string" || !("usage" in (e as object)));
+    const r = await handle("u1", { ...ask, model: "gpt-x" }, { config: config(), db, fetch: fakeAI({ events }).fetch, sleep: noSleep });
+    expect(r.status).toBe(200);
+    // Input: 56 bytes, 14 tokens. Output: "Hej då" is 7 bytes, 2 tokens.
+    expect(settled[0]).toMatchObject({ outcome: "ok", usage: { input: 14, output: 2 }, info: { estimated: true } });
+    expect(settled[0]!.cost).toBeGreaterThan(0);
+  });
+  it("the counts the AI company sends are used as they are, not estimated", async () => {
+    const { db, settled } = fakeDb();
+    await handle("u1", ask, { config: config(), db, fetch: fakeAI({ events: anthropicStream(["Hej"], { input: 10, output: 1 }) }).fetch, sleep: noSleep });
+    expect(settled[0]).toMatchObject({ usage: { input: 10, output: 1 }, info: { estimated: false } });
   });
 });

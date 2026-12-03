@@ -42,10 +42,10 @@ Deno.serve(async (req) => {
     return r.data as T;
   };
   const db: Database = {
-    reserve: (user, provider, model, project, micros, providerMicros) =>
-      rpc("gateway_reserve", { p_user: user, p_provider: provider, p_model: model, p_project: project, p_micros: micros, p_provider_micros: providerMicros }),
-    settle: (hold, outcome, usage, providerCost, charged) =>
-      rpc("gateway_settle", { p_hold: hold, p_outcome: outcome, p_input: usage.input, p_output: usage.output, p_cache_read: usage.cacheRead, p_cache_write: usage.cacheWrite, p_provider_cost: providerCost, p_charged: charged }),
+    reserve: (user, provider, model, project, micros, providerMicros, agent, task) =>
+      rpc("gateway_reserve", { p_user: user, p_provider: provider, p_model: model, p_project: project, p_micros: micros, p_provider_micros: providerMicros, p_agent: agent, p_task: task }),
+    settle: (hold, outcome, usage, providerCost, charged, info) =>
+      rpc("gateway_settle", { p_hold: hold, p_outcome: outcome, p_input: usage.input, p_output: usage.output, p_cache_read: usage.cacheRead, p_cache_write: usage.cacheWrite, p_provider_cost: providerCost, p_charged: charged, p_estimated: info.estimated, p_status: info.status }),
   };
   let body: unknown;
   try {

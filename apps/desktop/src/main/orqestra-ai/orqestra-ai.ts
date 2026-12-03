@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import type { Attachment } from "../attachments";
 import { cleanError, MODEL_ID, promptFor, usageOf, type FetchLike } from "../connections/openai-compatible";
 import { EventQueue, type ChatEvent, type ChatHandle, type ChatRequest, type ConnectionAdapters, type ConnectionId, type FailureReason, type ProviderAdapter, type ProviderStatus, type Usage } from "../providers/types";
 
@@ -41,6 +43,7 @@ const PROBLEMS: Record<AIState, string> = {
 const REFUSALS: Record<string, { reason: FailureReason; message: string }> = {
   no_credits: { reason: "usage_limit", message: "Your Orqestra AI for this month is used up. It fills up again next month." },
   budget: { reason: "usage_limit", message: "Your own monthly AI budget is reached. Raise it in AI & Billing." },
+  project_budget: { reason: "usage_limit", message: "This project's shared AI budget is used up for this month. The team owner can raise it." },
   rate_limited: { reason: "usage_limit", message: "Too many requests in a minute. Wait a moment and try again." },
   too_many_open: { reason: "usage_limit", message: "Too many requests at the same time for your plan. Wait for one to finish." },
   unconfirmed: { reason: "not_signed_in", message: "Confirm your email address to use Orqestra AI." },
@@ -50,6 +53,11 @@ const REFUSALS: Record<string, { reason: FailureReason; message: string }> = {
   not_enabled: { reason: "provider_error", message: PROBLEMS.not_enabled },
   model_not_offered: { reason: "provider_error", message: "Orqestra AI does not offer this model. Choose another in the agent's settings." },
   too_long: { reason: "provider_error", message: "This request is too long for Orqestra AI. Start a new chat or attach less text." },
+  model_cannot_see: { reason: "provider_error", message: "This model cannot read pictures. Choose another Orqestra AI model." },
+  model_cannot_read_pdf: { reason: "provider_error", message: "This model cannot read PDFs. Choose another Orqestra AI model." },
+  model_without_tools: { reason: "provider_error", message: "This model cannot use tools. Choose another Orqestra AI model." },
+  too_many_files: { reason: "provider_error", message: "Too many pictures or files in one message for Orqestra AI." },
+  file_too_large: { reason: "provider_error", message: "A picture or file is too large for Orqestra AI." },
   provider_busy: { reason: "usage_limit", message: "The AI company is busy. Try again in a moment. Nothing was charged." },
 };
 
@@ -122,8 +130,35 @@ async function readEvents(body: ReadableStream<Uint8Array>, onData: (data: strin
   if (rest.startsWith("data:")) onData(rest.slice(5).trim());
 }
 
+// What a model can do, as the gateway lists it (GET /models, `orqestra`). A gateway without the list: text only.
+export interface ModelAbilities {
+  tools: boolean;
+  vision: boolean;
+  pdf: boolean;
+  reasoning: boolean;
+}
+const TEXT_ONLY: ModelAbilities = { tools: false, vision: false, pdf: false, reasoning: false };
+
+export function abilitiesOf(raw: unknown): ModelAbilities {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  return { tools: o.tools === true, vision: o.vision === true, pdf: o.pdf === true, reasoning: o.reasoning === true };
+}
+
+// A user message with its files in the OpenAI format. `prompt` already holds the text files (promptFor); pictures and
+// PDFs go along as inline data (the gateway never fetches links).
+export function messageContent(prompt: string, attachments: Attachment[], read: (path: string) => Buffer = (p) => fs.readFileSync(p)): string | unknown[] {
+  if (!attachments.some((a) => a.kind !== "text")) return prompt;
+  const parts: unknown[] = [{ type: "text", text: prompt }];
+  for (const a of attachments) {
+    if (a.kind === "image") parts.push({ type: "image_url", image_url: { url: `data:${a.mediaType};base64,${read(a.path).toString("base64")}` } });
+    else if (a.kind === "pdf") parts.push({ type: "file", file: { filename: a.name, file_data: `data:application/pdf;base64,${read(a.path).toString("base64")}` } });
+  }
+  return parts;
+}
+
 export class OrqestraAI {
   private models: string[] = [];
+  private abilities = new Map<string, ModelAbilities>();
   private state: AIState = "checking";
   private checkedAt = 0;
   private checking: Promise<void> | null = null;
@@ -147,9 +182,10 @@ export class OrqestraAI {
   }
 
   private async check(): Promise<void> {
-    const set = (state: AIState, models: string[] = []) => {
+    const set = (state: AIState, models: string[] = [], abilities = new Map<string, ModelAbilities>()) => {
       this.state = state;
       this.models = models;
+      this.abilities = abilities;
       this.checkedAt = this.now();
     };
     const backend = this.deps.backend();
@@ -164,9 +200,11 @@ export class OrqestraAI {
       // A gateway that is not deployed yet answers 404 from Supabase: the same as switched off.
       if (res.status === 401) return set("signed_out");
       if (!res.ok) return set(res.status >= 500 && res.status !== 503 ? "unreachable" : "not_enabled");
-      const list = (JSON.parse(text) as { data?: { id?: unknown }[] }).data ?? [];
-      const ids = list.map((m) => (typeof m?.id === "string" ? m.id : "")).filter((id) => MODEL_ID.test(id)).slice(0, 100);
-      set(ids.length ? "ready" : "not_enabled", ids);
+      const list = (JSON.parse(text) as { data?: { id?: unknown; orqestra?: unknown }[] }).data ?? [];
+      const abilities = new Map<string, ModelAbilities>();
+      for (const m of list) if (typeof m?.id === "string" && MODEL_ID.test(m.id) && abilities.size < 100) abilities.set(m.id, abilitiesOf(m.orqestra));
+      const ids = [...abilities.keys()];
+      set(ids.length ? "ready" : "not_enabled", ids, abilities);
     } catch {
       set("unreachable");
     } finally {
@@ -181,6 +219,16 @@ export class OrqestraAI {
 
   currentState(): AIState {
     return this.state;
+  }
+
+  // What a listed model can do (text only for a model that is not listed).
+  abilitiesFor(model: string): ModelAbilities {
+    return this.abilities.get(model) ?? TEXT_ONLY;
+  }
+
+  // The models offered with what each can do, for the router.
+  offered(): { id: string; abilities: ModelAbilities }[] {
+    return this.models.map((id) => ({ id, abilities: this.abilitiesFor(id) }));
   }
 
   status(): ProviderStatus {
@@ -250,13 +298,22 @@ export class OrqestraAI {
     if (this.state !== "ready") return fail(this.state === "signed_out" ? "not_signed_in" : "provider_error", PROBLEMS[this.state]);
     const model = request.model && request.model !== "auto" && request.model !== "default" ? request.model : this.models[0]!;
     if (!this.models.includes(model)) return fail("provider_error", REFUSALS.model_not_offered!.message);
-    if ((request.attachments ?? []).some((a) => a.kind !== "text")) return fail("provider_error", "Orqestra AI cannot take pictures or PDFs yet.");
+    const files = request.attachments ?? [];
+    const can = this.abilitiesFor(model);
+    if (files.some((a) => a.kind === "image") && !can.vision) return fail("provider_error", REFUSALS.model_cannot_see!.message);
+    if (files.some((a) => a.kind === "pdf") && !can.pdf) return fail("provider_error", REFUSALS.model_cannot_read_pdf!.message);
+    let content: string | unknown[];
+    try {
+      content = messageContent(promptFor(request), files);
+    } catch {
+      return fail("provider_error", "An attached file could not be read. Attach it again.");
+    }
 
     try {
       const res = await this.fetchImpl(`${gatewayUrl(backend)}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", accept: "text/event-stream", authorization: `Bearer ${token}`, apikey: backend.publishableKey },
-        body: JSON.stringify({ model, stream: true, messages: [{ role: "user", content: promptFor(request) }] }),
+        body: JSON.stringify({ model, stream: true, messages: [{ role: "user", content }] }),
         signal: abort.signal,
       });
       if (!res.ok) {

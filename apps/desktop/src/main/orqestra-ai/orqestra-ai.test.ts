@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { FetchLike } from "../connections/openai-compatible";
 import type { ChatEvent, ChatRequest, ConnectionAdapters } from "../providers/types";
@@ -180,11 +183,36 @@ describe("Orqestra AI chat", () => {
     expect(seen.at(-1)).toEqual({ type: "cancelled", text: "Hello there, " });
     expect(sent.find((s) => s.url.endsWith("/chat/completions"))!.signal!.aborted).toBe(true);
   });
-  it("refuses pictures and PDFs before sending", async () => {
+  it("refuses pictures and PDFs before sending, for a model the gateway does not list as able to read them", async () => {
     const { ai, sent } = make({ "/models": () => MODELS });
     const got = await events(ai.chat(request({ attachments: [{ kind: "image" } as never] })));
     expect(got[0]).toMatchObject({ type: "failed", message: expect.stringContaining("pictures") });
+    const pdf = await events(ai.chat(request({ attachments: [{ kind: "pdf" } as never] })));
+    expect(pdf[0]).toMatchObject({ type: "failed", message: expect.stringContaining("PDFs") });
     expect(sent.filter((s) => s.url.endsWith("/chat/completions"))).toEqual([]);
+  });
+  it("sends pictures and PDFs inline to a model that reads them, and knows what each model can do", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orqai-"));
+    const png = path.join(dir, "a.png");
+    const doc = path.join(dir, "b.pdf");
+    fs.writeFileSync(png, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    fs.writeFileSync(doc, "%PDF-1.4 test");
+    const able = { text: JSON.stringify({ object: "list", data: [{ id: "claude-x", orqestra: { tools: true, vision: true, pdf: true, reasoning: false } }, { id: "gpt-x" }] }) };
+    const { ai, sent } = make({ "/models": () => able, "/chat/completions": () => ({ text: sse([chunk("A cat."), final, "[DONE]"]) }) });
+    const files = [{ id: "1", name: "a.png", kind: "image", mediaType: "image/png", size: 4, path: png }, { id: "2", name: "b.pdf", kind: "pdf", mediaType: "application/pdf", size: 13, path: doc }] as const;
+    const got = await events(ai.chat(request({ model: "claude-x", text: "What is this?", attachments: [...files] })));
+    expect(got.at(-1)).toMatchObject({ type: "completed", text: "A cat." });
+    const body = sent.find((s) => s.url.endsWith("/chat/completions"))!.body!;
+    expect((body.messages as { content: unknown }[])[0]!.content).toEqual([
+      { type: "text", text: expect.stringContaining("What is this?") },
+      { type: "image_url", image_url: { url: `data:image/png;base64,${Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64")}` } },
+      { type: "file", file: { filename: "b.pdf", file_data: `data:application/pdf;base64,${Buffer.from("%PDF-1.4 test").toString("base64")}` } },
+    ]);
+    expect(ai.offered()).toEqual([{ id: "claude-x", abilities: { tools: true, vision: true, pdf: true, reasoning: false } }, { id: "gpt-x", abilities: { tools: false, vision: false, pdf: false, reasoning: false } }]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  it("turns a shared project's used-up budget into plain words", () => {
+    expect(refusalFor(402, JSON.stringify({ error: { code: "project_budget", message: "x" } })).message).toContain("project's shared AI budget");
   });
 });
 

@@ -8,8 +8,9 @@ no AI company has been called through it.
 
 | Part | Where | Tested |
 |---|---|---|
-| Plans, credits, limits, usage | `supabase/migrations/20261203230000_ai_gateway_credits.sql` | Against a real PostgreSQL 16 with every migration (`supabase/tests/local/ai-gateway.local.mjs`, 20 checks, including 60 and 100 reservations at the same time). Not applied to any Supabase project. |
-| Gateway logic | `supabase/functions/ai-gateway/core.ts` | Unit tests with a fake AI company (streamed answers in both companies' formats) and a fake database (`core.test.ts`, in `npm test`). |
+| Plans, credits, limits, usage | `supabase/migrations/20261203230000_ai_gateway_credits.sql` | Against a real PostgreSQL 16 with every migration (`supabase/tests/local/ai-gateway.local.mjs`, 22 checks, including 60 and 100 reservations at the same time). Not applied to any Supabase project. |
+| Follow-up, shared project budgets, cost per agent and task | `supabase/migrations/20261204100000_ai_gateway_followup_budgets.sql` | The same local checks. Not applied to any Supabase project. |
+| Gateway logic | `supabase/functions/ai-gateway/core.ts` | Unit tests with a fake AI company (streamed answers, tool calls, pictures and PDFs in both companies' formats) and a fake database (`core.test.ts`, in `npm test`). |
 | Edge Function | `supabase/functions/ai-gateway/index.ts` | Type-checked only. Not run: it needs Deno and a Supabase project. |
 | The customer app | `apps/desktop/src/main/orqestra-ai/` | Unit tests with a fake gateway, and a contract test against the gateway's real logic (`app-contract.test.ts`). Screenshots with a simulated window. Not tried against a real server. |
 
@@ -19,19 +20,30 @@ The gateway speaks the OpenAI Chat Completions format, so the app (or any OpenAI
 `<customer project>/functions/v1/ai-gateway` with the person's Orqestra sign-in as the key
 (`Authorization: Bearer <access token>`):
 
-- `GET …/models`: the models offered (only those with a rate and an AI-company key).
-- `POST …/chat/completions`: `{ model, messages, max_completion_tokens? | max_tokens?, stream?, metadata?: { project_id } }`.
-  System and developer messages become the system text. With `"stream": true` the answer comes back as
-  `chat.completion.chunk` events as the AI company writes it; the last chunk carries `usage` and
-  `orqestra: { charged_micros, balance_micros }`, then `data: [DONE]`.
+- `GET …/models`: the models offered (only those with a rate and an AI-company key). Each has
+  `orqestra: { tools, vision, pdf, reasoning, input_per_million, output_per_million }`, what it can do and what it
+  costs the person in USD, so the app's router can choose a model per task.
+- `POST …/chat/completions`: `{ model, messages, tools?, tool_choice?, reasoning_effort?, max_completion_tokens? |
+  max_tokens?, stream?, metadata?: { project_id, agent, task } }`.
+  - System and developer messages become the system text.
+  - **Tool calls** in the OpenAI format: `tools` (at most 64), assistant messages with `tool_calls`, and `tool` messages
+    with the results. For an Anthropic model they are translated to `tool_use` and `tool_result` blocks and back, so
+    the app sees the same format for both companies. A model whose rate says `"tools": false` is refused.
+  - **Pictures and PDFs** inline only: `image_url` with a `data:` URL (PNG, JPEG, GIF, WebP) and `file` with a PDF
+    `data:` URL, at most 20 per request and 20 MB each. The gateway never fetches a link.
+  - `reasoning_effort` (low, medium, high) is passed on only to a model whose rate says `"reasoning": true`.
+  - `metadata.agent` and `metadata.task` are recorded with the usage (cost per agent and per task).
+  - With `"stream": true` the answer comes back as `chat.completion.chunk` events as the AI company writes it (text in
+    `delta.content`, tool calls in `delta.tool_calls`); the last chunk carries `usage` and
+    `orqestra: { charged_micros, balance_micros, estimated? }`, then `data: [DONE]`.
 
 Errors use the OpenAI shape, `{ error: { message, type: "orqestra_error", code } }`:
 
 | Code | HTTP | Meaning |
 |---|---|---|
 | `not_enabled` | 503 | Switched off, or no key for that model's AI company. |
-| `model_not_offered`, `invalid_messages`, `too_long`, … | 400 | The request. |
-| `no_credits`, `budget` | 402 | Nothing left this month, or the person's own cap. |
+| `model_not_offered`, `invalid_messages`, `too_long`, `model_cannot_see`, `model_cannot_read_pdf`, `model_without_tools`, `too_many_files`, `file_too_large`, `invalid_image`, `invalid_file`, `invalid_tools`, `invalid_tool_calls`, `invalid_tool_choice`, … | 400 | The request. |
+| `no_credits`, `budget`, `project_budget` | 402 | Nothing left this month, the person's own cap, or the project's shared budget. |
 | `rate_limited`, `too_many_open` | 429 | Too many requests a minute, or at the same time, for the plan. |
 | `unconfirmed` | 403 | The email address is not confirmed. |
 | `service_cap`, `free_cap` | 503 | Orqestra's own monthly cap, for everyone or for free accounts. |
@@ -62,19 +74,27 @@ Orqestra AI is part of the customer app only (flavor `commercial`); Orqestra Dev
    Orqestra's own monthly caps. A refusal comes before anything is sent.
 3. It streams the request from Anthropic (Messages API) or OpenAI (Chat Completions) with Orqestra's key.
 4. It **settles** that hold, once (`gateway_settle`), with one of these outcomes:
-   - `ok`: the real cost from the AI company's token counts, never more than was held.
+   - `ok`: the real cost from the AI company's token counts. **The cost is recorded as it is, also when it is more
+     than was held** (the row is then listed for follow-up as `over_hold`); the person is never charged more than was
+     held. When the AI company did not send every count (a stream that ended without them), the missing ones are
+     estimated (a token per four bytes of what was written, and of the request for the input), and the row is marked
+     `estimated`.
    - `cancelled`: the person stopped the answer. The request to the AI company is aborted. The person is charged for
-     the input and what was written so far; numbers the AI company had not sent yet are estimated (a token per four
-     bytes), so the row is marked estimated.
-   - `failed`: the AI company refused with an error status. It bills nothing for that, so neither does Orqestra.
-   - `unknown`: sent, but the answer broke off or could not be read. The AI company may have billed Orqestra. The
+     the input and what was written so far; numbers the AI company had not sent yet are estimated, so the row is
+     marked estimated.
+   - `failed`: the AI company refused before doing any work (HTTP 400, 401, 403, 404, 413, 422 or 429). It bills
+     nothing for that, so neither does Orqestra. The status is recorded, and the row is listed for follow-up as
+     `assumed_free` so that the invoice can confirm it.
+   - `unknown`: sent, but the answer broke off, could not be read, or the AI company failed with another status (a
+     server error or a timeout, which may have cost something). The status is recorded when there was one. The
      person is not charged; Orqestra's month counts the most it could have cost, and it is listed for follow-up.
    Settling is tried three times. A hold that is still not settled (the server stopped in the middle, or the database
    could not be reached) is released after 15 minutes as `expired`, counted and listed the same way as `unknown`.
    A second settle of the same hold changes nothing.
 
-Each request is recorded in `ai_usage`: tokens (new input, cached reads, cache writes, output), the outcome, what it
-cost Orqestra and what the person was charged. Never the prompt or the answer.
+Each request is recorded in `ai_usage`: tokens (new input, cached reads, cache writes, output), the outcome, the AI
+company's status for a refusal, what it cost Orqestra, what was held for it, what the person was charged, whether the
+counts were estimated, and the agent and task when the app sent them. Never the prompt, the pictures or the answer.
 
 ## Money
 
@@ -89,6 +109,11 @@ cost, rounded up to the next micro-dollar, not to a cent.
 - **A new month** fills the balance up to the plan's amount. A hold from last month that settles in the new month is
   counted in the month it was made, and does not refund last month's money into the new balance.
 - The person can set their own monthly cap (`set_ai_budget`). The app reads its numbers with `my_ai_billing()`.
+- **A shared project budget**: the team owner sets a monthly budget for a shared project
+  (`set_project_ai_budget(project, micros)`, `null` removes it). Every member's Orqestra AI use in that project counts
+  against it, and a request that would go over is refused with `project_budget` before anything is sent. Members read
+  it with `project_ai_usage(project)`: the budget, what is spent, and the use per member and per agent. The project
+  budget comes on top of each person's own credits and cap; it never pays for anyone.
 
 ## Protection against runaway cost
 
@@ -97,11 +122,13 @@ cost, rounded up to the next micro-dollar, not to a cent.
   10 USD and 2 USD. Change them with `select gateway_set_limits(<monthly micros>, <free micros>)` (service role only).
 - **Per plan**: requests a minute and requests open at the same time (Free 10/4, Pro 60/20, Team 120/40; test values).
 - **A confirmed email address** is required, so new free accounts cost an attacker a real inbox each.
-- **Locks** are always taken in the same order (the account, then the month's spend, then the hold), so requests at
+- **Locks** are always taken in the same order (the account, the project's budget, the month's spend, then the hold), so requests at
   the same time wait for each other instead of deadlocking. Tested with 60 parallel reservations on one account,
   40 settles and 40 reservations at the same time, and 100 reservations from four accounts against the global cap.
-- **Follow-up**: `gateway_followup` (service role only) lists every request whose cost is estimated (`unknown`,
-  `cancelled`, `expired`), to compare with the AI companies' invoices.
+- **Follow-up**: `gateway_followup` (service role only) lists every request to compare with the AI companies'
+  invoices, with a `reason`: `estimated` (`unknown`, `cancelled`, `expired`, or counts that were estimated),
+  `over_hold` (the real cost was more than was held) and `assumed_free` (refused by the AI company with a status,
+  counted as free).
 
 Only the service role can spend, settle, change a plan or change the limits; people can read only their own rows.
 
@@ -144,9 +171,5 @@ with the AI companies' own usage pages. Set the plan sizes and prices only from 
 
 ## Not done yet
 
-- Setting the person's own monthly cap from the app (`set_ai_budget` exists; there is no field for it yet).
-- Pictures and PDFs through Orqestra AI.
 - No payment provider and no checkout.
-- A shared budget for a project (several people's spending on one project).
-- Tool calls through the gateway: text messages only. Agents that work directly in a folder still need a
-  subscription tool, which the customer app does not offer yet.
+- Nothing here has been run against a real Supabase project, Deno or a real AI company.

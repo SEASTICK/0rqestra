@@ -2,7 +2,7 @@
 // (local only, like task-registry.local.mjs). The gateway's calls run as service_role, the app's as the signed-in user.
 // Run:
 //   $env:PG_BIN="C:\Program Files\PostgreSQL\18\bin"; $env:PG_PORT="55433"; node supabase/tests/local/ai-gateway.local.mjs
-import { createDatabase, pgConfigured, rpcAs, USERS } from "./pg-harness.mjs";
+import { createDatabase, pgConfigured, PROJECTS, rpcAs, USERS } from "./pg-harness.mjs";
 
 if (!pgConfigured()) {
   console.log("skipped: set PG_BIN (and PG_PORT) to run against a local PostgreSQL");
@@ -49,7 +49,7 @@ const C = USERS.v;
 const X = USERS.x;
 // reserve(user, charged, provider cost) for one Anthropic request.
 const reserve = (user, micros, provider = micros) => gateway("gateway_reserve", user, "anthropic", "claude-test", "p1", micros, provider);
-const settle = (hold, outcome, cost, charged, input = 10, output = 10) => gateway("gateway_settle", hold, outcome, input, output, 0, 0, cost, charged);
+const settle = (hold, outcome, cost, charged, input = 10, output = 10, estimated = false, status = null) => gateway("gateway_settle", hold, outcome, input, output, 0, 0, cost, charged, estimated, status);
 const spend = async () => JSON.parse(last(await psql(`select coalesce((select row_to_json(s)::text from public.gateway_spend s where period = date_trunc('month', now())::date), '{"provider_micros":0,"free_micros":0}')`)));
 const balance = async (user) => Number(last(await psql(`select balance_micros from public.billing_accounts where user_id = '${user}'`)));
 // Room to test: Orqestra's limits high, and Ann on Team (high request limits) for the plain checks.
@@ -80,10 +80,12 @@ await check("a hold is settled only once", async () => {
   assert(last(await psql("select count(*) from public.ai_usage")) === "1", "still one usage row");
 });
 
-await check("a refusal by the AI company costs nothing, for the person and for Orqestra's month", async () => {
+await check("a refusal by the AI company costs the person nothing, and is recorded with its status for the invoice check", async () => {
   const h = await reserve(A, 2000);
-  const done = await settle(h.hold_id, "failed", 0, 0, 0, 0);
+  const done = await settle(h.hold_id, "failed", 0, 0, 0, 0, false, 400);
   assert(done.balance_micros === USD - 37 && (await spend()).provider_micros === 25, JSON.stringify(done));
+  const f = JSON.parse(last(await psql(`select row_to_json(f)::text from public.gateway_followup f where hold_id = '${h.hold_id}'`)));
+  assert(f.reason === "assumed_free" && f.provider_status === 400 && f.outcome === "failed", JSON.stringify(f));
 });
 
 await check("an unknown outcome is free for the person, counted at most for Orqestra, and listed for follow-up", async () => {
@@ -91,8 +93,8 @@ await check("an unknown outcome is free for the person, counted at most for Orqe
   const done = await settle(h.hold_id, "unknown", 0, 0, 0, 0);
   assert(done.charged_micros === 0 && done.balance_micros === USD - 37, JSON.stringify(done));
   assert((await spend()).provider_micros === 2025, "Orqestra's month keeps the most it could have cost");
-  const f = JSON.parse(last(await psql(`select json_agg(f)::text from public.gateway_followup f`)));
-  assert(f.length === 1 && f[0].outcome === "unknown" && f[0].estimated_micros === 2000, JSON.stringify(f));
+  const f = JSON.parse(last(await psql(`select row_to_json(f)::text from public.gateway_followup f where hold_id = '${h.hold_id}'`)));
+  assert(f.outcome === "unknown" && f.reason === "estimated" && f.provider_cost_micros === 2000, JSON.stringify(f));
   assert((await ann("my_ai_billing", {})).models.length === 1, "not shown as use");
 });
 
@@ -106,10 +108,23 @@ await check("a request the person stopped is charged for what was used, marked e
   await psql(`update public.billing_accounts set balance_micros = balance_micros + 150, spent_micros = spent_micros - 150 where user_id = '${A}'`);
 });
 
-await check("never charges more than was held", async () => {
-  const h = await reserve(A, 100);
-  const done = await settle(h.hold_id, "ok", 90, 5000);
-  assert(done.charged_micros === 100, JSON.stringify(done));
+await check("never charges more than was held, but keeps the real cost above it for Orqestra and lists it", async () => {
+  const before = (await spend()).provider_micros;
+  const h = await reserve(A, 100, 80);
+  const done = await settle(h.hold_id, "ok", 500, 5000);
+  assert(done.charged_micros === 100 && done.provider_cost_micros === 500 && done.over_hold, JSON.stringify(done));
+  assert((await spend()).provider_micros === before + 500, "Orqestra's month counts the real 500");
+  const f = JSON.parse(last(await psql(`select row_to_json(f)::text from public.gateway_followup f where hold_id = '${h.hold_id}'`)));
+  assert(f.reason === "over_hold" && f.held_provider_micros === 80, JSON.stringify(f));
+});
+
+await check("an answer with incomplete token counts is marked estimated and listed", async () => {
+  const h = await reserve(A, 1000, 800);
+  const done = await settle(h.hold_id, "ok", 300, 300, 10, 10, true);
+  assert(done.charged_micros === 300, JSON.stringify(done));
+  const row = JSON.parse(last(await psql(`select row_to_json(u)::text from public.ai_usage u where hold_id = '${h.hold_id}'`)));
+  assert(row.cost_estimated && row.outcome === "ok", JSON.stringify(row));
+  await psql(`update public.billing_accounts set balance_micros = balance_micros + 300, spent_micros = spent_micros - 300 where user_id = '${A}'`);
 });
 
 await check("a hold the server never settled is released after 15 minutes, free, and listed for follow-up", async () => {
@@ -119,7 +134,7 @@ await check("a hold the server never settled is released after 15 minutes, free,
   assert(me.balance_micros === USD - 137 && me.spent_micros === 137, JSON.stringify(me));
   const late = await settle(h.hold_id, "ok", 10, 10);
   assert(!late.settled && late.outcome === "expired", JSON.stringify(late));
-  assert(last(await psql(`select count(*) from public.gateway_followup where outcome = 'expired' and estimated_micros = 40000`)) === "1", "listed");
+  assert(last(await psql(`select count(*) from public.gateway_followup where outcome = 'expired' and provider_cost_micros = 40000`)) === "1", "listed");
 });
 
 await check("a request across the turn of a month never changes the new month's balance", async () => {
@@ -238,11 +253,45 @@ await check("each person sees only their own account and usage", async () => {
   await refuses(() => psql(`begin; set local role anon; select public.my_ai_billing(); commit;`), "permission denied");
 });
 
+await check("a shared project's budget counts every member's use, and only the team owner sets it", async () => {
+  const P = PROJECTS.p2;
+  const bob = rpcAs(psql, B);
+  await psql(`update public.gateway_limits set monthly_cap_micros = 1000000000, free_cap_micros = 1000000000`);
+  await refuses(() => bob("set_project_ai_budget", { p_project: P, p_micros: 5000 }), "not_owner");
+  const set = await ann("set_project_ai_budget", { p_project: P, p_micros: 5000 });
+  assert(set.budget_micros === 5000 && set.spent_micros === 0, JSON.stringify(set));
+  await gateway("gateway_set_plan", B, "team");
+  const r = (user, micros) => gateway("gateway_reserve", user, "anthropic", "claude-test", P, micros, micros, "Builder 1", "t1");
+  const h1 = await r(A, 3000);
+  const h2 = await r(B, 1500);
+  assert(h1.ok && h2.ok, JSON.stringify([h1, h2]));
+  const over = await r(B, 1000);
+  assert(!over.ok && over.reason === "project_budget", JSON.stringify(over));
+  // An outsider's request naming the project does not count against it (and is not refused by it).
+  await gateway("gateway_set_plan", X, "team");
+  const outsider = await r(X, 4000);
+  assert(outsider.ok, JSON.stringify(outsider));
+  await settle(h1.hold_id, "ok", 1000, 1000);
+  await settle(h2.hold_id, "ok", 500, 500);
+  await settle(outsider.hold_id, "failed", 0, 0, 0, 0, false, 401);
+  const use = await bob("project_ai_usage", { p_project: P });
+  assert(use.budget_micros === 5000 && use.spent_micros === 1500, JSON.stringify(use));
+  assert(use.members.length === 2 && use.members[0].charged_micros === 1000, JSON.stringify(use.members));
+  assert(use.agents.length === 1 && use.agents[0].agent === "Builder 1" && use.agents[0].charged_micros === 1500, JSON.stringify(use.agents));
+  await refuses(() => rpcAs(psql, X)("project_ai_usage", { p_project: P }), "not_member");
+  const again = await r(B, 3000);
+  assert(again.ok, "room again after settling: " + JSON.stringify(again));
+  await settle(again.hold_id, "failed", 0, 0, 0, 0, false, 400);
+  await ann("set_project_ai_budget", { p_project: P, p_micros: null });
+  assert((await r(B, 9000)).ok, "no budget: no project limit");
+});
+
 await check("bad numbers are refused", async () => {
   await refuses(() => reserve(A, -1), "invalid_amount");
   await refuses(() => reserve(A, 10, 20), "invalid_amount");
   await refuses(() => settle(first, "maybe", 1, 1), "invalid_outcome");
   await refuses(() => settle(first, "ok", -1, 1), "invalid_amount");
+  await refuses(() => settle(first, "failed", 0, 0, 0, 0, false, 42), "invalid_status");
   await refuses(() => ann("set_ai_budget", { p_micros: -5 }), "invalid_budget");
 });
 
