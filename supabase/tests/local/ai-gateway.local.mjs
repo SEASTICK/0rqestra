@@ -45,6 +45,15 @@ const B = USERS.b;
 const ann = rpcAs(psql, A);
 
 const USD = 1_000_000;
+const C = USERS.v;
+const X = USERS.x;
+// reserve(user, charged, provider cost) for one Anthropic request.
+const reserve = (user, micros, provider = micros) => gateway("gateway_reserve", user, "anthropic", "claude-test", "p1", micros, provider);
+const settle = (hold, outcome, cost, charged, input = 10, output = 10) => gateway("gateway_settle", hold, outcome, input, output, 0, 0, cost, charged);
+const spend = async () => JSON.parse(last(await psql(`select coalesce((select row_to_json(s)::text from public.gateway_spend s where period = date_trunc('month', now())::date), '{"provider_micros":0,"free_micros":0}')`)));
+const balance = async (user) => Number(last(await psql(`select balance_micros from public.billing_accounts where user_id = '${user}'`)));
+// Room to test: Orqestra's limits high, and Ann on Team (high request limits) for the plain checks.
+await psql(`update public.gateway_limits set monthly_cap_micros = 1000000000, free_cap_micros = 1000000000`);
 
 await check("a new person starts on Free with the plan's amount", async () => {
   const me = await ann("my_ai_billing", {});
@@ -52,101 +61,188 @@ await check("a new person starts on Free with the plan's amount", async () => {
 });
 
 let first;
-await check("the gateway holds money before a request and settles to the real cost, to the micro-dollar", async () => {
-  const held = await gateway("gateway_reserve", A, 300000);
+await check("holds before a request and settles to the real cost, keeping Orqestra's cost and the charge apart", async () => {
+  const held = await reserve(A, 300000, 200000);
   assert(held.ok && held.hold_id && held.balance_micros === 700000, JSON.stringify(held));
   first = held.hold_id;
-  // A very cheap request costs what it cost: 37 micros, not a rounded-up cent.
-  const done = await gateway("gateway_settle", first, 37, "ok", "anthropic", "claude-test", 12, 3, "p1");
-  assert(done.settled && done.cost_micros === 37 && done.balance_micros === USD - 37, JSON.stringify(done));
-  const me = await ann("my_ai_billing", {});
-  assert(me.models.length === 1 && me.models[0].cost_micros === 37 && me.models[0].input_tokens === 12, JSON.stringify(me.models));
+  assert((await spend()).provider_micros === 200000, "Orqestra's month counts the held cost");
+  // A very cheap request: 25 micros to Orqestra, 37 charged (with a markup), not a rounded-up cent.
+  const done = await settle(first, "ok", 25, 37);
+  assert(done.settled && done.charged_micros === 37 && done.provider_cost_micros === 25 && done.balance_micros === USD - 37, JSON.stringify(done));
+  assert((await spend()).provider_micros === 25, "and then the real cost");
+  const row = JSON.parse(last(await psql(`select row_to_json(u)::text from public.ai_usage u`)));
+  assert(row.provider_cost_micros === 25 && row.charged_micros === 37 && row.project_id === "p1" && !row.cost_estimated, JSON.stringify(row));
 });
 
 await check("a hold is settled only once", async () => {
-  const again = await gateway("gateway_settle", first, 300000, "ok", "anthropic", "claude-test", 1, 1, null);
+  const again = await settle(first, "ok", 300000, 300000);
   assert(!again.settled && again.balance_micros === USD - 37, JSON.stringify(again));
   assert(last(await psql("select count(*) from public.ai_usage")) === "1", "still one usage row");
 });
 
-await check("a request the AI company refused costs nothing and is not recorded", async () => {
-  const h = await gateway("gateway_reserve", A, 2000);
-  const done = await gateway("gateway_settle", h.hold_id, 0, "failed", "openai", "gpt-test", 0, 0, null);
-  assert(done.balance_micros === USD - 37 && last(await psql("select count(*) from public.ai_usage")) === "1", JSON.stringify(done));
+await check("a refusal by the AI company costs nothing, for the person and for Orqestra's month", async () => {
+  const h = await reserve(A, 2000);
+  const done = await settle(h.hold_id, "failed", 0, 0, 0, 0);
+  assert(done.balance_micros === USD - 37 && (await spend()).provider_micros === 25, JSON.stringify(done));
 });
 
-await check("a broken connection costs the person nothing but is recorded, to compare with the AI company's invoice", async () => {
-  const h = await gateway("gateway_reserve", A, 2000);
-  const done = await gateway("gateway_settle", h.hold_id, 1500, "unknown", "openai", "gpt-test", 0, 0, null);
-  assert(done.cost_micros === 0 && done.balance_micros === USD - 37, JSON.stringify(done));
-  assert(last(await psql("select count(*) from public.ai_usage where outcome = 'unknown' and cost_micros = 0")) === "1", "unknown row");
-  const me = await ann("my_ai_billing", {});
-  assert(me.models.length === 1, "unknown rows are not shown as use");
+await check("an unknown outcome is free for the person, counted at most for Orqestra, and listed for follow-up", async () => {
+  const h = await reserve(A, 3000, 2000);
+  const done = await settle(h.hold_id, "unknown", 0, 0, 0, 0);
+  assert(done.charged_micros === 0 && done.balance_micros === USD - 37, JSON.stringify(done));
+  assert((await spend()).provider_micros === 2025, "Orqestra's month keeps the most it could have cost");
+  const f = JSON.parse(last(await psql(`select json_agg(f)::text from public.gateway_followup f`)));
+  assert(f.length === 1 && f[0].outcome === "unknown" && f[0].estimated_micros === 2000, JSON.stringify(f));
+  assert((await ann("my_ai_billing", {})).models.length === 1, "not shown as use");
+});
+
+await check("a request the person stopped is charged for what was used, marked estimated", async () => {
+  const h = await reserve(A, 5000, 4000);
+  const done = await settle(h.hold_id, "cancelled", 120, 150, 50, 20);
+  assert(done.charged_micros === 150 && done.balance_micros === USD - 37 - 150, JSON.stringify(done));
+  const row = JSON.parse(last(await psql(`select row_to_json(u)::text from public.ai_usage u where hold_id = '${h.hold_id}'`)));
+  assert(row.cost_estimated && row.provider_cost_micros === 120, JSON.stringify(row));
+  await gateway("gateway_set_plan", A, "free");
+  await psql(`update public.billing_accounts set balance_micros = balance_micros + 150, spent_micros = spent_micros - 150 where user_id = '${A}'`);
 });
 
 await check("never charges more than was held", async () => {
-  const h = await gateway("gateway_reserve", A, 100);
-  const done = await gateway("gateway_settle", h.hold_id, 5000, "ok", "openai", "gpt-test", 10, 10, null);
-  assert(done.cost_micros === 100, JSON.stringify(done));
+  const h = await reserve(A, 100);
+  const done = await settle(h.hold_id, "ok", 90, 5000);
+  assert(done.charged_micros === 100, JSON.stringify(done));
 });
 
-await check("a hold the server never settled is released after 15 minutes", async () => {
-  const h = await gateway("gateway_reserve", A, 50000);
-  assert((await ann("my_ai_billing", {})).balance_micros === USD - 137 - 50000, "held");
+await check("a hold the server never settled is released after 15 minutes, free, and listed for follow-up", async () => {
+  const h = await reserve(A, 50000, 40000);
   await psql(`update public.gateway_holds set created_at = now() - interval '16 minutes' where id = '${h.hold_id}'`);
   const me = await ann("my_ai_billing", {});
   assert(me.balance_micros === USD - 137 && me.spent_micros === 137, JSON.stringify(me));
-  const late = await gateway("gateway_settle", h.hold_id, 10, "ok", "openai", "gpt-test", 1, 1, null);
+  const late = await settle(h.hold_id, "ok", 10, 10);
   assert(!late.settled && late.outcome === "expired", JSON.stringify(late));
+  assert(last(await psql(`select count(*) from public.gateway_followup where outcome = 'expired' and estimated_micros = 40000`)) === "1", "listed");
 });
 
-await check("a request that could cost more than what is left is refused", async () => {
-  const r = await gateway("gateway_reserve", A, USD);
-  assert(!r.ok && r.reason === "no_credits" && r.balance_micros === USD - 137, JSON.stringify(r));
+await check("a request across the turn of a month never changes the new month's balance", async () => {
+  const h = await reserve(A, 60000, 50000);
+  // The month turns while the request is going on.
+  await psql(`update public.billing_accounts set period_start = period_start - interval '1 month' where user_id = '${A}';
+    update public.gateway_holds set period_start = period_start - interval '1 month' where id = '${h.hold_id}';
+    insert into public.gateway_spend (period, provider_micros, free_micros) values ((date_trunc('month', now()) - interval '1 month')::date, 50000, 50000);
+    update public.gateway_spend set provider_micros = provider_micros - 50000, free_micros = free_micros - 50000 where period = date_trunc('month', now())::date;
+    update public.ai_usage set created_at = created_at - interval '1 month'`);
+  const fresh = await ann("my_ai_billing", {});
+  assert(fresh.balance_micros === USD && fresh.spent_micros === 0, JSON.stringify(fresh));
+  const done = await settle(h.hold_id, "ok", 1000, 1500);
+  assert(done.settled && done.balance_micros === USD, JSON.stringify(done));
+  const old = JSON.parse(last(await psql(`select row_to_json(s)::text from public.gateway_spend s where period = (date_trunc('month', now()) - interval '1 month')::date`)));
+  assert(old.provider_micros === 1000, "the old month counts the real cost: " + JSON.stringify(old));
 });
 
-await check("the person's own budget stops spending before the plan runs out", async () => {
-  const me = await ann("set_ai_budget", { p_micros: 1000 });
-  assert(me.budget_micros === 1000, JSON.stringify(me));
-  const r = await gateway("gateway_reserve", A, 1000);
-  assert(!r.ok && r.reason === "budget", JSON.stringify(r));
+await check("refuses a request that could cost more than what is left, or past the person's budget", async () => {
+  assert((await reserve(A, USD + 1)).reason === "no_credits", "no_credits");
+  await ann("set_ai_budget", { p_micros: 1000 });
+  assert((await reserve(A, 1001)).reason === "budget", "budget");
   await ann("set_ai_budget", { p_micros: null });
-  const ok = await gateway("gateway_reserve", A, 1000);
-  assert(ok.ok, "allowed again without a budget");
-  await gateway("gateway_settle", ok.hold_id, 863, "ok", "openai", "gpt-test", 100, 100, null);
+});
+
+await check("an account without a confirmed email cannot spend", async () => {
+  await psql(`update auth.users set email_confirmed_at = null where id = '${X}'`);
+  assert((await reserve(X, 10)).reason === "unconfirmed", "unconfirmed");
+  await psql(`update auth.users set email_confirmed_at = now() where id = '${X}'`);
+});
+
+await check("limits requests a minute and requests going on at once, per plan", async () => {
+  // Free: 4 at once, 10 a minute.
+  const open = [];
+  for (let i = 0; i < 4; i++) open.push(await reserve(C, 10));
+  assert(open.every((h) => h.ok), "four at once");
+  assert((await reserve(C, 10)).reason === "too_many_open", "the fifth waits");
+  for (const h of open) await settle(h.hold_id, "ok", 1, 1);
+  for (let i = 0; i < 6; i++) { const h = await reserve(C, 10); await settle(h.hold_id, "ok", 1, 1); }
+  assert((await reserve(C, 10)).reason === "rate_limited", "the eleventh in a minute");
+});
+
+await check("Orqestra's monthly cap and the free accounts' cap stop everyone, whatever each plan allows", async () => {
+  const s = await spend();
+  await gateway("gateway_set_limits", s.provider_micros + 1000, s.free_micros + 500);
+  assert((await reserve(B, 600)).reason === "free_cap", "free accounts together");
+  await gateway("gateway_set_plan", B, "team");
+  assert((await reserve(B, 600)).ok, "a paying account still can");
+  assert((await reserve(B, 600)).reason === "service_cap", "until Orqestra's cap");
+  await refuses(() => gateway("gateway_set_limits", 10, 20), "invalid_limits");
+  await psql(`update public.gateway_limits set monthly_cap_micros = 1000000000, free_cap_micros = 1000000000`);
 });
 
 await check("a plan change gives the new plan's amount less what was spent", async () => {
   const r = await gateway("gateway_set_plan", A, "pro");
-  assert(r.plan === "pro" && r.balance_micros === 20 * USD - 1000, JSON.stringify(r));
+  assert(r.plan === "pro" && r.balance_micros === 20 * USD, JSON.stringify(r));
   await refuses(() => gateway("gateway_set_plan", A, "gold"), "invalid_plan");
 });
 
-await check("a new month fills it up again", async () => {
-  await psql(`update public.billing_accounts set period_start = date_trunc('month', now()) - interval '1 month', balance_micros = 5 where user_id = '${A}'; update public.ai_usage set created_at = created_at - interval '1 month'`);
-  const me = await ann("my_ai_billing", {});
-  assert(me.balance_micros === 20 * USD && me.spent_micros === 0 && me.models.length === 0, JSON.stringify(me));
+// Many requests at the same time, each over its own database connection (as the Edge Function's instances are).
+await check("60 requests at the same time: exactly as many are held as the balance allows, never below zero", async () => {
+  await gateway("gateway_set_plan", A, "team");
+  await psql(`update public.billing_plans set requests_per_minute = 10000, max_open_requests = 10000 where id = 'team';
+    update public.billing_accounts set balance_micros = 40000, spent_micros = 0 where user_id = '${A}'`);
+  const results = await Promise.all(Array.from({ length: 60 }, () => reserve(A, 1000)));
+  const held = results.filter((r) => r.ok);
+  assert(held.length === 40, `held ${held.length}`);
+  assert(results.filter((r) => !r.ok).every((r) => r.reason === "no_credits"), "the rest: no_credits");
+  assert((await balance(A)) === 0, "balance zero");
+  globalThis.held = held;
 });
 
-await check("people cannot spend, settle, change plans or give themselves money", async () => {
-  await refuses(() => asUser(B, `select public.gateway_reserve('${B}', 1)`), "permission denied");
-  await refuses(() => asUser(B, `select public.gateway_settle('${first}', 0, 'ok', 'openai', 'x', 0, 0, null)`), "permission denied");
+await check("40 settles and 40 new requests at the same time: no deadlock, and the money adds up", async () => {
+  const before = (await spend()).provider_micros;
+  const settles = globalThis.held.map((h, i) => settle(h.hold_id, i % 4 === 0 ? "failed" : i % 4 === 1 ? "unknown" : "ok", 300, 400));
+  const more = Array.from({ length: 40 }, () => reserve(A, 100));
+  const out = await Promise.allSettled([...settles, ...more]);
+  const errors = out.filter((r) => r.status === "rejected").map((r) => String(r.reason?.message ?? r.reason));
+  assert(errors.length === 0, errors[0]);
+  // 20 ok charged 400 each; failed and unknown free: 40 000 - 20 * 400 back, less the new holds that got through.
+  const newHolds = out.slice(40).filter((r) => r.value.ok).length;
+  assert((await balance(A)) === 40000 - 20 * 400 - newHolds * 100, `balance ${await balance(A)}, new holds ${newHolds}`);
+  // Orqestra's month: ok at their cost (300), failed nothing, unknown at most (1000), plus the new holds.
+  assert((await spend()).provider_micros === before - 40 * 1000 + 20 * 300 + 10 * 1000 + newHolds * 100, "spend adds up");
+});
+
+await check("100 requests from 4 people at the same time never pass Orqestra's monthly cap", async () => {
+  const s = await spend();
+  await gateway("gateway_set_limits", s.provider_micros + 25000, s.free_micros + 25000);
+  for (const u of [B, C, X]) await gateway("gateway_set_plan", u, "team");
+  await psql(`update public.billing_accounts set balance_micros = 1000000 where true`);
+  const users = [A, B, C, X];
+  const results = await Promise.all(Array.from({ length: 100 }, (_, i) => reserve(users[i % 4], 1000)));
+  const ok = results.filter((r) => r.ok).length;
+  assert(ok === 25, `held ${ok}`);
+  assert(results.filter((r) => !r.ok).every((r) => r.reason === "service_cap"), JSON.stringify(results.find((r) => !r.ok && r.reason !== "service_cap")));
+  assert((await spend()).provider_micros === s.provider_micros + 25000, "exactly at the cap");
+});
+
+await check("people cannot spend, settle, change plans or limits, or see Orqestra's costs", async () => {
+  await refuses(() => asUser(B, `select public.gateway_reserve('${B}', 'openai', 'x', null, 1, 1)`), "permission denied");
+  await refuses(() => asUser(B, `select public.gateway_settle('${first}', 'ok', 0, 0, 0, 0, 0, 0)`), "permission denied");
   await refuses(() => asUser(B, `select public.gateway_set_plan('${B}', 'team')`), "permission denied");
+  await refuses(() => asUser(B, `select public.gateway_set_limits(1, 1)`), "permission denied");
   await refuses(() => asUser(B, `update public.billing_accounts set balance_micros = 999999`), "permission denied");
   await refuses(() => asUser(B, `select count(*) from public.gateway_holds`), "permission denied");
-  await refuses(() => asUser(B, `insert into public.ai_usage (user_id, provider, model, input_tokens, output_tokens, cost_micros) values ('${B}', 'openai', 'x', 0, 0, 0)`), "permission denied");
+  await refuses(() => asUser(B, `select count(*) from public.gateway_followup`), "permission denied");
+  await refuses(() => asUser(B, `select provider_cost_micros from public.ai_usage`), "permission denied");
+  await refuses(() => asUser(B, `select count(*) from public.gateway_limits`), "permission denied");
+  await refuses(() => asUser(B, `select count(*) from public.gateway_spend`), "permission denied");
 });
 
 await check("each person sees only their own account and usage", async () => {
-  await gateway("gateway_reserve", B, 1);
   assert(last(await asUser(B, "select count(*) from public.billing_accounts")) === "1", "B sees one account");
-  assert(last(await asUser(B, "select count(*) from public.ai_usage")) === "0", "B sees none of A's usage");
+  assert(last(await asUser(B, `select count(*) from public.ai_usage where user_id <> '${B}'`)) === "0", "B sees none of the others' usage");
   await refuses(() => psql(`begin; set local role anon; select public.my_ai_billing(); commit;`), "permission denied");
 });
 
 await check("bad numbers are refused", async () => {
-  await refuses(() => gateway("gateway_reserve", A, -1), "invalid_amount");
-  await refuses(() => gateway("gateway_settle", first, 1, "maybe", "openai", "x", 0, 0, null), "invalid_outcome");
+  await refuses(() => reserve(A, -1), "invalid_amount");
+  await refuses(() => reserve(A, 10, 20), "invalid_amount");
+  await refuses(() => settle(first, "maybe", 1, 1), "invalid_outcome");
+  await refuses(() => settle(first, "ok", -1, 1), "invalid_amount");
   await refuses(() => ann("set_ai_budget", { p_micros: -5 }), "invalid_budget");
 });
 
