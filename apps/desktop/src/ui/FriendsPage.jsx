@@ -241,7 +241,7 @@ export function FriendsPage({ view, onView: setView, onBack, notify, projects = 
   if (!api || !view || view.status !== 'signed_in' || !view.username) {
     return (
       <section className="accounts-page teams-page friends-page" aria-label="Friends">
-        <div className="accounts-heading"><div><div className="eyebrow">FRIENDS</div><h1>Friends<span className="account-heading-dot">.</span></h1></div><div className="accounts-actions"><button className="button" onClick={onBack}>Back</button></div></div>
+        <div className="accounts-heading"><div><div className="eyebrow">FRIENDS</div><h1>Friends</h1></div><div className="accounts-actions"><button className="button" onClick={onBack}>Back</button></div></div>
         {!api ? <div className="simulated-notice" role="note"><strong>Preview</strong><h2>Friends works in the installed app.</h2></div>
           : !view ? <p className="provider-line">Loading…</p>
           : view.status === 'unconfigured' ? <div className="provider-card teams-card"><h2>Friends is not available in this build</h2><p className="provider-line">{view.configProblem || 'This build has no 0rqestra server.'}</p></div>
