@@ -185,7 +185,7 @@ describe('plans and team runs', () => {
   it('lists the team for the Manager and the working agents for a run', () => {
     expect(teamMembers(graph)).toEqual([{ name: 'Backup builder', role: 'Builder', ready: true, tool: 'claude', model: 'opus' }, { name: 'Code builder', role: 'Builder', ready: true, tool: 'codex', model: 'gpt-6.1-sol' }, { name: 'Reviewer', role: 'Code Reviewer', ready: false }]);
     expect(teamAgents(graph).map((a) => [a.id, a.tool, a.model])).toEqual([['b2', 'claude', 'opus'], ['b1', 'codex', 'gpt-6.1-sol']]);
-    expect(planAssignments(parsePlan(reply).plan, graph).map((t) => t.agent?.id)).toEqual(['b1', 'b1']);
+    expect(planAssignments(parsePlan(reply).plan, graph).map((t) => t.agent?.id)).toEqual(['b1', 'b2']);
   });
 
   it('follows a run and shows it in the tree', () => {
@@ -908,5 +908,41 @@ describe('isNotice', () => {
     expect(isNotice('Could not open the file.')).toBe(true);
     expect(isNotice('Command copied.')).toBe(false);
     expect(isNotice('Saved to Documents.')).toBe(false);
+  });
+});
+
+import { parallelWidth } from './live-chat.mjs';
+describe('several AIs work at the same time', () => {
+  const manager = { id: 'm', name: 'Manager', role: 'Manager' };
+  const ready = (provider) => ({ provider, name: provider, installed: true, subscription: true, signedIn: true, status: 'ready', models: [] });
+  const t = (id, role, dependsOn = []) => ({ id, title: id, role, goal: 'g', dependsOn, deliverables: [`${id}.md`] });
+
+  it('counts the tasks of a role that can run side by side', () => {
+    const tasks = [t('a', 'Builder'), t('b', 'Builder'), t('c', 'Builder'), t('d', 'Builder', ['a', 'b', 'c'])];
+    expect(parallelWidth(tasks, 'Builder')).toBe(3);
+    expect(parallelWidth([t('a', 'Builder'), t('b', 'Builder', ['a'])], 'Builder')).toBe(1);
+    expect(parallelWidth(tasks, 'Tester')).toBe(0);
+  });
+
+  it('adds a builder on the other AI when two builder tasks can run at once', () => {
+    const plan = { goal: 'g', team: [{ role: 'Builder', name: 'Skribent' }], tasks: [t('a', 'Builder'), t('b', 'Builder'), t('c', 'Builder', ['a', 'b'])] };
+    let i = 0;
+    const out = teamForPlan({ nodes: [manager], edges: [] }, plan, [ready('claude'), ready('codex')], () => `n${i++}`);
+    const builders = out.graph.nodes.filter((n) => n.role === 'Builder');
+    expect(builders.map((n) => n.name)).toEqual(['Skribent', 'Skribent 2']);
+    expect(new Set(builders.map((n) => n.agent?.tool)).size).toBe(2);
+    // With one AI connected, one builder is enough: it can do the tasks itself.
+    const one = teamForPlan({ nodes: [manager], edges: [] }, plan, [ready('claude')], () => `x${i++}`);
+    expect(one.graph.nodes.filter((n) => n.role === 'Builder')).toHaveLength(1);
+  });
+
+  it('spreads the tasks of a role over its agents and their AIs in the plan card', () => {
+    const graph = { nodes: [manager,
+      { id: 'b1', name: 'Kod', role: 'Builder', priority: 1, agent: { tool: 'claude', model: null } },
+      { id: 'b2', name: 'Gränssnitt', role: 'Builder', priority: 2, agent: { tool: 'codex', model: null } }], edges: [] };
+    const plan = { goal: 'g', tasks: [t('a', 'Builder'), t('b', 'Builder'), { ...t('c', 'Builder'), agent: 'Kod' }, t('d', 'Builder')] };
+    const who = planAssignments(plan, graph, [ready('claude'), ready('codex')]).map((a) => a.agent?.id);
+    // Kod has c (named); a goes to the idle Gränssnitt, then b and d alternate.
+    expect(who).toEqual(['b2', 'b1', 'b1', 'b2']);
   });
 });

@@ -380,9 +380,21 @@ export function teamAgents(graph, statuses = []) {
 // The agent the Manager named for the task (when it has the task's role), else the role's first agent.
 export function planAssignments(plan, graph, statuses = []) {
   const agents = teamAgents(graph, statuses);
+  // The same spreading as the app's main process (team-service assignAgents): a named agent keeps its task, and the
+  // other tasks of a role go to the role's agent with the fewest tasks, preferring the tool with the fewest.
+  const namedFor = (t) => (typeof t.agent === 'string' ? agents.find((a) => a.role === t.role && a.name.toLowerCase() === t.agent.toLowerCase()) : null) || null;
+  const load = new Map();
+  const toolLoad = new Map();
+  const add = (a) => { load.set(a.id, (load.get(a.id) ?? 0) + 1); toolLoad.set(a.tool, (toolLoad.get(a.tool) ?? 0) + 1); };
+  for (const t of plan.tasks) { const a = namedFor(t); if (a) add(a); }
   return plan.tasks.map((t) => {
-    const named = typeof t.agent === 'string' ? agents.find((a) => a.role === t.role && a.name.toLowerCase() === t.agent.toLowerCase()) : null;
-    const agent = named || agents.filter((a) => a.role === t.role).sort(byPriority)[0] || null;
+    const named = namedFor(t);
+    let agent = named;
+    if (!agent) {
+      const all = agents.filter((a) => a.role === t.role);
+      agent = (all.some((a) => a.ready !== false) ? all.filter((a) => a.ready !== false) : all).sort(byPriority).sort((a, b) => (load.get(a.id) ?? 0) - (load.get(b.id) ?? 0) || (toolLoad.get(a.tool) ?? 0) - (toolLoad.get(b.tool) ?? 0))[0] || null;
+      if (agent) add(agent);
+    }
     // The model this task runs on: the Manager's choice when the agent's tool offers it, else the agent's own.
     const runsOn = t.model && agent?.models?.includes(t.model) ? t.model : agent?.model || null;
     return { ...t, planned: typeof t.agent === 'string' ? t.agent : null, chosen: Boolean(named), agent, runsOn, modelChosen: Boolean(t.model && runsOn === t.model) };
@@ -1013,6 +1025,24 @@ export function planTeam(value) {
 
 export const madeByApp = (n) => n.role !== 'Manager' && !n.profileId && (n.auto === true || STARTER_NAMES[n.id] === n.name);
 
+// The most tasks of one role that can run at the same time: tasks at the same step of the plan (the same number of
+// tasks before them through dependsOn).
+export function parallelWidth(tasks, role) {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const depth = new Map();
+  const depthOf = (t, seen = new Set()) => {
+    if (depth.has(t.id)) return depth.get(t.id);
+    if (seen.has(t.id)) return 0;
+    seen.add(t.id);
+    const d = Math.max(0, ...(t.dependsOn || []).map((id) => byId.get(id)).filter(Boolean).map((x) => depthOf(x, seen) + 1));
+    depth.set(t.id, d);
+    return d;
+  };
+  const count = new Map();
+  for (const t of tasks) if (t.role === role) { const d = depthOf(t); count.set(d, (count.get(d) ?? 0) + 1); }
+  return Math.max(0, ...count.values());
+}
+
 export function teamForPlan(graph, plan, statuses, makeId = (i) => `a${Date.now().toString(36)}${i}`) {
   const nodes = graph?.nodes || [];
   const wanted = [...(plan?.team || [])];
@@ -1020,6 +1050,19 @@ export function teamForPlan(graph, plan, statuses, makeId = (i) => `a${Date.now(
   for (const t of plan?.tasks || []) {
     if (!wanted.some((w) => w.role === t.role) && !nodes.some((n) => n.role === t.role && !madeByApp(n))) {
       if (TEAM_ROLES.includes(t.role)) wanted.push({ role: t.role, name: t.role === 'Builder' ? 'Builder' : t.role });
+    }
+  }
+  // Tasks of one role that can run at the same time get one agent each, on different AIs (up to the connected
+  // tools, at most 3), so the AIs work side by side instead of one AI taking every task of its role.
+  const tools = teamTools(statuses).length;
+  for (const role of TEAM_ROLES) {
+    const want = Math.min(parallelWidth(plan?.tasks || [], role), tools, 3);
+    const have = wanted.filter((w) => w.role === role).length + nodes.filter((n) => n.role === role && !madeByApp(n) && !wanted.some((w) => w.role === role && String(n.name).toLowerCase() === w.name.toLowerCase())).length;
+    const base = wanted.find((w) => w.role === role)?.name || role;
+    for (let k = have + 1; k <= want; k += 1) {
+      let n = k;
+      while (wanted.some((w) => w.name.toLowerCase() === `${base} ${n}`.toLowerCase())) n += 1;
+      wanted.push({ role, name: `${base} ${n}` });
     }
   }
   if (!wanted.length) return { graph, plan, added: [], removed: [] };

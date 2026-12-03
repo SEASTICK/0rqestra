@@ -101,8 +101,21 @@ describe("the Manager chooses the agent for each task", () => {
     const out = assignAgents(plan, [agent as never, claudeBuilder as never]);
     expect(out.tasks[0]).toMatchObject({ agent: "Claude builder", agentId: "b2", why: "UI work" });
     expect(out.tasks[1]!.agent).toBeUndefined();
-    expect(out.tasks[1]!.agentId).toBeUndefined();
+    // The dropped name does not matter: the task goes to the builder that has no task yet.
+    expect(out.tasks[1]!.agentId).toBe(agent.id);
     expect(out.tasks[1]!.why).toBeUndefined();
+  });
+
+  it("spreads the tasks of a role over its agents, so several AIs work at the same time", async () => {
+    const { assignAgents } = await import("./team-service.js");
+    const { parsePlan } = await import("./plan.js");
+    const claudeBuilder = { ...agent, id: "b2", name: "Claude builder", tool: "claude" as const, priority: 2, model: null };
+    const offline = { ...agent, id: "b3", name: "Offline builder", tool: "gemini" as const, priority: 0, ready: false };
+    const task = (id: string) => ({ id, title: "x", role: "Builder", goal: "y", dependsOn: [], deliverables: [`${id}.txt`] });
+    const plan = parsePlan({ goal: "g", tasks: [task("t1"), task("t2"), task("t3"), task("t4")] }, ["Builder"]);
+    const out = assignAgents(plan, [agent as never, claudeBuilder as never, offline as never]);
+    expect(out.tasks.map((t) => t.agentId)).toEqual([agent.id, "b2", agent.id, "b2"]);
+    expect(out.tasks.every((t) => t.agent === undefined)).toBe(true);
   });
 
   it("tells the Manager which tool each agent runs on, and to use both", async () => {

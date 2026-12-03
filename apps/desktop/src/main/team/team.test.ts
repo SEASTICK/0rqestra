@@ -396,3 +396,40 @@ describe("a task's model", () => {
     expect(models).toEqual(["gpt-6.2-max", "gpt-6.1-sol"]);
   });
 });
+
+describe("several AIs at the same time", () => {
+  it("starts a spread task on a free agent when its own agent is busy, but keeps named and direct tasks", async () => {
+    const { freeFirst } = await import("./runner.js");
+    const a = { id: "a", name: "A", role: "Builder", priority: 1, tool: "claude", model: null, effort: null } as TeamAgent;
+    const b = { id: "b", name: "B", role: "Builder", priority: 2, tool: "codex", model: null, effort: null } as TeamAgent;
+    const task = parsePlan(planValue, roles).tasks[0]!;
+    expect(freeFirst([a, b], task, new Set(["a"]), new Map()).map((w) => w.id)).toEqual(["b", "a"]);
+    expect(freeFirst([a, b], task, new Set(), new Map()).map((w) => w.id)).toEqual(["a", "b"]);
+    // B's AI reached its limit: A stays first.
+    expect(freeFirst([a, b], task, new Set(["a"]), new Map([["codex", null]])).map((w) => w.id)).toEqual(["a", "b"]);
+    expect(freeFirst([a, b], { ...task, agent: "A" }, new Set(["a"]), new Map()).map((w) => w.id)).toEqual(["a", "b"]);
+    expect(freeFirst([a, b], { ...task, open: true }, new Set(["a"]), new Map()).map((w) => w.id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("two AIs build side by side", () => {
+  it("runs two builder tasks at once on Codex and Claude, not both on one AI", async () => {
+    const claudeBuilder: TeamAgent = { id: "b2", name: "Interface builder", role: "Builder", priority: 2, tool: "claude", model: "opus", effort: null };
+    const geminiReviewer: TeamAgent = { ...reviewer, id: "r2", tool: "gemini" };
+    const plan = parsePlan({ goal: "g", tasks: [
+      { id: "t1", title: "Page", role: "Builder", goal: "Write the page", dependsOn: [], deliverables: ["index.html"] },
+      { id: "t2", title: "Style", role: "Builder", goal: "Write the styles", dependsOn: [], deliverables: ["css/style.css"] },
+    ] }, roles);
+    const codex = new ScriptedTool("codex", deliverOwned);
+    const claude = new ScriptedTool("claude", deliverOwned);
+    const gemini = new ScriptedTool("gemini", () => approve);
+    const events: TeamEvent[] = [];
+    const team = new TeamRun({ plan, agents: [builder, claudeBuilder, geminiReviewer], adapters: { codex, claude, gemini }, workspace: dir, cwd: dir, emit: (e) => void events.push(e) });
+    await team.start();
+    expect(events.at(-1)).toMatchObject({ type: "run-finished", status: "done" });
+    const working = events.filter((e) => e.type === "task" && e.status === "working") as { taskId: string; agentId: string }[];
+    expect(new Set(working.map((e) => e.agentId))).toEqual(new Set(["b1", "b2"]));
+    expect(codex.prompts).toHaveLength(1);
+    expect(claude.prompts).toHaveLength(1);
+  });
+});
