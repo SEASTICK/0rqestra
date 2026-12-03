@@ -428,7 +428,7 @@ function applyTeamEventCore(run, event) {
     // Live Sync phase 3: the start waits until your team's server confirms the files (null: confirmed).
     case 'coordination': return { ...run, coordination: event.state === 'waiting' ? { message: String(event.message || '').slice(0, 400) } : null };
     case 'run-started': return { ...run, coordination: null, tasks: run.tasks.map((t) => { const a = event.tasks.find((x) => x.id === t.id); return a ? { ...t, plannedAgentId: a.agentId, plannedAgentName: a.agentName } : t; }) };
-    case 'task': return patch(event.taskId, (t) => ({ ...t, status: event.status, agentId: event.agentId ?? t.agentId, attempt: event.attempt || t.attempt, note: event.note ?? null, reason: event.reason ?? null }));
+    case 'task': return patch(event.taskId, (t) => ({ ...t, status: event.status, agentId: event.agentId ?? t.agentId, ...(typeof event.tool === 'string' ? { tool: event.tool } : {}), attempt: event.attempt || t.attempt, note: event.note ?? null, reason: event.reason ?? null }));
     // Retry from the run card: the run works again on these tasks; finished tasks stay as they are.
     case 'run-resumed': return { ...run, status: 'running', summary: null, endedAt: null, retriedAt: Date.now(), tasks: run.tasks.map((t) => ((event.taskIds || []).includes(t.id) ? { ...t, status: 'waiting', note: null, reason: null } : t)) };
     case 'review': return patch(event.taskId, (t) => {
@@ -864,7 +864,7 @@ export function addOutput(list, event, now = Date.now()) {
   const entry = {
     taskId: String(event.taskId), agentId: String(event.agentId), kind: event.kind === 'review' ? 'review' : 'work', attempt: Number(event.attempt) || 1,
     text: event.done ? text.slice(0, OUTPUT_KEEP) : text.slice(-OUTPUT_KEEP), done: Boolean(event.done),
-    ...(event.failed ? { failed: String(event.failed).slice(0, 500) } : {}), at: now,
+    ...(event.failed ? { failed: String(event.failed).slice(0, 500) } : {}), ...(typeof event.tool === 'string' ? { tool: event.tool.slice(0, 80) } : {}), at: now,
   };
   const same = (o) => o.taskId === entry.taskId && o.agentId === entry.agentId && o.kind === entry.kind && o.attempt === entry.attempt;
   const old = (list || []).find(same);
@@ -1204,8 +1204,10 @@ export function nodeActivity(run) {
   if (!run || run.status !== 'running') return out;
   for (const t of run.tasks || []) {
     if (!BUSY_NOW.has(t.status) || !t.agentId) continue;
-    // The author of a task in review waits for its reviewers; the reviewers' own outputs say they review.
-    out[t.agentId] = { task: t.title, kind: t.status === 'reviewing' ? 'in-review' : 'work', line: '' };
+    // The author of a task in review waits for its reviewers (the task names its reviewer then, so the author is
+    // whoever wrote the latest version); the reviewers' own outputs say they review.
+    const author = t.status === 'reviewing' ? (run.outputs || []).filter((o) => o.taskId === t.id && o.kind === 'work').sort((a, b) => (b.attempt - a.attempt) || ((b.at || 0) - (a.at || 0)))[0]?.agentId || t.agentId : t.agentId;
+    out[author] = { task: t.title, kind: t.status === 'reviewing' ? 'in-review' : 'work', line: '' };
   }
   for (const o of run.outputs || []) {
     if (o.done) continue;

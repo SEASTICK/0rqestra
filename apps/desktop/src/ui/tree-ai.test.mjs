@@ -1,94 +1,98 @@
 import { describe, expect, it } from 'vitest';
-import { aiArms, aiBusy, aiGroups, aiLayout, hasAIView } from './tree-ai.mjs';
+import { aiActivity, aiLayout, aiList, hasAIView, tiedToOwnAI } from './tree-ai.mjs';
 
-const node = (id, role, tool, priority = 1) => ({ id, role, name: id, priority, x: 0, y: 0, ...(tool ? { agent: { tool, model: 'm' } } : {}) });
+const node = (id, role, tool, priority = 1, extra = {}) => ({ id, role, name: id, priority, x: 0, y: 0, ...(tool ? { agent: { tool, model: 'm' } } : {}), ...extra });
 const graph = {
   nodes: [
     node('m', 'Manager', 'claude'),
     node('b1', 'Builder', 'codex', 1),
     node('b2', 'Builder', 'claude', 2),
-    node('b3', 'Builder', 'kimi', 3),
-    node('r1', 'Code Reviewer', 'claude', 4),
-    node('x', 'Architect', null, 5),
+    node('r1', 'Code Reviewer', 'claude', 1),
+    node('x', 'Architect', null, 1),
   ],
   edges: [{ id: 'e1', from: 'm', to: 'b1' }],
 };
+const tools = [{ provider: 'codex' }, { provider: 'claude' }, { provider: 'gemini' }, { provider: 'kimi' }];
 
-describe('aiGroups', () => {
-  it('puts each agent under the AI it runs on, in a fixed AI order, agents without an AI last', () => {
-    const groups = aiGroups(graph);
-    expect(groups.map((g) => g.tool)).toEqual(['claude', 'codex', 'kimi', null]);
-    expect(groups[0].nodes.map((n) => n.id)).toEqual(['b2', 'r1']);
-    expect(groups[0].name).toBe('Claude Code');
+describe('aiList', () => {
+  it('shows every AI that can work, in a fixed order, whatever the agents are set to', () => {
+    expect(aiList(graph, tools).map((a) => a.tool)).toEqual(['claude', 'codex', 'gemini', 'kimi']);
+    expect(aiList(graph, tools)[0].name).toBe('Claude Code');
   });
-  it('leaves the Manager out', () => {
-    expect(aiGroups(graph).flatMap((g) => g.nodes).some((n) => n.role === 'Manager')).toBe(false);
+  it('adds an AI connection an agent is tied to, and falls back to the agents\' AIs when none is signed in', () => {
+    const tied = { nodes: [...graph.nodes, node('c', 'Builder', 'conn_abcdef12345', 3, { provider: 'My Mistral' })], edges: [] };
+    expect(aiList(tied, tools).map((a) => a.name)).toContain('My Mistral');
+    expect(tiedToOwnAI(tied, tied.nodes.at(-1))).toBe(true);
+    expect(tiedToOwnAI(tied, graph.nodes[1])).toBe(false);
+    expect(aiList(graph, []).map((a) => a.tool)).toEqual(['claude', 'codex']);
   });
 });
 
 describe('aiLayout', () => {
-  const { positions, boxes, links } = aiLayout(graph);
-  it('stacks Manager, AI boxes and role boxes in three rows', () => {
+  const { positions, boxes, links } = aiLayout(graph, tools);
+  it('stacks Manager, the AIs and the jobs in three rows', () => {
     expect(positions.m.y).toBeLessThan(boxes[0].y);
-    expect(boxes[0].y).toBeLessThan(positions.b1.y);
-    expect(new Set(['b1', 'b2', 'b3', 'r1', 'x'].map((id) => positions[id].y)).size).toBe(1);
+    expect(boxes[0].y + 92).toBeLessThan(positions.b1.y);
+    expect(new Set(['b1', 'b2', 'r1', 'x'].map((id) => positions[id].y)).size).toBe(1);
+    expect(new Set(boxes.map((b) => b.y)).size).toBe(1);
   });
-  it('centres each AI box over its own agents', () => {
-    const claude = boxes.find((b) => b.tool === 'claude');
-    expect(claude.x).toBe(Math.round((positions.b2.x + positions.r1.x) / 2));
-    expect(boxes.find((b) => b.tool === 'codex').x).toBe(positions.b1.x);
+  it('has no fixed arms: only the Manager leads to each AI', () => {
+    expect(links.map((l) => `${l.from}>${l.to}`)).toEqual(['m>ai:claude', 'm>ai:codex', 'm>ai:gemini', 'm>ai:kimi']);
   });
-  it('links the Manager to every AI and each AI to its agents; agents without an AI hang from the Manager', () => {
-    expect(links.filter((l) => l.kind === 'lead' && l.to.startsWith('ai:')).map((l) => l.to)).toEqual(['ai:claude', 'ai:codex', 'ai:kimi']);
-    expect(links.filter((l) => l.kind === 'home').map((l) => `${l.from}>${l.to}`)).toEqual(['ai:claude>b2', 'ai:claude>r1', 'ai:codex>b1', 'ai:kimi>b3']);
-    expect(links.some((l) => l.from === 'm' && l.to === 'x')).toBe(true);
-  });
-  it('places no two boxes on top of each other', () => {
-    const row = Object.entries(positions).filter(([id]) => id !== 'm').map(([, p]) => p.x).sort((a, b) => a - b);
-    for (let i = 1; i < row.length; i++) expect(row[i] - row[i - 1]).toBeGreaterThanOrEqual(224);
+  it('places no two boxes in a row on top of each other', () => {
+    const xs = ['b1', 'b2', 'r1', 'x'].map((id) => positions[id].x).sort((a, b) => a - b);
+    for (let i = 1; i < xs.length; i++) expect(xs[i] - xs[i - 1]).toBeGreaterThanOrEqual(224);
   });
   it('is empty for an empty tree', () => {
-    expect(aiLayout({ nodes: [], edges: [] })).toEqual({ positions: {}, boxes: [], links: [] });
+    expect(aiLayout({ nodes: [], edges: [] }, tools)).toEqual({ positions: {}, boxes: [], links: [] });
   });
 });
 
-describe('aiArms', () => {
+describe('aiActivity', () => {
   const run = {
     status: 'running',
     tasks: [
       { id: 't1', title: 'Page', status: 'working', agentId: 'b1' },
-      { id: 't2', title: 'Styles', status: 'working', agentId: 'b2' },
-      { id: 't3', title: 'Data', status: 'reviewing', agentId: 'b3' },
-      { id: 't4', title: 'Old', status: 'done', agentId: 'r1' },
+      { id: 't2', title: 'Styles', status: 'working', agentId: 'b1' },
+      { id: 't3', title: 'Data', status: 'reviewing', agentId: 'r1' },
+      { id: 't4', title: 'Old', status: 'done', agentId: 'b2' },
     ],
     outputs: [
-      { taskId: 't3', agentId: 'r1', kind: 'review', at: 1 },
-      { taskId: 't3', agentId: 'panel-codex', kind: 'review', at: 2 },
-      { taskId: 't3', agentId: 'panel-gemini', kind: 'review', at: 3, done: true },
-      { taskId: 't1', agentId: 'b1', kind: 'work', at: 1 },
+      // The same Builder job on two AIs at once, neither of them the one it is set to.
+      { taskId: 't1', agentId: 'b1', tool: 'gemini', kind: 'work', attempt: 1, at: 1 },
+      { taskId: 't2', agentId: 'b1', tool: 'kimi', kind: 'work', attempt: 1, at: 2 },
+      { taskId: 't3', agentId: 'b2', tool: 'codex', kind: 'work', attempt: 1, at: 1, done: true },
+      { taskId: 't3', agentId: 'r1', tool: 'claude', kind: 'review', attempt: 1, at: 3 },
+      { taskId: 't3', agentId: 'panel-codex', tool: 'codex', kind: 'review', attempt: 1, at: 4 },
+      { taskId: 't4', agentId: 'b2', tool: 'claude', kind: 'work', attempt: 1, at: 1 },
     ],
   };
-  const arms = aiArms(graph, run);
-  it('gives every working agent an arm from its AI, all at the same time', () => {
-    expect(arms.filter((a) => a.kind === 'work').map((a) => `${a.from}>${a.to}`)).toEqual(['ai:codex>b1', 'ai:claude>b2']);
+  const { arms, busy, nowOn } = aiActivity(graph, run);
+  const list = (kind) => arms.filter((a) => a.kind === kind).map((a) => `${a.from}>${a.to}`);
+  it('draws an arm from the AI that does the work to the job, wherever the AI is', () => {
+    expect(list('work')).toEqual(['ai:gemini>b1', 'ai:kimi>b1', 'ai:claude>r1']);
   });
-  it('draws an arm from each reviewing AI to the work it reviews, also for the review panel', () => {
-    expect(arms.filter((a) => a.kind === 'review').map((a) => `${a.from}>${a.to}`)).toEqual(['ai:claude>b3', 'ai:codex>b3']);
-    expect(arms.every((a) => a.kind !== 'review' || a.cross)).toBe(true);
+  it('draws a review arm from each reviewing AI to the author, also for the review panel', () => {
+    expect(list('review')).toEqual(['ai:claude>b2', 'ai:codex>b2']);
   });
-  it('drops an arm when that work is finished', () => {
-    expect(arms.some((a) => a.to === 'r1' || a.from === 'ai:gemini')).toBe(false);
-    expect(aiArms(graph, { ...run, status: 'done' })).toEqual([]);
-    expect(aiArms(graph, null)).toEqual([]);
+  it('drops arms of finished work and of a run that is not going on', () => {
+    expect(arms.some((a) => a.task === 'Old')).toBe(false);
+    expect(aiActivity(graph, { ...run, status: 'done' }).arms).toEqual([]);
+    expect(aiActivity(graph, null).arms).toEqual([]);
   });
-  it('counts busy agents per AI', () => {
-    expect(aiBusy(arms)).toEqual({ 'ai:codex': 2, 'ai:claude': 2 });
+  it('counts the requests going on per AI and says which AI each job is on now', () => {
+    expect(busy).toEqual({ 'ai:gemini': 1, 'ai:kimi': 1, 'ai:claude': 1, 'ai:codex': 1 });
+    expect(nowOn.r1).toBe('claude');
+  });
+  it('uses the agent\'s own AI for a run from before the window knew the AI', () => {
+    const old = { status: 'running', tasks: [{ id: 't1', title: 'Page', status: 'working', agentId: 'b1' }], outputs: [{ taskId: 't1', agentId: 'b1', kind: 'work', attempt: 1, at: 1 }] };
+    expect(aiActivity(graph, old).arms.map((a) => a.from)).toEqual(['ai:codex']);
   });
 });
 
 describe('hasAIView', () => {
-  it('needs at least one agent on an AI besides the Manager', () => {
-    expect(hasAIView(graph)).toBe(true);
-    expect(hasAIView({ nodes: [node('m', 'Manager', 'claude'), node('x', 'Builder', null)], edges: [] })).toBe(false);
+  it('needs an AI that can work or an agent with an AI', () => {
+    expect(hasAIView(graph, tools)).toBe(true);
+    expect(hasAIView({ nodes: [node('m', 'Manager', 'claude'), node('x', 'Builder', null)], edges: [] }, [])).toBe(false);
   });
 });

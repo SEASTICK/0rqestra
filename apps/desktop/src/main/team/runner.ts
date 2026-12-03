@@ -1,5 +1,5 @@
 import type { ComputerGate } from "../access/access-service";
-import { adapterOf, type AdapterSet, type ChatEvent, type ProviderId, type ToolId, type Usage } from "../providers/types";
+import { adapterOf, isConnectionId, type AdapterSet, type ChatEvent, type ProviderId, type ToolId, type Usage } from "../providers/types";
 import { ancestors, REVIEW_ROLES, safeRelativePath, type Plan, type PlanTask } from "./plan";
 import { deliveryProblems, parseFiles, parseReview, reviewPrompt, workerPrompt, type AgentRef, type LoadedSkill } from "./prompts";
 import { loadSkill } from "../capabilities/registry";
@@ -54,7 +54,7 @@ const GRANTED_REF = /^f[0-9a-z]{6,}(\/|$)/i;
 export type TeamEvent =
   | { type: "run-started"; tasks: { id: string; title: string; role: string; agentId: string; agentName: string; deliverables: string[] }[] }
   // reason: why a failed or blocked task stopped, and what helps next (recovery.ts).
-  | { type: "task"; taskId: string; status: TaskStatus; agentId: string | null; attempt: number; note?: string; reason?: TaskReason }
+  | { type: "task"; taskId: string; status: TaskStatus; agentId: string | null; attempt: number; note?: string; reason?: TaskReason; tool?: ToolId }
   // Retry: the run continues with these tasks again (and the ones waiting for them).
   | { type: "run-resumed"; taskIds: string[] }
   | { type: "review"; taskId: string; reviewerId: string; approved: boolean; problems: string[] }
@@ -69,7 +69,7 @@ export type TeamEvent =
   | { type: "switch"; taskId: string; fromId: string; fromName: string; fromTool: ToolId; toId: string; toName: string; toTool: ToolId; reason: string; resetsAt: number | null; step: CheckpointStep }
   // What an agent writes, while it writes (done: false, the latest part) and when it is done (the whole
   // answer, cut to OUTPUT_CHARS). Shown when the user opens the agent in the tree.
-  | { type: "output"; taskId: string; agentId: string; kind: "work" | "review"; attempt: number; text: string; done: boolean; failed?: string }
+  | { type: "output"; taskId: string; agentId: string; kind: "work" | "review"; attempt: number; text: string; done: boolean; failed?: string; tool?: ToolId }
   // usage: token sums over the requests that reported them; totals: the full breakdown (Stage 3).
   | { type: "run-finished"; status: "done" | "failed" | "stopped"; summary: string; files: { path: string; bytes: number }[]; calls: number; usage: { inputTokens: number; outputTokens: number }; totals?: UsageTotals };
 
@@ -116,6 +116,9 @@ export interface RunOptions {
   usageLeft?: () => Partial<Record<ProviderId, number>>;
   // The AIs that review a "panel" task together: the tools connected with a subscription.
   panelTools?: ProviderId[];
+  // The shared AI pool: the signed-in AIs every agent may run on. An agent in the tree is a job (role, name,
+  // skills); the AI that does it is chosen each time it is asked (seat()). Absent or one AI: each agent keeps its own.
+  pool?: ProviderId[];
 }
 
 const byPriority = (a: TeamAgent, b: TeamAgent) => a.priority - b.priority || a.name.localeCompare(b.name);
@@ -172,6 +175,12 @@ export class TeamRun {
   private readonly workingOn = new Map<string, string>();
   // Tasks restored after a restart that continue from their checkpoint.
   private readonly resumed = new Set<string>();
+  // The AI pool: requests going on per AI right now, requests per AI in this run, AIs that cannot work in this
+  // run (signed out, no plan), and the AI each task works on now.
+  private readonly load = new Map<string, number>();
+  private readonly used = new Map<string, number>();
+  private readonly out = new Set<string>();
+  private readonly toolNow = new Map<string, ToolId>();
 
   constructor(options: RunOptions) {
     this.o = { ...options };
@@ -179,6 +188,9 @@ export class TeamRun {
     // A panel task asks every connected AI each round: give the run room for those requests.
     const panelTasks = options.plan.tasks.filter((t) => t.panel).length;
     if (panelTasks && !options.limits?.maxCalls) this.limits.maxCalls += panelTasks * PANEL_ROUNDS * Math.max(1, options.panelTools?.length ?? 1);
+    // More AIs in the pool: more tasks side by side (up to 8), unless the caller set the limit.
+    const pool = options.pool?.length ?? 0;
+    if (pool > 1 && !options.limits?.maxParallel) this.limits.maxParallel = Math.max(this.limits.maxParallel, Math.min(8, pool));
     this.callLimit = this.limits.maxCalls;
     if (options.restore) this.restoreFrom(options.restore);
   }
@@ -248,7 +260,8 @@ export class TeamRun {
   private set(task: PlanTask, status: TaskStatus, agentId: string | null, attempt: number, note?: string, reason?: TaskReason, cause: "own" | "dependency" | "halted" = "own"): void {
     this.status.set(task.id, status);
     this.cause.set(task.id, cause);
-    this.o.emit({ type: "task", taskId: task.id, status, agentId, attempt, ...(note ? { note } : {}), ...(reason ? { reason } : {}) });
+    const tool = agentId && ["working", "done", "unverified"].includes(status) ? this.toolNow.get(task.id) : undefined;
+    this.o.emit({ type: "task", taskId: task.id, status, agentId, attempt, ...(note ? { note } : {}), ...(reason ? { reason } : {}), ...(tool ? { tool } : {}) });
     this.persist();
   }
 
@@ -267,10 +280,13 @@ export class TeamRun {
     let last: ChatEvent | null = null;
     let text = "";
     let sentAt = 0;
-    const output = (done: boolean, failed?: string) => this.o.emit({ type: "output", taskId: meta.taskId, agentId: agent.id, kind: meta.kind === "review" ? "review" : "work", attempt: meta.attempt, done,
+    const output = (done: boolean, failed?: string) => this.o.emit({ type: "output", taskId: meta.taskId, agentId: agent.id, tool: agent.tool, kind: meta.kind === "review" ? "review" : "work", attempt: meta.attempt, done,
       text: done ? text.slice(0, OUTPUT_CHARS) : text.slice(-OUTPUT_CHARS), ...(failed ? { failed: failed.slice(0, 500) } : {}) });
     // At once, so the window shows the agent as thinking from the moment it got the task.
     output(false);
+    // Counted at once (before anything is awaited), so a task starting right after sees this AI as busy.
+    this.load.set(agent.tool, (this.load.get(agent.tool) ?? 0) + 1);
+    this.used.set(agent.tool, (this.used.get(agent.tool) ?? 0) + 1);
     try {
       for await (const event of handle.events) {
         last = event;
@@ -280,6 +296,7 @@ export class TeamRun {
         }
       }
     } finally {
+      this.load.set(agent.tool, Math.max(0, (this.load.get(agent.tool) ?? 1) - 1));
       this.active.delete(handle);
       const usage: Usage | null = last?.type === "completed" ? last.usage : null;
       const outcome = last?.type === "completed" ? "completed" : last?.type === "cancelled" || this.stopped ? "cancelled" : "failed";
@@ -309,7 +326,7 @@ export class TeamRun {
     // Gemini, Copilot and Kimi take the prompt on the command line, which holds less: an agent that may do this task on
     // one of them gets less of the project in its first prompt (the rest when it asks, like any agent).
     const tries = task.panel ? Math.max(this.limits.maxAttempts, PANEL_ROUNDS) : this.limits.maxAttempts;
-    const budget = contextBudget(workers.slice(0, tries), this.limits.contextChars);
+    const budget = contextBudget([...workers.slice(0, tries), ...(this.pooled(workers[0]) ? (this.o.pool ?? []).map((tool) => ({ tool })) : [])], this.limits.contextChars);
     const openContext = task.open ? readFiles(workspace, existing, budget) : [];
     // The handoff, with its references resolved now that the tasks before it have finished. A
     // reference that cannot be resolved stops the task here: no agent is asked without it.
@@ -347,9 +364,13 @@ export class TeamRun {
     const tried = new Set<string>();
     const primary = workers[0]!;
     const maxAttempts = task.panel ? Math.max(this.limits.maxAttempts, PANEL_ROUNDS) : this.limits.maxAttempts;
+    // The AI of the last attempt: a retry goes to another AI when the pool has one, for a fresh look.
+    let lastTool: string | null = null;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       // A retry goes to the next agent with the same role, if there is one (escalation by priority).
-      const worker = pinned ?? workers[(attempt - 1) % workers.length]!;
+      const worker = this.seat(pinned ?? workers[(attempt - 1) % workers.length]!, attempt > 1 && lastTool ? [lastTool] : []);
+      lastTool = worker.tool;
+      this.toolNow.set(task.id, worker.tool);
       this.workingOn.set(task.id, worker.id);
       tried.add(worker.id);
       // Its tool's usage limit was already reported in this run: switch without spending a request.
@@ -374,6 +395,12 @@ export class TeamRun {
         // agent wrote before it stopped is unfinished and is not used.
         if (error instanceof ProviderFailure && error.reason === "usage_limit") {
           this.exhausted.set(error.provider, error.resetsAt);
+          // With the AI pool, another free AI continues the task at once (not a failed attempt).
+          if (this.pooled(worker) && this.poolLeft()) {
+            this.notices.push(`${toolLabel(worker)} reached its usage limit during ${task.title}; another AI in the pool continued.`);
+            attempt -= 1;
+            continue;
+          }
           const next = this.onUsageLimit(task, primary, worker, tried, problems, current, attempt, error.resetsAt, `${toolLabel(worker)} reached its usage limit`, error);
           if (!next) return;
           pinned = next.agent;
@@ -385,6 +412,15 @@ export class TeamRun {
         lastReason = error instanceof ProviderFailure ? providerReason(error) : { kind: "unknown", title: `${worker.name} did not answer.`, detail: (error as Error).message, agentId: worker.id, agentName: worker.name };
         // Signed out or out of usage: asking the same tool again cannot help.
         if (isStuck(error)) {
+          // With the AI pool: this AI sits out the rest of the run and another one takes the task (not a failed attempt).
+          if (this.pooled(worker)) {
+            this.out.add(worker.tool);
+            if (this.poolLeft()) {
+              this.notices.push(`${toolLabel(worker)} could not work (${lastReason.title.replace(/[.\s]+$/, "")}); the other AIs in the pool continued.`);
+              attempt -= 1;
+              continue;
+            }
+          }
           stuck.add(worker.id);
           if (workers.every((w) => stuck.has(w.id))) {
             this.carry.set(task.id, { problems: [], files: current });
@@ -470,7 +506,8 @@ export class TeamRun {
       const observed = [`Delivered ${saved.map((f) => f.path).join(", ")}: the expected files, none empty, no others.`];
       const brief = completeBrief(parseBrief(text, task.id, plan.tasks.map((t) => t.id)), task.id, summary, saved.map((f) => f.path), observed);
       this.outputs.set(task.id, { title: task.title, role: task.role, summary: brief.summary, files: saved.map((f) => f.path), brief });
-      const panel = !REVIEW_ROLES.includes(task.role) ? this.reviewersFor(task, worker) : [];
+      // A panel has one reviewer per AI; the usual reviewer takes a free AI from the pool other than the author's.
+      const panel = !REVIEW_ROLES.includes(task.role) ? this.reviewersFor(task, worker).map((r) => (task.panel ? r : this.seat(r, [worker.tool]))) : [];
       const reviewNext = panel.length > 0;
       const before = this.checkpoints.get(task.id);
       this.checkpoint(task, {
@@ -640,6 +677,25 @@ export class TeamRun {
     task.extra = extra;
     this.notices.push(`Task ${task.id} may also change ${extra.join(", ")}: named by the approved research (${research.map((t) => t.id).join(", ")}).`);
     resolved.provided.push(`The approved research (${research.map((t) => t.id).join(", ")}) also names these existing files. You may change any of them if the change needs it; deliver only the ones you change (as an edit block). Ask for their content with kind "file": ${extra.join(", ")}`);
+  }
+
+  // Whether an agent runs on the AI pool: a pool of two or more AIs, and the agent not on an Add AI connection
+  // (an API key the person chose for it, billed per use, stays with that agent).
+  private pooled(agent: TeamAgent | undefined): boolean {
+    return Boolean(agent) && (this.o.pool?.length ?? 0) > 1 && !isConnectionId(agent!.tool);
+  }
+
+  private poolLeft(): boolean {
+    return (this.o.pool ?? []).some((t) => !this.exhausted.has(t) && !this.out.has(t));
+  }
+
+  // The AI an agent works on for this request (see RunOptions.pool).
+  private seat(agent: TeamAgent, avoid: string[] = []): TeamAgent {
+    if (!this.pooled(agent)) return agent;
+    const tool = pickAI(this.o.pool!, { preferred: agent.tool, avoid, load: this.load, used: this.used, unavailable: (t) => this.exhausted.has(t as ToolId) || this.out.has(t) });
+    if (!tool || tool === agent.tool) return agent;
+    // Another AI: its own default model and effort (the agent's are for its own AI).
+    return { ...agent, tool, model: null, effort: null, models: [], ready: true };
   }
 
   // Who reviews a task: the tree's reviewer, and for a panel task one reviewer per connected AI, so Claude,
@@ -912,6 +968,20 @@ export function freeFirst(workers: TeamAgent[], task: PlanTask, busy: Set<string
   if (!first || task.agent || task.open || !busy.has(first.id)) return workers;
   const free = workers.find((w) => !busy.has(w.id) && w.ready !== false && !exhausted.has(w.tool));
   return free ? [free, ...workers.filter((w) => w.id !== free.id)] : workers;
+}
+
+// The AI for the next request from the pool: one that can work, not one to avoid (the author's AI for a review, the
+// last attempt's AI for a retry) when another can, then the one with the fewest requests going on now, then the one
+// used least in this run, then the agent's own AI, then the pool's order. Null when no AI in the pool can work.
+export function pickAI(pool: readonly ProviderId[], o: { preferred: string; avoid: string[]; load: Map<string, number>; used: Map<string, number>; unavailable: (tool: string) => boolean }): ProviderId | null {
+  const can = pool.filter((t) => !o.unavailable(t));
+  if (!can.length) return null;
+  const key = (t: ProviderId) => [o.avoid.includes(t) ? 1 : 0, o.load.get(t) ?? 0, o.used.get(t) ?? 0, t === o.preferred ? 0 : 1, pool.indexOf(t)];
+  return [...can].sort((a, b) => {
+    const x = key(a), y = key(b);
+    for (let i = 0; i < x.length; i += 1) if (x[i] !== y[i]) return x[i]! - y[i]!;
+    return 0;
+  })[0]!;
 }
 
 // Tools that take the prompt on the command line (about 24 000 characters on Windows) instead of on stdin.
