@@ -395,6 +395,27 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .project-menu-list.project-menu-fixed>button{display:flex;align-items:center;gap:9px;width:100%;white-space:normal;text-align:left;min-width:0}
 .nav-scroll{overflow-x:hidden}
 
+/* Hela raden visar hover och valt läge, även över nålen och projektmenyn. */
+.navigation{
+  --nav-hover:light-dark(#e9e9ec,#2b2a28);
+  --nav-selected:light-dark(#dedee3,#383733);
+}
+.navigation :is(.nav-project,.nav-chat){border-radius:9px}
+.navigation :is(.nav-project,.nav-chat,.nav-friend,.nav-item,.nav-new-chat):hover,
+.navigation .nav-project:has(.project-menu-button[aria-expanded="true"]){background:var(--nav-hover)}
+.navigation :is(.nav-project-current,.nav-chat.is-active,.nav-friend.is-active),
+.navigation .nav-item-active{background:var(--nav-selected)!important}
+.navigation :is(.nav-project,.nav-chat):has(:focus-visible){outline:2px solid var(--shell-muted);outline-offset:-2px}
+.navigation :is(.nav-project,.nav-chat) :is(.project-button,.nav-chat-open):focus-visible{outline:none}
+.navigation :is(.project-button,.nav-chat-open):hover{background:none;filter:none}
+.navigation .nav-project-current>.project-button>svg{transform:none}
+.navigation :is(.nav-project,.nav-chat):focus-within .nav-row-pin,
+.navigation .nav-chat:focus-within .nav-chat-remove,
+.navigation .nav-project:has(.project-menu-button[aria-expanded="true"]) .nav-row-pin,
+.navigation .nav-project:focus-within .project-menu-button,
+.navigation .project-menu-button[aria-expanded="true"]{opacity:1}
+
+
 /* Work directly: steps folded like Claude Code ("Ran 3 commands ›"). */
 .work-steps{margin:10px 0;font-family:var(--font-ui, system-ui, sans-serif)}
 .work-steps>summary{display:inline-flex;align-items:center;gap:6px;cursor:pointer;list-style:none;font-size:13.5px;color:light-dark(#6b6b6b,#9a9a9a);padding:2px 0;user-select:none}
