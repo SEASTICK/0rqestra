@@ -1,12 +1,14 @@
 // Orqestra AI gateway: the logic of the Edge Function (index.ts), without Deno, so it is unit-tested with a fake AI
 // company and a fake database. A request is: who asks (from their Orqestra sign-in), which model, the messages.
-// The gateway holds the most the request can cost, sends it to the AI company with Orqestra's own key, and then
-// charges what the AI company counted. Keys and prompts are never logged or stored; only token counts are.
+// The gateway holds the most the request can cost (one hold per request, with its own id), sends it to the AI company
+// with Orqestra's own key, and then settles that hold with what the AI company counted. Money is in micro-dollars
+// (0.000001 USD), so a cheap request costs what it cost. Keys and prompts are never logged or stored; only token
+// counts are.
 
 export type Provider = "anthropic" | "openai";
 
-// What a model costs Orqestra, in credits per million tokens (1 credit = 0.01 USD). Set by Philip in the secret
-// GATEWAY_RATES from the AI companies' price lists; a model without a rate is refused.
+// What a model costs Orqestra, in USD per million tokens, exactly as on the AI company's price list. Set in the secret
+// GATEWAY_RATES; a model without a rate is refused.
 export interface Rate {
   provider: Provider;
   input: number;
@@ -33,9 +35,14 @@ export interface GatewayRequest {
   projectId: string | null;
 }
 
+// ok: answered. failed: the AI company refused before answering (it bills nothing). unknown: the connection broke after
+// the request was sent, so the AI company may have billed Orqestra; the person is not charged, and the request is
+// recorded to compare with the AI company's invoice.
+export type Outcome = "ok" | "failed" | "unknown";
+
 export interface Database {
-  reserve(user: string, credits: number): Promise<{ ok: boolean; reason?: string; credits_left: number }>;
-  settle(user: string, reserved: number, credits: number, provider: Provider, model: string, input: number, output: number, project: string | null): Promise<{ credits_left: number }>;
+  reserve(user: string, micros: number): Promise<{ ok: boolean; reason?: string; hold_id?: string; balance_micros: number }>;
+  settle(hold: string, micros: number, outcome: Outcome, provider: Provider, model: string, input: number, output: number, project: string | null): Promise<{ settled: boolean; balance_micros: number }>;
 }
 
 export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
@@ -97,16 +104,16 @@ export function parseRequest(body: unknown, config: GatewayConfig): GatewayReque
   return { model: v.model, system, messages, maxTokens: Math.min(asked, config.maxOutputTokens), projectId };
 }
 
-// Credits for a number of tokens, rounded up (a request that used anything costs at least one credit).
-export function creditsFor(rate: Rate, input: number, output: number): number {
-  const cost = (input * rate.input + output * rate.output) / 1_000_000;
-  return input + output > 0 ? Math.max(1, Math.ceil(cost)) : 0;
+// What a number of tokens costs, in micro-dollars: USD per million tokens times tokens is micro-dollars. Rounded up to
+// the next micro-dollar (0.000001 USD), never to a whole cent.
+export function microsFor(rate: Rate, input: number, output: number): number {
+  return Math.max(0, Math.ceil(input * rate.input + output * rate.output - 1e-9));
 }
 
 // The most a request can cost: every character as a token (more than any tokenizer counts) and the full answer.
-export function maxCredits(rate: Rate, req: GatewayRequest): number {
+export function maxMicros(rate: Rate, req: GatewayRequest): number {
   const chars = (req.system?.length ?? 0) + req.messages.reduce((n, m) => n + m.content.length, 0);
-  return creditsFor(rate, chars, req.maxTokens);
+  return microsFor(rate, chars, req.maxTokens);
 }
 
 interface Answer {
@@ -118,7 +125,9 @@ interface Answer {
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : 0);
 
-export async function askProvider(fetch: Fetch, key: string, rate: Rate, req: GatewayRequest, signal?: AbortSignal): Promise<Answer | { error: string; status: number }> {
+type Failure = { error: string; status: number; outcome: Exclude<Outcome, "ok"> };
+
+export async function askProvider(fetch: Fetch, key: string, rate: Rate, req: GatewayRequest, signal?: AbortSignal): Promise<Answer | Failure> {
   const res = rate.provider === "anthropic"
     ? await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
@@ -132,8 +141,14 @@ export async function askProvider(fetch: Fetch, key: string, rate: Rate, req: Ga
       body: JSON.stringify({ model: req.model, max_completion_tokens: req.maxTokens, messages: [...(req.system ? [{ role: "system", content: req.system }] : []), ...req.messages] }),
       ...(signal ? { signal } : {}),
     });
-  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok) return { error: res.status === 429 ? "provider_busy" : "provider_error", status: res.status };
+  // A refusal (an error status) is not billed by the AI company. An answer that cannot be read may have been.
+  if (!res.ok) return { error: res.status === 429 ? "provider_busy" : "provider_error", status: res.status, outcome: "failed" };
+  let data: Record<string, unknown>;
+  try {
+    data = (await res.json()) as Record<string, unknown>;
+  } catch {
+    return { error: "provider_unreadable", status: res.status, outcome: "unknown" };
+  }
   if (rate.provider === "anthropic") {
     const content = Array.isArray(data.content) ? data.content : [];
     const text = content.map((c) => ((c as { type?: string }).type === "text" ? String((c as { text?: unknown }).text ?? "") : "")).join("");
@@ -159,23 +174,26 @@ export async function handle(user: string, body: unknown, deps: { config: Gatewa
   const rate = config.rates[req.model]!;
   const key = config.keys[rate.provider];
   if (!key) return { status: 503, body: { error: "not_enabled", message: "Orqestra AI is not switched on for this model yet." } };
-  const hold = maxCredits(rate, req);
-  const reserved = await db.reserve(user, hold);
-  if (!reserved.ok) {
-    return { status: 402, body: { error: reserved.reason ?? "no_credits", credits_left: reserved.credits_left, message: reserved.reason === "budget" ? "Your monthly AI budget is used up." : "Not enough credits left this month." } };
+  const most = maxMicros(rate, req);
+  const hold = await db.reserve(user, most);
+  if (!hold.ok || !hold.hold_id) {
+    return { status: 402, body: { error: hold.reason ?? "no_credits", balance_micros: hold.balance_micros, message: hold.reason === "budget" ? "Your monthly AI budget is used up." : "Not enough credits left this month." } };
   }
-  let answer: Answer | { error: string; status: number };
+  const settle = (micros: number, outcome: Outcome, input: number, output: number) =>
+    // If the database cannot be reached now, the hold is released by itself after 15 minutes (not charged).
+    db.settle(hold.hold_id!, micros, outcome, rate.provider, req.model, input, output, req.projectId).catch(() => null);
+  let answer: Answer | Failure;
   try {
     answer = await askProvider(deps.fetch, key, rate, req, deps.signal);
   } catch {
-    answer = { error: "provider_unreachable", status: 0 };
+    // Sent, but no answer came back (network, timeout): the AI company may have billed Orqestra.
+    answer = { error: "provider_unreachable", status: 0, outcome: "unknown" };
   }
   if ("error" in answer) {
-    // Nothing was answered: the held credits go back.
-    await db.settle(user, hold, 0, rate.provider, req.model, 0, 0, req.projectId);
+    await settle(0, answer.outcome, 0, 0);
     return { status: 502, body: { error: answer.error } };
   }
-  const credits = Math.min(hold, creditsFor(rate, answer.input, answer.output));
-  const settled = await db.settle(user, hold, credits, rate.provider, req.model, answer.input, answer.output, req.projectId);
-  return { status: 200, body: { text: answer.text, stop: answer.stop, usage: { input_tokens: answer.input, output_tokens: answer.output }, credits, credits_left: settled.credits_left } };
+  const cost = Math.min(most, microsFor(rate, answer.input, answer.output));
+  const settled = await settle(cost, "ok", answer.input, answer.output);
+  return { status: 200, body: { text: answer.text, stop: answer.stop, usage: { input_tokens: answer.input, output_tokens: answer.output }, cost_micros: cost, ...(settled ? { balance_micros: settled.balance_micros } : {}) } };
 }

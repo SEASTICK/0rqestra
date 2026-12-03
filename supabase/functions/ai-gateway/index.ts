@@ -1,5 +1,5 @@
 // Orqestra AI gateway, a Supabase Edge Function (Deno). Not deployed until Philip says so; then:
-//   supabase secrets set GATEWAY_ENABLED=true GATEWAY_RATES='{"<model>":{"provider":"anthropic","input":<credits per 1M>,"output":<...>}}'
+//   supabase secrets set GATEWAY_ENABLED=true GATEWAY_RATES='{"<model>":{"provider":"anthropic","input":<USD per 1M input tokens>,"output":<USD per 1M output tokens>}}'
 //   supabase secrets set ANTHROPIC_API_KEY=… OPENAI_API_KEY=…      (typed in the terminal, never in git or chat)
 //   supabase functions deploy ai-gateway
 // SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase. The caller sends their
@@ -30,9 +30,9 @@ Deno.serve(async (req) => {
     return r.data as T;
   };
   const db: Database = {
-    reserve: (user, credits) => rpc("gateway_reserve", { p_user: user, p_credits: credits }),
-    settle: (user, reserved, credits, provider: Provider, model, input, output, project) =>
-      rpc("gateway_settle", { p_user: user, p_reserved: reserved, p_credits: credits, p_provider: provider, p_model: model, p_input: input, p_output: output, p_project: project }),
+    reserve: (user, micros) => rpc("gateway_reserve", { p_user: user, p_micros: micros }),
+    settle: (hold, micros, outcome, provider: Provider, model, input, output, project) =>
+      rpc("gateway_settle", { p_hold: hold, p_micros: micros, p_outcome: outcome, p_provider: provider, p_model: model, p_input: input, p_output: output, p_project: project }),
   };
   let body: unknown;
   try {
