@@ -40,6 +40,15 @@ contextBridge.exposeInMainWorld("orqestra", {
       ipcRenderer.on("chat:event", (_event, message: unknown) => listener(message));
     },
   },
+  // Documents (main/docs/docs-ipc.ts): open a report in Word, as a PDF, in Google Docs, or save a copy.
+  docs: {
+    open: (source: { projectId: string; document?: string; text?: string; title?: string }, format: string) => ipcRenderer.invoke("docs:open", {
+      projectId: String(source?.projectId ?? ""),
+      ...(typeof source?.document === "string" ? { document: source.document } : {}),
+      ...(typeof source?.text === "string" ? { text: source.text } : {}),
+      ...(typeof source?.title === "string" ? { title: source.title } : {}),
+    }, String(format)),
+  },
   // Team runs (main/team/team-ipc.ts): start an approved plan, stop it, open the project's folder.
   team: {
     start: (payload: unknown) => ipcRenderer.invoke("team:start", payload),

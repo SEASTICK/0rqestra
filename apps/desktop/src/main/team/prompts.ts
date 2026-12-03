@@ -1,5 +1,5 @@
 import { MAX_OPEN_FILES, safeRelativePath, type Plan, type PlanTask } from "./plan";
-import { APP_RULES, WEB_RULES } from "../providers/history";
+import { APP_RULES, DOCUMENT_RULES, WEB_RULES } from "../providers/history";
 import { attachmentHeader, handoffText, type ResolvedHandoff } from "./handoff";
 import { answerFormat, claimsText, splitAnswer, type AnswerEdit, type ReturnBrief } from "./return-brief";
 
@@ -76,9 +76,20 @@ export function workerPrompt(plan: Plan, task: PlanTask, agent: AgentRef, resolv
       answerFormat(resolved.dependents),
       ...(isWeb(task) ? [WEB_RULES] : []),
       ...(isApp(task) ? [APP_RULES] : []),
+      ...(isDocument(task) ? [DOCUMENT_RULES] : []),
     ].join("\n"),
   );
   return parts.join("\n\n");
+}
+
+const isDocument = (task: PlanTask) => task.deliverables.some((d) => /\.md$/i.test(d));
+
+// Writer notes and template markers left in a document: the reader sees them as strange characters.
+const DOCUMENT_LEFTOVERS = /<!--|-->|\{\{[^}]*\}\}|\[(?:fyll i|fill in|TODO)[^\]]*\]/i;
+export function documentProblems(path: string, content: string): string[] {
+  if (!/\.md$/i.test(path)) return [];
+  const outside = content.replace(/^```[^\n]*\n[\s\S]*?^```[^\n]*$/gm, "");
+  return DOCUMENT_LEFTOVERS.test(outside) ? [`${path} has HTML comments or template markers (<!-- -->, {{...}}, [fyll i]). Write it as finished text for the reader, without them.`] : [];
 }
 
 // A request the user gave this agent directly. It sees the project's files and decides what to change.
@@ -205,6 +216,7 @@ export function deliveryProblems(task: PlanTask, files: { path: string; content:
     if (!allowed.has(key)) problems.push(`${f.path} was not asked for. Deliver only: ${[...task.deliverables, ...(task.extra ?? [])].join(", ")}.`);
     else if (seen.has(key)) problems.push(`${f.path} was delivered twice.`);
     else if (!f.content.trim()) problems.push(`${f.path} is empty.`);
+    else problems.push(...documentProblems(f.path, f.content));
     seen.add(key);
   }
   for (const [key, name] of wanted) if (!seen.has(key)) problems.push(`${name} is missing.`);

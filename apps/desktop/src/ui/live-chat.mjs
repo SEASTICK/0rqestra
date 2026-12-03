@@ -1074,3 +1074,9 @@ export function productProgress(product, messages) {
   }
   return null;
 }
+
+// A request for a written document (a report, an essay, a thesis): the whole team writes it, also when the project
+// works directly in a folder, where only one AI would write it.
+const DOCUMENT_WORDS = /\b(rapport\w*|report\w*|uppsats\w*|essay\w*|essä\w*|labbrapport\w*|lab report\w*|avhandling\w*|thesis|examensarbete\w*)\b/i;
+const WRITE_WORDS = /\b(skriv\w*|write|writing|gör|göra|skapa|create|make|draft|utkast|ta fram|sammanställ\w*)\b/i;
+export const wantsDocument = (text) => DOCUMENT_WORDS.test(String(text || '')) && WRITE_WORDS.test(String(text || ''));

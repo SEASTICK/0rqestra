@@ -2,7 +2,9 @@
 // message box, and a reply from a real model while it is written and after.
 import React, { useEffect, useRef, useState } from 'react';
 import { Working } from './Activity.jsx';
-import { Markdown } from './Markdown.jsx';
+import { Markdown, MarkdownImages } from './Markdown.jsx';
+import { OpenAs, looksLikeDocument } from './OpenAs.jsx';
+import { stripNotes } from './markdown.mjs';
 import { changesLabel, liveLabel, splitSteps, stepImages, stepsLabel } from './work-steps.mjs';
 import { parseRemember } from './live-chat.mjs';
 import { answersFor, parsePlan, parsePlanRequest, parseQuestion, readyProviders, usageLine, visibleText } from './live-chat.mjs';
@@ -138,7 +140,7 @@ function WorkChanges({ changes, projectId }) {
   );
 }
 
-export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, onShare, onContinueTeam, projectId, who: whoGiven = 'Manager' }) {
+export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, onShare, onContinueTeam, projectId, notify, who: whoGiven = 'Manager' }) {
   // Work directly: Claude Code (or Codex) worked in the folder itself, not the Manager.
   const direct = /works directly/.test(m.routedReason || '');
   const who = direct ? 'Work directly' : whoGiven;
@@ -163,6 +165,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPl
   const plan = m.readOnly ? null : planned.plan;
   const brief = m.readOnly ? null : requested.brief;
   return (
+    <MarkdownImages.Provider value={projectId ? { projectId, base: '' } : null}>
     <div className={`message message-manager message-live message-${m.status}`}>
       <div className="message-body md-body">
         {(() => {
@@ -188,24 +191,27 @@ export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPl
       {question && m.answered && <div className="question-answered-list">{(m.answered.items || [{ question: question.question, answer: m.answered.kind === 'skip' ? 'Skipped — the Manager decides' : m.answered.label }]).map((item, i) => <div key={i} className="question-answered"><span>{item.question}</span><strong>{item.answer}</strong></div>)}</div>}
       {remembered.facts.length > 0 && <div className="memory-saved" title={remembered.facts.join('\n')}><Icon name="spark" size={13}/> Remembered</div>}
       {direct && m.status === 'done' && onContinueTeam && <button type="button" className="continue-team" onClick={onContinueTeam} title="The team writes the result from the files in the project folder, and every connected AI reviews it until all approve">Continue with the team</button>}
-      {m.status !== 'streaming' && <MessageActions text={body} usage={[who, label, usage].filter(Boolean).join(' · ')} label={m.providerName || ''} onRetry={onRetry} onShare={onShare} Icon={Icon} />}
+      {m.status !== 'streaming' && <MessageActions text={body} usage={[who, label, usage].filter(Boolean).join(' · ')} label={m.providerName || ''} onRetry={onRetry} onShare={onShare} Icon={Icon} notify={notify} document={projectId && m.status === 'done' && looksLikeDocument(body) ? { projectId, text: body } : null} />}
     </div>
+    </MarkdownImages.Provider>
   );
 }
 
 // Under a reply, like Claude and ChatGPT: copy the answer, try it again, and who answered with which model.
-export function MessageActions({ text, usage, label, onRetry, Icon, onEdit, onShare }) {
+export function MessageActions({ text, usage, label, onRetry, Icon, onEdit, onShare, document: doc = null, notify }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     const done = () => { setCopied(true); setTimeout(() => setCopied(false), 1500); };
     const api = window.orqestra?.chat?.copy;
-    (api ? api(text) : navigator.clipboard?.writeText(text) || Promise.reject()).then(done).catch(() => {});
+    const clean = stripNotes(text).trim();
+    (api ? api(clean) : navigator.clipboard?.writeText(clean) || Promise.reject()).then(done).catch(() => {});
   };
   return <div className="message-actions">
     {text && <button type="button" className="action-button" title={copied ? 'Copied' : 'Copy'} aria-label={copied ? 'Copied' : 'Copy'} onClick={copy}><Icon name={copied ? 'check' : 'copy'} size={15} /></button>}
     {onEdit && <button type="button" className="action-button" title="Edit: put this message back in the box" aria-label="Edit" onClick={onEdit}><Icon name="edit" size={15} /></button>}
     {onRetry && <button type="button" className="action-button" title="Retry: ask again for a new answer" aria-label="Retry" onClick={onRetry}><Icon name="retry" size={15} /></button>}
     {onShare && <button type="button" className="action-button" title="Share with the team: post this answer in the team chat as a Manager summary" aria-label="Share with team" onClick={onShare}><Icon name="link" size={15} /></button>}
+    {doc && <OpenAs source={doc} notify={notify} compact />}
     {label && <span className="message-who" title={usage || undefined}>{label}</span>}
   </div>;
 }

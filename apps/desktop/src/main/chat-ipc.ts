@@ -139,14 +139,17 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
     return `data:${a.mediaType};base64,${fs.readFileSync(a.path).toString("base64")}`;
   });
   // A picture the agent made or looked at while working directly (a screenshot, for example), shown in the
-  // chat. Only image files inside the project's own work folder, never through a link (inside()).
+  // chat. Only image files inside the project's own folders, never through a link (inside()).
   ipcMain.handle("chat:work-image", (event, projectId: unknown, rel: unknown, big: unknown) => {
     guard(event);
     if (typeof projectId !== "string" || typeof rel !== "string" || !/\.(png|jpe?g|gif|webp)$/i.test(rel)) return null;
-    const folder = workFolder(projectId);
-    if (!folder) return null;
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(projectId)) return null;
+    // The folder it works in, then the team's own folder for the project (reports the team wrote).
+    const folders = [workFolder(projectId), projectWorkspace(app.getPath("userData"), projectId)].filter((f): f is string => Boolean(f));
+    const clean = rel.replace(/\\/g, "/").replace(/^\.\//, "");
+    const file = folders.map((folder) => { try { const f = inside(folder, clean); return fs.statSync(f).isFile() ? f : null; } catch { return null; } }).find(Boolean);
+    if (!file) return null;
     try {
-      const file = inside(folder, rel.replace(/\\/g, "/").replace(/^\.\//, ""));
       const stat = fs.statSync(file);
       if (!stat.isFile() || stat.size > 15_000_000) return null;
       const image = nativeImage.createFromPath(file);

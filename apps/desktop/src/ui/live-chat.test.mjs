@@ -888,3 +888,14 @@ describe('how far a product has come', () => {
     expect(productProgress(product, [run('done', tasks)])).toBe(100);
   });
 });
+
+import { wantsDocument } from './live-chat.mjs';
+describe('wantsDocument', () => {
+  it('sends requests for a report or essay to the whole team', () => {
+    expect(wantsDocument('Skriv rapporten för KU2 om skruvförband')).toBe(true);
+    expect(wantsDocument('Can you write a lab report on this?')).toBe(true);
+    expect(wantsDocument('gör en uppsats om vindkraft')).toBe(true);
+    expect(wantsDocument('fixa knappen i menyn')).toBe(false);
+    expect(wantsDocument('vad står det i rapporten?')).toBe(false);
+  });
+});

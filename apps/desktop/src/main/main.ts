@@ -6,6 +6,7 @@ import { runSmoke } from "./smoke";
 import { registerUpdateIpc, startUpdater } from "./update";
 import { setWorkFolder, createAdapters, registerChatIpc } from "./chat-ipc";
 import { registerTeamIpc } from "./team/team-ipc";
+import { registerDocsIpc } from "./docs/docs-ipc";
 import { registerCapabilitiesIpc } from "./capabilities/capabilities-ipc";
 import { createConnectionService, registerConnectionsIpc } from "./connections/connections-ipc";
 import { registerAccountsIpc } from "./accounts/accounts-ipc";
@@ -147,6 +148,7 @@ setCheckoutGrant((id, folder) => access.grantCheckout(id, folder));
 // team's workspace), so a project without a folder on this computer (a school report) can still use it.
 setWorkFolder((id) => access.directFolder(id) ?? ensureDir(projectWorkspace(app.getPath("userData"), id)));
 registerCanvasIpc(isFromMainWindow, () => mainWindow, (id) => access.directFolder(id));
+registerDocsIpc(isFromMainWindow, () => mainWindow, (id) => access.directFolder(id));
 registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info) => teams.beforeStart(info), teamNow);
 
 if (!smoke) {
