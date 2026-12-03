@@ -11,8 +11,8 @@
   --shell-hover:light-dark(#f1f1f3,#30302e);
   --shell-active:light-dark(#ebebee,#383835);
   --shell-pop:0 12px 40px #0000001a,0 2px 8px #0000000f;
-  --look-orange:#c96442;
-  --look-orange-hover:#b5573a;
+  --look-accent:#7c3aed;
+  --look-accent-hover:#6d28d9;
   --look-bubble:light-dark(#f3f3f5,#141413);
   /* Claude's own fonts and, where they are not installed, the same fallbacks Claude uses: system sans for
      the interface and Georgia for answers and headings. */
@@ -23,7 +23,7 @@
   color:var(--shell-text);
 }
 html,body,.application,.application>.titlebar,.workspace,.main-area{background:var(--shell-bg)}
-::selection{background:light-dark(#c9644233,#c9644255)}
+::selection{background:light-dark(#7c3aed2e,#a78bfa55)}
 
 /* Sidebar */
 .navigation{background:var(--shell-side);border-color:var(--shell-line)}
@@ -31,7 +31,7 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .nav-item:hover{background:var(--shell-hover);filter:none}
 .nav-item-active{background:var(--shell-active)!important;font-weight:500}
 .nav-section-label{color:var(--shell-muted);letter-spacing:.4px}
-.nav-brand-name{font-family:var(--look-serif);font-size:19px;font-weight:500;letter-spacing:-.2px}
+.nav-brand-name{font-family:var(--look-sans,inherit);font-size:17px;font-weight:650;letter-spacing:-.4px}
 .usage-card{background:transparent;border-color:var(--shell-line);box-shadow:none}
 
 /* The top of the page: quieter, like Claude's thin bar */
@@ -84,8 +84,8 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .composer-footer>.send-button{margin-left:6px}
 .attach-button{width:32px;height:32px;border-radius:9px;border-color:var(--shell-line);background:transparent}
 .attach-button:hover,.attach-button.is-open{background:var(--shell-hover);filter:none}
-.send-button{width:32px;height:32px;border-radius:9px;background:var(--look-orange);color:#fff}
-.send-button:hover:not(:disabled){background:var(--look-orange-hover);filter:none}
+.send-button{width:32px;height:32px;border-radius:9px;background:var(--look-accent);color:#fff}
+.send-button:hover:not(:disabled){background:var(--look-accent-hover);filter:none}
 .send-button:disabled{opacity:.45}
 .stop-button{background:var(--shell-text)!important}
 .composer-note{color:var(--shell-muted);font-size:11.5px;text-align:center}
@@ -102,7 +102,7 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .picker-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
 .picker-text strong{font-weight:500;font-size:14px}
 .picker-text small{font-size:12px;color:var(--shell-muted)}
-.picker-check{width:16px;color:var(--look-orange);font-weight:600;text-align:center}
+.picker-check{width:16px;color:var(--look-accent);font-weight:600;text-align:center}
 .picker-line{height:1px;background:var(--shell-line);margin:6px 4px}
 .picker-head{font-size:11.5px;color:var(--shell-muted);padding:6px 10px 2px}
 .picker-effort{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px 6px;font-size:12px;color:var(--shell-muted)}
@@ -146,17 +146,17 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .lightbox-bar{position:absolute;top:12px;left:16px;right:12px;display:flex;justify-content:space-between;align-items:center;color:#f5f4ee;font-size:13px}
 .lightbox-bar button{width:34px;height:34px;border-radius:50%;color:#f5f4ee;font-size:22px;background:#ffffff1a}
 @keyframes look-fade{from{opacity:0}to{opacity:1}}
-.drop-overlay{position:absolute;inset:10px;z-index:30;border:2px dashed light-dark(#c9644299,#e0896a99);border-radius:18px;background:light-dark(#ffffffeb,#262624eb);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--shell-text);pointer-events:none}
-.drop-overlay svg{color:var(--look-orange)}
+.drop-overlay{position:absolute;inset:10px;z-index:30;border:2px dashed light-dark(#7c3aed99,#a78bfa99);border-radius:18px;background:light-dark(#ffffffeb,#262624eb);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--shell-text);pointer-events:none}
+.drop-overlay svg{color:var(--look-accent)}
 .drop-overlay span{color:var(--shell-muted);font-size:13px}
 
 /* Buttons and cards elsewhere follow the same palette */
-.shell-button.primary,.button.primary-button{background:var(--shell-text);color:var(--shell-bg)}
+.shell-button.primary,.button.primary-button{background:var(--shell-accent);border-color:var(--shell-accent);color:var(--shell-on-accent)}
 .team-setup-banner{background:var(--shell-card);border-color:var(--shell-line);border-radius:14px}
 .jump-latest{background:var(--shell-card);border:1px solid var(--shell-line);box-shadow:var(--shell-pop)}
 .usage-check{background:transparent;border-color:var(--shell-line);color:var(--shell-text)}
 .usage-check:hover{background:var(--shell-hover)}
-button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid light-dark(#c9644299,#e0896a99);outline-offset:2px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid light-dark(#7c3aed99,#a78bfa99);outline-offset:2px}
 
 /* The sidebar, simple like Claude's: New chat, Teams, then your chats and your projects; the rest is in
    the profile menu at the bottom. */
@@ -164,7 +164,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .nav-simple .nav-brand{margin-bottom:12px}
 .nav-new-chat{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border-radius:9px;font-size:14px;font-weight:500;color:var(--shell-text);margin-bottom:2px}
 .nav-new-chat:hover{background:var(--shell-hover);filter:none}
-.nav-new-icon{width:24px;height:24px;border-radius:50%;background:var(--look-orange);color:#fff;display:inline-flex;align-items:center;justify-content:center;margin-left:-2px}
+.nav-new-icon{width:24px;height:24px;border-radius:50%;background:var(--look-accent);color:#fff;display:inline-flex;align-items:center;justify-content:center;margin-left:-2px}
 .nav-simple .nav-item{padding:8px 11px}
 .nav-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;margin:8px -6px 0;padding:0 6px;scrollbar-width:thin}
 .nav-simple .nav-section-heading{display:flex;align-items:center;justify-content:space-between;margin:14px 0 4px;padding:0 10px;min-height:26px}
@@ -187,7 +187,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .profile-usage{padding:2px 8px 8px}
 .profile-usage .usage-card{margin:0;border:0;padding:6px 4px;background:transparent}
 .profile-usage .usage-head{display:none}
-.profile-low{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--look-orange);margin-left:6px}
+.profile-low{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--look-accent);margin-left:6px}
 .profile-item .nav-badge{margin-left:auto}
 .profile-usage .usage-card>button:last-child{display:none}
 
@@ -222,7 +222,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .project-kind button{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:12px;border-radius:12px;border:1px solid var(--shell-line);background:var(--shell-bg);color:var(--shell-text)}
 .project-kind button strong{font-size:13.5px;font-weight:600;display:flex;align-items:center;gap:6px}
 .project-kind button small{font-size:12px;color:var(--shell-muted);line-height:1.4}
-.project-kind button.is-on{border-color:var(--look-orange);box-shadow:0 0 0 1px var(--look-orange) inset}
+.project-kind button.is-on{border-color:var(--look-accent);box-shadow:0 0 0 1px var(--look-accent) inset}
 .chat-panel .panel-header{justify-content:flex-start}
 .chat-panel .panel-header>.panel-heading{margin-right:auto}
 .chat-panel .panel-header .chat-new{margin-left:0}
@@ -249,7 +249,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .modal:has(.import-chats){width:min(680px,94vw)}
 .import-sources{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .import-sources button{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:12px;border-radius:12px;border:1px solid var(--shell-line);background:var(--shell-bg);color:var(--shell-text)}
-.import-sources button.is-on{border-color:var(--look-orange);box-shadow:0 0 0 1px var(--look-orange) inset}
+.import-sources button.is-on{border-color:var(--look-accent);box-shadow:0 0 0 1px var(--look-accent) inset}
 .import-sources strong{font-size:14px;font-weight:600}
 .import-sources small{font-size:12px;color:var(--shell-muted)}
 .import-how{display:flex;flex-direction:column;gap:8px;margin-top:14px;padding:12px 14px;border:1px solid var(--shell-line);border-radius:12px}
@@ -272,9 +272,9 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 
 /* People on the Team Bridge: you and your teammates, each with the team runs they have going */
 .team-person-node{min-height:159px}
-.team-person-node.is-you{border-color:var(--look-orange);border-style:solid}
+.team-person-node.is-you{border-color:var(--look-accent);border-style:solid}
 .team-person-avatar{background:var(--shell-hover);color:var(--shell-text);font-weight:600;font-size:15px}
-.is-you .team-person-avatar{background:var(--look-orange);color:#fff}
+.is-you .team-person-avatar{background:var(--look-accent);color:#fff}
 .team-person-work{list-style:none;margin:0;padding:0 14px 4px;display:flex;flex-direction:column;gap:4px;min-height:38px}
 .team-person-work li{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--shell-text);min-width:0}
 .team-work-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
@@ -288,15 +288,15 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .team-chat-list{list-style:none;margin:0;padding:0;max-height:300px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
 .team-chat-msg{padding:8px 10px;border-radius:12px;background:var(--shell-hover);max-width:92%}
 .team-chat-msg.is-you{align-self:flex-end;background:var(--look-bubble)}
-.team-chat-msg.is-summary{border:1px solid var(--look-orange);background:var(--shell-card)}
+.team-chat-msg.is-summary{border:1px solid var(--look-accent);background:var(--shell-card)}
 .team-chat-head{display:flex;align-items:baseline;gap:6px;font-size:11.5px;color:var(--shell-muted);margin-bottom:2px}
 .team-chat-head strong{color:var(--shell-text);font-weight:600}
-.team-chat-head em{font-style:normal;color:var(--look-orange)}
+.team-chat-head em{font-style:normal;color:var(--look-accent)}
 .team-chat-head time{margin-left:auto}
 .team-chat-body{font-size:13px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .team-chat-form textarea{width:100%;font:inherit;font-size:13.5px;padding:8px 10px;border-radius:10px;border:1px solid var(--shell-line);background:var(--shell-card);color:var(--shell-text);resize:vertical}
 .team-chat-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
-.team-unread{margin:0 14px 6px;font-size:10.5px;font-weight:600;color:#fff;background:var(--look-orange);border-radius:999px;padding:2px 8px;align-self:flex-start;display:inline-block}
+.team-unread{margin:0 14px 6px;font-size:10.5px;font-weight:600;color:#fff;background:var(--look-accent);border-radius:999px;padding:2px 8px;align-self:flex-start;display:inline-block}
 
 .environment-strip{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;padding:0 28px 10px;font-size:12px;min-width:0}
 .environment-label{font-weight:600;color:light-dark(#545454,#a5a5a5)}
@@ -444,8 +444,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .fr-round:hover{color:light-dark(#111,#fff);background:light-dark(#e2e2e2,#252525)}
 .fr-list-discord .fr-row-actions{gap:10px}
 .fr-list-discord .fr-row-actions .fr-menu>button{width:36px;height:36px;border-radius:50%;background:light-dark(#ececec,#2b2b2b)}
-.continue-team{display:inline-flex;align-items:center;gap:6px;margin:10px 0 4px;padding:7px 13px;border-radius:9px;border:1px solid light-dark(#cfd7ff,#3a4470);background:light-dark(#f1f4ff,#232a45);color:light-dark(#2b3a9a,#b9c4ff);font:inherit;font-size:13px;font-weight:550;cursor:pointer}
-.continue-team:hover{background:light-dark(#e6ebff,#2b3356)}
+.continue-team{display:inline-flex;align-items:center;gap:6px;margin:10px 0 4px;padding:7px 13px;border-radius:9px;border:1px solid var(--orq-accent-line);background:var(--orq-accent-soft);color:var(--orq-accent-soft-text);font:inherit;font-size:13px;font-weight:550;cursor:pointer}
+.continue-team:hover{background:light-dark(#e9e0ff,#33285a)}
 .plan-auto{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:light-dark(#555,#aaa);margin-right:auto;cursor:pointer}
 /* The big picture is never sized like a chip's small one (the lightbox sits inside the chip). */
 .lightbox img,.attach-chip .lightbox img,.message-user .lightbox img{width:auto;height:auto;max-width:min(100%,1800px);max-height:calc(100vh - 96px);object-fit:contain;border:0}

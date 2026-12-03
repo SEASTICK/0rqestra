@@ -1,18 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- 0rqestra app icon, master (64 px and up). Recreated from the approved reference: a diagonal
-       graphite conductor baton and three teal dots connected as a branching tree, on an ivory
-       rounded-square tile. Transparent outside the tile; no external shadow. -->
+  <!-- 0rqestra app icon, master (64 px and up): a small team tree in white on violet. The ring on top is the 0 (the Manager), linked to two nodes (its team). Transparent outside the tile; no external shadow. -->
   <title>0rqestra</title>
-  <rect x="40" y="40" width="944" height="944" rx="210" fill="#FBF7F0"/>
-  <rect x="42" y="42" width="940" height="940" rx="208" fill="none" stroke="#E7DFD2" stroke-width="4"/>
-  <g fill="none" stroke="#569E85" stroke-width="12" stroke-linecap="round">
-    <path d="M391.4 288.6 L580.2 307.5 L704 246.7"/>
-    <path d="M580.2 307.5 Q482.5 391.4 312.7 489"/>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#9b6bff"/>
+      <stop offset="1" stop-color="#5b21b6"/>
+    </linearGradient>
+  </defs>
+  <rect x="40" y="40" width="944" height="944" rx="230" fill="url(#tile)"/>
+  <g stroke="#ffffff" stroke-width="48" stroke-linecap="round" fill="none">
+    <path d="M512 454 L318 688"/>
+    <path d="M512 454 L706 688"/>
   </g>
-  <g fill="#569E85">
-    <circle cx="391.4" cy="288.6" r="55.6"/>
-    <circle cx="704" cy="246.7" r="60.8"/>
-    <circle cx="312.7" cy="489" r="57.7"/>
-  </g>
-  <path fill="#343434" d="M 231.2 855.8 L 859.8 369.5 A 8 8 0 0 0 850.4 356.7 L 199.2 812.4 A 27 27 0 0 0 231.2 855.8 Z"/>
+  <circle cx="512" cy="350" r="104" fill="none" stroke="#ffffff" stroke-width="60"/>
+  <circle cx="318" cy="688" r="84" fill="#ffffff"/>
+  <circle cx="706" cy="688" r="84" fill="#ffffff"/>
 </svg>
