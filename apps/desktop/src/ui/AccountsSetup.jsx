@@ -1,8 +1,7 @@
-// AI accounts: a guided setup per provider, from installing the official tool to a working Manager
-// chat. The main process does every step (main/accounts/accounts-ipc.ts); this page names a provider
-// and shows what comes back.
+// The subscription tools on the AI accounts page (AddAI.jsx): from installing the official tool to a working
+// Manager chat. The main process does every step (main/accounts/accounts-ipc.ts); this shows what comes back.
 import React, { useEffect, useState } from 'react';
-import { activityText, agentChoices, badgeFor, canUse, cardTitle, elapsed, mainAction, shortLine, stateLine, subtitle } from './account-setup.mjs';
+import { activityText, agentChoices, canUse, detailLine, elapsed, mainAction, subtitle } from './account-setup.mjs';
 
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -78,11 +77,11 @@ function UseChoices({ account, managerProvider, agents, onUseForManager, onUseFo
   );
 }
 
-function AccountCard({ account, api, now, notify, refresh, use, focused }) {
-  const { badge, tone } = badgeFor(account);
+// What one subscription tool shows when its tile is opened: where it stands, the one thing to do next,
+// the sign-in page and code while signing in, and useful facts (plan, usage, models, version).
+export function AccountDetail({ account, api, now, notify, refresh, use }) {
   const action = mainAction(account);
   const [pending, setPending] = useState(false);
-  const [more, setMore] = useState(false);
   const run = async (fn) => {
     setPending(true);
     try { await fn(); } catch (error) { notify?.(message(error)); } finally { setPending(false); }
@@ -96,21 +95,26 @@ function AccountCard({ account, api, now, notify, refresh, use, focused }) {
     return undefined;
   };
   const activity = account.activity;
-  const line = account.error?.message || shortLine(account);
-  const canWindow = account.installed && account.canOpenTerminal && !activity && (account.error || ['signed_out', 'api_key'].includes(account.setup));
+  const line = account.error?.message || (activity ? '' : detailLine(account));
+  const canWindow = account.installed && account.canOpenTerminal && !activity && account.provider !== 'gemini' && (account.error || ['signed_out', 'api_key'].includes(account.setup));
+  const models = (account.models || []).map((m) => m.label).filter(Boolean);
+  const facts = [
+    account.plan && account.setup === 'signed_in' ? ['Plan', account.plan] : null,
+    models.length ? ['Models', models.slice(0, 6).join(', ') + (models.length > 6 ? ` and ${models.length - 6} more` : '')] : null,
+    account.installed ? ['Tool', subtitle(account)] : null,
+  ].filter(Boolean);
   return (
-    <article id={`account-${account.provider}`} className={`provider-card setup-card setup-${account.setup}${focused ? ' is-focused' : ''}`} aria-label={account.label}>
-      <header className="provider-card-head">
-        <h2>{cardTitle(account)}</h2>
-        <span className={`provider-badge ${tone}`}>{badge}</span>
-      </header>
-      {line && <p className={`provider-line ${account.error ? 'setup-error-line' : ''}`} role={account.error ? 'alert' : undefined}>{line}</p>}
+    <div className="ai-detail-body">
+      {line && <p className={`ai-detail-line ${account.error ? 'setup-error-line' : ''}`} role={account.error ? 'alert' : undefined}>{line}</p>}
+      {account.error?.advice && <p className="ai-detail-hint">{account.error.advice}</p>}
       {activity && (
         <div className="setup-activity" role="status" aria-live="polite">
           <div className="setup-activity-head"><span className="setup-spinner" aria-hidden="true"/><span>{activityText(account)}</span><em>{elapsed(now - activity.startedAt)}</em></div>
           {activity.kind === 'signing_in' && <SignInBox account={account} api={api} notify={notify}/>}
+          {activity.kind === 'signing_in' && !activity.link && <p className="ai-detail-hint">{signInTip(account.provider)}</p>}
         </div>
       )}
+      {!activity && ['signed_out', 'api_key'].includes(account.setup) && <p className="ai-detail-hint">{signInTip(account.provider)}</p>}
       {account.setup === 'signed_in' && account.lastTest?.ok && account.lastTest.text && (
         <blockquote className="setup-answer">{account.lastTest.text}</blockquote>
       )}
@@ -119,36 +123,30 @@ function AccountCard({ account, api, now, notify, refresh, use, focused }) {
         {account.setup === 'failed' && !account.checkFailed && !activity && (
           <button type="button" className="button" disabled={pending} onClick={() => run(() => api.signIn(account.provider))}>Sign in again</button>
         )}
-        {canWindow && account.provider !== 'gemini' && account.error && (
-          <button type="button" className="button" disabled={pending} onClick={() => run(() => api.openTerminal(account.provider, 'signIn'))}>Sign in in a window</button>
+        {canWindow && <button type="button" className="button" disabled={pending} onClick={() => run(() => api.openTerminal(account.provider, 'signIn'))}>Sign in in a window</button>}
+        {account.setup === 'missing' && account.canOpenTerminal && !activity && (
+          <button type="button" className="button" disabled={pending} onClick={() => run(() => api.openTerminal(account.provider, 'install'))}>Install in a window</button>
         )}
-        <button type="button" className="button setup-more-button" aria-expanded={more} onClick={() => setMore(!more)}>{more ? 'Less' : 'More'}</button>
       </div>
-      {more && (
-        <div className="setup-more">
-          <p className="provider-line">{stateLine(account)}</p>
-          {account.error?.advice && <p className="provider-line">{account.error.advice}</p>}
-          {['signed_out', 'api_key'].includes(account.setup) && <p className="provider-line">{signInTip(account.provider)}</p>}
-          {account.limits.length > 0 && account.subscription && (
-            <div className="provider-limits">
-              {account.limits.map((l) => (
-                <div key={l.label} className="provider-limit"><span>{l.label}</span><i><b style={{ width: `${Math.min(100, Math.max(0, l.usedPercent))}%` }}/></i><em>{Math.round(l.usedPercent)}% used</em></div>
-              ))}
-            </div>
-          )}
-          {account.setup === 'missing' && account.canOpenTerminal && !activity && (
-            <button type="button" className="button" disabled={pending} onClick={() => run(() => api.openTerminal(account.provider, 'install'))}>Install in a window</button>
-          )}
-          {account.installed && account.canOpenTerminal && !activity && !account.error && account.provider !== 'gemini' && ['signed_out', 'api_key'].includes(account.setup) && (
-            <button type="button" className="button" disabled={pending} onClick={() => run(() => api.openTerminal(account.provider, 'signIn'))}>Sign in in a window</button>
-          )}
-          {account.setup === 'missing' && <CommandFallback account={account} kind="install" api={api} notify={notify}/>}
-          {account.installed && account.setup !== 'signed_in' && <CommandFallback account={account} kind="signIn" api={api} notify={notify}/>}
-          {account.binaryPath && <p className="setup-path" title={account.binaryPath}>{subtitle(account)} · {account.binaryPath}</p>}
-          {canUse(account) && <UseChoices account={account} {...use}/>}
+      {account.limits.length > 0 && account.subscription && (
+        <div className="ai-detail-section">
+          <h3>Usage</h3>
+          <div className="provider-limits">
+            {account.limits.map((l) => (
+              <div key={l.label} className="provider-limit"><span>{l.label}</span><i><b style={{ width: `${Math.min(100, Math.max(0, l.usedPercent))}%` }}/></i><em>{Math.round(l.usedPercent)}% used</em></div>
+            ))}
+          </div>
         </div>
       )}
-    </article>
+      {facts.length > 0 && <dl className="ai-facts">{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
+      {canUse(account) && use && <div className="ai-detail-section"><h3>Use it</h3><UseChoices account={account} {...use}/></div>}
+      {(account.setup === 'missing' || (account.installed && account.setup !== 'signed_in')) && (
+        <div className="ai-detail-section">
+          {account.setup === 'missing' && <CommandFallback account={account} kind="install" api={api} notify={notify}/>}
+          {account.installed && account.setup !== 'signed_in' && <CommandFallback account={account} kind="signIn" api={api} notify={notify}/>}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -163,9 +161,8 @@ function signInTip(provider) {
   }[provider] || '';
 }
 
-// focus: the provider a run card sent the user here to sign in to (highlighted, scrolled to);
-// backLabel: the Back button then returns to that run.
-export function AccountsPage({ onBack, notify, onProvidersChanged, managerProvider, agents, onUseForManager, onUseForAgent, focus = null, backLabel = null, embedded = false }) {
+// The subscription tools' state, kept fresh by the main process (main/accounts/accounts-ipc.ts).
+export function useAccounts(onProvidersChanged) {
   const api = typeof window !== 'undefined' ? window.orqestra?.accounts : null;
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -178,49 +175,19 @@ export function AccountsPage({ onBack, notify, onProvidersChanged, managerProvid
   const refresh = async () => {
     if (!api) return;
     setLoading(true);
-    try { update(await api.status(true)); } catch (error) { notify?.(message(error)); } finally { setLoading(false); }
+    try { update(await api.status(true)); } catch (error) { throw new Error(message(error)); } finally { setLoading(false); }
   };
   useEffect(() => {
     if (!api) return undefined;
     api.subscribe((m) => update(m?.accounts));
-    void refresh();
+    void refresh().catch(() => {});
     return undefined;
   }, []);
   const busy = accounts.some((a) => a.activity);
-  useEffect(() => {
-    if (focus && accounts.length) document.getElementById(`account-${focus}`)?.scrollIntoView?.({ block: "center" });
-  }, [focus, accounts.length > 0]);
   useEffect(() => {
     if (!busy) return undefined;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [busy]);
-  const use = { managerProvider, agents, onUseForManager, onUseForAgent };
-  return (
-    <section className={embedded ? 'accounts-embedded' : 'accounts-page'} aria-label="AI accounts and connections">
-      {embedded ? (
-        <div className="accounts-embedded-head">
-          <p>Connect your AI subscriptions.</p>
-          {api && <button className="button" disabled={loading} onClick={refresh}>{loading ? 'Checking…' : 'Check again'}</button>}
-        </div>
-      ) : <div className="accounts-heading">
-        <div>
-          <div className="eyebrow">AI ACCOUNTS</div>
-          <h1>AI accounts<span className="account-heading-dot">.</span></h1>
-          <p>Connect your AI subscriptions.</p>
-        </div>
-        <div className="accounts-actions">
-          {api && <button className="button" disabled={loading} onClick={refresh}>{loading ? 'Checking…' : 'Check again'}</button>}
-          <button className={`button${backLabel ? " primary-button" : ""}`} onClick={onBack}>{backLabel || "Back"}</button>
-        </div>
-      </div>}
-      {!api ? (
-        <p className="provider-line">Connections work in the installed app.</p>
-      ) : accounts.length === 0 ? (
-        <p className="provider-line">{loading ? 'Looking…' : 'Nothing found yet.'}</p>
-      ) : (
-        <div className="provider-grid">{accounts.map((a) => <AccountCard key={a.provider} account={a} api={api} now={now} notify={notify} refresh={refresh} use={use} focused={a.provider === focus}/>)}</div>
-      )}
-    </section>
-  );
+  return { api, accounts, loading, refresh, now };
 }

@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     },
     exportChat: (name: string, text: string) => ipcRenderer.invoke("chat:export", { name: String(name ?? ""), text: String(text ?? "") }),
     attachmentImage: (id: string) => ipcRenderer.invoke("chat:attachment-image", String(id)),
+    workImage: (projectId: string, path: string, big?: boolean) => ipcRenderer.invoke("chat:work-image", String(projectId), String(path), big === true),
     attachProjectFile: (projectId: string, path: string) => ipcRenderer.invoke("chat:attach-project-file", { projectId: String(projectId), path: String(path) }),
     attach: (file: { name: string; data: Uint8Array }) => ipcRenderer.invoke("chat:attach", { name: String(file?.name ?? ""), data: file?.data instanceof Uint8Array ? file.data : null }),
     openLink: (url: string) => ipcRenderer.invoke("chat:open-link", String(url)),

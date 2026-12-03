@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Working } from './Activity.jsx';
 import { Markdown } from './Markdown.jsx';
-import { liveLabel, splitSteps, stepsLabel } from './work-steps.mjs';
+import { changesLabel, liveLabel, splitSteps, stepImages, stepsLabel } from './work-steps.mjs';
 import { parseRemember } from './live-chat.mjs';
 import { answersFor, parsePlan, parsePlanRequest, parseQuestion, readyProviders, usageLine, visibleText } from './live-chat.mjs';
 
@@ -71,17 +71,74 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts }) {
   );
 }
 
-// One run of steps: a quiet line that opens to the list of what it ran, read and changed.
-function WorkSteps({ steps }) {
+// A picture from the project folder (a screenshot the tool took or looked at): small in the chat, big on click.
+function WorkImage({ projectId, path, onOpen }) {
+  const [src, setSrc] = useState(null);
+  useEffect(() => {
+    let live = true;
+    window.orqestra?.chat?.workImage?.(projectId, path).then((url) => { if (live) setSrc(url || null); }).catch(() => {});
+    return () => { live = false; };
+  }, [projectId, path]);
+  if (!src) return null;
+  return <button type="button" className="work-thumb" title={path} aria-label={`Show ${path}`} onClick={(e) => { e.preventDefault(); onOpen(path); }}><img src={src} alt="" /></button>;
+}
+
+function WorkLightbox({ projectId, path, onClose }) {
+  const [src, setSrc] = useState(null);
+  useEffect(() => {
+    let live = true;
+    window.orqestra?.chat?.workImage?.(projectId, path, true).then((url) => { if (live) setSrc(url || null); }).catch(() => {});
+    const key = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', key);
+    return () => { live = false; window.removeEventListener('keydown', key); };
+  }, [projectId, path]);
+  return <div className="lightbox" role="dialog" aria-label={path} onClick={onClose}>
+    {src ? <img src={src} alt={path} onClick={(e) => e.stopPropagation()} /> : <p>Loading…</p>}
+    <div className="lightbox-bar"><span>{path}</span><button type="button" aria-label="Close the picture" onClick={onClose}>×</button></div>
+  </div>;
+}
+
+function Thumbs({ projectId, paths }) {
+  const [open, setOpen] = useState(null);
+  if (!projectId || !paths.length) return null;
+  return <>
+    <span className="work-thumbs">{paths.map((p) => <WorkImage key={p} projectId={projectId} path={p} onOpen={setOpen} />)}</span>
+    {open && <WorkLightbox projectId={projectId} path={open} onClose={() => setOpen(null)} />}
+  </>;
+}
+
+// One run of steps: a quiet line that opens to the list of what it ran, read and changed, with its pictures.
+function WorkSteps({ steps, projectId }) {
   return (
-    <details className="work-steps">
-      <summary><span>{stepsLabel(steps)}</span><span className="work-steps-chevron" aria-hidden="true">›</span></summary>
-      <ul>{steps.map((s, i) => <li key={i}><span className="work-step-verb">{s.verb}</span> {s.detail && <code>{s.detail}</code>}</li>)}</ul>
-    </details>
+    <div className="work-row">
+      <details className="work-steps">
+        <summary><span>{stepsLabel(steps)}</span><span className="work-steps-chevron" aria-hidden="true">›</span></summary>
+        <ul>{steps.map((s, i) => <li key={i}><span className="work-step-verb">{s.verb}</span> {s.detail && <code>{s.detail}</code>}</li>)}</ul>
+      </details>
+      <Thumbs projectId={projectId} paths={stepImages(steps)} />
+    </div>
   );
 }
 
-export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, onShare, onContinueTeam, who: whoGiven = 'Manager' }) {
+// The files that changed, folded like the steps: "Changed 3 files ›".
+function WorkChanges({ changes, projectId }) {
+  const word = { new: 'New', changed: 'Changed', removed: 'Removed' };
+  const images = changes.files.filter((f) => f.change !== 'removed').map((f) => f.path).filter((p) => /\.(png|jpe?g|gif|webp)$/i.test(p)).slice(-4);
+  return (
+    <div className="work-row">
+      <details className="work-steps">
+        <summary><span>{changesLabel(changes)}</span><span className="work-steps-chevron" aria-hidden="true">›</span></summary>
+        <ul>
+          {changes.files.map((f) => <li key={f.path}><span className="work-step-verb">{word[f.change]}</span> <code>{f.path}</code></li>)}
+          {changes.more > 0 && <li>and {changes.more} more</li>}
+        </ul>
+      </details>
+      <Thumbs projectId={projectId} paths={images} />
+    </div>
+  );
+}
+
+export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, onShare, onContinueTeam, projectId, who: whoGiven = 'Manager' }) {
   // Work directly: Claude Code (or Codex) worked in the folder itself, not the Manager.
   const direct = /works directly/.test(m.routedReason || '');
   const who = direct ? 'Work directly' : whoGiven;
@@ -111,8 +168,8 @@ export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPl
         {(() => {
           // Work directly: steps fold into one line each, like Claude Code ("Ran 3 commands ›").
           const segments = splitSteps(body);
-          if (!segments.some((s) => s.kind === 'steps')) return <Markdown text={body} />;
-          return segments.map((s, i) => (s.kind === 'text' ? <Markdown key={i} text={s.text} /> : <WorkSteps key={i} steps={s.steps} />));
+          if (!segments.some((s) => s.kind !== 'text')) return <Markdown text={body} />;
+          return segments.map((s, i) => (s.kind === 'text' ? <Markdown key={i} text={s.text} /> : s.kind === 'changes' ? <WorkChanges key={i} changes={s} projectId={projectId} /> : <WorkSteps key={i} steps={s.steps} projectId={projectId} />));
         })()}
         {m.status === 'streaming' && body && splitSteps(body).at(-1)?.kind !== 'steps' && <span className="live-caret" aria-hidden="true"/>}
       </div>

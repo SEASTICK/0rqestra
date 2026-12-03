@@ -101,3 +101,17 @@ describe("Copilot and Kimi as text tools", () => {
     expect(calls()[2].args).toEqual(expect.arrayContaining(["--model", "kimi-code/kimi-for-coding"]));
   });
 });
+
+describe("Kimi's own sign-in on disk", () => {
+  it("counts a saved kimi-code credential, and says nothing when there is none", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { KIMI } = await import("./text-cli.js");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-kimi-"));
+    expect(KIMI.localLogin({ KIMI_SHARE_DIR: dir })).toBeNull();
+    fs.mkdirSync(path.join(dir, "credentials"));
+    fs.writeFileSync(path.join(dir, "credentials", "kimi-code.json"), "{}");
+    expect(KIMI.localLogin({ KIMI_SHARE_DIR: dir })).toEqual({ who: null });
+  });
+});

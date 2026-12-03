@@ -130,3 +130,46 @@ export function mergeStatuses(previous, cliList) {
   const kept = (previous || []).filter((s) => s && !reported.has(s.provider));
   return [...fresh, ...kept.filter((s) => !isConnectionId(s.provider)), ...kept.filter((s) => isConnectionId(s.provider))];
 }
+
+// One tile per AI on the AI accounts page: the subscription tools (signed in through their own CLI) and the
+// providers you connect with a key or an endpoint. A tile with a tool shows the tool's state; the others how
+// many connections you added.
+const TOOL_TEXT = {
+  missing: { status: 'Not installed', tone: 'is-off' },
+  signed_out: { status: 'Not signed in', tone: 'is-off' },
+  api_key: { status: 'Sign in again', tone: 'is-warn' },
+  signed_in: { status: 'Signed in', tone: 'is-ready' },
+  failed: { status: 'Not working', tone: 'is-bad' },
+};
+
+export function aiTiles(catalog = [], accounts = [], connections = []) {
+  return (catalog || []).map((vendor) => {
+    const cli = vendor.methods.find((m) => m.kind === 'cli' && m.supported && m.tool);
+    const account = cli ? (accounts || []).find((a) => a.provider === cli.tool) || null : null;
+    const added = (connections || []).filter((c) => c.vendor === vendor.id);
+    const keyed = vendor.methods.some((m) => m.supported && m.kind !== 'cli');
+    let state;
+    if (account) {
+      state = account.activity ? { status: account.activity.kind === 'testing' ? 'Testing…' : account.activity.kind === 'installing' || account.activity.kind === 'waiting_install' ? 'Installing…' : 'Signing in…', tone: 'is-busy' }
+        : account.setup === 'signed_in' && account.lastTest?.ok ? { status: 'Connected', tone: 'is-ready' }
+        : TOOL_TEXT[account.setup] || TOOL_TEXT.missing;
+      if (added.length && state.tone !== 'is-ready') state = { status: 'Connected', tone: 'is-ready' };
+    } else if (added.length) state = { status: added.length > 1 ? `${added.length} connected` : 'Connected', tone: 'is-ready' };
+    else if (cli && !account) state = { status: 'Looking…', tone: 'is-off' };
+    else state = { status: keyed ? (vendor.methods.some((m) => m.supported && m.kind === 'api') ? 'API key' : 'Endpoint') : 'Not available', tone: 'is-off' };
+    // How much of the plan is used, from the tool's own limits (the fullest one).
+    const used = account?.setup === 'signed_in' && account.limits?.length ? Math.max(...account.limits.map((l) => l.usedPercent || 0)) : null;
+    return {
+      id: vendor.id,
+      name: cli && account ? ({ claude: 'Claude', codex: 'ChatGPT', gemini: 'Gemini', copilot: 'Copilot', kimi: 'Kimi' }[cli.tool] || vendor.name) : vendor.name,
+      by: vendor.name,
+      product: vendor.product,
+      tool: cli?.tool || null,
+      subscription: Boolean(cli),
+      available: Boolean(cli) || keyed,
+      ...state,
+      plan: account?.setup === 'signed_in' ? account.plan || null : null,
+      used: used === null ? null : Math.round(Math.min(100, Math.max(0, used))),
+    };
+  }).sort((a, b) => Number(b.subscription) - Number(a.subscription));
+}

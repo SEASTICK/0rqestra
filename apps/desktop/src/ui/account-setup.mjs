@@ -126,3 +126,16 @@ export const canUse = (account) => account.setup === 'signed_in';
 export function agentChoices(nodes) {
   return (nodes || []).filter((n) => n && n.role !== 'Manager').map((n) => ({ id: n.id, label: `${n.name} (${n.role})` }));
 }
+
+// One short sentence on where a tool stands, at the top of its panel on the AI accounts page.
+export function detailLine(account) {
+  const plan = PLAN[account.provider] || account.name;
+  switch (account.setup) {
+    case 'missing': return `Not installed. Install sets it up with ${VENDOR[account.provider] || 'the provider'}'s official installer.`;
+    case 'signed_out': return `Sign in with your ${plan} subscription.`;
+    case 'api_key': return account.provider === 'gemini' && account.authMethod === 'subscription' && account.problem ? account.problem : 'Signed in with an API key, which costs per use. Sign in with your subscription instead.';
+    case 'signed_in': return account.lastTest?.ok ? `Works. Replies use your ${plan} subscription.` : 'Signed in. Press Test to check that it answers.';
+    case 'failed': return account.checkFailed ? account.problem || 'Could not check it.' : `The test did not work${account.lastTest?.message ? `: ${account.lastTest.message}` : '.'}`;
+    default: return '';
+  }
+}

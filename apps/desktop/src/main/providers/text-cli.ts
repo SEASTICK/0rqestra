@@ -107,7 +107,16 @@ export const KIMI: TextCliSpec = {
   // "Prompt turn ended with reason: failed", so the model that every Kimi Code membership has is tried instead.
   fallback: { when: /turn ended with reason:\s*failed|model.*(not (available|found|supported)|unavailable)/i, model: "kimi-code/kimi-for-coding" },
   chatArgs: (model, prompt) => ["--prompt", prompt, "--output-format", "text", ...(model && model !== "default" ? ["--model", model] : [])],
-  localLogin: () => null,
+  // `kimi login` keeps the sign-in in its share folder (~/.kimi, or KIMI_SHARE_DIR) as credentials/kimi-code.json.
+  // A missing file proves nothing (older versions kept it in the keychain), so only a present one counts.
+  localLogin: (env) => {
+    const dir = env.KIMI_SHARE_DIR || path.join(home(env), ".kimi");
+    try {
+      return fs.statSync(path.join(dir, "credentials", "kimi-code.json")).size > 0 ? { who: null } : null;
+    } catch {
+      return null;
+    }
+  },
   notSignedIn: /not (logged|signed) in|\/login|kimi login|authenticat|unauthori[sz]ed|\b401\b|api key|credential|no (provider|model)|please (log|sign) in/i,
   quota: /rate.?limit|quota|usage limit|too many requests|\b429\b|insufficient|exceeded|membership/i,
   signInText: "In the window that opens, follow the Kimi sign-in (a browser opens with a code to confirm). Then close it.",
