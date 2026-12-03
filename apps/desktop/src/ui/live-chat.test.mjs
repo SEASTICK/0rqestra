@@ -931,6 +931,9 @@ describe('several AIs work at the same time', () => {
     const builders = out.graph.nodes.filter((n) => n.role === 'Builder');
     expect(builders.map((n) => n.name)).toEqual(['Skribent', 'Skribent 2']);
     expect(new Set(builders.map((n) => n.agent?.tool)).size).toBe(2);
+    // The Manager named Skribent for both side-by-side tasks: the second one is spread, so Skribent 2 can take it.
+    const named = teamForPlan({ nodes: [manager], edges: [] }, { ...plan, tasks: plan.tasks.map((x) => ({ ...x, agent: 'Skribent' })) }, [ready('claude'), ready('codex')], () => `y${i++}`);
+    expect(named.plan.tasks.map((x) => x.agent ?? null)).toEqual(['Skribent', null, 'Skribent']);
     // With one AI connected, one builder is enough: it can do the tasks itself.
     const one = teamForPlan({ nodes: [manager], edges: [] }, plan, [ready('claude')], () => `x${i++}`);
     expect(one.graph.nodes.filter((n) => n.role === 'Builder')).toHaveLength(1);

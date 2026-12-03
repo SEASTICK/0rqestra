@@ -1025,9 +1025,8 @@ export function planTeam(value) {
 
 export const madeByApp = (n) => n.role !== 'Manager' && !n.profileId && (n.auto === true || STARTER_NAMES[n.id] === n.name);
 
-// The most tasks of one role that can run at the same time: tasks at the same step of the plan (the same number of
-// tasks before them through dependsOn).
-export function parallelWidth(tasks, role) {
+// Each task's step in the plan: how many tasks come before it through dependsOn. Tasks at the same step can run at once.
+function stepOf(tasks) {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const depth = new Map();
   const depthOf = (t, seen = new Set()) => {
@@ -1038,6 +1037,14 @@ export function parallelWidth(tasks, role) {
     depth.set(t.id, d);
     return d;
   };
+  for (const t of tasks) depthOf(t);
+  return depth;
+}
+
+// The most tasks of one role that can run at the same time.
+export function parallelWidth(tasks, role) {
+  const depth = stepOf(tasks);
+  const depthOf = (t) => depth.get(t.id) ?? 0;
   const count = new Map();
   for (const t of tasks) if (t.role === role) { const d = depthOf(t); count.set(d, (count.get(d) ?? 0) + 1); }
   return Math.max(0, ...count.values());
@@ -1096,7 +1103,21 @@ export function teamForPlan(graph, plan, statuses, makeId = (i) => `a${Date.now(
     ...(manager ? added.map((a) => ({ id: `e-${a.id}`, from: manager.id, to: a.id })) : []),
   ];
   const { graph: withTools } = autoTeam({ ...graph, nodes: [...kept, ...added], edges }, statuses);
-  const tasks = (plan.tasks || []).map((t) => (t.agent && rename.has(t.agent.toLowerCase()) ? { ...t, agent: rename.get(t.agent.toLowerCase()) } : t));
+  const renamed = (plan.tasks || []).map((t) => (t.agent && rename.has(t.agent.toLowerCase()) ? { ...t, agent: rename.get(t.agent.toLowerCase()) } : t));
+  // A plan that names one agent for several tasks that run at the same time keeps that agent on the first of them;
+  // the others are spread over the role's agents, so a second AI takes one instead of waiting.
+  const levels = stepOf(renamed);
+  const taken = new Set();
+  const roleCount = (role) => withTools.nodes.filter((n) => n.role === role).length;
+  const tasks = renamed.map((t) => {
+    if (!t.agent || roleCount(t.role) < 2) return t;
+    const key = `${levels.get(t.id)}|${t.agent.toLowerCase()}`;
+    if (!taken.has(key)) { taken.add(key); return t; }
+    const rest = { ...t };
+    delete rest.agent;
+    delete rest.why;
+    return rest;
+  });
   return { graph: withTools, plan: { ...plan, tasks }, added: added.map((a) => a.id), removed };
 }
 

@@ -513,3 +513,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .nav-project{border-radius:10px;transition:background-color .12s}
 .nav-project:not(.nav-project-current):hover{background:var(--shell-hover);--shared-mark-ring:var(--shell-hover)}
 .nav-project>.project-button:hover{filter:none}
+/* Like Claude's sidebar: a project's pin and ⋯ take no room until the row is hovered, focused or open, so the
+   name gets the whole width. A pinned project keeps its pin, and an open menu keeps its button. */
+.nav-project:not(:hover):not(:focus-within):not(.nav-project-current)>.nav-row-pin:not(.is-pinned),
+.nav-project:not(:hover):not(:focus-within):not(.nav-project-current)>.project-menu:not(:has([aria-expanded="true"])){display:none}
