@@ -131,12 +131,12 @@ describe("desktop Live Sync client with the Live Event Server", () => {
     bob.c.setProjects([P1]);
     await until(() => live(alice) && live(bob), 5000, "both live");
 
-    const sent = await alice.c.publishTest(P1, "Hej från Alice");
+    const sent = await publishWhenLive(alice, P1, "Hej från Alice");
     expect(sent.seq).toBe(1);
     await until(() => bob.events.length === 1, 3000, "Bob receives");
     expect(bob.events[0]).toMatchObject({ projectId: P1, message: "Hej från Alice", senderId: ALICE, seq: 1 });
 
-    await bob.c.publishTest(P1, "Hej Alice");
+    await publishWhenLive(bob, P1, "Hej Alice");
     await until(() => alice.events.length === 1, 3000, "Alice receives");
     expect(alice.events[0]).toMatchObject({ message: "Hej Alice", senderId: BOB });
     expect(alice.events).toHaveLength(1);
@@ -196,7 +196,7 @@ describe("desktop Live Sync client with the Live Event Server", () => {
     // The dead connection from before the outage is dropped by the server's heartbeat; the new one
     // holds no subscription.
     await until(() => JSON.stringify(bobConnections()) === JSON.stringify([{ userId: BOB, projects: [] }]), 3000, "only the new connection, unsubscribed");
-    await alice.c.publishTest(P1, "not for Bob");
+    await publishWhenLive(alice, P1, "not for Bob");
     await new Promise((r) => setTimeout(r, 300));
     expect(bob.events).toEqual([]);
     await expect(bob.c.publishTest(P1, "let me back")).rejects.toThrow("not_connected");
