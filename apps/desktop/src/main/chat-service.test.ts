@@ -200,15 +200,15 @@ describe("Auto picks the model", () => {
 });
 
 describe("the Manager builds with its team, not in the chat", () => {
-  it("tells a project's Manager to plan, and to ask for a team when there is none", async () => {
+  it("tells a project's Manager to plan and to choose the team when there is none", async () => {
     const { buildPrompt } = await import("./providers/history.js");
     const empty = buildPrompt([], "Bygg en matlogg", []);
     expect(empty).toContain("Never write a whole program");
-    expect(empty).toContain("no agents yet");
-    expect(empty).toContain("Create the team");
+    expect(empty).toContain("No agents yet");
+    expect(empty).toContain("\"team\"");
     const general = buildPrompt([], "Vad är en loop?");
     expect(general).toContain("This is Ask anything");
-    expect(general).not.toContain("no agents yet");
+    expect(general).not.toContain("No agents yet");
   });
 });
 

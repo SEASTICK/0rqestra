@@ -36,7 +36,7 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
   if (!api || !options) {
     return <div className="share-dialog">
       <h2 id="dialog-title">Access to “{project.name}”</h2>
-      <p className="fr-muted">Only you have this project. Sign in to your 0rqestra account (profile menu) to share it with friends and choose what each of them may do.</p>
+      
       <div className="share-actions"><button type="button" className="fr-secondary" onClick={onClose}>Close</button></div>
     </div>;
   }
@@ -95,7 +95,7 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
 
     {(
       <section className="share-body" role="tabpanel" aria-label="Invite a friend">
-        {friends.length === 0 ? <p className="fr-muted">No friends yet. Add one on the Friends page first.</p> : (
+        {friends.length === 0 ? <p className="fr-muted">No friends yet.</p> : (
           <ul className="share-choices" role="radiogroup" aria-label="Friends">
             {friends.map((f) => (
               <li key={f.userId}>
@@ -115,7 +115,7 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
           <label className="fr-field">Shared project name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={80}/></label>
         </div>}
         {friend && <p className="share-summary">Invite <strong>{friendLabel(friend).name}</strong> to <strong>{linked ? linked.project.name : (name.trim() || project.name)}</strong>{(linked ? linked.project.repo : repoReady ? selection.repo : null) ? ` · github.com/${repoName(linked ? linked.project.repo : selection.repo)}` : ''}. They can accept the next time they open 0rqestra; they do not need to be online now.</p>}
-        {!pending && !friend && friends.length > 0 && <p className="share-why" role="note">Choose the friend to invite.</p>}
+        
         <div className="share-actions">
           <button type="button" className="fr-primary" disabled={pending || !friend} onClick={sendInvite}>Send invitation</button>
           <button type="button" className="fr-secondary" onClick={onClose}>Close</button>

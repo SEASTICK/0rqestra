@@ -8,7 +8,7 @@ import { adapterOf, isConnectionId, isToolId, PROVIDER_IDS, type AdapterSet, typ
 
 // Model ids: a connection's may have a slash (hosted models) and never reach a command line.
 const modelPattern = (tool: unknown) => (isConnectionId(tool) ? MODEL_ID : MODEL_NAME);
-import { directPlan, missingProjectFiles, parsePlan, type Plan } from "./plan";
+import { directPlan, missingProjectFiles, parsePlan, TEAM_ROLES, type Plan } from "./plan";
 import { agentsFor, reviewerFor, TeamRun, type TeamAgent, type TeamEvent } from "./runner";
 import { toolLabel, type TaskReason } from "./recovery";
 import { MODEL_ID } from "../connections/openai-compatible";
@@ -78,11 +78,14 @@ function keepModel<T extends { model?: string }>(task: T, agent: TeamAgent | und
 }
 
 // The Manager may name the agent for a task. A name that matches a working agent with the task's role
-// becomes that task's first agent; any other name is dropped (the role's usual agent does the task).
+// becomes that task's first agent; any other name is dropped. A task without a (valid) name gets its agent when
+// it starts (runner freeFirst, acceptance criteria AC-21): the role's highest-priority agent that is free then, so
+// tasks that run at the same time go to different agents, and different AIs, instead of all to one.
 export function assignAgents(plan: Plan, agents: TeamAgent[]): Plan {
   return {
     ...plan,
     tasks: plan.tasks.map((t) => {
+      if (t.agentId && agents.some((a) => a.id === t.agentId)) return keepModel(t, agents.find((a) => a.id === t.agentId));
       if (!t.agent) return keepModel(t, agents.filter((a) => a.role === t.role).sort((a, b) => a.priority - b.priority)[0]);
       const match = agents.find((a) => a.role === t.role && a.name.toLowerCase() === t.agent!.toLowerCase());
       if (match) return keepModel({ ...t, agent: match.name, agentId: match.id }, match);
@@ -345,7 +348,8 @@ export class TeamService {
     if (last?.type !== "completed") throw new Error(`${planner!.name} gave no answer.`);
     const { summary, value } = extractPlan(last.text);
     // The Planner's usage, so the run can show what planning cost (Stage 3).
-    return { plan: assignAgents(parsePlan(value, [...new Set(agents.map((a) => a.role))]), agents), summary, usage: last.usage ?? null };
+    // The Planner may choose the team for the work: its roles are allowed, the window creates those agents before the start.
+    return { plan: assignAgents(parsePlan(value, [...new Set([...agents.map((a) => a.role), ...TEAM_ROLES])]), agents), summary, usage: last.usage ?? null };
   }
 
   stopPlan(requestId: unknown): boolean {

@@ -72,7 +72,7 @@ export function FolderMenu({ children, className = 'button', disabled = false, k
           {(browse || items !== null) && shown.length === 0 && <p className="folder-menu-note">{q ? 'No folder matches.' : browse?.folder ? 'No folders inside. Use this folder, or go back.' : gitOnly ? 'No git checkouts found in the usual places. Browse folders below.' : 'No folders found in the usual places. Browse folders below.'}</p>}
           {shown.map((f) => row(f, true))}
           {error && <p className="folder-menu-note" role="alert">{error}</p>}
-          {!browse && <button type="button" role="menuitem" className="folder-menu-item folder-menu-other" onClick={startBrowsing}><strong>Browse folders…</strong><small>Go through the folders on this computer here in 0rqestra</small></button>}
+          {!browse && <button type="button" role="menuitem" className="folder-menu-item folder-menu-other" onClick={startBrowsing}><strong>Browse folders…</strong></button>}
         </div>,
         // On the page itself, so no panel around the button can clip it.
         document.body,

@@ -119,6 +119,11 @@ describe("finding the official tools", () => {
     expect(findBinary("claude", winEnv({ Path: path.dirname(desktop) }), "win32")).toBeNull();
   });
 
+  it("skips VS Code's copilot launcher, which is not the real Copilot CLI", () => {
+    const shim = touch(path.join(local, "Programs", "Microsoft VS Code", "bin", "copilot-shim", "copilot.exe"));
+    expect(findBinary("copilot", winEnv({ Path: path.dirname(shim) }), "win32")).toBeNull();
+  });
+
   it("lists macOS install folders", () => {
     const dirs = officialLocations("claude", { HOME: "/Users/a" }, "darwin").map((l) => l.dir.replace(/\\/g, "/"));
     expect(dirs).toEqual(expect.arrayContaining(["/Users/a/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]));

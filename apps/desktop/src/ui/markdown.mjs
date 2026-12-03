@@ -17,8 +17,19 @@ function cells(line) {
   return s.split(/(?<!\\)\|/).map((c) => parseInline(c.trim().replace(/\\\|/g, '|')));
 }
 
-export function parseBlocks(text) {
-  const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
+// Notes for the writers, not the reader: HTML comments (the values they wrap stay) and blocks marked for the
+// Markdown version only. An unclosed comment (a reply still being written) hides the rest until it closes.
+// Code blocks keep theirs.
+export function stripNotes(text) {
+  return String(text ?? '').replace(/\r\n?/g, '\n').split(/(^```[^\n]*\n[\s\S]*?^```[^\n]*$)/m).map((part, i) => (i % 2 ? part : part
+    .replace(/<!--\s*(endast|only)[-_ ]md\s*-->[\s\S]*?<!--\s*\/\s*(endast|only)[-_ ]md\s*-->/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<!--[\s\S]*$/, '')
+    .replace(/[ \t]+\n/g, '\n'))).join('');
+}
+
+export function parseBlocks(text, nested = false) {
+  const lines = (nested ? String(text ?? '') : stripNotes(text)).replace(/\r\n?/g, '\n').split('\n');
   const blocks = [];
   let i = 0;
   const paragraph = [];
@@ -67,7 +78,7 @@ export function parseBlocks(text) {
       flush();
       const body = [];
       while (i < lines.length && QUOTE.test(lines[i])) body.push(QUOTE.exec(lines[i++])[1]);
-      blocks.push({ type: 'quote', blocks: parseBlocks(body.join('\n')) });
+      blocks.push({ type: 'quote', blocks: parseBlocks(body.join('\n'), true) });
       continue;
     }
     const bullet = BULLET.exec(line);
@@ -91,14 +102,22 @@ export function parseBlocks(text) {
         if (items.length && !lines[i].trim() && i + 1 < lines.length && /^\s{2,}\S/.test(lines[i + 1])) { items[items.length - 1].lines.push(''); i += 1; continue; }
         break;
       }
-      blocks.push({ type: 'list', ordered: isOrdered, start: items[0]?.start ?? 1, items: items.map((it) => parseBlocks(it.lines.join('\n'))) });
+      blocks.push({ type: 'list', ordered: isOrdered, start: items[0]?.start ?? 1, items: items.map((it) => parseBlocks(it.lines.join('\n'), true)) });
       continue;
     }
     paragraph.push(line);
     i += 1;
   }
   flush();
-  return blocks;
+  // A picture on its own line is a figure; the caption the writer often repeats under it is shown once.
+  const out = [];
+  for (const b of blocks) {
+    if (b.type === 'paragraph' && b.inline.length === 1 && b.inline[0].t === 'image') { out.push({ type: 'figure', alt: b.inline[0].alt, src: b.inline[0].src }); continue; }
+    const prev = out[out.length - 1];
+    if (prev?.type === 'figure' && b.type === 'paragraph' && prev.alt && b.inline.map((p) => p.v ?? '').join('').trim() === prev.alt.trim()) continue;
+    out.push(b);
+  }
+  return out;
 }
 
 // Inline parts: text, **bold**, *italic*, ~~struck~~, `code`, $math$ and [links](url).
@@ -117,6 +136,7 @@ export function parseInline(text) {
     if ((m = /^(\*\*|__)(?=\S)([\s\S]*?\S)\1/.exec(rest))) { push({ t: 'bold', c: parseInline(m[2]) }); i += m[0].length; continue; }
     if ((m = /^~~(?=\S)([\s\S]*?\S)~~/.exec(rest))) { push({ t: 'strike', c: parseInline(m[1]) }); i += m[0].length; continue; }
     if ((m = /^(\*|_)(?=\S)([\s\S]*?\S)\1(?![*_\w])/.exec(rest)) && (s[i] === '*' || !/\w/.test(s[i - 1] ?? ''))) { push({ t: 'italic', c: parseInline(m[2]) }); i += m[0].length; continue; }
+    if ((m = /^!\[([^\]\n]{0,300})\]\(<?([^)\s>]{1,2000})>?(?:\s+"[^"]*")?\)/.exec(rest))) { push({ t: 'image', alt: m[1], src: m[2] }); i += m[0].length; continue; }
     if ((m = /^\[([^\]\n]{1,300})\]\(([^)\s]{1,2000})\)/.exec(rest))) { push({ t: 'link', c: parseInline(m[1]), href: m[2] }); i += m[0].length; continue; }
     if ((m = /^https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]/.exec(rest)) && !/\w/.test(s[i - 1] ?? '')) { push({ t: 'link', c: [{ t: 'text', v: m[0] }], href: m[0] }); i += m[0].length; continue; }
     buf += s[i];

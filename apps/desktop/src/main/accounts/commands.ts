@@ -49,7 +49,8 @@ const INSTALL_SCRIPT: Record<ProviderId, { ps: string; sh: string; docs: string 
     sh: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
   },
   copilot: {
-    ps: "winget install --id GitHub.Copilot",
+    // Run hidden, winget would wait for a yes to its source terms that nobody can give; the flags give it.
+    ps: "winget install --id GitHub.Copilot -e --accept-source-agreements --accept-package-agreements --disable-interactivity",
     docs: "winget install --id GitHub.Copilot",
     sh: "curl -fsSL https://gh.io/copilot-install | bash",
   },
@@ -62,6 +63,13 @@ const INSTALL_SCRIPT: Record<ProviderId, { ps: string; sh: string; docs: string 
 
 const SIGN_IN_ARGS: Record<ProviderId, string> = { claude: "auth login", codex: "login", gemini: "", copilot: "login", kimi: "login" };
 const TOOL: Record<ProviderId, string> = { claude: "claude", codex: "codex", gemini: "agy", copilot: "copilot", kimi: "kimi" };
+
+// The sign-in command 0rqestra can run without a window: the tool and its fixed arguments. Antigravity asks its
+// questions in a full-screen view, so it has none and keeps the terminal window.
+export function signInCommand(provider: ProviderId): { tool: string; args: string[] } | null {
+  if (provider === "gemini") return null;
+  return { tool: TOOL[provider], args: SIGN_IN_ARGS[provider].split(" ").filter(Boolean) };
+}
 
 const psQuote = (s: string) => `'${s.replace(/'/g, "''")}'`;
 const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;

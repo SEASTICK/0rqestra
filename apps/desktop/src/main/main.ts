@@ -6,6 +6,7 @@ import { runSmoke } from "./smoke";
 import { registerUpdateIpc, startUpdater } from "./update";
 import { setWorkFolder, createAdapters, registerChatIpc } from "./chat-ipc";
 import { registerTeamIpc } from "./team/team-ipc";
+import { registerDocsIpc } from "./docs/docs-ipc";
 import { registerCapabilitiesIpc } from "./capabilities/capabilities-ipc";
 import { createConnectionService, registerConnectionsIpc } from "./connections/connections-ipc";
 import { registerAccountsIpc } from "./accounts/accounts-ipc";
@@ -166,6 +167,11 @@ setSeedFolder((id) => workspaces.resolver.resolve(id, "direct").dir);
 // folder on this computer (a school report) can still use it (workspace/resolver.ts).
 setWorkFolder((id) => ensureDir(workspaces.dir(id, "direct")));
 registerCanvasIpc(isFromMainWindow, () => mainWindow, (id) => workspaces.dir(id, "direct"));
+// Documents look for their images in the project's own folder (when it has one) and its folder in the app.
+registerDocsIpc(isFromMainWindow, () => mainWindow, (id) => {
+  const r = workspaces.resolver.resolve(id, "direct");
+  return r.source === "app" ? null : r.dir;
+});
 registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId));
 
 if (!smoke) {

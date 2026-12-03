@@ -84,7 +84,7 @@ export interface Limits {
 export const OUTPUT_CHARS = 12_000;
 export const OUTPUT_EVERY_MS = 400;
 
-export const DEFAULT_LIMITS: Limits = { maxCalls: 25, maxAttempts: 3, maxParallel: 3, contextChars: 60_000 };
+export const DEFAULT_LIMITS: Limits = { maxCalls: 25, maxAttempts: 3, maxParallel: 4, contextChars: 60_000 };
 // A panel task: more rounds, and room for every reviewer's request in each of them.
 export const PANEL_ROUNDS = 4;
 
@@ -168,6 +168,8 @@ export class TeamRun {
   private readonly exhausted = new Map<ToolId, number | null>();
   // An agent the user chose to continue a task with (Retry with a backup).
   private readonly pin = new Map<string, string>();
+  // Which agent each running task is with now, so a task the plan spread to a busy agent starts on an idle one.
+  private readonly workingOn = new Map<string, string>();
   // Tasks restored after a restart that continue from their checkpoint.
   private readonly resumed = new Set<string>();
 
@@ -299,16 +301,21 @@ export class TeamRun {
     // Spread the subscriptions: a task meant for an agent whose tool is nearly used up starts on an agent
     // with the same role whose tool has clearly more left, before the limit stops it halfway.
     const balanced = balanceWorkers(listed, this.o.usageLeft?.() ?? {});
-    const workers = balanced.workers;
+    const workers = freeFirst(balanced.workers, task, new Set(this.workingOn.values()), this.exhausted);
     if (balanced.note) this.notices.push(`Task ${task.id}: ${balanced.note}`);
+    if (workers[0]) this.workingOn.set(task.id, workers[0].id);
     // A direct request (no plan, no handoff) may touch any file, so its agent reads the project (up to the limit).
     const existing = task.open ? listFiles(workspace) : [];
-    const openContext = task.open ? readFiles(workspace, existing, this.limits.contextChars) : [];
+    // Gemini, Copilot and Kimi take the prompt on the command line, which holds less: an agent that may do this task on
+    // one of them gets less of the project in its first prompt (the rest when it asks, like any agent).
+    const tries = task.panel ? Math.max(this.limits.maxAttempts, PANEL_ROUNDS) : this.limits.maxAttempts;
+    const budget = contextBudget(workers.slice(0, tries), this.limits.contextChars);
+    const openContext = task.open ? readFiles(workspace, existing, budget) : [];
     // The handoff, with its references resolved now that the tasks before it have finished. A
     // reference that cannot be resolved stops the task here: no agent is asked without it.
     // A discovery task may get files from the code graph as references first (no model call).
     await this.useGraph(task, workers[0]);
-    const resolved = resolveHandoff(plan, task, workspace, this.outputs, this.limits.contextChars);
+    const resolved = resolveHandoff(plan, task, workspace, this.outputs, budget);
     this.addGraphSource(task, resolved);
     this.addResearchedFiles(task, resolved);
     if (resolved.problems.length) {
@@ -343,6 +350,7 @@ export class TeamRun {
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       // A retry goes to the next agent with the same role, if there is one (escalation by priority).
       const worker = pinned ?? workers[(attempt - 1) % workers.length]!;
+      this.workingOn.set(task.id, worker.id);
       tried.add(worker.id);
       // Its tool's usage limit was already reported in this run: switch without spending a request.
       if (this.exhausted.has(worker.tool)) {
@@ -715,7 +723,7 @@ export class TeamRun {
         resolved.provided.push(await this.computerNeed(task, worker, { ...need, kind: "computer" }));
         continue;
       }
-      const r = resolveNeed(plan, task, need, workspace, briefs, this.limits.contextChars);
+      const r = resolveNeed(plan, task, need, workspace, briefs, contextBudget([worker], this.limits.contextChars));
       if (r.kind === "provided") resolved.provided.push(`You asked for ${r.label}${need.why ? ` (${need.why})` : ""}:\n${r.content}`);
       else if (r.kind === "refused") {
         resolved.provided.push(`Not given: ${r.message}${need.kind === "question" || need.kind === "finding" ? " Do not ask this again: decide it yourself with the facts you have, state your assumption under \"unresolved\" in your brief, and deliver." : ""}`);
@@ -765,7 +773,7 @@ export class TeamRun {
   async start(): Promise<void> {
     const { plan, agents, emit } = this.o;
     const assignments = plan.tasks.map((t) => {
-      const agent = agentsFor(t.role, agents)[0];
+      const agent = (t.agentId ? agents.find((a) => a.id === t.agentId) : undefined) ?? agentsFor(t.role, agents)[0];
       return { id: t.id, title: t.title, role: t.role, agentId: agent?.id ?? "", agentName: agent?.name ?? "", deliverables: t.deliverables };
     });
     emit({ type: "run-started", tasks: assignments });
@@ -854,7 +862,7 @@ export class TeamRun {
                   ? { kind: "limit", title: "The run reached its limit of agent requests before this task passed.", detail: failure }
                   : { kind: "unknown", title: "The task stopped with an error the app did not expect.", detail: failure });
               }
-            }).finally(() => running.delete(t.id));
+            }).finally(() => { running.delete(t.id); this.workingOn.delete(t.id); });
             running.set(t.id, job);
           }
         }
@@ -896,6 +904,23 @@ function withComputer(prompt: string, access: string | null | undefined): string
 
 // The agent a task starts on, given how much each tool has left: the first agent keeps the task unless
 // its tool has under 25% left and another agent with the same role has at least 30 points more.
+// Same-role selection (acceptance criteria AC-21): a task starts on the highest-priority agent of its role that is
+// free right now, so tasks that run at the same time go to different agents (and AIs). When every one is busy it
+// stays with the first. A task the Manager or the user gave to one agent keeps that agent.
+export function freeFirst(workers: TeamAgent[], task: PlanTask, busy: Set<string>, exhausted: Map<string, unknown>): TeamAgent[] {
+  const first = workers[0];
+  if (!first || task.agent || task.open || !busy.has(first.id)) return workers;
+  const free = workers.find((w) => !busy.has(w.id) && w.ready !== false && !exhausted.has(w.tool));
+  return free ? [free, ...workers.filter((w) => w.id !== free.id)] : workers;
+}
+
+// Tools that take the prompt on the command line (about 24 000 characters on Windows) instead of on stdin.
+export const SHORT_PROMPT_TOOLS = new Set(["gemini", "copilot", "kimi"]);
+export const SHORT_CONTEXT_CHARS = 14_000;
+export function contextBudget(workers: { tool: string }[], full: number): number {
+  return workers.some((w) => SHORT_PROMPT_TOOLS.has(w.tool)) ? Math.min(full, SHORT_CONTEXT_CHARS) : full;
+}
+
 export function balanceWorkers(workers: TeamAgent[], left: Partial<Record<string, number>>): { workers: TeamAgent[]; note: string | null } {
   const first = workers[0];
   if (!first || workers.length < 2) return { workers, note: null };

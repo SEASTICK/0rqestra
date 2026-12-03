@@ -1,7 +1,7 @@
 // The Manager's plan, and the team working on it, as cards in the chat.
 import React, { useEffect, useState } from 'react';
 import { ActivityLog, Working } from './Activity.jsx';
-import { directReply, elapsed, planTools, runUsage, textParts, TOOL_LABEL } from './live-chat.mjs';
+import { directReply, elapsed, runUsage, TEAM_ROLES, textParts, TOOL_NAMES, workingNow } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 
 const STATUS_LABEL = {
@@ -45,36 +45,30 @@ function Coordination({ coordination, onRecheck, onReplan }) {
 }
 
 export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan }) {
-  const missing = [...new Set(assignments.filter((t) => !t.agent).map((t) => t.role))];
+  // Roles the app cannot create (only the plan's team roles are made automatically) and no agent has.
+  const missing = [...new Set(assignments.filter((t) => !t.agent && !TEAM_ROLES.includes(t.role)).map((t) => t.role))];
+  const [details, setDetails] = useState(false);
+  const inTeam = (name) => (plan.team || []).some((m) => m.name.toLowerCase() === String(name).toLowerCase());
+  const who = (t) => (t.planned && inTeam(t.planned) ? t.planned : t.agent?.name || t.planned || (plan.team || []).find((m) => m.role === t.role)?.name || t.role);
   const coord = coordination?.result?.kind;
   return (
     <div className="plan-card" role="group" aria-label="Plan">
-      <div className="plan-head"><span className="plan-eyebrow">{plannedBy ? `PLAN BY ${plannedBy.toUpperCase()}` : 'PLAN'}</span><strong>{plan.goal}</strong>{summary && <small className="plan-summary">{summary}</small>}</div>
-      {planTools(assignments).length > 1 && <div className="plan-together">{[...new Set(assignments.map((x) => x.agent?.tool).filter(Boolean))].map((t) => <span key={t} className={`tool-chip tool-${t}`}>{TOOL_LABEL[t] || t}</span>)}<span>work together on this plan — the Manager chose who does what.</span></div>}
-      {plan.products?.length > 0 && <div className="plan-products"><span>Products</span>{plan.products.map((p) => <span key={p.id} className="plan-product"><strong>{p.name}</strong>{p.folder ? <code>{p.folder}/</code> : null}</span>)}</div>}
+      <div className="plan-head"><span className="plan-eyebrow">{plannedBy ? `Plan by ${plannedBy}` : 'Plan'}</span><strong>{plan.goal}</strong></div>
       <ol className="plan-tasks">
         {assignments.map((t) => (
           <li key={t.id} className="plan-task">
-            <div className="plan-task-main">
-              <strong>{t.title}</strong>
-              <span className={`plan-agent ${t.agent ? '' : 'is-missing'}`}>{t.role} · {t.agent ? t.agent.name : 'no working agent'}{t.agent?.tool && <span className={`tool-chip tool-${t.agent.tool}`}>{TOOL_LABEL[t.agent.tool] || t.agent.tool}{t.runsOn ? ` · ${t.runsOn}` : ''}</span>}</span>
-            </div>
-            {t.panel && <div className="plan-panel">Reviewed by every connected AI at once, until all approve</div>}
-            <More>
-              {t.chosen && t.why && <div className="plan-why">Why {t.agent.name}: {t.why}</div>}
-              <div className="plan-task-goal">{t.goal}</div>
-              <div className="plan-files">{t.deliverables.map((d) => <code key={d}>{d}</code>)}{t.dependsOn.length > 0 && <span>after {t.dependsOn.join(', ')}</span>}</div>
-            </More>
+            <div className="plan-task-main"><strong>{t.title}</strong><span className="plan-agent">{who(t)}</span></div>
+            {details && <div className="plan-task-goal">{t.goal}</div>}
           </li>
         ))}
       </ol>
       {!startedRunId && <Coordination coordination={coordination} onRecheck={onRecheck} onReplan={onReplan}/>}
       <div className="plan-actions">
-        {onAutoStart && <label className="plan-auto" title="Plans in this project start as soon as they are made"><input type="checkbox" checked={autoStart} onChange={(e) => onAutoStart(e.target.checked)}/> Start plans automatically</label>}
-        {missing.length > 0 && <span className="plan-warning">Set an agent on Claude Code, Codex, Gemini, Copilot or Kimi for: {missing.join(', ')}</span>}
-        {missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Open team tree</button>}
+        <button type="button" className="show-more" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? 'Less' : 'Details'}</button>
+        {onAutoStart && !startedRunId && <label className="plan-auto" title="Plans in this project start as soon as they are made"><input type="checkbox" checked={autoStart} onChange={(e) => onAutoStart(e.target.checked)}/> Start automatically</label>}
+        {missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Set up {missing.join(', ')}</button>}
         {startedRunId
-          ? <span className="plan-started">Started — the team's progress is below.</span>
+          ? <span className="plan-started">Started</span>
           : <button type="button" className="shell-button primary" disabled={busy || missing.length > 0 || coord === 'blocked'} onClick={onStart}>{coord === 'blocked' ? 'Waiting for files' : coord === 'warn' ? 'Start anyway' : 'Start'}</button>}
       </div>
     </div>
@@ -96,7 +90,7 @@ function UsageDetails({ run }) {
   );
 }
 
-const TOOL_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' };
+const TOOL_NAME = TOOL_NAMES;
 
 // Why a failed or blocked task stopped (main/team/recovery.ts). Runs saved before reasons existed
 // get one from the task's note, so they still show what the app saw and offer the Manager's help.
@@ -178,7 +172,7 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
 // applied, and how many of them this run's review could still apply.
 export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPreview, onUndo, onReview, changes, recovery, toolOf = () => null }) {
   const running = run.status === 'running';
-  const tokens = run.usage && (run.usage.inputTokens || run.usage.outputTokens) ? ` · ${run.usage.inputTokens} in · ${run.usage.outputTokens} out tokens` : '';
+  const now = workingNow(run, toolOf);
   return (
     <div className={`team-card team-${run.status}`} role="status" aria-live="polite">
       <div className="team-head">
@@ -195,40 +189,37 @@ export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPre
             <span className={`team-chip chip-${t.status}`}>{STATUS_LABEL[t.status] || t.status}</span>
             <div className="team-task-main">
               <strong>{t.title}</strong>
-              <span>{t.role}{t.agentId || t.plannedAgentId ? ` · ${nameOf(t.agentId || t.plannedAgentId)}` : ''}{toolOf(t.agentId || t.plannedAgentId) && <span className={`tool-chip tool-${toolOf(t.agentId || t.plannedAgentId)}`}>{TOOL_LABEL[toolOf(t.agentId || t.plannedAgentId)]}</span>}{t.attempt > 1 ? ` · attempt ${t.attempt}` : ''}</span>
-              {t.note && <small className="team-note-short" title={t.note}>{t.note}</small>}
-              <More>
+              {(t.agentId || t.plannedAgentId) && <span>{nameOf(t.agentId || t.plannedAgentId)}{toolOf(t.agentId || t.plannedAgentId) ? ` · ${TOOL_NAME[toolOf(t.agentId || t.plannedAgentId)] || toolOf(t.agentId || t.plannedAgentId)}` : ''}</span>}
+              {(t.note || t.files.length > 0 || t.brief?.summary) && <More label="Details">
+              {t.note && <small className="team-note-full">{t.note}</small>}
               {(t.skills || []).filter((s) => s.loaded.length || s.refused.length).map((s) => <small key={`${s.agentId}-${s.kind}`} className="team-skills">
                 {s.kind === 'review' ? 'Review' : 'Work'} · {nameOf(s.agentId)}: {s.loaded.length ? `skills loaded: ${s.loaded.map((x) => x.name).join(', ')}` : 'no skills loaded'}{s.refused.length ? ` · not available to this agent: ${s.refused.join(', ')}` : ''}
               </small>)}
               {t.brief?.summary && <small className="team-brief">{t.brief.summary}{t.brief.unresolved?.length ? ` · Open: ${t.brief.unresolved.slice(0, 2).join('; ')}` : ''}</small>}
               {t.review && !t.review.approved && t.review.problems.length > 0 && <small className="team-problems">Review: {t.review.problems.slice(0, 3).join(' · ')}</small>}
               {t.files.length > 0 && <div className="plan-files">{t.files.map((f) => <code key={f.path}>{f.path}</code>)}</div>}
-              {t.note && <small className="team-note-full">{t.note}</small>}
-              </More>
+              {toolOf(t.agentId || t.plannedAgentId) && <small className="team-skills">Runs on {TOOL_NAME[toolOf(t.agentId || t.plannedAgentId)] || toolOf(t.agentId || t.plannedAgentId)}{t.attempt > 1 ? ` · attempt ${t.attempt}` : ''}</small>}
+              </More>}
               {(t.switches || []).map((sw, i) => <p key={`sw-${i}`} className="task-switch" role="status">{switchText(sw)}{resetText(sw.resetsAt) ? ` ${resetText(sw.resetsAt)}` : ''}</p>)}
               {!running && taskReason(t) && <TaskRecovery key={`${t.id}-${run.retriedAt || 0}`} run={run} task={t} reason={taskReason(t)} nameOf={nameOf} recovery={recovery} onReplan={onReplan}/>}
             </div>
           </li>
         ))}
       </ul>
-      <ActivityLog run={run} nameOf={nameOf} />
       {run.summary && <p className="team-summary">{run.summary}</p>}
-      <UsageDetails run={run}/>
+      <div className="run-more"><More label="Activity"><ActivityLog run={run} nameOf={nameOf} /><UsageDetails run={run}/></More></div>
 
-      {!running && changes?.pending > 0 && <p className="team-pending">{changes.current > 0
-        ? `${changes.current === 1 ? '1 file' : `${changes.current} files`} from this run ${changes.current === 1 ? 'waits' : 'wait'} to be applied to your folder.${changes.pending > changes.current ? ` ${changes.pending - changes.current} replaced by a later run.` : ''}`
-        : `A later run changed ${changes.pending === 1 ? 'this run’s file' : 'all of this run’s files'} again, so there is nothing left to apply from this card.`}</p>}
-      {run.undone && <p className="team-undone">Changes undone · {[...run.undone.restored, ...run.undone.removed].length === 1 ? '1 file back as it was' : `${[...run.undone.restored, ...run.undone.removed].length} files back as they were`} before this run{run.undone.removed.length ? ` (${run.undone.removed.join(', ')} removed)` : ''}.</p>}
+      {!running && changes?.current > 0 && <p className="team-pending">Changes are ready to apply to your folder.</p>}
+      {run.undone && <p className="team-undone">Changes undone.</p>}
       <div className="team-foot">
-        <span>{run.calls ? `${run.calls} agent request${run.calls === 1 ? '' : 's'}${tokens}` : running ? 'Starting…' : ''}</span>
+        <span>{running ? `${run.tasks.filter((t) => t.status === 'done' || t.status === 'unverified').length} of ${run.tasks.length} done${now.tools > 1 ? ` · ${now.tools} AIs working at the same time` : ''}` : ''}</span>
         <span className="team-actions">
           {running && <button type="button" className="shell-button" onClick={onStop}>Stop</button>}
           {run.status === 'failed' && onReplan && <button type="button" className="shell-button primary" onClick={onReplan}>Ask the Manager to fix it</button>}
-          {onUndo && !running && !run.undone ? <button type="button" className="shell-button" title="Put the files back as they were before this run" onClick={onUndo}>Undo changes</button> : null}
+          {onUndo && !running && !run.undone ? <button type="button" className="shell-button" title="Put the files back as they were before this run" onClick={onUndo}>Undo</button> : null}
           {onReview && !running && changes?.pending > 0 ? <button type="button" className="shell-button primary" onClick={onReview}>Review changes</button> : null}
           {onPreview ? <button type="button" className="shell-button primary" onClick={onPreview}>Open preview</button> : null}
-          {run.files.length > 0 || run.tasks.some((t) => t.files.length) ? <button type="button" className="shell-button" onClick={onOpenFolder}>Open project folder</button> : null}
+          {!onPreview && (run.files.length > 0 || run.tasks.some((t) => t.files.length)) ? <button type="button" className="shell-button" onClick={onOpenFolder}>Open folder</button> : null}
         </span>
       </div>
     </div>

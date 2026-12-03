@@ -2,10 +2,12 @@
 // message box, and a reply from a real model while it is written and after.
 import React, { useEffect, useRef, useState } from 'react';
 import { Working } from './Activity.jsx';
-import { Markdown } from './Markdown.jsx';
-import { liveLabel, splitSteps, stepsLabel } from './work-steps.mjs';
+import { Markdown, MarkdownImages } from './Markdown.jsx';
+import { OpenAs, looksLikeDocument } from './OpenAs.jsx';
+import { stripNotes } from './markdown.mjs';
+import { changesLabel, liveLabel, splitSteps, stepImages, stepsLabel } from './work-steps.mjs';
 import { parseRemember } from './live-chat.mjs';
-import { answersFor, FAILURE_HELP, parsePlan, parsePlanRequest, parseQuestion, readyProviders, usageLine, visibleText } from './live-chat.mjs';
+import { answersFor, parsePlan, parsePlanRequest, parseQuestion, readyProviders, usageLine, visibleText } from './live-chat.mjs';
 
 // Who answers, as a menu like the model menus of Claude and ChatGPT: Auto or one tool, then the level
 // (Auto or one model) and, where the model has it, the effort. Opens upward from the message box.
@@ -46,19 +48,19 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts }) {
       </button>
       {open && <div className="picker-menu" role="menu" aria-label="Who answers">
         <button type="button" role="menuitemradio" aria-checked={auto} onClick={() => { set({ provider: 'auto', model: 'auto', effort: null }); setOpen(false); }}>
-          <span className="picker-text"><strong>Auto</strong><small>{TOOL_INFO.auto}</small></span><Check on={auto} />
+          <span className="picker-text" title={TOOL_INFO.auto}><strong>Auto</strong></span><Check on={auto} />
         </button>
         {ready.map((t) => <button type="button" role="menuitemradio" key={t.provider} aria-checked={target.provider === t.provider} onClick={() => set({ provider: t.provider, model: 'auto', effort: null })}>
-          <span className="picker-text"><strong>{t.name}</strong><small>{TOOL_INFO[t.provider] || ''}</small></span><Check on={target.provider === t.provider} />
+          <span className="picker-text" title={TOOL_INFO[t.provider] || ''}><strong>{t.name}</strong></span><Check on={target.provider === t.provider} />
         </button>)}
         {current && current.models.length > 0 && <>
           <div className="picker-line" />
           <div className="picker-head">{current.name} level</div>
           <button type="button" role="menuitemradio" aria-checked={target.model === 'auto'} onClick={() => { set({ model: 'auto', effort: null }); setOpen(false); }}>
-            <span className="picker-text"><strong>Auto</strong><small>Light for quick questions, stronger for work</small></span><Check on={target.model === 'auto'} />
+            <span className="picker-text"><strong>Auto</strong></span><Check on={target.model === 'auto'} />
           </button>
           {current.models.map((m) => <button type="button" role="menuitemradio" key={m.id} aria-checked={target.model === m.id} onClick={() => { set({ model: m.id, effort: null }); if (!m.efforts.length) setOpen(false); }}>
-            <span className="picker-text"><strong>{m.label}</strong>{modelInfo(m) && <small>{modelInfo(m)}</small>}</span><Check on={target.model === m.id} />
+            <span className="picker-text" title={modelInfo(m) || undefined}><strong>{m.label}</strong></span><Check on={target.model === m.id} />
           </button>)}
         </>}
         {model && model.efforts.length > 0 && <div className="picker-effort" role="group" aria-label="Effort">
@@ -71,17 +73,74 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts }) {
   );
 }
 
-// One run of steps: a quiet line that opens to the list of what it ran, read and changed.
-function WorkSteps({ steps }) {
+// A picture from the project folder (a screenshot the tool took or looked at): small in the chat, big on click.
+function WorkImage({ projectId, path, onOpen }) {
+  const [src, setSrc] = useState(null);
+  useEffect(() => {
+    let live = true;
+    window.orqestra?.chat?.workImage?.(projectId, path).then((url) => { if (live) setSrc(url || null); }).catch(() => {});
+    return () => { live = false; };
+  }, [projectId, path]);
+  if (!src) return null;
+  return <button type="button" className="work-thumb" title={path} aria-label={`Show ${path}`} onClick={(e) => { e.preventDefault(); onOpen(path); }}><img src={src} alt="" /></button>;
+}
+
+function WorkLightbox({ projectId, path, onClose }) {
+  const [src, setSrc] = useState(null);
+  useEffect(() => {
+    let live = true;
+    window.orqestra?.chat?.workImage?.(projectId, path, true).then((url) => { if (live) setSrc(url || null); }).catch(() => {});
+    const key = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', key);
+    return () => { live = false; window.removeEventListener('keydown', key); };
+  }, [projectId, path]);
+  return <div className="lightbox" role="dialog" aria-label={path} onClick={onClose}>
+    {src ? <img src={src} alt={path} onClick={(e) => e.stopPropagation()} /> : <p>Loading…</p>}
+    <div className="lightbox-bar"><span>{path}</span><button type="button" aria-label="Close the picture" onClick={onClose}>×</button></div>
+  </div>;
+}
+
+function Thumbs({ projectId, paths }) {
+  const [open, setOpen] = useState(null);
+  if (!projectId || !paths.length) return null;
+  return <>
+    <span className="work-thumbs">{paths.map((p) => <WorkImage key={p} projectId={projectId} path={p} onOpen={setOpen} />)}</span>
+    {open && <WorkLightbox projectId={projectId} path={open} onClose={() => setOpen(null)} />}
+  </>;
+}
+
+// One run of steps: a quiet line that opens to the list of what it ran, read and changed, with its pictures.
+function WorkSteps({ steps, projectId }) {
   return (
-    <details className="work-steps">
-      <summary><span>{stepsLabel(steps)}</span><span className="work-steps-chevron" aria-hidden="true">›</span></summary>
-      <ul>{steps.map((s, i) => <li key={i}><span className="work-step-verb">{s.verb}</span> {s.detail && <code>{s.detail}</code>}</li>)}</ul>
-    </details>
+    <div className="work-row">
+      <details className="work-steps">
+        <summary><span>{stepsLabel(steps)}</span><span className="work-steps-chevron" aria-hidden="true">›</span></summary>
+        <ul>{steps.map((s, i) => <li key={i}><span className="work-step-verb">{s.verb}</span> {s.detail && <code>{s.detail}</code>}</li>)}</ul>
+      </details>
+      <Thumbs projectId={projectId} paths={stepImages(steps)} />
+    </div>
   );
 }
 
-export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, onShare, onContinueTeam, who: whoGiven = 'Manager' }) {
+// The files that changed, folded like the steps: "Changed 3 files ›".
+function WorkChanges({ changes, projectId }) {
+  const word = { new: 'New', changed: 'Changed', removed: 'Removed' };
+  const images = changes.files.filter((f) => f.change !== 'removed').map((f) => f.path).filter((p) => /\.(png|jpe?g|gif|webp)$/i.test(p)).slice(-4);
+  return (
+    <div className="work-row">
+      <details className="work-steps">
+        <summary><span>{changesLabel(changes)}</span><span className="work-steps-chevron" aria-hidden="true">›</span></summary>
+        <ul>
+          {changes.files.map((f) => <li key={f.path}><span className="work-step-verb">{word[f.change]}</span> <code>{f.path}</code></li>)}
+          {changes.more > 0 && <li>and {changes.more} more</li>}
+        </ul>
+      </details>
+      <Thumbs projectId={projectId} paths={images} />
+    </div>
+  );
+}
+
+export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, onShare, onContinueTeam, projectId, notify, who: whoGiven = 'Manager' }) {
   // Work directly: Claude Code (or Codex) worked in the folder itself, not the Manager.
   const direct = /works directly/.test(m.routedReason || '');
   const who = direct ? 'Work directly' : whoGiven;
@@ -106,13 +165,14 @@ export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPl
   const plan = m.readOnly ? null : planned.plan;
   const brief = m.readOnly ? null : requested.brief;
   return (
+    <MarkdownImages.Provider value={projectId ? { projectId, base: '' } : null}>
     <div className={`message message-manager message-live message-${m.status}`}>
       <div className="message-body md-body">
         {(() => {
           // Work directly: steps fold into one line each, like Claude Code ("Ran 3 commands ›").
           const segments = splitSteps(body);
-          if (!segments.some((s) => s.kind === 'steps')) return <Markdown text={body} />;
-          return segments.map((s, i) => (s.kind === 'text' ? <Markdown key={i} text={s.text} /> : <WorkSteps key={i} steps={s.steps} />));
+          if (!segments.some((s) => s.kind !== 'text')) return <Markdown text={body} />;
+          return segments.map((s, i) => (s.kind === 'text' ? <Markdown key={i} text={s.text} /> : s.kind === 'changes' ? <WorkChanges key={i} changes={s} projectId={projectId} /> : <WorkSteps key={i} steps={s.steps} projectId={projectId} />));
         })()}
         {m.status === 'streaming' && body && splitSteps(body).at(-1)?.kind !== 'steps' && <span className="live-caret" aria-hidden="true"/>}
       </div>
@@ -120,7 +180,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPl
       {m.status === 'stopped' && <div className="live-note">Stopped.</div>}
       {m.status === 'failed' && (
         <div className="live-note live-error" role="alert">
-          <strong>{m.error || 'The reply failed.'}</strong> {FAILURE_HELP[m.reason] || ''}
+          <strong>{m.error || 'The reply failed.'}</strong>
           {['not_installed', 'not_signed_in', 'not_subscription'].includes(m.reason) && <button type="button" className="chat-connect" onClick={onAccounts}>Open AI accounts</button>}
         </div>
       )}
@@ -129,27 +189,29 @@ export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPl
       {brief && renderPlanRequest && renderPlanRequest(brief, m)}
       {question && !m.answered && <QuestionCard questions={questions} disabled={busy} onAnswer={(choices) => onAnswer(m.id, answersFor(questions, choices), answeredSummary(questions, choices))}/>}
       {question && m.answered && <div className="question-answered-list">{(m.answered.items || [{ question: question.question, answer: m.answered.kind === 'skip' ? 'Skipped — the Manager decides' : m.answered.label }]).map((item, i) => <div key={i} className="question-answered"><span>{item.question}</span><strong>{item.answer}</strong></div>)}</div>}
-      {remembered.facts.length > 0 && <div className="memory-saved"><Icon name="spark" size={13}/> Saved to project memory: {remembered.facts.join(' · ')}</div>}
-      {direct && m.status === 'done' && onContinueTeam && <button type="button" className="continue-team" onClick={onContinueTeam} title="The team writes the result from the files in the project folder, and every connected AI reviews it until all approve">Continue with the team · all AIs review</button>}
-      {m.status !== 'streaming' && <MessageActions text={body} usage={usage} label={[who, label].filter(Boolean).join(' · ')} onRetry={onRetry} onShare={onShare} Icon={Icon} />}
-      {m.status === 'streaming' && <div className="message-who">{[who, label].filter(Boolean).join(' · ')}</div>}
+      {remembered.facts.length > 0 && <div className="memory-saved" title={remembered.facts.join('\n')}><Icon name="spark" size={13}/> Remembered</div>}
+      {direct && m.status === 'done' && onContinueTeam && <button type="button" className="continue-team" onClick={onContinueTeam} title="The team writes the result from the files in the project folder, and every connected AI reviews it until all approve">Continue with the team</button>}
+      {m.status !== 'streaming' && <MessageActions text={body} usage={[who, label, usage].filter(Boolean).join(' · ')} label={m.providerName || ''} onRetry={onRetry} onShare={onShare} Icon={Icon} notify={notify} document={projectId && m.status === 'done' && looksLikeDocument(body) ? { projectId, text: body } : null} />}
     </div>
+    </MarkdownImages.Provider>
   );
 }
 
 // Under a reply, like Claude and ChatGPT: copy the answer, try it again, and who answered with which model.
-export function MessageActions({ text, usage, label, onRetry, Icon, onEdit, onShare }) {
+export function MessageActions({ text, usage, label, onRetry, Icon, onEdit, onShare, document: doc = null, notify }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     const done = () => { setCopied(true); setTimeout(() => setCopied(false), 1500); };
     const api = window.orqestra?.chat?.copy;
-    (api ? api(text) : navigator.clipboard?.writeText(text) || Promise.reject()).then(done).catch(() => {});
+    const clean = stripNotes(text).trim();
+    (api ? api(clean) : navigator.clipboard?.writeText(clean) || Promise.reject()).then(done).catch(() => {});
   };
   return <div className="message-actions">
     {text && <button type="button" className="action-button" title={copied ? 'Copied' : 'Copy'} aria-label={copied ? 'Copied' : 'Copy'} onClick={copy}><Icon name={copied ? 'check' : 'copy'} size={15} /></button>}
     {onEdit && <button type="button" className="action-button" title="Edit: put this message back in the box" aria-label="Edit" onClick={onEdit}><Icon name="edit" size={15} /></button>}
     {onRetry && <button type="button" className="action-button" title="Retry: ask again for a new answer" aria-label="Retry" onClick={onRetry}><Icon name="retry" size={15} /></button>}
     {onShare && <button type="button" className="action-button" title="Share with the team: post this answer in the team chat as a Manager summary" aria-label="Share with team" onClick={onShare}><Icon name="link" size={15} /></button>}
+    {doc && <OpenAs source={doc} notify={notify} compact />}
     {label && <span className="message-who" title={usage || undefined}>{label}</span>}
   </div>;
 }

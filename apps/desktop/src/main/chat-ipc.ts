@@ -138,6 +138,30 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
     if (!a || a.kind !== "image") return null;
     return `data:${a.mediaType};base64,${fs.readFileSync(a.path).toString("base64")}`;
   });
+  // A picture the agent made or looked at while working directly (a screenshot, for example), shown in the
+  // chat. Only image files inside the project's own folders, never through a link (inside()).
+  ipcMain.handle("chat:work-image", (event, projectId: unknown, rel: unknown, big: unknown) => {
+    guard(event);
+    if (typeof projectId !== "string" || typeof rel !== "string" || !/\.(png|jpe?g|gif|webp)$/i.test(rel)) return null;
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(projectId)) return null;
+    // The folder it works in, then the team's own folder for the project (reports the team wrote).
+    const folders = [workFolder(projectId), projectWorkspace(app.getPath("userData"), projectId)].filter((f): f is string => Boolean(f));
+    const clean = rel.replace(/\\/g, "/").replace(/^\.\//, "");
+    const file = folders.map((folder) => { try { const f = inside(folder, clean); return fs.statSync(f).isFile() ? f : null; } catch { return null; } }).find(Boolean);
+    if (!file) return null;
+    try {
+      const stat = fs.statSync(file);
+      if (!stat.isFile() || stat.size > 15_000_000) return null;
+      const image = nativeImage.createFromPath(file);
+      if (image.isEmpty()) return null;
+      if (big === true) return image.toDataURL();
+      const size = image.getSize();
+      const scale = Math.min(1, 240 / Math.max(size.width, size.height, 1));
+      return image.resize({ width: Math.max(1, Math.round(size.width * scale)) }).toDataURL();
+    } catch {
+      return null;
+    }
+  });
   // The + menu: the project's files, and one of them attached like a file the user picked. Only files inside
   // the project's folder, never through a link (workspace.ts inside()).
   ipcMain.handle("chat:project-files", (event, projectId: unknown) => {

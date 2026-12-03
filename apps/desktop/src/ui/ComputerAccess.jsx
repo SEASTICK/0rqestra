@@ -79,7 +79,7 @@ function GitBox({ api, projectId, folderId, files, suggestion, notify, onView })
   useEffect(() => { let live = true; api.gitState?.(projectId, folderId).then((g) => { if (live) setGit(g); }).catch(() => {}); return () => { live = false; }; }, [projectId, folderId, done, pushed]);
   const act = async (fn) => { setBusy(true); setError(null); try { await fn(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); } };
   if (!git) return null;
-  if (!git.repo) return git.problem ? <p className="agent-muted">{git.problem}</p> : <p className="agent-muted">This folder is not a git repository, so there is nothing to commit.</p>;
+  if (!git.repo) return git.problem ? <p className="agent-muted">{git.problem}</p> : null;
   return <div className="git-box">
     <div className="git-head"><strong>Commit to git</strong><span className="git-branch">{git.branch ? `on ${git.branch}` : 'no branch checked out'}</span></div>
     {!done && files.length > 0 && <>
@@ -113,7 +113,7 @@ function ApplyChanges({ api, projectId, view, notify, onView, suggestion }) {
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const act = async (fn) => { setBusy(true); try { await fn(); } catch (e) { notify?.(errorText(e)); } finally { setBusy(false); } };
-  if (!view.pending.length && !result) return <p className="agent-muted">No agent changes are waiting. Files agents deliver stay in the project workspace until you apply them here.</p>;
+  if (!view.pending.length && !result) return <p className="agent-muted">No changes waiting.</p>;
   const show = () => act(async () => {
     const p = await api.previewApply(projectId, folderId);
     setPreview(p);
@@ -129,7 +129,7 @@ function ApplyChanges({ api, projectId, view, notify, onView, suggestion }) {
             <select aria-label="Folder to apply to" value={folderId} onChange={(e) => setFolderId(e.target.value)}>{writable.map((f) => <option key={f.id} value={f.id}>{f.path}</option>)}</select>
             <button type="button" className="button primary-button" disabled={busy || !folderId} onClick={show}>Review changes</button>
           </div>
-        ) : <p className="agent-muted">To apply changes, allow changes in one of the folders above first.</p>}
+        ) : null}
       </>}
       {preview && <>
         <p className="provider-line">Changes for <span className="setup-path">{preview.folder}</span>. Nothing is written until you apply.</p>
@@ -166,14 +166,14 @@ function ApplyChanges({ api, projectId, view, notify, onView, suggestion }) {
 // onBack: opened from a run's Review changes; returns there with the same run.
 export function ComputerAccess({ project, Icon, notify, onClose, onBack }) {
   const { api, view, busy, run, setView } = useAccess(project.id, notify);
-  if (!api) return <div><h2 id="dialog-title">Computer access</h2><p className="dialog-description">Computer access works in the installed app.</p></div>;
+  if (!api) return <div><h2 id="dialog-title">Computer access</h2></div>;
   const agents = agentsOf(project);
   const checkoutGranted = view?.checkout && view.folders.some((f) => f.path.toLowerCase() === view.checkout.toLowerCase());
   return (
     <div className="access-page">
       <div className="dialog-heading"><span className="dialog-icon"><Icon name="link" size={21}/></span><button className="icon-button" type="button" aria-label="Close computer access" onClick={onClose}><Icon name="close"/></button></div>
       <h2 id="dialog-title">Computer access · {project.name}</h2>
-      <p className="dialog-description">Folders on this computer that agents in this project may read, and where they may apply changes you reviewed. Access is given per agent, stays on this computer and is never shared with your team. Nothing is allowed until you allow it.</p>
+      
       {onBack && <div className="review-access"><span>When agents may change the folder the run’s files should land in, go back to the run’s changes.</span><button type="button" className="button primary-button" onClick={onBack}>Back to Review changes</button></div>}
       <div className="setup-actions">
         <FolderMenu className="button primary-button" disabled={busy} menuLabel="Add a folder agents may read" onPick={(choice) => run((a) => a.addFolder(project.id, choice.id))}><Icon name="plus" size={14}/> Add folder</FolderMenu>
@@ -188,7 +188,7 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack }) {
         </section>
         <section className="access-section">
           <h3>Granted folders</h3>
-          {!view.folders.length && <p className="agent-muted">No folders yet. Agents cannot read anything on this computer.</p>}
+          {!view.folders.length && <p className="agent-muted">No folders yet.</p>}
           <ul className="cap-list">
             {view.folders.map((f) => <li key={f.id} className={f.available ? '' : 'is-off'}>
               <span><strong className="setup-path" title={f.path}>{f.path}</strong><small>{f.available ? (f.write ? 'Agents with permission may read, and apply changes you reviewed' : 'Read only') : f.problem}</small></span>
@@ -201,8 +201,8 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack }) {
         </section>
         <section className="access-section">
           <h3>Agents</h3>
-          <p className="agent-muted">Skills follow an agent to every project; these permissions are for this project only. You can also set them under the agent’s Capabilities.</p>
-          {!agents.length && <p className="agent-muted">This project has no agents yet.</p>}
+          
+          {!agents.length && <p className="agent-muted">No agents yet.</p>}
           <ul className="cap-list access-agents">
             {agents.map((n) => <li key={n.agentKey}><span><strong>{n.name}</strong><small>{n.role}</small></span><AccessToggles name={n.name} access={accessOf(view, n.agentKey)} busy={busy} onChange={(next) => run((a) => a.setAgent(project.id, n.agentKey, next))}/></li>)}
           </ul>

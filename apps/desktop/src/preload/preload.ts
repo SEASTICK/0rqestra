@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     },
     exportChat: (name: string, text: string) => ipcRenderer.invoke("chat:export", { name: String(name ?? ""), text: String(text ?? "") }),
     attachmentImage: (id: string) => ipcRenderer.invoke("chat:attachment-image", String(id)),
+    workImage: (projectId: string, path: string, big?: boolean) => ipcRenderer.invoke("chat:work-image", String(projectId), String(path), big === true),
     attachProjectFile: (projectId: string, path: string) => ipcRenderer.invoke("chat:attach-project-file", { projectId: String(projectId), path: String(path) }),
     attach: (file: { name: string; data: Uint8Array }) => ipcRenderer.invoke("chat:attach", { name: String(file?.name ?? ""), data: file?.data instanceof Uint8Array ? file.data : null }),
     openLink: (url: string) => ipcRenderer.invoke("chat:open-link", String(url)),
@@ -38,6 +39,15 @@ contextBridge.exposeInMainWorld("orqestra", {
       ipcRenderer.removeAllListeners("chat:event");
       ipcRenderer.on("chat:event", (_event, message: unknown) => listener(message));
     },
+  },
+  // Documents (main/docs/docs-ipc.ts): open a report in Word, as a PDF, in Google Docs, or save a copy.
+  docs: {
+    open: (source: { projectId: string; document?: string; text?: string; title?: string }, format: string) => ipcRenderer.invoke("docs:open", {
+      projectId: String(source?.projectId ?? ""),
+      ...(typeof source?.document === "string" ? { document: source.document } : {}),
+      ...(typeof source?.text === "string" ? { text: source.text } : {}),
+      ...(typeof source?.title === "string" ? { title: source.title } : {}),
+    }, String(format)),
   },
   // Team runs (main/team/team-ipc.ts): start an approved plan, stop it, open the project's folder.
   team: {
@@ -83,6 +93,8 @@ contextBridge.exposeInMainWorld("orqestra", {
     signIn: (provider: string) => ipcRenderer.invoke("accounts:sign-in", String(provider)),
     openTerminal: (provider: string, kind: string) => ipcRenderer.invoke("accounts:open-terminal", String(provider), String(kind)),
     cancel: (provider: string) => ipcRenderer.invoke("accounts:cancel", String(provider)),
+    openSignInPage: (provider: string) => ipcRenderer.invoke("accounts:open-sign-in-page", String(provider)),
+    sendSignInCode: (provider: string, code: string) => ipcRenderer.invoke("accounts:sign-in-code", String(provider), String(code)),
     test: (provider: string) => ipcRenderer.invoke("accounts:test", String(provider)),
     copy: (provider: string, kind: string) => ipcRenderer.invoke("accounts:copy", String(provider), String(kind)),
     subscribe: (listener: (message: unknown) => void) => {

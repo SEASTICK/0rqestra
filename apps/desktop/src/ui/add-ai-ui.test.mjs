@@ -168,3 +168,29 @@ describe('agent picker: a saved connection or tool that needs reconfiguring', ()
     expect(agentFieldsToSave({ ...claudeManager, agent: { tool: 'auto', model: 'auto', effort: null } }, { provider: 'auto', model: 'auto', effort: null }, undefined, 'Manager')).toMatchObject({ agent: { tool: 'auto' } });
   });
 });
+
+import { aiTiles } from './add-ai-ui.mjs';
+
+describe('one tile per AI', () => {
+  const catalog = [
+    { id: 'xai', name: 'xAI', product: 'Grok', methods: [{ id: 'x', kind: 'api', supported: true }] },
+    { id: 'anthropic', name: 'Anthropic', product: 'Claude Code', methods: [{ id: 'c', kind: 'cli', supported: true, tool: 'claude' }] },
+    { id: 'moonshot', name: 'Moonshot', product: 'Kimi', methods: [{ id: 'k', kind: 'cli', supported: true, tool: 'kimi' }, { id: 'ka', kind: 'api', supported: true }] },
+  ];
+  it('puts subscriptions first and shows each tool’s state', () => {
+    const accounts = [
+      { provider: 'claude', setup: 'signed_in', plan: 'Max', lastTest: { ok: true }, limits: [{ usedPercent: 12 }, { usedPercent: 40.4 }] },
+      { provider: 'kimi', setup: 'signed_out', limits: [] },
+    ];
+    const tiles = aiTiles(catalog, accounts, []);
+    expect(tiles.map((t) => t.id)).toEqual(['anthropic', 'moonshot', 'xai']);
+    expect(tiles[0]).toMatchObject({ name: 'Claude', status: 'Connected', tone: 'is-ready', plan: 'Max', used: 40 });
+    expect(tiles[1]).toMatchObject({ name: 'Kimi', status: 'Not signed in', used: null });
+    expect(tiles[2]).toMatchObject({ name: 'xAI', status: 'API key', subscription: false });
+  });
+  it('counts connections you added, and shows a sign-in in progress', () => {
+    const tiles = aiTiles(catalog, [{ provider: 'claude', setup: 'signed_out', activity: { kind: 'signing_in' } }], [{ vendor: 'xai' }, { vendor: 'xai' }]);
+    expect(tiles.find((t) => t.id === 'xai').status).toBe('2 connected');
+    expect(tiles.find((t) => t.id === 'anthropic').status).toBe('Signing in…');
+  });
+});

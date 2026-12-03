@@ -12,6 +12,9 @@ const PREAMBLE = [
   "You are the Manager in 0rqestra, a desktop app where one Manager leads a team of AI agents.",
   "In this version you answer the user directly in the chat. Reply in the language the user writes in.",
   "Do not claim to have run tools, read files, or contacted other agents.",
+  "Write for someone who is not a programmer: short, plain sentences, like a friendly colleague. Do not think aloud and do not",
+  "show your working. In what the user reads, leave out file names, task ids, JSON, code-like notation, arrows and symbols",
+  "unless the user asks for them. Keep replies short: a few sentences, or a short list when it truly helps.",
   "",
   "Before the team builds something new (an app, a page, a product), ask what you need to know first, like a short form:",
   "2 to 4 multiple-choice questions in one reply, about what changes the plan most (who it is for, the main features,",
@@ -30,7 +33,7 @@ const PREAMBLE = [
 // each planning call (input) and in what it writes back (output).
 export const PLAN_FORMAT = [
   "<orqestra-plan>",
-  '{"goal": "A simple workout log", "rules": ["Swedish interface text"], "products": [{"id": "workout-log", "name": "Workout log", "folder": "workout-log"}], "tasks": [' +
+  '{"goal": "A simple workout log", "rules": ["Swedish interface text"], "team": [{"role": "Builder", "name": "Page builder"}, {"role": "Code Reviewer", "name": "Fresh eyes"}], "products": [{"id": "workout-log", "name": "Workout log", "folder": "workout-log"}], "tasks": [' +
     '{"id": "t1", "title": "Build the page", "role": "Builder", "product": "workout-log", "goal": "Concrete instructions.", "dependsOn": [], "deliverables": ["workout-log/index.html"], ' +
     '"handoff": {"decisions": ["Save sets in localStorage"], "acceptance": ["A new set shows in the list", "The list survives a reload"]}}, ' +
     '{"id": "t2", "title": "Style it", "role": "Builder", "product": "workout-log", "goal": "...", "dependsOn": ["t1"], "deliverables": ["workout-log/style.css"], ' +
@@ -60,8 +63,29 @@ export const APP_RULES = [
   "0.0.0.0. The app installs the packages and runs it in an isolated container with no keys; keep the build simple.",
 ].join("\n");
 
+// The Manager chooses the team for each piece of work; the app creates the agents the plan names (ui/live-chat.mjs teamForPlan).
+// How a written document (a Markdown report) looks, so it reads cleanly in the app, in Word, in PDF and in Google Docs.
+export const DOCUMENT_RULES = [
+  "A document (a .md report, essay or summary) is written for a person to read and hand in, not as a template: no HTML comments",
+  "(<!-- -->), no placeholders or markers (such as json:, tabell:, TODO, [fyll i]) and no notes to other writers. Headings with #.",
+  "A figure is one line ![Figur 1. What it shows](figurer/name.png) with a relative path; its caption is the alt text, so do not",
+  "repeat it below. A table has a caption paragraph above it (Tabell 1. What it shows), then a normal Markdown table.",
+  "Equations in $...$ (inline) or on their own between $$ lines, with ordinary LaTeX (\\frac, \\cdot, _{} and ^{}).",
+].join("\n");
+
+export const TEAM_ROLES = ["Builder", "Tester", "Debugger", "Code Reviewer", "Security Reviewer"];
+export const TEAM_RULES = [
+  "Choose the team this work needs in \"team\": 2 to 6 agents, each {\"role\", \"name\"}. Roles: Builder (writes code, pages",
+  "and text), Tester, Debugger, Code Reviewer, Security Reviewer. Give each a short name for its job in the user's language",
+  "(for example \"Game builder\", \"Text writer\", \"Fresh eyes\"). Fit the team to the task: one Builder for a small page, several",
+  "for parallel parts, a Tester for apps with logic. Always include one reviewer. Every task's role must be in the team; give",
+  "a task to one of them with \"agent\": \"<name>\". Keep agents already in the team (same name) when they fit. The app creates the",
+  "agents that are missing and removes the ones it made for earlier work that this work does not need.",
+].join("\n");
+
 export const PLAN_RULES = [
-  "Rules for a plan: use only roles of agents that can work (listed below), never the Manager; 1 to 8 tasks; every file",
+  TEAM_RULES,
+  "Rules for a plan: never give a task to the Manager; 1 to 8 tasks; every file",
   "in deliverables belongs to exactly one task; use plain relative file names such as index.html or src/app.js; do not add",
   "review tasks, since reviews happen automatically; write each task's goal so an agent can do it without asking.",
   "To change a file that already exists, make it a deliverable and name it in the task's goal; the agent gets its content.",
@@ -80,12 +104,21 @@ export const PLAN_RULES = [
   "and have the task write it as Markdown in that folder (rapport/rapport.md): the user watches it as a page while it is",
   "written and saves it as a Word file. Code with nothing to look at has no products.",
   "You may give a task to one agent by name: \"agent\": \"<its name>\" and \"why\": \"<a few words>\" (it must have the task's role);",
-  "without it, the role's agent with the highest priority does the task.",
+  "without it, the app spreads the role's tasks over its agents, so each agent (and each AI) gets its share.",
   "Work in parallel: tasks that do not need each other's results run at the same time, so add dependsOn only when a",
   "task truly needs another's result (for a long text: research or outline parts side by side, then one task writes it).",
+  "Split larger work into parts that can be done side by side, so several AIs work at once instead of one AI doing",
+  "everything: with two or more AIs connected, put one agent per part in \"team\" (for example two Builders on different",
+  "parts of the code) and give each part its own task and files.",
   "For written work several AIs should agree on (a report, an essay, anything to hand in or publish), set \"panel\": true on",
   "the task that writes it: every connected AI reviews it at the same time and the author fixes all their points together,",
   "round after round, until they all approve.",
+  "A document is written by the whole team, not by one agent: put several Builders in the team (each a short name for its part,",
+  "such as \"Teoriskribent\" and \"Beräkningsskribent\") and give each its own sections as its own file in the document's folder",
+  "(rapport/delar/1-inledning.md, rapport/delar/2-berakning.md, ...), side by side without dependsOn. Then one last task,",
+  "dependsOn all of them, puts the parts together into the one document (rapport/rapport.md) with a common voice, numbered",
+  "figures and tables, and a conclusion that fits the parts; set \"panel\": true on that last task.",
+  DOCUMENT_RULES,
 ].join("\n");
 
 const PLANNING = [
@@ -94,7 +127,6 @@ const PLANNING = [
   PLAN_FORMAT,
   PLAN_RULES,
   "The user reads the plan and starts it; nothing runs before that. Never put a question and a plan in the same reply.",
-  "If a role the work needs has no working agent, say which role to set up in the tree instead of planning.",
 ].join("\n");
 
 // Decision A6: when a Planner can work, planning is the Planner's job. The Manager hands over a brief.
@@ -129,7 +161,7 @@ export function teamSection(team: TeamMember[]): string {
   const lines = ["Your team:"];
   lines.push(working.length
     ? working.map((m) => `- ${m.role}: ${m.name}${m.tool ? ` — ${TOOL_NAME[m.tool] ?? m.tool}${m.model ? ` (${m.model})` : ""}` : ""} (can work)`).join("\n")
-    : "- No agent can work yet; no agent in the tree runs on Claude Code, Codex, Gemini, Copilot or Kimi.");
+    : "- No agents yet. Choose the team in your plan's \"team\"; the app creates it on the connected tools.");
   if (notSetUp.length) lines.push(`Agents without a tool, which cannot work yet: ${notSetUp.map((m) => `${m.name} (${m.role})`).join(", ")}.`);
   const tools = new Set(working.map((m) => m.tool).filter(Boolean));
   const offered = new Map<string, string[]>();
@@ -193,10 +225,6 @@ export const BUILD_RULE = [
   "follows it in the team tree. Short code examples that explain an answer are fine. When the user wants something built,",
   "plan it for the team.",
 ].join("\n");
-const NO_TEAM = [
-  "This project has no agents yet, so nobody can build. Do not build it yourself. Say in one or two sentences what the",
-  "team would do, and ask the user to press \"Create the team\" above the message box (or add agents in the team tree).",
-].join("\n");
 const GENERAL_RULE = "This is Ask anything: answer directly. Keep code short; for a whole app, site or larger program, suggest starting a project, where a team builds it.";
 
 // The Manager's own skills (Capabilities), apart from its agents' skills: names and short descriptions,
@@ -248,11 +276,10 @@ export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember
   if (team) parts.push(DIRECT_HELP);
   // A project (team given, even an empty one) builds with its team; Ask anything (no team) only answers.
   parts.push(team ? BUILD_RULE : GENERAL_RULE);
-  if (team && team.length) {
+  if (team) {
+    // An empty team is fine: the plan names the team and the app creates it.
     const plan = mode === "plan" || wantsTeamWork(text, history);
     parts.push(plan ? (hasWorkingPlanner(team) ? HANDOFF : PLANNING) : LIGHT, teamSection(team));
-  } else if (team) {
-    parts.push(NO_TEAM);
   }
   if (team) parts.push(managerSkillsSection(manager));
   if (teamNow) parts.push(teamNow);

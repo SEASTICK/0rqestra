@@ -165,7 +165,7 @@ function TeamChat({ chat, view, onSend, onSort }) {
   if (chat?.needsUpdate) return <p className="team-muted team-sync-problem" role="note">{chat.problem}</p>;
   return <div className="team-chat">
     <ol className="team-chat-list" ref={list} aria-label="Team chat">
-      {messages.length === 0 && <li className="team-muted">No messages yet. Write what you want done; your teammates and their Managers see it.</li>}
+      {messages.length === 0 && <li className="team-muted">No messages yet.</li>}
       {messages.map((m) => <li key={m.id} className={`team-chat-msg ${m.authorId === view.userId ? 'is-you' : ''} ${m.kind === 'summary' ? 'is-summary' : ''}`}>
         <div className="team-chat-head"><strong>{m.authorId === view.userId ? 'You' : `@${displayName(m.authorName)}`}</strong>{m.kind === 'summary' && <em>Manager summary</em>}<time>{ago(m.createdAt)}</time></div>
         <div className="team-chat-body">{m.body}</div>
@@ -225,7 +225,7 @@ export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onChe
               return <li key={m.userId}><span className={`status-dot team-dot-${status}`}/><span>@{m.name}{m.userId === view.userId ? ' (you)' : ''}</span><small>{STATUS_TEXT[status]}</small></li>;
             })}
           </ul>
-          <p className="team-muted">Online means their 0rqestra is open, signed in and they have used their computer in the last 10 minutes. Going offline never changes their work.</p>
+          
         </section>
         <section>
           <h3>Reserved files</h3>
@@ -237,8 +237,8 @@ export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onChe
                   <small className="team-brief-paths" title={r.paths.join('\n')}>{r.paths.slice(0, 5).join(', ')}{r.paths.length > 5 ? ` and ${r.paths.length - 5} more` : ''}</small>
                 </li>
               ))}</ul>
-            : <p className="team-muted">No files are reserved right now.</p>}
-          <p className="team-muted">A team run reserves the files it will write before it starts; a run that overlaps them waits. This covers writes made through 0rqestra's team runs only: edits you make by hand or with other tools are not coordinated.</p>
+            : <p className="team-muted">No files reserved.</p>}
+          
         </section>
         {/* Live Sync phase 3: every Manager's planned, waiting and active tasks in this project. */}
         <section>
@@ -271,7 +271,7 @@ export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onChe
                   {b.paths?.length > 0 && <small className="team-brief-paths" title={b.paths.join('\n')}>{b.paths.slice(0, 4).join(', ')}{b.paths.length > 4 ? ` and ${b.paths.length - 4} more` : ''}</small>}
                 </li>
               ))}</ul>
-            : <p className="team-muted">Nobody is running approved work in this project right now. When a teammate starts a team run, its brief shows here.</p>}
+            : <p className="team-muted">Nobody is working right now.</p>}
         </section>
       </div>
     </aside>

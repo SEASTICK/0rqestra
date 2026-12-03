@@ -3,7 +3,7 @@
    nothing appears finished for a frame and then jumps. */
 .boot{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:light-dark(#ffffff,#212121);transition:opacity .38s ease,transform .38s ease}
 .boot.leaving{opacity:0;transform:scale(1.015);pointer-events:none}
-.boot-card{display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.boot-card{display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;font-family:"Anthropic Sans",ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 .boot-logo{width:76px;height:76px;border-radius:20px;box-shadow:0 14px 34px #00000024;animation:boot-pop .6s cubic-bezier(.2,1.3,.4,1) both}
 .boot-title{font-size:28px;font-weight:650;letter-spacing:-.03em;line-height:1.1;color:light-dark(#1f1f1f,#ececec);margin-top:4px;animation:boot-up .5s .22s ease-out both}
 .boot-sub{font-size:13px;color:light-dark(#8a8a8a,#9b9b9b);animation:boot-up .5s .36s ease-out both}

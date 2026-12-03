@@ -66,13 +66,15 @@ function fakeChild() {
   return child;
 }
 
-function setup(over: { claude?: Partial<ProviderStatus>; codex?: Partial<ProviderStatus>; terminal?: boolean } = {}) {
+function setup(over: { claude?: Partial<ProviderStatus>; codex?: Partial<ProviderStatus>; terminal?: boolean; hidden?: boolean; marker?: string } = {}) {
   const timers = manualTimers();
   const adapters = { claude: new FakeAdapter("claude", over.claude), codex: new FakeAdapter("codex", over.codex) };
   const emitted: AccountView[][] = [];
   const terminals: TerminalRequest[] = [];
   const installers: ReturnType<typeof fakeChild>[] = [];
   const killed: unknown[] = [];
+  const signIns: (ReturnType<typeof fakeChild> & { stdin: PassThrough })[] = [];
+  const opened: string[] = [];
   let pathReads = 0;
   let invalidated = 0;
   const service = new AccountsService({
@@ -91,9 +93,19 @@ function setup(over: { claude?: Partial<ProviderStatus>; codex?: Partial<Provide
     now: timers.now,
     setTimer: timers.setTimer,
     killTree: (child) => { killed.push(child); (child as unknown as EventEmitter).emit("close", null); },
+    ...(over.hidden ? {
+      startSignIn: (provider: ProviderId) => {
+        if (provider === "gemini") return null;
+        const child = Object.assign(fakeChild(), { stdin: new PassThrough(), exitCode: null, killed: false });
+        signIns.push(child);
+        return child as unknown as ChildProcess;
+      },
+      openUrl: (url: string) => { opened.push(url); },
+      signInMarker: (provider: ProviderId) => (provider === "codex" && over.marker ? over.marker : null),
+    } : {}),
   });
   const card = (id: ProviderId) => service.view().find((a) => a.provider === id)!;
-  return { service, adapters, timers, emitted, terminals, installers, killed, card, pathReads: () => pathReads, invalidated: () => invalidated };
+  return { service, adapters, timers, emitted, terminals, installers, killed, card, signIns, opened, pathReads: () => pathReads, invalidated: () => invalidated };
 }
 
 const flush = async () => {
@@ -313,5 +325,94 @@ describe("official commands and the terminal", () => {
     expect(installAdvice("The process cannot access the file because it is being used by another process", 1)).toContain("Close any open");
     expect(installAdvice("", null, true)).toContain("10 minutes");
     expect(installAdvice("something else", 3)).toContain("exit code 3");
+  });
+});
+
+describe("sign-in in the app, without a terminal", () => {
+  it("reads the device code and the sign-in page, opens the browser, and finishes when the tool says signed in", async () => {
+    const t = setup({ claude: SIGNED_OUT, hidden: true });
+    await t.service.refresh();
+    expect(t.service.signIn("claude")).toBe(true);
+    expect(t.terminals).toHaveLength(0);
+    t.signIns[0]!.stdout.write("To sign in, open https://claude.ai/oauth/authorize?code=true&client_id=x and enter code ABCD-1234.\n");
+    await flush();
+    expect(t.card("claude").activity).toMatchObject({ kind: "signing_in", link: "https://claude.ai/oauth/authorize?code=true&client_id=x", code: "ABCD-1234" });
+    await t.timers.advance(1500);
+    expect(t.opened).toEqual(["https://claude.ai/oauth/authorize?code=true&client_id=x"]);
+    t.adapters.claude.current = status("claude", SUBSCRIPTION);
+    await t.timers.advance(POLL_MS);
+    await flush();
+    expect(t.card("claude").activity).toBeNull();
+    expect(t.card("claude").setup).toBe("signed_in");
+    expect(t.killed).toContain(t.signIns[0]);
+  });
+
+  it("never opens a link that is not on the provider's own sites, and does not open twice", async () => {
+    const t = setup({ claude: SIGNED_OUT, hidden: true });
+    await t.service.refresh();
+    t.service.signIn("claude");
+    t.signIns[0]!.stdout.write("Visit https://evil.example/claude.ai/login now\n");
+    await flush();
+    expect(t.card("claude").activity?.link).toBeNull();
+    expect(t.service.openSignInPage("claude")).toBe(false);
+    t.signIns[0]!.stdout.write("Opening your browser at https://claude.ai/login\n");
+    await flush();
+    await t.timers.advance(1500);
+    expect(t.opened).toEqual([]);
+    expect(t.service.openSignInPage("claude")).toBe(true);
+    expect(t.opened).toEqual(["https://claude.ai/login"]);
+  });
+
+  it("passes a pasted code to the tool only when it asks for one, and refuses odd text", async () => {
+    const t = setup({ claude: SIGNED_OUT, hidden: true });
+    await t.service.refresh();
+    t.service.signIn("claude");
+    expect(() => t.service.sendSignInCode("claude", "abc123")).toThrow("not waiting");
+    t.signIns[0]!.stdout.write("Browser didn't open? Use https://claude.ai/oauth/authorize?x=1\nPaste code here if prompted >");
+    await flush();
+    expect(t.card("claude").activity?.asksForCode).toBe(true);
+    expect(() => t.service.sendSignInCode("claude", "a b; rm -rf /")).toThrow("does not look like");
+    const got: string[] = [];
+    t.signIns[0]!.stdin.on("data", (d: Buffer) => got.push(String(d)));
+    expect(t.service.sendSignInCode("claude", "  abc_DEF-123#state  ")).toBe(true);
+    await flush();
+    expect(got.join("")).toBe("abc_DEF-123#state\n");
+  });
+
+  it("goes on in a window by itself when no sign-in page appears", async () => {
+    const t = setup({ claude: SIGNED_OUT, codex: SIGNED_OUT, hidden: true });
+    await t.service.refresh();
+    t.service.signIn("codex");
+    await t.timers.advance(45_000);
+    await flush();
+    expect(t.killed).toContain(t.signIns[0]);
+    expect(t.card("codex").activity?.kind).toBe("waiting_sign_in");
+    expect(t.card("codex").error).toBeNull();
+  });
+
+  it("counts an ended sign-in with exit 0 (Kimi's mark), and stops when asked", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const marker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "orq-mark-")), "m");
+    const t = setup({ codex: SIGNED_OUT, hidden: true, marker });
+    await t.service.refresh();
+    t.service.signIn("codex");
+    t.signIns[0]!.stdout.write("Open https://auth.openai.com/codex/device and enter WXYZ-9876\n");
+    await flush();
+    t.adapters.codex.current = status("codex", SUBSCRIPTION);
+    await t.timers.advance(POLL_MS);
+    expect(t.card("codex").activity?.kind).toBe("signing_in"); // a tool with a mark is done only when it ends
+    t.signIns[0]!.emit("close", 0);
+    await flush();
+    expect(fs.existsSync(marker)).toBe(true);
+    expect(t.card("codex").activity).toBeNull();
+    t.adapters.codex.current = status("codex", SIGNED_OUT);
+    await t.service.refresh();
+    t.service.signIn("codex");
+    expect(fs.existsSync(marker)).toBe(false);
+    expect(t.service.cancel("codex")).toBe(true);
+    expect(t.card("codex").activity).toBeNull();
+    expect(t.killed).toContain(t.signIns[1]);
   });
 });

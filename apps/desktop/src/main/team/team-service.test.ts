@@ -101,6 +101,7 @@ describe("the Manager chooses the agent for each task", () => {
     const out = assignAgents(plan, [agent as never, claudeBuilder as never]);
     expect(out.tasks[0]).toMatchObject({ agent: "Claude builder", agentId: "b2", why: "UI work" });
     expect(out.tasks[1]!.agent).toBeUndefined();
+    // The dropped name does not matter: the task gets its agent when it starts.
     expect(out.tasks[1]!.agentId).toBeUndefined();
     expect(out.tasks[1]!.why).toBeUndefined();
   });

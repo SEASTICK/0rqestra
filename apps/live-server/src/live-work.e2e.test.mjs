@@ -187,7 +187,7 @@ describe("Live Sync phase 2: agent status, activity and checklist between two ap
 
     const aliceTask = startRun(alice, "run_alice", "Add login", "alice");
     aliceTask("t1", "working");
-    await until(() => agent(bob, ALICE, "alice-builder")?.status === "working", 3000, "Bob sees Alice's builder working");
+    await until(() => agent(bob, ALICE, "alice-builder")?.status === "working" && agent(bob, ALICE, "alice-reviewer")?.status === "waiting", 3000, "Bob sees Alice's builder working and reviewer waiting");
     expect(agent(bob, ALICE, "alice-builder")).toMatchObject({ title: "Add login: build", role: "Builder", agentName: "alice Builder", summary: "Build it" });
     expect(agent(bob, ALICE, "alice-reviewer")).toMatchObject({ status: "waiting", title: "Add login: review" });
 

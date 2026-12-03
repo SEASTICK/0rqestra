@@ -2,11 +2,11 @@
 // (main/accounts/accounts-service.ts). Kept free of React so it is unit-tested.
 
 export const STATES = {
-  missing: { badge: 'CLI missing', tone: 'is-off' },
-  signed_out: { badge: 'Installed · signed out', tone: 'is-off' },
-  api_key: { badge: 'Signed in with an API key', tone: 'is-warn' },
+  missing: { badge: 'Not installed', tone: 'is-off' },
+  signed_out: { badge: 'Not signed in', tone: 'is-off' },
+  api_key: { badge: 'API key', tone: 'is-warn' },
   signed_in: { badge: 'Signed in', tone: 'is-ready' },
-  failed: { badge: 'Connection failed', tone: 'is-bad' },
+  failed: { badge: 'Not working', tone: 'is-bad' },
 };
 
 const VENDOR = { claude: 'Anthropic', codex: 'OpenAI', gemini: 'Google', copilot: 'GitHub', kimi: 'Moonshot AI' };
@@ -35,17 +35,16 @@ export function mainAction(account) {
   const activity = account.activity;
   if (activity) {
     if (activity.kind === 'testing') return { kind: 'busy', label: 'Testing…' };
-    if (activity.kind === 'installing') return { kind: 'cancel', label: 'Stop installing' };
-    return { kind: 'cancel', label: 'Stop waiting' };
+    return { kind: 'cancel', label: 'Stop' };
   }
   switch (account.setup) {
-    case 'missing': return { kind: 'install', label: `Install ${account.name}` };
+    case 'missing': return { kind: 'install', label: 'Install' };
     case 'signed_out': return { kind: 'signIn', label: 'Sign in' };
-    case 'api_key': return { kind: 'signIn', label: `Sign in with your ${PLAN[account.provider] || ''} plan`.replace('  ', ' ') };
+    case 'api_key': return { kind: 'signIn', label: 'Sign in' };
     case 'failed':
       if (account.checkFailed) return { kind: 'refresh', label: 'Check again' };
       return { kind: 'test', label: 'Test again' };
-    default: return { kind: 'test', label: 'Test connection' };
+    default: return { kind: 'test', label: 'Test' };
   }
 }
 
@@ -57,14 +56,29 @@ export function elapsed(ms) {
 export function activityText(account) {
   const activity = account.activity;
   if (!activity) return '';
-  const vendor = VENDOR[account.provider] || 'the provider';
   switch (activity.kind) {
-    case 'installing': return `Installing ${account.name} with ${vendor}'s official installer. The download can take a minute and shows little progress.`;
-    case 'waiting_install': return 'Waiting for the installer in the terminal window. This card checks again every few seconds.';
-    case 'waiting_sign_in': return 'Waiting for you to finish signing in, in the terminal window and the browser. This card updates by itself.';
-    case 'testing': return `Sending one short test request through ${account.name}…`;
+    case 'installing': return 'Installing…';
+    case 'waiting_install': return 'Waiting for the installer…';
+    case 'waiting_sign_in': return 'Waiting for you to sign in…';
+    case 'signing_in':
+      if (!activity.link) return 'Starting sign-in…';
+      return activity.code ? 'Enter this code on the sign-in page.' : 'Sign in in your browser.';
+    case 'testing': return 'Testing…';
     default: return '';
   }
+}
+
+// The card's title: the plan people know (Claude, ChatGPT), not the tool's name.
+export function cardTitle(account) {
+  return PLAN[account.provider] || account.name;
+}
+
+// One short line under the title, only when something needs saying.
+export function shortLine(account) {
+  if (account.activity) return '';
+  if (account.setup === 'api_key') return 'Signed in with an API key. Sign in with your subscription instead.';
+  if (account.setup === 'failed') return account.checkFailed ? 'Could not check it.' : 'The test did not work.';
+  return '';
 }
 
 export function sourceLabel(source) {
@@ -86,7 +100,8 @@ export function stateLine(account) {
       if (account.provider === 'gemini') return 'Antigravity CLI (agy) is not installed. 0rqestra installs it with Google\'s own installer, and then you sign in with your Google account (choose Google OAuth), for example with Google AI Pro.';
       return `${account.name} is not installed. 0rqestra installs it with ${VENDOR[account.provider]}'s official installer, and then you sign in with your ${plan} subscription.`;
     case 'signed_out':
-      return `${account.name} is installed but not signed in. Sign in opens ${account.name}'s own sign-in in a terminal window; your password and tokens stay with ${VENDOR[account.provider]}.`;
+      if (account.provider === 'gemini') return `${account.name} is installed but not signed in. Sign in opens ${account.name}'s own sign-in in a window; your password and tokens stay with ${VENDOR[account.provider]}.`;
+      return `${account.name} is installed but not signed in. Sign in opens ${VENDOR[account.provider]}'s sign-in page in your browser; your password and tokens stay with ${VENDOR[account.provider]}.`;
     case 'api_key':
       // Gemini: signed in with Google, but the CLI did not accept 0rqestra's safety settings (folder permissions).
       if (account.provider === 'gemini' && account.authMethod === 'subscription' && account.problem) return account.problem;
@@ -110,4 +125,17 @@ export const canUse = (account) => account.setup === 'signed_in';
 // The agents a tool can be chosen for, Manager first.
 export function agentChoices(nodes) {
   return (nodes || []).filter((n) => n && n.role !== 'Manager').map((n) => ({ id: n.id, label: `${n.name} (${n.role})` }));
+}
+
+// One short sentence on where a tool stands, at the top of its panel on the AI accounts page.
+export function detailLine(account) {
+  const plan = PLAN[account.provider] || account.name;
+  switch (account.setup) {
+    case 'missing': return `Not installed. Install sets it up with ${VENDOR[account.provider] || 'the provider'}'s official installer.`;
+    case 'signed_out': return `Sign in with your ${plan} subscription.`;
+    case 'api_key': return account.provider === 'gemini' && account.authMethod === 'subscription' && account.problem ? account.problem : 'Signed in with an API key, which costs per use. Sign in with your subscription instead.';
+    case 'signed_in': return account.lastTest?.ok ? `Works. Replies use your ${plan} subscription.` : 'Signed in. Press Test to check that it answers.';
+    case 'failed': return account.checkFailed ? account.problem || 'Could not check it.' : `The test did not work${account.lastTest?.message ? `: ${account.lastTest.message}` : '.'}`;
+    default: return '';
+  }
 }

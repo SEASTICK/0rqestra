@@ -75,7 +75,7 @@ export function RunReview({ projectId, runId, run, Icon, notify, onClose, onOpen
     }
   };
   useEffect(() => { if (api()?.reviewRun) void load(''); }, [projectId, runId]);
-  if (!api()?.reviewRun) return <div><h2 id="dialog-title">Review changes</h2><p className="dialog-description">Reviewing changes works in the installed app.</p></div>;
+  if (!api()?.reviewRun) return <div><h2 id="dialog-title">Review changes</h2></div>;
 
   const apply = async () => {
     setBusy(true);
@@ -121,7 +121,7 @@ export function RunReview({ projectId, runId, run, Icon, notify, onClose, onOpen
             {dest.isCheckout && <span className="review-tag">Linked checkout</span>}
             {review.branch ? <span className="review-tag">Branch {review.branch}</span> : <span className="review-tag">No Git branch</span>}
             {!dest.write && <span className="review-tag is-warn">Read only</span>}
-          </p> : <p className="agent-muted">No folder on this computer is granted to this project yet.</p>}
+          </p> : <p className="agent-muted">No folder shared yet.</p>}
           {writable.length > 1 && <label className="review-folder">Apply to <select value={folderId} disabled={busy} onChange={(e) => { setFolderId(e.target.value); void load(e.target.value); }}>{writable.map((f) => <option key={f.id} value={f.id}>{f.path}{f.isCheckout ? ' (linked checkout)' : ''}</option>)}</select></label>}
           {review.needsAccess && <div className="review-access" role="alert">
             <span>{review.checkout && !review.checkout.granted
@@ -133,12 +133,12 @@ export function RunReview({ projectId, runId, run, Icon, notify, onClose, onOpen
         <section className="access-section">
           <h3>Checks the app ran</h3>
           {review.checks.length ? <ul className="cap-list review-checks">{review.checks.map((c, i) => <li key={`${c.at}-${i}`}><span><strong>{c.label}</strong><small><code>{c.command}</code> in <span className="setup-path">{c.cwd}</span> · asked by {c.agent} · {new Date(c.at).toLocaleTimeString()}</small></span><span className={`review-verify ${c.passed ? 'verify-reviewed' : 'verify-blocked'}`}>{c.ended ? c.ended : c.passed ? 'Passed' : `Failed (exit ${c.exitCode})`}</span></li>)}</ul>
-            : <p className="agent-muted">No approved check ran during this run, so there are no test results. Results an agent mentions in its notes are its own report.</p>}
+            : <p className="agent-muted">No tests ran.</p>}
         </section>
         <section className="access-section">
           <h3>{files.length ? `Files (${files.length})` : 'Files'}</h3>
           {stale && <div className="review-stale" role="alert"><span>This review is out of date. {stale}</span><button type="button" className="button" disabled={busy} onClick={() => load(folderId, true)}>Refresh review</button></div>}
-          {!files.length ? <p className="agent-muted">Nothing from this run is waiting to be applied.</p> : <ul className="access-diff-list">
+          {!files.length ? <p className="agent-muted">Nothing to apply.</p> : <ul className="access-diff-list">
             {files.map((f) => <FileRow key={f.path} file={f} task={taskOf(f.taskId)} chosen={chosen.has(f.path)} outcome={outcomeOf(f.path)} onToggle={(on) => { const next = new Set(chosen); if (on) next.add(f.path); else next.delete(f.path); setChosen(next); }}/>)}
           </ul>}
         </section>

@@ -23,12 +23,17 @@ export interface TestResult {
   reason: FailureReason | null;
 }
 
-export type ActivityKind = "installing" | "waiting_install" | "waiting_sign_in" | "testing";
+export type ActivityKind = "installing" | "waiting_install" | "waiting_sign_in" | "signing_in" | "testing";
 
 export interface Activity {
   kind: ActivityKind;
   startedAt: number;
   log: string[];
+  // In-app sign-in ("signing_in"): the provider's sign-in page and the one-time code the tool printed, and whether
+  // the tool asks for a code to be pasted back. Only links on the provider's own sites are kept.
+  link?: string | null;
+  code?: string | null;
+  asksForCode?: boolean;
 }
 
 export interface AccountError {
@@ -131,6 +136,47 @@ export interface AccountsDeps {
   killTree?: (child: ChildProcess) => void;
   // Where a finished sign-in leaves its mark for a tool (see TerminalRequest.doneFile).
   signInMarker?: (provider: ProviderId) => string | null;
+  // Starts the tool's own sign-in command hidden (no window), with output on stdout and stderr. Null when the
+  // tool's sign-in needs a terminal (Antigravity asks questions in a full-screen view).
+  startSignIn?: ((provider: ProviderId) => ChildProcess | null) | null;
+  // Opens a web page in the person's browser.
+  openUrl?: ((url: string) => void) | null;
+}
+
+// The sites each provider signs in on. A link the tool prints is shown and opened only when it is on one of these.
+export const SIGN_IN_SITES: Record<ProviderId, string[]> = {
+  claude: ["claude.ai", "claude.com", "anthropic.com"],
+  codex: ["openai.com", "chatgpt.com"],
+  gemini: ["google.com"],
+  copilot: ["github.com"],
+  kimi: ["kimi.com", "kimi.ai", "moonshot.cn", "moonshot.ai"],
+};
+export const SIGN_IN_NO_LINK_MS = 45_000;
+export const AUTO_TEST: ProviderId[] = ["copilot", "kimi"];
+
+// The sign-in page and one-time code in what a sign-in command printed.
+export function readSignInOutput(provider: ProviderId, output: string): { link: string | null; code: string | null; asksForCode: boolean; saysBrowserOpened: boolean } {
+  const text = stripAnsi(output);
+  let link: string | null = null;
+  for (const m of text.matchAll(/https:\/\/[^\s"'<>`)\]]+/g)) {
+    try {
+      const url = new URL(m[0].replace(/[.,;:]+$/, ""));
+      const host = url.hostname.toLowerCase();
+      if (url.protocol === "https:" && SIGN_IN_SITES[provider].some((site) => host === site || host.endsWith(`.${site}`))) {
+        link = url.toString();
+        break;
+      }
+    } catch {
+      /* not a link */
+    }
+  }
+  const code = /\b([A-Z0-9]{4}-[A-Z0-9]{4})\b/.exec(text)?.[1] ?? /(?:one-time|user|device|verification)\s+code[^A-Za-z0-9]{0,12}([A-Z0-9][A-Z0-9-]{4,14}[A-Z0-9])\b/i.exec(text)?.[1]?.toUpperCase() ?? null;
+  return {
+    link,
+    code,
+    asksForCode: /paste (the |your )?(code|authori[sz]ation)|enter (the |your )?(authori[sz]ation )?code (here|below|from)/i.test(text),
+    saysBrowserOpened: /open(ed|ing)? (in |the |your |a )*(default )?browser|browser (has |was |should )?(been )?open/i.test(text) && !/(could not|couldn't|failed to|unable to|did not|didn't|not) open/i.test(text),
+  };
 }
 
 interface Entry {
@@ -158,6 +204,7 @@ export function parseKind(value: unknown): CommandKind {
 
 export class AccountsService {
   private entries: Record<ProviderId, Entry>;
+  private readonly codeSink = new Map<ProviderId, (code: string) => void>();
   private readonly platform: NodeJS.Platform;
   private readonly now: () => number;
   private readonly setTimer: (fn: () => void, ms: number) => { cancel(): void };
@@ -351,8 +398,148 @@ export class AccountsService {
     return opened;
   }
 
+  // Sign-in without a terminal: runs the tool's own sign-in command hidden, shows the sign-in page and code it
+  // prints on the card, and opens the page in the browser. Tools that need a terminal, or a failed start, use the
+  // terminal window instead.
   signIn(raw: unknown): boolean {
-    return this.openTerminal(raw, "signIn");
+    const provider = parseProvider(raw);
+    const entry = this.entries[provider];
+    if (!this.deps.startSignIn) return this.openTerminal(provider, "signIn");
+    if (entry.activity?.kind === "installing" || entry.activity?.kind === "testing") throw new Error("Something is already running for this tool.");
+    if (!entry.status.installed) throw new Error("Install the tool first.");
+    const marker = this.deps.signInMarker?.(provider) ?? null;
+    if (marker) try { fs.rmSync(marker, { force: true }); } catch { /* checked again below */ }
+    let child: ChildProcess | null;
+    try {
+      child = this.deps.startSignIn(provider);
+    } catch {
+      child = null;
+    }
+    if (!child) return this.openTerminal(provider, "signIn");
+    const proc = child;
+    const wasSignedIn = entry.status.signedIn;
+    this.codeSink.set(provider, (code) => { if (!proc.killed && proc.exitCode === null) proc.stdin?.write(`${code}\n`); });
+    let output = "";
+    let stopped = false;
+    let settled = false;
+    let opened = false;
+    let poll: { cancel(): void } | null = null;
+    const name = entry.status.name;
+    const activity = this.begin(provider, "signing_in", () => {
+      stopped = true;
+      poll?.cancel();
+      noLink.cancel();
+      limit.cancel();
+      this.deps.killTree?.(proc);
+    });
+    activity.link = null;
+    activity.code = null;
+    activity.asksForCode = false;
+    const current = () => this.entries[provider].activity === activity;
+    const fallback: AccountError = {
+      message: `${name} did not show a sign-in page here.`,
+      advice: "Choose Sign in in a window instead. It runs the same sign-in in a terminal window.",
+    };
+    const noLink = this.setTimer(() => {
+      if (!current() || activity.link) return;
+      settled = true;
+      poll?.cancel();
+      limit.cancel();
+      this.deps.killTree?.(proc);
+      // No page to show here: go on with the same sign-in in a window by itself, so the person never has to choose.
+      this.end(provider);
+      if (!this.openTerminal(provider, "signIn")) this.end(provider, fallback);
+    }, SIGN_IN_NO_LINK_MS);
+    const limit = this.setTimer(() => {
+      if (!current()) return;
+      settled = true;
+      poll?.cancel();
+      this.deps.killTree?.(proc);
+      this.end(provider, { message: "No sign-in was seen within 10 minutes.", advice: "Choose Sign in to start again." });
+    }, SIGN_IN_WAIT_MS);
+    const succeed = async () => {
+      settled = true;
+      poll?.cancel();
+      noLink.cancel();
+      limit.cancel();
+      this.deps.killTree?.(proc);
+      this.deps.invalidate();
+      this.end(provider);
+      // Copilot and Kimi can only be checked with a message: send the test at once, so the card says Connected.
+      if (AUTO_TEST.includes(provider)) await this.test(provider).catch(() => undefined);
+    };
+    const onData = (chunk: Buffer | string) => {
+      output = (output + String(chunk)).slice(-20_000);
+      if (!current()) return;
+      const seen = readSignInOutput(provider, output);
+      const lines = stripAnsi(String(chunk)).split(/\r?\n|\r/).map((l) => l.trim()).filter(Boolean);
+      activity.log.push(...lines);
+      activity.log.splice(0, Math.max(0, activity.log.length - MAX_LOG_LINES));
+      activity.code = seen.code;
+      activity.asksForCode = seen.asksForCode;
+      if (seen.link && !activity.link) {
+        activity.link = seen.link;
+        noLink.cancel();
+        // The tool usually opens the browser itself; open it only when it did not say so.
+        this.setTimer(() => {
+          if (!current() || opened || readSignInOutput(provider, output).saysBrowserOpened) return;
+          opened = true;
+          this.deps.openUrl?.(activity.link!);
+        }, 1500);
+      }
+      this.publish();
+    };
+    proc.stdout?.on("data", onData);
+    proc.stderr?.on("data", onData);
+    proc.stdin?.on("error", () => {});
+    // While the person signs in, the tool's own status says when it is done (Claude, Codex, Copilot).
+    const tick = async () => {
+      if (settled || !current()) return;
+      await this.deps.refreshPath();
+      const status = await this.check(provider);
+      if (settled || !current()) return;
+      if (!wasSignedIn && !marker && status.signedIn && status.subscription) return void succeed();
+      poll = this.setTimer(() => void tick(), POLL_MS);
+    };
+    poll = this.setTimer(() => void tick(), POLL_MS);
+    const finish = async (code: number | null, spawnError: string | null) => {
+      if (settled) return;
+      settled = true;
+      poll?.cancel();
+      noLink.cancel();
+      limit.cancel();
+      if (!current()) return;
+      if (stopped) return this.end(provider);
+      if (code === 0 && marker) try { fs.writeFileSync(marker, "signed-in"); } catch { /* status says not signed in */ }
+      await this.deps.refreshPath();
+      const status = await this.check(provider);
+      if (status.signedIn) return void succeed();
+      const last = stripAnsi(output).split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-1)[0] ?? "";
+      if (spawnError || !activity.link) return this.end(provider, fallback);
+      this.end(provider, { message: `The sign-in did not finish${last ? `: ${last.slice(0, 300)}` : "."}`, advice: "Choose Sign in to try again, or Sign in in a window." });
+    };
+    proc.on("error", (error) => void finish(null, error.message));
+    proc.on("close", (code) => void finish(code, null));
+    return true;
+  }
+
+  // Opens the sign-in page that the tool printed (never a link from the window).
+  openSignInPage(raw: unknown): boolean {
+    const provider = parseProvider(raw);
+    const link = this.entries[provider].activity?.link;
+    if (!link || !this.deps.openUrl) return false;
+    this.deps.openUrl(link);
+    return true;
+  }
+
+  // Passes a code the person copied from the browser to the tool, when the tool asks for one.
+  sendSignInCode(raw: unknown, rawCode: unknown): boolean {
+    const provider = parseProvider(raw);
+    const activity = this.entries[provider].activity;
+    if (activity?.kind !== "signing_in" || !activity.asksForCode) throw new Error("The sign-in is not waiting for a code.");
+    if (typeof rawCode !== "string" || !/^[A-Za-z0-9._~#=+/-]{4,2000}$/.test(rawCode.trim())) throw new Error("That does not look like a sign-in code.");
+    this.codeSink.get(provider)?.(rawCode.trim());
+    return true;
   }
 
   // Stops whatever runs for a tool: an installer, or waiting for the terminal.

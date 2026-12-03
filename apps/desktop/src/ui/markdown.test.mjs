@@ -59,3 +59,19 @@ describe('markdown in the chat', () => {
     expect(safeLink('nope')).toBeNull();
   });
 });
+
+describe('notes for writers and pictures', () => {
+  it('hides HTML comments and Markdown-only notes, keeps the values they wrap', () => {
+    const blocks = parseBlocks('<!-- endast-md --> Bara i md. <!-- /endast-md -->\n\nArean är <!-- json:A 1 -->45,3<!-- /json --> m².\n\n<!-- tabell:x -->');
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].inline.map((p) => p.v).join('')).toBe('Arean är 45,3 m².');
+  });
+  it('hides an unclosed comment while a reply is still being written', () => {
+    expect(parseBlocks('Klart <!-- json:x').at(0).inline.map((p) => p.v).join('').trim()).toBe('Klart');
+  });
+  it('makes a picture on its own line a figure, and shows a repeated caption once', () => {
+    const blocks = parseBlocks('![Figur 1. Kraft över tid.](figurer/f1.png)\n\nFigur 1. Kraft över tid.\n\nText.');
+    expect(blocks[0]).toEqual({ type: 'figure', alt: 'Figur 1. Kraft över tid.', src: 'figurer/f1.png' });
+    expect(blocks).toHaveLength(2);
+  });
+});

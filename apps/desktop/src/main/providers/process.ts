@@ -59,6 +59,9 @@ const BUNDLED_DIRS = [
   /[\\/]AppData[\\/]Roaming[\\/]Claude([\\/]|$)/i,
   /[\\/]Claude\.app[\\/]/i,
   /[\\/]Codex\.app[\\/]/i,
+  // VS Code's "copilot" is only a launcher that looks for the real Copilot CLI and offers to install it.
+  // Counting it as installed hides the Install button and every chat then fails.
+  /[\\/]copilot-shim([\\/]|$)/i,
 ];
 
 export function isBundledDir(dir: string): boolean {
@@ -160,9 +163,34 @@ export interface SpawnSpec {
   env: NodeJS.ProcessEnv;
 }
 
+// An npm launcher (.cmd) runs `node <the package's script> %*`. When an argument cannot pass through cmd.exe safely
+// (a chat prompt with ?, !, quotes or new lines, for tools that only take the prompt as an argument), the script is
+// started with Node directly instead, so nothing is ever interpreted by cmd.exe. Null when the launcher is not npm's.
+export function resolveNpmShim(cmdFile: string, env: NodeJS.ProcessEnv): { node: string; script: string } | null {
+  let text: string;
+  try {
+    text = fs.readFileSync(cmdFile, "utf8");
+  } catch {
+    return null;
+  }
+  const m = /"%(?:~?dp0)%\\([^"%]+\.(?:js|mjs|cjs))"/i.exec(text);
+  if (!m) return null;
+  const dir = path.dirname(cmdFile);
+  const script = path.join(dir, ...m[1]!.split(/[\\/]+/).filter(Boolean));
+  if (!fs.existsSync(script)) return null;
+  const local = path.join(dir, "node.exe");
+  const node = fs.existsSync(local) ? local : findBinary("node", env, "win32")?.path ?? null;
+  return node && !/\.(cmd|bat)$/i.test(node) ? { node, script } : null;
+}
+
 export function spawnTool({ bin, prefixArgs = [], args, cwd, env }: SpawnSpec): ChildProcess {
   const all = [...prefixArgs, ...args];
   const options = { cwd, env, stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"], windowsHide: true };
+  if (bin.viaCmd && !all.every((a) => SAFE_ARG.test(a))) {
+    const direct = resolveNpmShim(bin.path, env);
+    if (!direct) throw new Error(`${path.basename(bin.path)} is an npm launcher that cannot take this message safely. Install the tool with its official installer instead of npm.`);
+    return spawn(direct.node, [direct.script, ...all], options);
+  }
   if (bin.viaCmd) {
     const line = [cmdQuote(bin.path), ...all.map(cmdQuote)].join(" ");
     return spawn(env.ComSpec ?? process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `"${line}"`], {
@@ -236,5 +264,5 @@ export function runShort(spec: SpawnSpec, timeoutMs = 20_000): Promise<{ code: n
 }
 
 // Model names go on the command line, so only plain names are accepted.
-export const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:\-[\]]{0,79}$/;
+export const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/\-[\]]{0,79}$/;
 export const EFFORT_NAME = /^[a-z]{1,16}$/;

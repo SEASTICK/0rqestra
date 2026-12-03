@@ -38,7 +38,7 @@ export function saveTarget(storage, target) {
 
 // What will actually answer: the chosen tool if it is ready, with the chosen model if it still
 // exists (otherwise the tool's default), and the chosen effort only if that model supports it.
-const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', kimi: 'Kimi' };
+export const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', kimi: 'Kimi' };
 
 export function effectiveTarget(target, statuses) {
   const ready = readyProviders(statuses);
@@ -323,7 +323,8 @@ export function parsePlan(raw) {
     // A task without files is kept: the main process gives it notes/<id>.md (main/team/plan.ts).
     if (parsed.some((t) => !t.id || !t.title || !t.role || !t.goal)) return { body: source, plan: null };
     const rules = Array.isArray(value?.rules) ? value.rules.filter((r) => typeof r === 'string') : [];
-    return { body, plan: { goal, tasks: parsed, products: planProducts(value?.products), ...(rules.length ? { rules } : {}) } };
+    const team = planTeam(value?.team);
+    return { body, plan: { goal, tasks: parsed, products: planProducts(value?.products), ...(rules.length ? { rules } : {}), ...(team.length ? { team } : {}) } };
   } catch {
     return { body: source, plan: null };
   }
@@ -379,12 +380,27 @@ export function teamAgents(graph, statuses = []) {
 // The agent the Manager named for the task (when it has the task's role), else the role's first agent.
 export function planAssignments(plan, graph, statuses = []) {
   const agents = teamAgents(graph, statuses);
+  // The same choice the run makes (runner freeFirst, AC-21): a named agent keeps its task; the other tasks of a role
+  // take the role's highest-priority agent that is free at their step of the plan, so tasks that run at the same time
+  // go to different agents and a later task goes back to the first.
+  const namedFor = (t) => (typeof t.agent === 'string' ? agents.find((a) => a.role === t.role && a.name.toLowerCase() === t.agent.toLowerCase()) : null) || null;
+  const steps = stepOf(plan.tasks);
+  const busy = new Map();
+  const take = (step, a) => { if (!busy.has(step)) busy.set(step, new Set()); busy.get(step).add(a.id); };
   return plan.tasks.map((t) => {
-    const named = typeof t.agent === 'string' ? agents.find((a) => a.role === t.role && a.name.toLowerCase() === t.agent.toLowerCase()) : null;
-    const agent = named || agents.filter((a) => a.role === t.role).sort(byPriority)[0] || null;
+    const named = namedFor(t);
+    let agent = named;
+    if (agent) take(steps.get(t.id), agent);
+    else {
+      const all = agents.filter((a) => a.role === t.role);
+      const order = (all.some((a) => a.ready !== false) ? all.filter((a) => a.ready !== false) : all).sort(byPriority);
+      const taken = busy.get(steps.get(t.id)) || new Set();
+      agent = order.find((a) => !taken.has(a.id)) || order[0] || null;
+      if (agent) take(steps.get(t.id), agent);
+    }
     // The model this task runs on: the Manager's choice when the agent's tool offers it, else the agent's own.
     const runsOn = t.model && agent?.models?.includes(t.model) ? t.model : agent?.model || null;
-    return { ...t, chosen: Boolean(named), agent, runsOn, modelChosen: Boolean(t.model && runsOn === t.model) };
+    return { ...t, planned: typeof t.agent === 'string' ? t.agent : null, chosen: Boolean(named), agent, runsOn, modelChosen: Boolean(t.model && runsOn === t.model) };
   });
 }
 
@@ -470,22 +486,23 @@ export function firstModel(status) {
 
 // The tool for the n-th agent of a role: the role's preferred tool first, then the other, in turn, so a
 // role with several agents has some on each tool and the Manager can pick per task.
+// The nth agent of a role (0 first) goes on the role's preferred tool, the next ones on the other tools in order, so
+// agents with the same role run on different AIs before any AI gets a second one.
 function toolFor(role, ready, nth) {
   const preferred = ready.find((t) => t.provider === PREFERRED_TOOL[role]) || ready[0];
-  const others = ready.filter((t) => t !== preferred);
-  return nth % 2 === 0 || !others.length ? preferred : others[(Math.floor(nth / 2)) % others.length];
+  const order = [preferred, ...ready.filter((t) => t !== preferred)];
+  return order[nth % order.length];
 }
 
-// Gemini is not given to agents automatically while Claude Code or Codex is connected: the team's markup (plans,
-// files, reviews) is proven on those two. Gemini is then one the user chooses for an agent (for example a
-// reader of long documents). When Gemini is the only tool, every agent runs on it.
-// Add AI connections are never given to agents automatically either: one may be billed per use, so the user
-// chooses it for an agent (Add AI's Use for, or the agent editor).
+// Claude Code and Codex come first: the team's markup (plans, files, reviews) is proven on them. Gemini, Copilot and
+// Kimi come after them, so they become the extra agents (a third builder, a second reviewer) and work alongside; when
+// one of them is the only tool, every agent runs on it.
+// Add AI connections are never given to agents automatically: one may be billed per use, so the user chooses it for an
+// agent (Add AI's Use for, or the agent editor).
 export function teamTools(statuses) {
   const ready = readyProviders(statuses).filter((s) => !isConnectionId(s.provider));
-  // Text-only tools (Gemini, Copilot, Kimi) and Add AI connections are chosen by the user for an agent, not given out automatically.
-  const core = ready.filter((s) => !['gemini', 'copilot', 'kimi'].includes(s.provider));
-  return core.length ? core : ready;
+  const text = ['gemini', 'copilot', 'kimi'];
+  return [...ready.filter((s) => !text.includes(s.provider)), ...ready.filter((s) => text.includes(s.provider))];
 }
 
 export function autoTeam(graph, statuses) {
@@ -989,3 +1006,168 @@ export function greeting(name, hour = new Date().getHours()) {
   return n && n !== 'My workspace' ? `${part}, ${n.split(/\s+/)[0]}` : part;
 }
 
+// ---- The team for a plan -----------------------------------------------------------------------
+// The Manager chooses the team for each piece of work ("team" in the plan): the app adds the agents that are
+// missing and removes agents it made itself earlier that this work does not need. Agents the user made or
+// changed are never removed. Pure, so it is unit-tested.
+
+export const TEAM_ROLES = ['Builder', 'Tester', 'Debugger', 'Code Reviewer', 'Security Reviewer'];
+const TEAM_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ,.'&-]{0,47}$/u;
+// The starter team older versions made for every project: made by the app, so the same as auto.
+const STARTER_NAMES = { planner: 'The architect', builder: 'Code builder', 'builder-2': 'Interface builder', reviewer: 'Fresh eyes' };
+
+export function planTeam(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (const a of value.slice(0, 8)) {
+    const role = typeof a?.role === 'string' ? a.role.trim() : '';
+    const name = typeof a?.name === 'string' ? a.name.replace(/\s+/g, ' ').trim().slice(0, 48) : '';
+    if (!TEAM_ROLES.includes(role) || !TEAM_NAME.test(name)) continue;
+    if (out.some((o) => o.name.toLowerCase() === name.toLowerCase())) continue;
+    out.push({ role, name });
+  }
+  return out.slice(0, 6);
+}
+
+export const madeByApp = (n) => n.role !== 'Manager' && !n.profileId && (n.auto === true || STARTER_NAMES[n.id] === n.name);
+
+// Each task's step in the plan: how many tasks come before it through dependsOn. Tasks at the same step can run at once.
+function stepOf(tasks) {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const depth = new Map();
+  const depthOf = (t, seen = new Set()) => {
+    if (depth.has(t.id)) return depth.get(t.id);
+    if (seen.has(t.id)) return 0;
+    seen.add(t.id);
+    const d = Math.max(0, ...(t.dependsOn || []).map((id) => byId.get(id)).filter(Boolean).map((x) => depthOf(x, seen) + 1));
+    depth.set(t.id, d);
+    return d;
+  };
+  for (const t of tasks) depthOf(t);
+  return depth;
+}
+
+// The most tasks of one role that can run at the same time.
+// As many as the team runs at the same time (runner DEFAULT_LIMITS.maxParallel).
+export const MAX_SIDE_BY_SIDE = 4;
+
+export function parallelWidth(tasks, role) {
+  const depth = stepOf(tasks);
+  const depthOf = (t) => depth.get(t.id) ?? 0;
+  const count = new Map();
+  for (const t of tasks) if (t.role === role) { const d = depthOf(t); count.set(d, (count.get(d) ?? 0) + 1); }
+  return Math.max(0, ...count.values());
+}
+
+export function teamForPlan(graph, plan, statuses, makeId = (i) => `a${Date.now().toString(36)}${i}`) {
+  const nodes = graph?.nodes || [];
+  const wanted = [...(plan?.team || [])];
+  // Every role a task needs is in the team, and someone reviews the work.
+  for (const t of plan?.tasks || []) {
+    if (!wanted.some((w) => w.role === t.role) && !nodes.some((n) => n.role === t.role && !madeByApp(n))) {
+      if (TEAM_ROLES.includes(t.role)) wanted.push({ role: t.role, name: t.role === 'Builder' ? 'Builder' : t.role });
+    }
+  }
+  // Tasks of one role that can run at the same time get one agent each, on different AIs (up to the connected
+  // tools, at most MAX_SIDE_BY_SIDE), so the AIs work side by side instead of one AI taking every task of its role.
+  const tools = teamTools(statuses).length;
+  for (const role of TEAM_ROLES) {
+    const want = Math.min(parallelWidth(plan?.tasks || [], role), tools, MAX_SIDE_BY_SIDE);
+    const have = wanted.filter((w) => w.role === role).length + nodes.filter((n) => n.role === role && !madeByApp(n) && !wanted.some((w) => w.role === role && String(n.name).toLowerCase() === w.name.toLowerCase())).length;
+    const base = wanted.find((w) => w.role === role)?.name || role;
+    for (let k = have + 1; k <= want; k += 1) {
+      let n = k;
+      while (wanted.some((w) => w.name.toLowerCase() === `${base} ${n}`.toLowerCase())) n += 1;
+      wanted.push({ role, name: `${base} ${n}` });
+    }
+  }
+  if (!wanted.length) return { graph, plan, added: [], removed: [] };
+  if (!wanted.some((w) => w.role === 'Code Reviewer' || w.role === 'Security Reviewer' || w.role === 'Tester') && !nodes.some((n) => ['Code Reviewer', 'Security Reviewer', 'Tester'].includes(n.role) && !madeByApp(n))) {
+    wanted.push({ role: 'Code Reviewer', name: 'Reviewer' });
+  }
+  const used = new Set();
+  const rename = new Map();
+  const missing = [];
+  for (const w of wanted) {
+    const same = nodes.find((n) => !used.has(n.id) && n.role === w.role && String(n.name).toLowerCase() === w.name.toLowerCase());
+    // The user's own agent with this role does the work under its own name.
+    const own = same || nodes.find((n) => !used.has(n.id) && n.role === w.role && !madeByApp(n) && n.role !== 'Manager');
+    if (own) {
+      used.add(own.id);
+      if (own.name !== w.name) rename.set(w.name.toLowerCase(), own.name);
+    } else {
+      missing.push(w);
+    }
+  }
+  const removed = nodes.filter((n) => madeByApp(n) && !used.has(n.id)).map((n) => n.id);
+  const gone = new Set(removed);
+  const manager = nodes.find((n) => n.role === 'Manager');
+  const kept = nodes.filter((n) => !gone.has(n.id));
+  const added = missing.map((w, i) => {
+    const priority = 1 + kept.filter((n) => n.role === w.role).length + missing.slice(0, i).filter((m) => m.role === w.role).length;
+    return { id: makeId(i), name: w.name, role: w.role, priority, auto: true, agent: null, x: 100 + i * 280, y: 300 };
+  });
+  const edges = [
+    ...(graph?.edges || []).filter((e) => !gone.has(e.from) && !gone.has(e.to)),
+    ...(manager ? added.map((a) => ({ id: `e-${a.id}`, from: manager.id, to: a.id })) : []),
+  ];
+  const { graph: withTools } = autoTeam({ ...graph, nodes: [...kept, ...added], edges }, statuses);
+  const renamed = (plan.tasks || []).map((t) => (t.agent && rename.has(t.agent.toLowerCase()) ? { ...t, agent: rename.get(t.agent.toLowerCase()) } : t));
+  // A plan that names one agent for several tasks that run at the same time keeps that agent on the first of them;
+  // the others are spread over the role's agents, so a second AI takes one instead of waiting.
+  const levels = stepOf(renamed);
+  const taken = new Set();
+  const roleCount = (role) => withTools.nodes.filter((n) => n.role === role).length;
+  const tasks = renamed.map((t) => {
+    if (!t.agent || roleCount(t.role) < 2) return t;
+    const key = `${levels.get(t.id)}|${t.agent.toLowerCase()}`;
+    if (!taken.has(key)) { taken.add(key); return t; }
+    const rest = { ...t };
+    delete rest.agent;
+    delete rest.why;
+    return rest;
+  });
+  return { graph: withTools, plan: { ...plan, tasks }, added: added.map((a) => a.id), removed };
+}
+
+// How far a product has come in the latest run that works on it, in percent: done tasks count fully, a task
+// in review most of the way, one being worked on half. null when no run has worked on it.
+const TASK_WEIGHT = { done: 1, unverified: 1, reviewing: 0.8, working: 0.45, waiting_context: 0.45 };
+export function productProgress(product, messages) {
+  for (const m of [...(messages || [])].reverse()) {
+    if (m.kind !== 'team' || !m.run) continue;
+    const tasks = (m.run.tasks || []).filter((t) => {
+      const files = [...(t.deliverables || []), ...(t.files || []).map((f) => f.path)];
+      return (t.product && (product.plannedIds || []).includes(t.product)) || files.some((f) => inProduct(f, product));
+    });
+    if (!tasks.length) continue;
+    if (m.run.status === 'done') return 100;
+    const sum = tasks.reduce((n, t) => n + (TASK_WEIGHT[t.status] ?? 0), 0);
+    return Math.max(0, Math.min(99, Math.round((sum / tasks.length) * 100)));
+  }
+  return null;
+}
+
+// A request for a written document (a report, an essay, a thesis): the whole team writes it, also when the project
+// works directly in a folder, where only one AI would write it.
+const DOCUMENT_WORDS = /\b(rapport\w*|report\w*|uppsats\w*|essay\w*|essä\w*|labbrapport\w*|lab report\w*|avhandling\w*|thesis|examensarbete\w*)\b/i;
+const WRITE_WORDS = /\b(skriv\w*|write|writing|gör|göra|skapa|create|make|draft|utkast|ta fram|sammanställ\w*)\b/i;
+export const wantsDocument = (text) => DOCUMENT_WORDS.test(String(text || '')) && WRITE_WORDS.test(String(text || ''));
+
+// A request that asks for the team or for several AIs ("låt teamet", "flera AI", "alla AI:er", "the whole team"): the
+// team plans and works on it, also when the project works directly in a folder, where only one AI would answer.
+const TEAM_WORDS = /(^|[^\p{L}])(teamet|hela teamet|med teamet|the team|whole team|your team|ditt team|flera ai|alla ai|several ais|multiple ais|all the ais|all ais|flera agenter|alla agenter|several agents)(?![\p{L}])/iu;
+export const wantsTeam = (text) => wantsDocument(text) || TEAM_WORDS.test(String(text || ''));
+
+// A message that asks the user to do something or says that something did not happen, as opposed to one that
+// confirms a finished action: shown with an "i" instead of a check mark.
+const NOTICE = /^(wait|connect|choose|pick|add|open|sign in|try|stop|could not|couldn't|cannot|can't|no |not |too |nothing|only|first)|nothing was|did not|didn't|not available|failed|error|is busy|is already|no longer|first[.,]/i;
+export const isNotice = (text) => NOTICE.test(String(text || '').trim());
+
+// The agents of a run that are working right now (writing, waiting for context or in review), and on how many AIs:
+// the run card says when several AIs work at the same time.
+const ACTIVE_NOW = new Set(['working', 'waiting_context', 'reviewing']);
+export function workingNow(run, toolOf = () => null) {
+  const agents = [...new Set((run?.tasks || []).filter((t) => ACTIVE_NOW.has(t.status) && t.agentId).map((t) => t.agentId))];
+  return { agents: agents.length, tools: new Set(agents.map((a) => toolOf(a) || a)).size };
+}

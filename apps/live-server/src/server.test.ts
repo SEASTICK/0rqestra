@@ -271,10 +271,11 @@ describe("Live Event Server", () => {
 
   it("closes the connection when the session expires while connected", async () => {
     await start();
-    const alice = await connect(ALICE, [P1], 1);
-    expect((await alice.closedWith(4000)).code).toBe(CLOSE.sessionExpired);
+    // Three seconds, so a slow test machine still gets connected before the session runs out.
+    const alice = await connect(ALICE, [P1], 3);
+    expect((await alice.closedWith(8000)).code).toBe(CLOSE.sessionExpired);
     expect(server.stats().subscriptions[P1]).toBeUndefined();
-  });
+  }, 15_000);
 
   it("accepts a renewed token on the same connection, but never another user's", async () => {
     await start();

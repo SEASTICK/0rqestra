@@ -803,15 +803,18 @@ describe('Gemini as the third tool', () => {
     expect(m).toMatchObject({ provider: 'gemini', providerName: 'Gemini', model: 'flash' });
   });
 
-  it('is not given to agents automatically while Claude Code or Codex is connected, but is when it is the only tool', () => {
-    expect(teamTools(all).map((s) => s.provider)).toEqual(['claude', 'codex']);
+  it('becomes an extra agent after Claude Code and Codex, and runs every agent when it is the only tool', () => {
+    expect(teamTools(all).map((s) => s.provider)).toEqual(['claude', 'codex', 'gemini']);
     const { graph: team } = autoTeam(graph, all);
-    expect(team.nodes.every((n) => n.agent?.tool !== 'gemini')).toBe(true);
-    expect(new Set(team.nodes.map((n) => n.agent?.tool))).toEqual(new Set(['claude', 'codex']));
+    const tool = (id) => team.nodes.find((n) => n.id === id).agent?.tool;
+    // Builders: the first on Codex, the second on Claude, the third on Gemini, then round again.
+    expect(['b1', 'b2', 'b3', 'b4'].map(tool)).toEqual(['codex', 'claude', 'gemini', 'codex']);
+    expect(tool('r')).toBe('claude');
     expect(usesOneTool({ nodes: team.nodes.map((n) => ({ ...n, agent: { tool: 'claude', model: null } })) }, all)).toBe(true);
-    expect(mixTeam(team, all).graph.nodes.every((n) => n.agent?.tool !== 'gemini')).toBe(true);
     const alone = autoTeam(graph, [status('gemini', 'Gemini CLI')]).graph;
     expect(alone.nodes.every((n) => n.agent?.tool === 'gemini')).toBe(true);
+    // Copilot and Kimi the same way, after Gemini; Add AI connections are never given out automatically.
+    expect(teamTools([status('kimi', 'Kimi'), status('copilot', 'Copilot'), status('claude', 'Claude Code')]).map((s) => s.provider)).toEqual(['claude', 'kimi', 'copilot']);
   });
 
   it('shows Gemini in the usage list without made-up numbers', () => {
@@ -842,5 +845,153 @@ describe('Live Sync phase 3: a start waiting for coordination', () => {
     run = applyTeamEvent(run, { type: 'coordination', state: 'waiting', message: 'again' });
     run = applyTeamEvent(run, { type: 'run-started', tasks: [{ id: 't1', agentId: 'b1', agentName: 'Builder' }] });
     expect(run.coordination).toBeNull();
+  });
+});
+
+import { planTeam, productProgress, teamForPlan } from './live-chat.mjs';
+
+describe('the team fits the task', () => {
+  const manager = { id: 'm', name: 'Manager', role: 'Manager' };
+  const tools = [{ ...claude, signedIn: true, status: 'ready' }];
+  const plan = (team, tasks) => ({ goal: 'g', team, tasks });
+
+  it('keeps only known roles and valid names in the plan team', () => {
+    expect(planTeam([{ role: 'Builder', name: 'Sidbyggaren' }, { role: 'Wizard', name: 'X' }, { role: 'Tester' }])).toEqual([{ role: 'Builder', name: 'Sidbyggaren' }]);
+    expect(planTeam('nej')).toEqual([]);
+  });
+
+  it('creates the agents the plan asks for and adds a reviewer', () => {
+    const p = plan([{ role: 'Builder', name: 'Sidbyggaren' }, { role: 'Builder', name: 'Logikbyggaren' }], [{ id: 't1', role: 'Builder', agent: 'Sidbyggaren' }]);
+    let i = 0;
+    const out = teamForPlan({ nodes: [manager], edges: [] }, p, tools, () => `n${i++}`);
+    const names = out.graph.nodes.map((n) => `${n.role}:${n.name}`);
+    expect(names).toEqual(expect.arrayContaining(['Builder:Sidbyggaren', 'Builder:Logikbyggaren', 'Code Reviewer:Reviewer']));
+    expect(out.added).toHaveLength(3);
+    expect(out.graph.edges.filter((e) => e.from === 'm')).toHaveLength(3);
+  });
+
+  it('removes app-made agents the task does not need, but keeps the user’s own and uses its name', () => {
+    const graph = { nodes: [manager, { id: 'a', name: 'Old', role: 'Debugger', auto: true }, { id: 'b', name: 'Min byggare', role: 'Builder' }], edges: [{ id: 'e', from: 'm', to: 'a' }] };
+    const p = plan([{ role: 'Builder', name: 'Sidbyggaren' }, { role: 'Tester', name: 'Testaren' }], [{ id: 't1', role: 'Builder', agent: 'Sidbyggaren' }]);
+    const out = teamForPlan(graph, p, tools, (k) => `n${k}`);
+    expect(out.removed).toEqual(['a']);
+    expect(out.graph.nodes.some((n) => n.id === 'b')).toBe(true);
+    expect(out.graph.edges.some((e) => e.to === 'a')).toBe(false);
+    expect(out.plan.tasks[0].agent).toBe('Min byggare');
+    expect(out.graph.nodes.filter((n) => n.role === 'Builder')).toHaveLength(1);
+  });
+
+  it('leaves the team alone when the plan names none and the roles are covered', () => {
+    const graph = { nodes: [manager, { id: 'b', name: 'B', role: 'Builder' }, { id: 'r', name: 'R', role: 'Code Reviewer' }], edges: [] };
+    const out = teamForPlan(graph, plan(undefined, [{ id: 't1', role: 'Builder' }]), tools);
+    expect(out.added).toEqual([]);
+    expect(out.removed).toEqual([]);
+  });
+});
+
+describe('how far a product has come', () => {
+  const product = { plannedIds: ['p1'], files: [] };
+  const run = (status, tasks) => ({ kind: 'team', run: { status, tasks } });
+
+  it('is null before any run worked on it', () => {
+    expect(productProgress(product, [])).toBeNull();
+    expect(productProgress(product, [run('working', [{ product: 'other', status: 'done' }])])).toBeNull();
+  });
+
+  it('counts done tasks fully and working ones partly, and is 100 only when the run is done', () => {
+    const tasks = [{ product: 'p1', status: 'done' }, { product: 'p1', status: 'working' }, { product: 'p1', status: 'waiting' }, { product: 'p1', status: 'reviewing' }];
+    expect(productProgress(product, [run('working', tasks)])).toBe(56);
+    expect(productProgress(product, [run('working', tasks.map((t) => ({ ...t, status: 'done' })))])).toBe(99);
+    expect(productProgress(product, [run('done', tasks)])).toBe(100);
+  });
+});
+
+import { wantsDocument } from './live-chat.mjs';
+describe('wantsDocument', () => {
+  it('sends requests for a report or essay to the whole team', () => {
+    expect(wantsDocument('Skriv rapporten för KU2 om skruvförband')).toBe(true);
+    expect(wantsDocument('Can you write a lab report on this?')).toBe(true);
+    expect(wantsDocument('gör en uppsats om vindkraft')).toBe(true);
+    expect(wantsDocument('fixa knappen i menyn')).toBe(false);
+    expect(wantsDocument('vad står det i rapporten?')).toBe(false);
+  });
+});
+
+import { isNotice } from './live-chat.mjs';
+describe('isNotice', () => {
+  it('tells a request or a failure from a confirmation', () => {
+    expect(isNotice('Connect Claude Code, Codex, Gemini, Copilot or Kimi in AI accounts. Nothing was sent.')).toBe(true);
+    expect(isNotice('Wait until the reply is done, then start a new chat.')).toBe(true);
+    expect(isNotice('Could not open the file.')).toBe(true);
+    expect(isNotice('Command copied.')).toBe(false);
+    expect(isNotice('Saved to Documents.')).toBe(false);
+  });
+});
+
+import { parallelWidth } from './live-chat.mjs';
+describe('several AIs work at the same time', () => {
+  const manager = { id: 'm', name: 'Manager', role: 'Manager' };
+  const ready = (provider) => ({ provider, name: provider, installed: true, subscription: true, signedIn: true, status: 'ready', models: [] });
+  const t = (id, role, dependsOn = []) => ({ id, title: id, role, goal: 'g', dependsOn, deliverables: [`${id}.md`] });
+
+  it('counts the tasks of a role that can run side by side', () => {
+    const tasks = [t('a', 'Builder'), t('b', 'Builder'), t('c', 'Builder'), t('d', 'Builder', ['a', 'b', 'c'])];
+    expect(parallelWidth(tasks, 'Builder')).toBe(3);
+    expect(parallelWidth([t('a', 'Builder'), t('b', 'Builder', ['a'])], 'Builder')).toBe(1);
+    expect(parallelWidth(tasks, 'Tester')).toBe(0);
+  });
+
+  it('adds a builder on the other AI when two builder tasks can run at once', () => {
+    const plan = { goal: 'g', team: [{ role: 'Builder', name: 'Skribent' }], tasks: [t('a', 'Builder'), t('b', 'Builder'), t('c', 'Builder', ['a', 'b'])] };
+    let i = 0;
+    const out = teamForPlan({ nodes: [manager], edges: [] }, plan, [ready('claude'), ready('codex')], () => `n${i++}`);
+    const builders = out.graph.nodes.filter((n) => n.role === 'Builder');
+    expect(builders.map((n) => n.name)).toEqual(['Skribent', 'Skribent 2']);
+    expect(new Set(builders.map((n) => n.agent?.tool)).size).toBe(2);
+    // The Manager named Skribent for both side-by-side tasks: the second one is spread, so Skribent 2 can take it.
+    const named = teamForPlan({ nodes: [manager], edges: [] }, { ...plan, tasks: plan.tasks.map((x) => ({ ...x, agent: 'Skribent' })) }, [ready('claude'), ready('codex')], () => `y${i++}`);
+    expect(named.plan.tasks.map((x) => x.agent ?? null)).toEqual(['Skribent', null, 'Skribent']);
+    // Three side-by-side tasks with Kimi connected too: Kimi becomes the third builder.
+    const three = { ...plan, tasks: [t('a', 'Builder'), t('b', 'Builder'), t('c', 'Builder')] };
+    const withKimi = teamForPlan({ nodes: [manager], edges: [] }, three, [ready('claude'), ready('codex'), ready('kimi')], () => `k${i++}`);
+    expect(withKimi.graph.nodes.filter((n) => n.role === 'Builder').map((n) => n.agent?.tool).sort()).toEqual(['claude', 'codex', 'kimi']);
+    // With one AI connected, one builder is enough: it can do the tasks itself.
+    const one = teamForPlan({ nodes: [manager], edges: [] }, plan, [ready('claude')], () => `x${i++}`);
+    expect(one.graph.nodes.filter((n) => n.role === 'Builder')).toHaveLength(1);
+  });
+
+  it('spreads the tasks of a role over its agents and their AIs in the plan card', () => {
+    const graph = { nodes: [manager,
+      { id: 'b1', name: 'Kod', role: 'Builder', priority: 1, agent: { tool: 'claude', model: null } },
+      { id: 'b2', name: 'Gränssnitt', role: 'Builder', priority: 2, agent: { tool: 'codex', model: null } }], edges: [] };
+    const plan = { goal: 'g', tasks: [t('a', 'Builder'), t('b', 'Builder'), { ...t('c', 'Builder'), agent: 'Kod' }, t('d', 'Builder', ['a', 'b', 'c'])] };
+    const who = planAssignments(plan, graph, [ready('claude'), ready('codex')]).map((a) => a.agent?.id);
+    // a, b and c start together in plan order: a takes Kod (priority 1), b the free Gränssnitt, c is named for Kod.
+    // d runs after them, when Kod is free again.
+    expect(who).toEqual(['b1', 'b2', 'b1', 'b1']);
+  });
+});
+
+import { workingNow } from './live-chat.mjs';
+describe('the run card says how many AIs work at once', () => {
+  it('counts the agents and AIs that are working, waiting for context or in review', () => {
+    const run = { tasks: [{ agentId: 'a', status: 'working' }, { agentId: 'b', status: 'reviewing' }, { agentId: 'c', status: 'done' }, { agentId: 'a', status: 'waiting_context' }, { agentId: null, status: 'waiting' }] };
+    expect(workingNow(run, (id) => ({ a: 'claude', b: 'codex' })[id])).toEqual({ agents: 2, tools: 2 });
+    expect(workingNow(run, () => 'claude')).toEqual({ agents: 2, tools: 1 });
+    expect(workingNow(null)).toEqual({ agents: 0, tools: 0 });
+  });
+});
+
+import { wantsTeam } from './live-chat.mjs';
+describe('wantsTeam', () => {
+  it('sends requests that ask for the team or several AIs to the team', () => {
+    expect(wantsTeam('Låt teamet bygga inloggningen')).toBe(true);
+    expect(wantsTeam('använd flera AI samtidigt för det här')).toBe(true);
+    expect(wantsTeam('Alla AI:er ska granska koden')).toBe(true);
+    expect(wantsTeam('Have the whole team build the settings page')).toBe(true);
+    expect(wantsTeam('Skriv rapporten om vindkraft')).toBe(true);
+    expect(wantsTeam('fixa knappen i menyn')).toBe(false);
+    expect(wantsTeam('teamets färg ska vara lila')).toBe(false);
+    expect(wantsTeam('kör testerna')).toBe(false);
   });
 });
