@@ -16,6 +16,7 @@ export class FakeSupabase {
   projects: { id: string; team_id: string; name: string; repo_owner: string | null; repo_name: string | null; repo_key: string | null }[] = [];
   briefs: { id: string; project_id: string; run_id: string; title: string; status: string; author_id: string; author_name: string; branch: string | null; paths: string[]; updated_at: string; seq: number; outcome: string | null; finished_at: string | null }[] = [];
   reads = new Map<string, number>();
+  registry: { id: string; project_id: string; run_id: string; task_id: string; owner_id: string; owner_name: string | null; title: string; status: string; paths: string[]; areas: string[]; updated_at: string; expires_at: string }[] = [];
   reservations: { id: string; project_id: string; run_id: string; reserved_by: string; reserved_by_name: string; summary: string; branch: string | null; paths: string[]; expires_at: string }[] = [];
   now = Date.now();
   requests: { method: string; url: string; headers: Record<string, string> }[] = [];
@@ -32,6 +33,18 @@ export class FakeSupabase {
   // Project invitations (migration …_project_invites.sql); projectInvitesMissing: an older server.
   projectInvites: { id: string; project_id: string; team_id: string; invitee: string; invited_by: string; status: "pending" | "accepted" | "declined" | "revoked" }[] = [];
   projectInvitesMissing = false;
+  // Remote and managed workspaces (migration …_project_workspaces.sql); workspacesMissing: an older server.
+  workspaces = new Map<string, { project_id: string; kind: string; endpoint: string | null; quota_bytes: number; retention_days: number; cleanup_at_percent: number; status: string; last_error: string | null }>();
+  // Managed workspaces: the storage bucket "workspaces", each path's content, and every stored content.
+  storageObjects = new Map<string, Buffer>();
+  workspaceFiles: { project_id: string; path: string; sha256: string; size: number; updated_by: string | null; updated_at: string }[] = [];
+  workspaceBlobs: { project_id: string; sha256: string; size: number; state: "pending" | "stored" | "trash"; uploaded_by: string | null; created_at: number; released_at: number | null }[] = [];
+  workspaceLimits = { total_bytes: 21474836480, max_file_bytes: 26214400 };
+  workspaceRevocations: { project_id: string; user_id: string }[] = [];
+  workspaceTickets = new Map<string, { project_id: string; user_id: string; audience: string; expires_at: number }>();
+  workspacesMissing = false;
+  // A server without the …_profile_avatars migration.
+  avatarsMissing = false;
   // Notes and last active (migration …_friends_notes_last_active.sql); notesMissing: an older server.
   notes: { id: string; project_id: string; sender_id: string; recipient_id: string; body: string; created_at: string; read_at: string | null }[] = [];
   shareLast = new Set<string>();
@@ -53,8 +66,11 @@ export class FakeSupabase {
     if (this.offline) throw new Error("offline");
     this.requests.push({ method: init.method, url, headers: init.headers });
     const u = new URL(url);
-    const body = init.body ? (JSON.parse(init.body) as Record<string, unknown>) : {};
-    const reply = (status: number, value: unknown) => ({ ok: status < 300, status, text: async () => (value === undefined ? "" : JSON.stringify(value)) });
+    const body = typeof init.body === "string" && init.body ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+    const reply = (status: number, value: unknown) => {
+      const text = value === undefined ? "" : JSON.stringify(value);
+      return { ok: status < 300, status, text: async () => text, arrayBuffer: async () => new TextEncoder().encode(text).buffer as ArrayBuffer };
+    };
     const pgError = (status: number, code: string, message: string) => reply(status, { code, message, details: null, hint: null });
     if (init.headers.apikey !== "sb_publishable_test") return reply(401, { message: "Invalid API key" });
     if (u.pathname === "/auth/v1/health") return reply(200, { name: "GoTrue" });
@@ -97,6 +113,17 @@ export class FakeSupabase {
       const email = [...this.users].find(([, id]) => id === userId)![0];
       return reply(200, this.issue(userId, email));
     }
+    // A workspace server checks a member's ticket with the publishable key only (no user session).
+    if (u.pathname === "/rest/v1/rpc/check_workspace_ticket") {
+      if (this.workspacesMissing) return pgError(404, "PGRST202", "Could not find the function public.check_workspace_ticket");
+      const t = this.workspaceTickets.get(String(body.p_ticket));
+      const project = t ? this.projects.find((x) => x.id === t.project_id) : undefined;
+      const member = t && project ? this.members.find((m) => m.team_id === project.team_id && m.user_id === t.user_id) : undefined;
+      const ws = t ? this.workspaces.get(t.project_id) : undefined;
+      const ok = t && member && ws && ws.status !== "disabled" && ws.endpoint === t.audience && t.audience === String(body.p_audience).replace(/\/+$/, "") && t.project_id === body.p_project_id && t.expires_at > Date.now()
+        && !this.workspaceRevocations.some((r) => r.project_id === t.project_id && r.user_id === t.user_id);
+      return reply(200, ok ? [{ user_id: t.user_id, role: member.role, expires_at: new Date(t.expires_at).toISOString() }] : []);
+    }
     const auth = this.tokens.get((init.headers.Authorization ?? "").replace(/^Bearer /, ""));
     if (!auth) return reply(401, { code: "PGRST301", message: "JWT invalid" });
     if (auth.expired) return reply(401, { code: "PGRST303", message: "JWT expired" });
@@ -104,6 +131,49 @@ export class FakeSupabase {
     const myEmail = [...this.users].find(([, id]) => id === me)![0];
     const isMember = (teamId: string) => this.members.some((m) => m.team_id === teamId && m.user_id === me);
     const isOwner = (teamId: string) => this.teams.some((t) => t.id === teamId && t.owner_id === me);
+    // Managed workspaces, as private.workspace_role / workspace_writer decide.
+    const wsRole = (projectId: unknown): string | null => {
+      const pr = this.projects.find((x) => x.id === projectId);
+      const m = pr ? this.members.find((x) => x.team_id === pr.team_id && x.user_id === me) : undefined;
+      const w = pr ? this.workspaces.get(pr.id) : undefined;
+      if (!pr || !m || !w || w.status === "disabled" || this.workspaceRevocations.some((r) => r.project_id === pr.id && r.user_id === me)) return null;
+      return m.role;
+    };
+    const wsWriter = (projectId: unknown) => ["owner", "member"].includes(wsRole(projectId) ?? "");
+    const objectName = (name: string) => /^([0-9a-f-]{36})\/blobs\/([0-9a-f]{64})$/.exec(name);
+    const deletable = (name: string) => {
+      const m = objectName(name);
+      const b = m ? this.workspaceBlobs.find((x) => x.project_id === m[1] && x.sha256 === m[2]) : undefined;
+      return Boolean(b && b.state === "trash" && (wsWriter(b.project_id) || (b.uploaded_by === me && !this.projects.some((x) => x.id === b.project_id))));
+    };
+    if (u.pathname.startsWith("/storage/v1/object/")) {
+      if (this.workspacesMissing) return reply(404, { error: "Bucket not found" });
+      const rest = decodeURIComponent(u.pathname.slice("/storage/v1/object/".length));
+      if (init.method === "POST" && rest.startsWith("workspaces/")) {
+        const name = rest.slice("workspaces/".length);
+        const m = objectName(name);
+        const b = m ? this.workspaceBlobs.find((x) => x.project_id === m[1] && x.sha256 === m[2]) : undefined;
+        if (!m || !wsWriter(m[1]) || b?.state !== "pending") return reply(403, { statusCode: "403", error: "Unauthorized", message: "new row violates row-level security policy" });
+        if (this.storageObjects.has(name)) return reply(409, { statusCode: "409", error: "Duplicate", message: "The resource already exists" });
+        const data = Buffer.from(init.body as Uint8Array);
+        if (data.length > this.workspaceLimits.max_file_bytes) return reply(413, { statusCode: "413", error: "Payload too large", message: "The object exceeded the maximum allowed size" });
+        this.storageObjects.set(name, data);
+        return reply(200, { Key: `workspaces/${name}` });
+      }
+      if (init.method === "GET" && rest.startsWith("authenticated/workspaces/")) {
+        const name = rest.slice("authenticated/workspaces/".length);
+        const m = objectName(name);
+        const data = this.storageObjects.get(name);
+        if (!m || !data || (wsRole(m[1]) === null && !deletable(name))) return reply(400, { statusCode: "404", error: "not_found", message: "Object not found" });
+        return { ok: true, status: 200, text: async () => data.toString("utf8"), arrayBuffer: async () => data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer };
+      }
+      if (init.method === "DELETE" && rest === "workspaces") {
+        const gone = ((body.prefixes as string[]) ?? []).filter((n) => this.storageObjects.has(n) && deletable(n));
+        for (const n of gone) this.storageObjects.delete(n);
+        return reply(200, gone.map((name) => ({ name, bucket_id: "workspaces" })));
+      }
+      return reply(400, { error: "not supported by the stand-in" });
+    }
     if (u.pathname === "/auth/v1/logout") return reply(204, undefined);
     // Row deletes under the migration's row-level security: an owner removes members, a member
     // leaves (their own member row), an owner deletes the team or a shared project. A row the
@@ -145,6 +215,154 @@ export class FakeSupabase {
       return reply(200, [...this.trees].filter(([id]) => ids.includes(id) && this.projects.some((p) => p.id === id && isMember(p.team_id))).map(([project_id, t]) => ({ project_id, ...t })));
     }
     if (u.pathname === "/rest/v1/rpc/save_project_tree") return pgError(403, "42501", "project_tree_read_only");
+    if (u.pathname === "/rest/v1/project_workspaces" || u.pathname === "/rest/v1/project_workspace_revocations" || u.pathname === "/rest/v1/workspace_files" || /workspace/.test(u.pathname) && u.pathname.startsWith("/rest/v1/rpc/")) {
+      if (this.workspacesMissing) return pgError(404, "PGRST205", "Could not find the table 'public.project_workspaces' in the schema cache");
+      const projectOf = (id: unknown) => this.projects.find((x) => x.id === id);
+      const memberOf = (id: unknown) => { const pr = projectOf(id); return pr ? isMember(pr.team_id) : false; };
+      const ownerOf = (id: unknown) => { const pr = projectOf(id); return pr ? isOwner(pr.team_id) : false; };
+      if (init.method === "GET" && u.pathname === "/rest/v1/project_workspaces") return reply(200, [...this.workspaces.values()].filter((w) => memberOf(w.project_id)));
+      if (init.method === "GET" && u.pathname === "/rest/v1/project_workspace_revocations") return reply(200, this.workspaceRevocations.filter((r) => memberOf(r.project_id)));
+      if (u.pathname === "/rest/v1/rpc/set_project_workspace") {
+        if (!ownerOf(body.p_project_id)) return pgError(403, "42501", "not_team_owner");
+        const managed = body.p_kind === "managed";
+        const endpoint = managed ? null : String(body.p_endpoint ?? "").replace(/\/+$/, "");
+        if (!managed && !/^https:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?$/.test(endpoint!) && !/^http:\/\/(localhost|127\.0\.0\.1)(:[0-9]{1,5})?$/.test(endpoint!)) return pgError(400, "23514", "new row violates check constraint");
+        const quota = Number(body.p_quota_bytes ?? this.workspaces.get(String(body.p_project_id))?.quota_bytes ?? 1073741824);
+        if (quota < 1048576 || quota > 5368709120) return pgError(400, "23514", "new row violates check constraint");
+        const old = this.workspaces.get(String(body.p_project_id));
+        const row = {
+          project_id: String(body.p_project_id), kind: String(body.p_kind), endpoint, quota_bytes: quota,
+          retention_days: Number(body.p_retention_days ?? old?.retention_days ?? 30), cleanup_at_percent: Number(body.p_cleanup_at_percent ?? old?.cleanup_at_percent ?? 80),
+          status: managed ? "ready" : old && old.endpoint === endpoint && old.kind === body.p_kind ? old.status : "provisioning", last_error: managed ? null : old?.last_error ?? null,
+        };
+        this.workspaces.set(row.project_id, row);
+        for (const [k, t] of this.workspaceTickets) if (t.project_id === row.project_id && t.audience !== endpoint) this.workspaceTickets.delete(k);
+        return reply(200, row);
+      }
+      if (u.pathname === "/rest/v1/rpc/set_project_workspace_status") {
+        if (!ownerOf(body.p_project_id)) return pgError(403, "42501", "not_team_owner");
+        const w = this.workspaces.get(String(body.p_project_id));
+        if (w) { w.status = String(body.p_status); w.last_error = (body.p_error as string | null) ?? null; }
+        return reply(200, Boolean(w));
+      }
+      if (u.pathname === "/rest/v1/rpc/issue_workspace_ticket") {
+        if (!memberOf(body.p_project_id)) return pgError(403, "42501", "not_project_member");
+        if (this.workspaceRevocations.some((r) => r.project_id === body.p_project_id && r.user_id === me)) return pgError(403, "42501", "workspace_access_revoked");
+        const w = this.workspaces.get(String(body.p_project_id));
+        if (!w || w.status === "disabled" || w.kind !== "remote" || !w.endpoint) return pgError(404, "P0002", "no_workspace");
+        const ticket = crypto.randomBytes(32).toString("hex");
+        const expires = Date.now() + 15 * 60_000;
+        this.workspaceTickets.set(ticket, { project_id: w.project_id, user_id: me, audience: w.endpoint, expires_at: expires });
+        return reply(200, { ticket, endpoint: w.endpoint, expires_at: new Date(expires).toISOString() });
+      }
+      if (init.method === "GET" && u.pathname === "/rest/v1/workspace_files") {
+        const pid = (u.searchParams.get("project_id") ?? "").replace(/^eq\./, "");
+        return reply(200, this.workspaceFiles.filter((f) => f.project_id === pid && wsRole(f.project_id) !== null));
+      }
+      const blobsOf = (pid: unknown) => this.workspaceBlobs.filter((b) => b.project_id === pid);
+      const used = (pid: unknown) => blobsOf(pid).reduce((n, b) => n + b.size, 0);
+      const inUse = (pid: unknown, sha: string) => this.workspaceFiles.some((f) => f.project_id === pid && f.sha256 === sha);
+      const release = (pid: unknown, sha: string) => {
+        const b = this.workspaceBlobs.find((x) => x.project_id === pid && x.sha256 === sha);
+        if (b && b.released_at === null && !inUse(pid, sha)) b.released_at = Date.now();
+      };
+      if (u.pathname === "/rest/v1/rpc/workspace_usage") {
+        if (wsRole(body.p_project_id) === null) return pgError(403, "42501", memberOf(body.p_project_id) && this.workspaceRevocations.some((r) => r.project_id === body.p_project_id && r.user_id === me) ? "workspace_access_revoked" : "not_project_member");
+        const w = this.workspaces.get(String(body.p_project_id))!;
+        const all = used(body.p_project_id);
+        const current = blobsOf(body.p_project_id).filter((b) => inUse(b.project_id, b.sha256)).reduce((n, b) => n + b.size, 0);
+        const percent = Math.round((1000 * all) / Math.max(w.quota_bytes, 1)) / 10;
+        const cloud = this.workspaceBlobs.reduce((n, b) => n + b.size, 0);
+        return reply(200, {
+          quota_bytes: w.quota_bytes, used_bytes: all, current_bytes: current, history_bytes: all - current, files: this.workspaceFiles.filter((f) => f.project_id === body.p_project_id).length,
+          percent, retention_days: w.retention_days, cleanup_at_percent: w.cleanup_at_percent,
+          warning: all >= w.quota_bytes ? "full" : percent >= 95 ? "almost_full" : percent >= w.cleanup_at_percent ? "high" : null,
+          cloud_used_bytes: cloud, cloud_total_bytes: this.workspaceLimits.total_bytes, cloud_warning: cloud >= this.workspaceLimits.total_bytes ? "full" : cloud >= this.workspaceLimits.total_bytes * 0.9 ? "almost_full" : null,
+        });
+      }
+      if (u.pathname === "/rest/v1/rpc/begin_workspace_upload") {
+        if (!wsWriter(body.p_project_id)) return pgError(403, "42501", "not_workspace_writer");
+        const w = this.workspaces.get(String(body.p_project_id))!;
+        if (w.kind !== "managed") return pgError(400, "22023", "not_managed");
+        const size = Number(body.p_size);
+        if (size > this.workspaceLimits.max_file_bytes) return reply(200, { status: "too_large", max_file_bytes: this.workspaceLimits.max_file_bytes });
+        const b = this.workspaceBlobs.find((x) => x.project_id === body.p_project_id && x.sha256 === body.p_sha256);
+        if (b?.state === "stored") return reply(200, { status: "exists" });
+        if (b?.state === "pending") return reply(200, { status: "upload" });
+        const others = blobsOf(body.p_project_id).filter((x) => x !== b).reduce((n, x) => n + x.size, 0);
+        if (others + size > w.quota_bytes) return reply(200, { status: "full", used_bytes: others, quota_bytes: w.quota_bytes });
+        if (this.workspaceBlobs.filter((x) => x !== b).reduce((n, x) => n + x.size, 0) + size > this.workspaceLimits.total_bytes) return reply(200, { status: "cloud_full" });
+        if (b) Object.assign(b, { state: "pending", size, uploaded_by: me, created_at: Date.now(), released_at: null });
+        else this.workspaceBlobs.push({ project_id: String(body.p_project_id), sha256: String(body.p_sha256), size, state: "pending", uploaded_by: me, created_at: Date.now(), released_at: null });
+        return reply(200, { status: "upload" });
+      }
+      if (u.pathname === "/rest/v1/rpc/commit_workspace_file") {
+        if (!wsWriter(body.p_project_id)) return pgError(403, "42501", "not_workspace_writer");
+        const pid = String(body.p_project_id);
+        const p = String(body.p_path);
+        if (!p || p.length > 400 || [...p].some((c) => c.charCodeAt(0) < 32 || c === "\\" || c === ":") || /(^|\/)\.{1,2}(\/|$)/.test(p) || /(^\/|\/$|\/\/)/.test(p) || p.split("/")[0]!.toLowerCase() === ".orqestra") return pgError(400, "22023", "bad_workspace_path");
+        const b = this.workspaceBlobs.find((x) => x.project_id === pid && x.sha256 === body.p_sha256);
+        if (!b || b.state === "trash" || !this.storageObjects.has(`${pid}/blobs/${String(body.p_sha256)}`)) return pgError(404, "P0002", "workspace_blob_missing");
+        const current = this.workspaceFiles.find((f) => f.project_id === pid && f.path === p);
+        if ((body.p_base === null && current) || (body.p_base !== null && current?.sha256 !== body.p_base)) return reply(200, { ok: false, current: current?.sha256 ?? null });
+        if (this.workspaceFiles.some((f) => f.project_id === pid && (f.path.startsWith(`${p}/`) || p.startsWith(`${f.path}/`)))) return pgError(400, "22023", "workspace_path_clash");
+        const before = current?.sha256 ?? null;
+        if (current) Object.assign(current, { sha256: b.sha256, size: b.size, updated_by: me, updated_at: new Date().toISOString() });
+        else this.workspaceFiles.push({ project_id: pid, path: p, sha256: b.sha256, size: b.size, updated_by: me, updated_at: new Date().toISOString() });
+        b.state = "stored";
+        b.released_at = null;
+        if (before && before !== b.sha256) release(pid, before);
+        return reply(200, { ok: true });
+      }
+      if (u.pathname === "/rest/v1/rpc/delete_workspace_file") {
+        if (!wsWriter(body.p_project_id)) return pgError(403, "42501", "not_workspace_writer");
+        const current = this.workspaceFiles.find((f) => f.project_id === body.p_project_id && f.path === body.p_path);
+        if (!current) return reply(200, { ok: true });
+        if (current.sha256 !== body.p_base) return reply(200, { ok: false, current: current.sha256 });
+        this.workspaceFiles = this.workspaceFiles.filter((f) => f !== current);
+        release(body.p_project_id, current.sha256);
+        return reply(200, { ok: true });
+      }
+      if (u.pathname === "/rest/v1/rpc/claim_workspace_cleanup") {
+        if (!wsWriter(body.p_project_id)) return pgError(403, "42501", "not_workspace_writer");
+        const w = this.workspaces.get(String(body.p_project_id))!;
+        const now = Date.now();
+        for (const b of blobsOf(body.p_project_id)) {
+          if (b.state === "trash" || inUse(b.project_id, b.sha256)) continue;
+          if ((b.state === "pending" && b.created_at < now - 86_400_000) || (b.released_at !== null && b.released_at < now - w.retention_days * 86_400_000)) b.state = "trash";
+        }
+        let live = blobsOf(body.p_project_id).filter((b) => b.state !== "trash").reduce((n, b) => n + b.size, 0);
+        const need = Math.max(Number(body.p_need_bytes ?? 0), 0);
+        if (live * 100 >= w.quota_bytes * w.cleanup_at_percent || live + need > w.quota_bytes) {
+          const target = Math.min((w.quota_bytes * Math.max(w.cleanup_at_percent - 10, 0)) / 100, w.quota_bytes - need);
+          for (const b of blobsOf(body.p_project_id).filter((x) => x.state === "stored" && x.released_at !== null && !inUse(x.project_id, x.sha256)).sort((x, y) => x.released_at! - y.released_at! || x.sha256.localeCompare(y.sha256))) {
+            if (live <= target) break;
+            b.state = "trash";
+            live -= b.size;
+          }
+        }
+        return reply(200, { names: blobsOf(body.p_project_id).filter((b) => b.state === "trash").map((b) => `${b.project_id}/blobs/${b.sha256}`).sort() });
+      }
+      if (u.pathname === "/rest/v1/rpc/finish_workspace_cleanup") {
+        const before = this.workspaceBlobs.length;
+        this.workspaceBlobs = this.workspaceBlobs.filter((b) => !(b.project_id === body.p_project_id && b.state === "trash" && (wsWriter(b.project_id) || b.uploaded_by === me) && !this.storageObjects.has(`${b.project_id}/blobs/${b.sha256}`)));
+        return reply(200, before - this.workspaceBlobs.length);
+      }
+      if (u.pathname === "/rest/v1/rpc/claim_orphaned_workspace_blobs") {
+        const orphans = this.workspaceBlobs.filter((b) => b.uploaded_by === me && !this.projects.some((x) => x.id === b.project_id));
+        for (const b of orphans) b.state = "trash";
+        return reply(200, { names: orphans.map((b) => `${b.project_id}/blobs/${b.sha256}`), projects: [...new Set(orphans.map((b) => b.project_id))] });
+      }
+      if (u.pathname === "/rest/v1/rpc/revoke_workspace_access" || u.pathname === "/rest/v1/rpc/restore_workspace_access") {
+        if (!ownerOf(body.p_project_id)) return pgError(403, "42501", "not_team_owner");
+        if (u.pathname.endsWith("revoke_workspace_access")) {
+          if (body.p_user_id === me) return pgError(400, "22023", "cannot_revoke_self");
+          if (!this.workspaceRevocations.some((r) => r.project_id === body.p_project_id && r.user_id === body.p_user_id)) this.workspaceRevocations.push({ project_id: String(body.p_project_id), user_id: String(body.p_user_id) });
+          for (const [k, t] of this.workspaceTickets) if (t.project_id === body.p_project_id && t.user_id === body.p_user_id) this.workspaceTickets.delete(k);
+        } else this.workspaceRevocations = this.workspaceRevocations.filter((r) => !(r.project_id === body.p_project_id && r.user_id === body.p_user_id));
+        return reply(200, true);
+      }
+    }
     if (init.method === "GET" && u.pathname === "/rest/v1/member_trees") {
       if (this.memberTreesMissing) return pgError(404, "PGRST205", "Could not find the table 'public.member_trees' in the schema cache");
       const ids = (/^in\.\((.*)\)$/.exec(u.searchParams.get("project_id") ?? "")?.[1] ?? "").split(",");
@@ -188,6 +406,11 @@ export class FakeSupabase {
         if (b) this.reads.set(`${me}:${b.id}`, Math.max(this.reads.get(`${me}:${b.id}`) ?? 0, Math.min(i.seq, b.seq)));
       }
       return reply(200, 1);
+    }
+    // Live Sync phase 3: the shared task register (members read; open entries only).
+    if (init.method === "GET" && u.pathname === "/rest/v1/task_registry") {
+      const memberOf = (projectId: string) => this.projects.some((p) => p.id === projectId && isMember(p.team_id));
+      return reply(200, this.registry.filter((r) => memberOf(r.project_id) && ["planned", "waiting", "active"].includes(r.status) && Date.parse(r.expires_at) > Date.now()));
     }
     if (init.method === "GET" && u.pathname === "/rest/v1/task_reservations") {
       const memberOf = (projectId: string) => this.projects.some((p) => p.id === projectId && isMember(p.team_id));
@@ -424,6 +647,7 @@ export class FakeSupabase {
       const r = createProjectInvite(String(body.p_project_id), String(body.p_user_id));
       return typeof r === "string" ? reply(200, r) : r;
     }
+    if (this.avatarsMissing && /\/rpc\/(set_my_avatar|get_avatars)$/.test(u.pathname)) return pgError(404, "PGRST202", "Could not find the function public.set_my_avatar in the schema cache");
     if (u.pathname === "/rest/v1/rpc/set_my_avatar") {
       this.avatars.set(me, body.p_avatar == null ? "" : String(body.p_avatar));
       return reply(204, null);

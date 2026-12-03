@@ -10,7 +10,8 @@ import { ActivityMonitor } from "./activity";
 import { FriendActivity } from "./friend-status";
 import { BriefPublisher, fileOutbox } from "./briefs";
 import { CatchUpLog, parseKept } from "./catch-up-log";
-import { ReservationCoordinator, type Gate } from "./reservations";
+import { ReservationCoordinator, type Gate, type StartNotice } from "./reservations";
+import { TaskRegistryClient } from "./task-registry";
 import { gitRunner } from "./git-checkout";
 import { PresenceHub, type PresenceTarget, type SocketLike } from "./presence";
 import { LinkStore, SessionStore } from "./local-store";
@@ -22,6 +23,8 @@ import { loadTeamsConfig } from "./teams-config";
 import { TeamsService } from "./teams-service";
 import { gitSpawner } from "./shared-checkout";
 import { reposFolder } from "../github/repos-folder";
+import { GithubClient } from "../github/github";
+import { JoinStore } from "./project-join";
 
 // Electron wiring for Teams. Every request is accepted only from the app's own window. The window
 // never sends a folder path: folders are chosen in the app's folder menu (main lists them, the window sends an id), and the window
@@ -40,14 +43,22 @@ export interface TeamsWiring {
   service: TeamsService;
   // Team run events from main/team, for work briefs (phase 3) and releasing reservations (phase 5).
   onRunEvent: (info: { runId: string; localProjectId: string; plan: Plan }, event: TeamEvent) => Promise<void>;
-  // Before a team run starts: reserve its paths in a linked project (phase 5).
-  beforeStart: (info: { runId: string; localProjectId: string; plan: Plan }) => Promise<Gate>;
+  // Before a team run starts: reserve its paths in a linked project (phase 5). While coordination is
+  // unreachable the start waits; notify tells the run card (Live Sync phase 3).
+  beforeStart: (info: { runId: string; localProjectId: string; plan: Plan }, notify?: (notice: StartNotice) => void) => Promise<Gate>;
+  // Stop pressed while a start still waits for coordination.
+  cancelStart: (runId: string) => void;
 }
 
 // The folders a local project already works in (Computer access), set once access is wired in main.ts.
 let projectFolders: (localProjectId: string) => string[] = () => [];
 export function setProjectFolders(fn: (localProjectId: string) => string[]): void {
   projectFolders = fn;
+}
+// The folder a local project already works in (copied into a new remote workspace), set in main.ts.
+let seedFolder: (localProjectId: string) => string | null = () => null;
+export function setSeedFolder(fn: (localProjectId: string) => string | null): void {
+  seedFolder = fn;
 }
 // Lets a project's agents work in its shared checkout (Computer access), set once access is wired.
 let grantCheckout: (localProjectId: string, folder: string) => void = () => undefined;
@@ -66,7 +77,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     });
   const fetchImpl: FetchLike = async (url, init) => {
     const response = await net.fetch(url, { method: init.method, headers: init.headers, ...(init.body !== undefined ? { body: init.body } : {}), ...(init.signal ? { signal: init.signal } : {}) });
-    return { ok: response.ok, status: response.status, text: () => response.text() };
+    return { ok: response.ok, status: response.status, text: () => response.text(), arrayBuffer: () => response.arrayBuffer() };
   };
   // Presence (phase 2): one Realtime connection for this app session, created when Teams is
   // configured and there is something to watch.
@@ -224,6 +235,11 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     branchOf: (folder) => service.branchOf(folder),
     onChange: () => void service.refreshBriefs(),
   });
+  // Live Sync phase 3: the shared task register (planned and active tasks, overlap check before assignment).
+  const registry = new TaskRegistryClient({
+    rpc: (fn, args) => service.reservationRpc(fn, args),
+    linkFor: (localProjectId) => service.linkFor(localProjectId),
+  });
   const service = new TeamsService({
     localBriefs: (projectId) => publisher.forProject(projectId).map((b) => ({ runId: b.runId, title: b.title, status: b.status, outcome: b.outcome, updatedAt: b.updatedAt, sync: b.sync, error: b.error })),
     onPresenceTargets: (targets: PresenceTarget[]) => {
@@ -252,11 +268,15 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       decrypt: (data) => safeStorage.decryptString(data),
     }),
     links: new LinkStore(path.join(dir(), "links.json")),
+    joins: new JoinStore(path.join(dir(), "joins.json")),
     git: gitRunner(() => toolEnvironment.env()),
     caseInsensitivePaths: process.platform === "win32" || process.platform === "darwin",
     reposFolder: () => reposFolder(app.getPath("userData")),
     spawnGit: gitSpawner(() => toolEnvironment.env(), process.env.ORQESTRA_GIT_URL_BASE || null),
     grantCheckout: (localProjectId, folder) => grantCheckout(localProjectId, folder),
+    // Remote and managed workspaces (phase 3): each project's copy in the app's own data.
+    workspaceDir: (sharedProjectId) => path.join(app.getPath("userData"), "workspaces", "remote", sharedProjectId),
+    seedFolder: (localProjectId) => seedFolder(localProjectId),
     emit: (view) => {
       const window = getWindow();
       if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("teams:event", { view });
@@ -268,7 +288,11 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   };
   ipcMain.handle("teams:status", async (event, refresh: unknown) => {
     guard(event);
-    return refresh === true ? service.refresh() : service.view();
+    if (refresh !== true) return service.view();
+    const view = await service.refresh();
+    // A join kept from before a restart that waits for GitHub is watched again.
+    watchGithubForJoins();
+    return view;
   });
   // The 0rqestra account (also used by Teams): mode "register" creates an account with a display
   // name; "sign_in" never creates one.
@@ -391,9 +415,74 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return service.startProjectTogether(input);
   });
+  // A join that waits for a GitHub sign-in resumes by itself once gh reports one (checked every 5 s
+  // while such a join exists, for at most 15 minutes). A sign-in that was already there when the
+  // clone failed means missing access instead: then only Retry starts it again.
+  let githubWatch: ReturnType<typeof setInterval> | null = null;
+  function watchGithubForJoins(): void {
+    if (githubWatch || !service.waitingForGithub()) return;
+    const github = new GithubClient();
+    let last: boolean | null = null;
+    const started = Date.now();
+    let checking = false;
+    githubWatch = setInterval(() => {
+      if (checking) return;
+      if (!service.waitingForGithub() || Date.now() - started > 15 * 60_000) {
+        clearInterval(githubWatch!);
+        githubWatch = null;
+        return;
+      }
+      checking = true;
+      github.status().then((st) => {
+        if (last === false && st.signedIn) service.resumeJoins("github");
+        last = st.signedIn;
+      }).catch(() => undefined).finally(() => { checking = false; });
+    }, 5_000);
+  }
   ipcMain.handle("teams:respond-project-invite", (event, inviteId: unknown, accept: unknown) => {
     guard(event);
     return service.respondProjectInvite(inviteId, accept);
+  });
+  // Accept & Join Project: accepts and connects this computer to the project's workspace without asking
+  // for a folder, repository, branch or server (project-join.ts). Returns the join; when it is
+  // "joined" the window adds and opens the project, then calls teams:finish-join.
+  ipcMain.handle("teams:join-project", async (event, inviteId: unknown) => {
+    guard(event);
+    const r = await service.joinProject(inviteId);
+    watchGithubForJoins();
+    return r;
+  });
+  ipcMain.handle("teams:retry-join", async (event, inviteId: unknown) => {
+    guard(event);
+    const r = await service.retryJoin(inviteId);
+    watchGithubForJoins();
+    return r;
+  });
+  // Remote and managed workspaces (phase 3). The window sends ids only; the owner's own server address is
+  // checked in the main process (https only) and stored without any credential.
+  ipcMain.handle("teams:workspace-setup", (event, input: unknown) => {
+    guard(event);
+    return service.setupProjectWorkspace(input);
+  });
+  ipcMain.handle("teams:workspace-pull", (event, sharedProjectId: unknown) => {
+    guard(event);
+    return service.pullWorkspace(sharedProjectId);
+  });
+  ipcMain.handle("teams:workspace-push", (event, sharedProjectId: unknown) => {
+    guard(event);
+    return service.pushWorkspace(sharedProjectId);
+  });
+  ipcMain.handle("teams:workspace-access", (event, sharedProjectId: unknown, userId: unknown, allowed: unknown) => {
+    guard(event);
+    return service.setWorkspaceAccess(sharedProjectId, userId, allowed);
+  });
+  ipcMain.handle("teams:workspace-config", (event) => {
+    guard(event);
+    return { managed: service.workspacesAvailable() };
+  });
+  ipcMain.handle("teams:finish-join", (event, inviteId: unknown) => {
+    guard(event);
+    return service.finishJoin(inviteId);
   });
   ipcMain.handle("teams:revoke-project-invite", (event, inviteId: unknown) => {
     guard(event);
@@ -529,6 +618,16 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return catchUps.all();
   });
+  // Live Sync phase 3: a plan shown in the chat is registered as planned work and checked for overlaps
+  // with teammates' planned and active tasks before anyone assigns it. Solo projects answer { kind: "solo" }.
+  ipcMain.handle("teams:check-plan", async (event, payload: unknown) => {
+    guard(event);
+    const v = (payload ?? {}) as { runId?: unknown; projectId?: unknown; plan?: unknown };
+    if (typeof v.runId !== "string" || typeof v.projectId !== "string") throw new Error("Invalid plan check.");
+    const result = await registry.checkPlan({ runId: v.runId, localProjectId: v.projectId, plan: v.plan });
+    if (result.kind !== "solo") void service.refreshBriefs();
+    return result;
+  });
   ipcMain.handle("teams:teammate-work", (event, projectId: unknown, userId: unknown) => {
     guard(event);
     return service.teammateWork(projectId, userId);
@@ -623,14 +722,31 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   });
   return {
     service,
-    beforeStart: async (info) => {
+    beforeStart: async (info, notify) => {
       // Shared projects start from the newest origin/<branch> when that overwrites nothing.
       await service.syncBeforeRun(info.localProjectId);
-      return coordinator.beforeStart(info);
+      const gate = await coordinator.beforeStart(info, notify);
+      if (gate.kind === "granted") registry.markStarted(info.runId);
+      if (gate.kind === "conflict" || gate.kind === "unavailable") {
+        // The blocked Manager's tasks show as waiting in the register, and the start shows in the
+        // activity feed (Live Sync phase 2) for the teammates whose files it waits for.
+        if (gate.kind === "conflict") void registry.setStatusFor(info.localProjectId, info.runId, "waiting");
+        try {
+          workPublisher.coordinationBlocked({ runId: info.runId, localProjectId: info.localProjectId, title: info.plan.goal });
+        } catch {
+          /* live status never affects the start */
+        }
+      }
+      return gate;
     },
+    cancelStart: (runId) => coordinator.cancelStart(runId),
     onRunEvent: async (info, event) => {
-      // The runner has stopped writing when it reports the run finished: release after that.
-      if (event.type === "run-finished") void coordinator.onRunFinished(info.runId);
+      // The runner has stopped writing when it reports the run finished: record the outcome in the
+      // register, then release the reservation (whatever is still active ends with the release).
+      if (event.type === "run-finished") {
+        const outcome = event.status === "done" ? "done" : event.status === "stopped" ? "stopped" : "failed";
+        void registry.setStatusFor(info.localProjectId, info.runId, outcome).finally(() => coordinator.onRunFinished(info.runId));
+      }
       // Live Sync phase 2: agent status and activity for teammates (never output: see team-service.ts).
       try {
         workPublisher.onRunEvent(info, event);

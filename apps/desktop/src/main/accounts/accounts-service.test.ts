@@ -379,15 +379,15 @@ describe("sign-in in the app, without a terminal", () => {
     expect(got.join("")).toBe("abc_DEF-123#state\n");
   });
 
-  it("stops and offers the window when no sign-in page appears", async () => {
+  it("goes on in a window by itself when no sign-in page appears", async () => {
     const t = setup({ claude: SIGNED_OUT, codex: SIGNED_OUT, hidden: true });
     await t.service.refresh();
     t.service.signIn("codex");
     await t.timers.advance(45_000);
     await flush();
-    expect(t.card("codex").activity).toBeNull();
-    expect(t.card("codex").error?.message).toContain("did not show a sign-in page");
     expect(t.killed).toContain(t.signIns[0]);
+    expect(t.card("codex").activity?.kind).toBe("waiting_sign_in");
+    expect(t.card("codex").error).toBeNull();
   });
 
   it("counts an ended sign-in with exit 0 (Kimi's mark), and stops when asked", async () => {

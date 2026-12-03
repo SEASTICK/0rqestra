@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { readCheckout, type CheckoutFacts, type GitRunner } from "./git-checkout";
 import type { CheckoutLink, LinkStore, SessionStore } from "./local-store";
@@ -9,6 +10,9 @@ import type { FriendsPresence, PresenceSnapshot, PresenceTarget } from "./presen
 import type { MyStatus } from "./friend-status";
 import { teamNowText } from "./team-now";
 import { pathsOverlap } from "./reservations";
+import { checkEndpoint, RemoteMirror, RemoteWorkspaceClient, type SyncReport, type WorkspaceBackend } from "../workspace/remote-workspace";
+import { cleanupOrphans, ManagedWorkspaceClient, type ManagedCalls, type ManagedUsage } from "../workspace/managed-workspace";
+import { JoinStore, joinView, needsGithub, type JoinRecord, type JoinView } from "./project-join";
 import { prepareCheckout, updateFromOrigin, type CloneProgress, type GitSpawner, type SyncResult } from "./shared-checkout";
 
 // Teams between the window and Supabase, free of Electron so it is unit-tested. Everything from the
@@ -66,7 +70,19 @@ export type FetchResult<T> = { ok: true; items: T[]; at: number } | { ok: false;
 export interface LocalBriefView { runId: string; title: string; status: string; outcome: string | null; updatedAt: number; sync: "pending" | "synced" | "failed"; error: string | null }
 // An active path reservation (phase 5).
 export interface ReservationView { id: string; runId: string; userId: string; name: string; task: string; branch: string | null; paths: string[]; expiresAt: string }
-export interface SharedProjectView { id: string; name: string; repo: { owner: string; name: string; key: string } | null; branch: string; repoUrl: string | null; createdBy: string | null; link: LinkView | null; briefs: BriefView[]; reservations: ReservationView[] }
+// Live Sync phase 3: one planned, waiting or active task in the shared task register.
+export interface RegistryView { id: string; runId: string; taskId: string; userId: string; name: string; title: string; status: "planned" | "waiting" | "active"; paths: string[]; areas: string[]; updatedAt: string; expiresAt: string }
+// Where a shared project's files live when it uses a remote or managed workspace (phase 3). No
+// credentials: the server's public address, the quota and the state; revoked: members whose workspace
+// access the owner ended.
+// usage: how full it is (managed: also old versions, which are removed after retentionDays), with a
+// warning level the window shows; null when it could not be read (for example, access revoked).
+export interface WorkspaceUsageView {
+  quotaBytes: number; usedBytes: number; currentBytes: number; historyBytes: number; files: number; percent: number;
+  retentionDays: number | null; cleanupAtPercent: number | null; warning: "high" | "almost_full" | "full" | null; cloudWarning: "almost_full" | "full" | null;
+}
+export interface ProjectWorkspaceView { kind: "managed" | "remote"; endpoint: string | null; quotaBytes: number; retentionDays: number; status: "provisioning" | "ready" | "failed" | "disabled"; lastError: string | null; revoked: string[]; usage: WorkspaceUsageView | null }
+export interface SharedProjectView { id: string; name: string; repo: { owner: string; name: string; key: string } | null; branch: string; repoUrl: string | null; createdBy: string | null; link: LinkView | null; briefs: BriefView[]; reservations: ReservationView[]; registry?: RegistryView[]; workspace?: ProjectWorkspaceView | null }
 // One message in a shared project's team chat. "summary": a Manager summary a member chose to share.
 export interface TeamMessageView { id: string; authorId: string; authorName: string; kind: "message" | "summary"; body: string; createdAt: string }
 // A shared project's team chat: the latest messages, when they were read, and why they could not be.
@@ -146,6 +162,9 @@ export interface TeamsView {
   trees: Record<string, TreeView>;
   // Opening (cloning) and updating this computer's copy, per shared project.
   checkouts: Record<string, CheckoutStateView>;
+  // Automatic project joins (Accept & Join Project) in progress, waiting for a sign-in, failed, or
+  // ready for the window to open. Signed out: only the joins that wait for the 0rqestra sign-in.
+  joins: JoinView[];
 }
 
 export interface CheckoutSelection {
@@ -171,6 +190,8 @@ const catchUpItem = (r: CatchUpRow): CatchUpItem => ({
   paths: r.paths ?? [], outcome: r.outcome, seq: r.seq, seenSeq: r.seen_seq, updatedAt: r.updated_at, finishedAt: r.finished_at,
 });
 interface ReservationRow { id: string; project_id: string; run_id: string; reserved_by: string; reserved_by_name: string | null; summary: string; branch: string | null; paths: string[] | null; expires_at: string }
+interface RegistryRow { id: string; project_id: string; run_id: string; task_id: string; owner_id: string; owner_name: string | null; title: string; status: RegistryView["status"]; paths: string[] | null; areas: string[] | null; updated_at: string; expires_at: string }
+const registryView = (r: RegistryRow): RegistryView => ({ id: r.id, runId: r.run_id, taskId: r.task_id, userId: r.owner_id, name: r.owner_name ?? "", title: r.title, status: r.status, paths: r.paths ?? [], areas: r.areas ?? [], updatedAt: r.updated_at, expiresAt: r.expires_at });
 const reservationView = (r: ReservationRow): ReservationView => ({ id: r.id, runId: r.run_id, userId: r.reserved_by, name: r.reserved_by_name ?? "", task: r.summary, branch: r.branch, paths: r.paths ?? [], expiresAt: r.expires_at });
 const BRIEF_COLUMNS = "id,project_id,run_id,title,status,author_id,author_name,branch,paths,updated_at";
 const briefView = (b: BriefRow): BriefView => ({ id: b.id, runId: b.run_id, title: b.title, status: b.status, authorId: b.author_id, authorName: b.author_name ?? "", branch: b.branch, paths: b.paths ?? [], updatedAt: b.updated_at });
@@ -180,6 +201,7 @@ interface NoteRow { id: string; project_id: string; sender_id: string; recipient
 interface CandidateRow { user_id: string; username: string; display_name: string | null; relation: string; request_id: string | null }
 const cleanDisplayName = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim().slice(0, 60) : null);
 // A database function this server does not have yet (its migration is not applied).
+export const AVATARS_MISSING = "Your friends cannot see your picture yet: the Teams server does not have profile pictures. The owner of the server applies its database update (supabase/migrations/20261201130000_profile_avatars.sql). Until then the picture stays on this computer.";
 const missingFunction = (error: unknown) => error instanceof SupabaseError && (error.code === "PGRST202" || error.code === "42883");
 interface ProjectInviteRow { invite_id: string; project_id: string; team_id: string; project_name: string; repo_owner: string | null; repo_name: string | null; user_id: string; username: string; display_name: string | null; direction: string }
 interface TeamInviteRow { invite_id: string; team_id: string; team_name: string; user_id: string; username: string; direction: string }
@@ -223,6 +245,18 @@ const NOTE_MESSAGES: Record<string, string> = {
   invalid_note: "A note has 1 to 280 characters.",
   invalid_note_recipient: "Choose a friend in this project.",
   too_many_notes: "You have sent 30 notes in the last hour. Wait a little.",
+};
+
+// Remote and managed workspaces (phase 3).
+const WORKSPACE_MESSAGES: Record<string, string> = {
+  not_project_member: "You are not a member of this project (any more).",
+  workspace_access_revoked: "The project's owner has ended your access to its workspace. Ask them to give it back.",
+  no_workspace: "This project has no remote workspace.",
+  not_workspace_writer: "You can read this workspace but not change it (or your access has ended).",
+  workspace_path_clash: "A file and a folder cannot have the same name.",
+  bad_workspace_path: "That file name cannot be used in a workspace.",
+  not_team_owner: "Only the project's owner can change its workspace.",
+  cannot_revoke_self: "You cannot end your own access.",
 };
 
 // Project invitations to friends.
@@ -340,6 +374,13 @@ export interface TeamsDeps {
   spawnGit?: GitSpawner;
   // Lets the project's agents work in its checkout (Computer access), once it is linked.
   grantCheckout?: (localProjectId: string, folder: string) => void;
+  // Automatic project joining: joins in progress or waiting for a sign-in (project-join.ts). In
+  // memory when absent.
+  joins?: JoinStore;
+  // Remote and managed workspaces (phase 3): where this computer keeps a project's copy, and the folder an
+  // owner's project already works in (copied into a new workspace).
+  workspaceDir?: (sharedProjectId: string) => string;
+  seedFolder?: (localProjectId: string) => string | null;
 }
 
 export class TeamsService {
@@ -371,6 +412,8 @@ export class TeamsService {
   private checklist: Record<string, ChecklistView> = {};
   private trees: Record<string, TreeView> = {};
   private checkouts: Record<string, CheckoutStateView> = {};
+  private readonly joinStore: JoinStore;
+  private readonly joinRuns = new Map<string, Promise<JoinView>>();
   private opening = new Map<string, Promise<{ localProjectId: string; path: string; reused: boolean }>>();
   private syncing = new Map<string, Promise<TeamsView>>();
   // False once the server answered that shared_projects has no default_branch column (older schema).
@@ -386,6 +429,7 @@ export class TeamsService {
   private readonly now: () => number;
 
   constructor(private readonly deps: TeamsDeps) {
+    this.joinStore = deps.joins ?? new JoinStore(null);
     this.now = deps.now ?? Date.now;
   }
 
@@ -447,6 +491,7 @@ export class TeamsService {
       checklist: status === "signed_in" ? this.checklist : {},
       trees: status === "signed_in" ? this.trees : {},
       checkouts: status === "signed_in" ? this.checkouts : {},
+      joins: this.visibleJoins(status),
     };
   }
 
@@ -501,9 +546,24 @@ export class TeamsService {
     return rows.filter((r) => Date.parse(r.expires_at) > this.now() - 60_000);
   }
 
-  // A reservation function call for the coordinator (phase 5), with the session's token.
+  // Live Sync phase 3: the open entries of the shared task register (planned, waiting, active, not
+  // expired). Only coordination metadata: ids, owner, title, status, repository paths and work areas.
+  private async fetchRegistry(projectIds: string[]): Promise<RegistryRow[]> {
+    if (!projectIds.length) return [];
+    const since = new Date(this.now()).toISOString();
+    try {
+      return await this.call((api, token) =>
+        api.select<RegistryRow>(token, "task_registry", `select=id,project_id,run_id,task_id,owner_id,owner_name,title,status,paths,areas,updated_at,expires_at&project_id=in.(${projectIds.join(",")})&status=in.(planned,waiting,active)&expires_at=gt.${encodeURIComponent(since)}&order=updated_at.desc&limit=200`),
+      );
+    } catch {
+      // A server without the phase 3 migration: the bridge simply shows no register.
+      return [];
+    }
+  }
+
+  // A reservation or task register call for the coordinator (Teams phase 5, Live Sync phase 3), with the session's token.
   async reservationRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
-    if (!["acquire_reservation", "renew_reservation", "expand_reservation", "release_reservation"].includes(fn)) throw new Error("Unknown reservation call.");
+    if (!["acquire_reservation", "renew_reservation", "expand_reservation", "release_reservation", "resume_reservation", "register_planned_work", "set_registry_status"].includes(fn)) throw new Error("Unknown reservation call.");
     try {
       return await this.call((api, token) => api.rpc(token, fn, args));
     } catch (error) {
@@ -519,9 +579,10 @@ export class TeamsService {
     try {
       const rows = await this.fetchBriefs(ids);
       const held = await this.fetchReservations(ids);
+      const registry = await this.fetchRegistry(ids);
       this.teams = this.teams.map((t) => ({
         ...t,
-        projects: t.projects.map((p) => (ids.includes(p.id) ? { ...p, briefs: rows.filter((b) => b.project_id === p.id).map(briefView), reservations: held.filter((r) => r.project_id === p.id).map(reservationView) } : p)),
+        projects: t.projects.map((p) => (ids.includes(p.id) ? { ...p, briefs: rows.filter((b) => b.project_id === p.id).map(briefView), reservations: held.filter((r) => r.project_id === p.id).map(reservationView), registry: registry.filter((r) => r.project_id === p.id).map(registryView) } : p)),
       }));
     } catch {
       /* keep what is shown; briefsAt tells how old it is */
@@ -714,6 +775,14 @@ export class TeamsService {
     // A project shared without a folder (no repository) has no checkout to coordinate.
     const link = this.myLinks().find((l) => l.localProjectId === localProjectId && l.path);
     return link ? { sharedProjectId: link.sharedProjectId, userId: link.userId, path: link.path } : null;
+  }
+
+  // Universal Workspace: this computer's checkout of a shared project and its GitHub repository
+  // (from the link's repo key, "github.com/owner/name"). Null without a linked checkout.
+  checkoutFor(localProjectId: string): { path: string; owner: string; name: string } | null {
+    const link = this.myLinks().find((l) => l.localProjectId === localProjectId && l.path);
+    const m = link ? /^github\.com\/([^/]+)\/([^/]+)$/i.exec(link.repoKey) : null;
+    return link && m ? { path: link.path, owner: m[1]!, name: m[2]! } : null;
   }
 
   // The shared project a local project is linked to, with or without a folder: work briefs (the
@@ -991,6 +1060,7 @@ export class TeamsService {
       }
     }
     await this.load();
+    this.resumeJoins("sign_in");
     return this.changed();
   }
 
@@ -1075,6 +1145,7 @@ export class TeamsService {
     try {
       await this.call((api, token) => api.rpc(token, "set_my_avatar", { p_avatar: value }));
     } catch (error) {
+      if (missingFunction(error)) throw new Error(AVATARS_MISSING, { cause: error });
       throw new Error(friendlyError(error), { cause: error });
     }
     await this.refreshAvatars(true);
@@ -1148,8 +1219,10 @@ export class TeamsService {
   async refresh(): Promise<TeamsView> {
     this.restore();
     if (!this.configured()) return this.changed();
-    if (this.session) await this.load();
-    else await this.checkServer();
+    if (this.session) {
+      await this.load();
+      this.resumeJoins("sign_in");
+    } else await this.checkServer();
     return this.changed();
   }
 
@@ -1240,6 +1313,8 @@ export class TeamsService {
       const projectIds = rows.flatMap((t) => t.shared_projects.map((p) => p.id));
       const briefs = await this.fetchBriefs(projectIds);
       const reservations = await this.fetchReservations(projectIds);
+      const registry = await this.fetchRegistry(projectIds);
+      const workspaces = await this.fetchWorkspaces(projectIds);
       const now = this.now();
       await this.loadSocial();
       this.teams = await Promise.all(
@@ -1256,6 +1331,8 @@ export class TeamsService {
               branch: p.default_branch ?? "main", repoUrl: p.repo_owner && p.repo_name ? `https://github.com/${p.repo_owner}/${p.repo_name}.git` : null, createdBy: p.created_by ?? null, link: await this.linkView(p.id, p.repo_key),
               briefs: briefs.filter((b) => b.project_id === p.id).map(briefView),
               reservations: reservations.filter((r) => r.project_id === p.id).map(reservationView),
+              registry: registry.filter((r) => r.project_id === p.id).map(registryView),
+              workspace: workspaces.get(p.id) ?? null,
             })),
           ),
         })),
@@ -1284,8 +1361,8 @@ export class TeamsService {
   private async linkView(sharedProjectId: string, repoKey: string | null): Promise<LinkView | null> {
     const link = this.myLinks().find((l) => l.sharedProjectId === sharedProjectId);
     if (!link) return null;
-    // Shared without a folder: the local project is the link, there is no checkout to check.
-    if (!link.path || !repoKey) return { localProjectId: link.localProjectId, path: "", branch: null, state: "linked", problem: null };
+    // Shared without a folder, or a remote workspace's copy: there is no Git checkout to check.
+    if (!link.path || !repoKey || this.isMirror(link.path)) return { localProjectId: link.localProjectId, path: "", branch: null, state: "linked", problem: null };
     const read = await readCheckout(link.path, this.deps.git);
     if (!read.ok) {
       const missing = /not a Git checkout/.test(read.problem);
@@ -1601,6 +1678,379 @@ export class TeamsService {
     const projectId = await this.social((api, token) => api.rpc<string | null>(token, "respond_project_invite", { p_invite_id: id, p_accept: accept === true }), PROJECT_INVITE_MESSAGES);
     if (accept === true) await this.load();
     return { projectId: typeof projectId === "string" ? projectId : null, view: this.changed() };
+  }
+
+  // ---- Remote and managed workspaces (phase 3) ----------------------------------------------------
+
+  private workspacesMissing = false;
+  private orphansChecked = false;
+  private readonly usage = new Map<string, WorkspaceUsageView>();
+  private readonly tickets = new Map<string, { ticket: string; endpoint: string; until: number }>();
+
+  // Calls for a managed workspace, with this member's own session (ManagedWorkspaceClient).
+  private managedCalls(): ManagedCalls {
+    const wrap = async <T>(fn: (api: SupabaseApi, token: string) => Promise<T>): Promise<T> => {
+      try {
+        return await this.call(fn);
+      } catch (error) {
+        const code = error instanceof SupabaseError ? error.message : "";
+        throw new Error(WORKSPACE_MESSAGES[code] ?? friendlyError(error), { cause: error });
+      }
+    };
+    return {
+      rpc: (fn, args) => wrap((api, token) => api.rpc(token, fn, args)),
+      select: (table, query) => wrap((api, token) => api.select(token, table, query)),
+      upload: (name, data) => wrap((api, token) => api.uploadObject(token, "workspaces", name, data)),
+      download: (name) => wrap((api, token) => api.downloadObject(token, "workspaces", name)),
+      removeObjects: (names) => wrap((api, token) => api.removeObjects(token, "workspaces", names)),
+    };
+  }
+
+  private static usageView(u: ManagedUsage): WorkspaceUsageView {
+    return {
+      quotaBytes: Number(u.quota_bytes), usedBytes: Number(u.used_bytes), currentBytes: Number(u.current_bytes), historyBytes: Number(u.history_bytes), files: Number(u.files),
+      percent: Number(u.percent), retentionDays: Number(u.retention_days), cleanupAtPercent: Number(u.cleanup_at_percent), warning: u.warning ?? null, cloudWarning: u.cloud_warning ?? null,
+    };
+  }
+
+  private async managedUsage(sharedProjectId: string): Promise<WorkspaceUsageView | null> {
+    try {
+      const u = TeamsService.usageView(await new ManagedWorkspaceClient(sharedProjectId, this.managedCalls()).usage());
+      this.usage.set(sharedProjectId, u);
+      return u;
+    } catch {
+      return null;
+    }
+  }
+
+  // Reads how full the project's workspace is now (after a pull, push or setup) into the view.
+  private async refreshUsage(sharedProjectId: string): Promise<void> {
+    const found = this.sharedProject(sharedProjectId);
+    const ws = found?.project.workspace;
+    if (!ws) return;
+    if (ws.kind === "managed") ws.usage = await this.managedUsage(sharedProjectId);
+    else {
+      try {
+        const i = await (this.backend(sharedProjectId) as RemoteWorkspaceClient).info();
+        const percent = Math.round((1000 * i.usedBytes) / Math.max(i.quotaBytes, 1)) / 10;
+        ws.usage = { quotaBytes: i.quotaBytes, usedBytes: i.usedBytes, currentBytes: i.usedBytes, historyBytes: 0, files: i.files, percent, retentionDays: null, cleanupAtPercent: null, warning: i.usedBytes >= i.quotaBytes ? "full" : percent >= 95 ? "almost_full" : percent >= 80 ? "high" : null, cloudWarning: null };
+        this.usage.set(sharedProjectId, ws.usage);
+      } catch {
+        /* shown again after the next successful sync */
+      }
+    }
+  }
+
+  // Whether this server has remote and managed workspaces (its database update is applied).
+  workspacesAvailable(): boolean {
+    return !this.workspacesMissing;
+  }
+
+  private async fetchWorkspaces(projectIds: string[]): Promise<Map<string, ProjectWorkspaceView>> {
+    const out = new Map<string, ProjectWorkspaceView>();
+    if (!projectIds.length || this.workspacesMissing) return out;
+    try {
+      const ids = projectIds.join(",");
+      const [rows, revoked] = await Promise.all([
+        this.call((api, token) => api.select<{ project_id: string; kind: string; endpoint: string | null; quota_bytes: number; retention_days?: number; status: string; last_error: string | null }>(token, "project_workspaces", `select=project_id,kind,endpoint,quota_bytes,retention_days,status,last_error&project_id=in.(${ids})`)),
+        this.call((api, token) => api.select<{ project_id: string; user_id: string }>(token, "project_workspace_revocations", `select=project_id,user_id&project_id=in.(${ids})`)),
+      ]);
+      for (const r of rows) {
+        if (r.kind !== "managed" && r.kind !== "remote") continue;
+        const revokedHere = revoked.filter((x) => x.project_id === r.project_id).map((x) => x.user_id);
+        out.set(r.project_id, {
+          kind: r.kind, endpoint: r.endpoint, quotaBytes: Number(r.quota_bytes), retentionDays: Number(r.retention_days ?? 30),
+          status: (["provisioning", "ready", "failed", "disabled"].includes(r.status) ? r.status : "failed") as ProjectWorkspaceView["status"],
+          lastError: r.last_error, revoked: revokedHere,
+          usage: r.kind === "managed" && r.status === "ready" && !revokedHere.includes(this.userId()) ? await this.managedUsage(r.project_id) : this.usage.get(r.project_id) ?? null,
+        });
+      }
+      if (!this.orphansChecked) {
+        this.orphansChecked = true;
+        void cleanupOrphans(this.managedCalls()).catch(() => undefined);
+      }
+    } catch (error) {
+      // A server without the phase 3 migration: projects work as before, without remote workspaces.
+      if (error instanceof SupabaseError && (error.code === "PGRST205" || error.code === "42P01" || error.status === 404)) this.workspacesMissing = true;
+      else throw error;
+    }
+    return out;
+  }
+
+  private isMirror(folder: string): boolean {
+    if (!this.deps.workspaceDir) return false;
+    const root = path.dirname(path.resolve(this.deps.workspaceDir("00000000-0000-4000-8000-000000000000")));
+    return path.resolve(folder).toLowerCase().startsWith(root.toLowerCase() + path.sep);
+  }
+
+  // This member's own ticket for the project's workspace server (kept until shortly before it expires).
+  private async workspaceTicket(sharedProjectId: string, refresh: boolean): Promise<{ ticket: string; endpoint: string }> {
+    const kept = this.tickets.get(sharedProjectId);
+    if (kept && !refresh && kept.until > this.now()) return kept;
+    let r: { ticket?: unknown; endpoint?: unknown; expires_at?: unknown };
+    try {
+      r = await this.call((api, token) => api.rpc<{ ticket?: unknown; endpoint?: unknown; expires_at?: unknown }>(token, "issue_workspace_ticket", { p_project_id: sharedProjectId }));
+    } catch (error) {
+      const code = error instanceof SupabaseError ? error.message : "";
+      throw new Error(WORKSPACE_MESSAGES[code] ?? friendlyError(error), { cause: error });
+    }
+    if (typeof r.ticket !== "string" || typeof r.endpoint !== "string") throw new Error("The server did not give a workspace ticket.");
+    const until = (typeof r.expires_at === "string" ? Date.parse(r.expires_at) : this.now() + 10 * 60_000) - 60_000;
+    const t = { ticket: r.ticket, endpoint: checkEndpoint(r.endpoint), until };
+    this.tickets.set(sharedProjectId, t);
+    return t;
+  }
+
+  private workspaceClient(sharedProjectId: string): RemoteWorkspaceClient {
+    return new RemoteWorkspaceClient(sharedProjectId, (refresh) => this.workspaceTicket(sharedProjectId, refresh));
+  }
+
+  private backend(sharedProjectId: string): WorkspaceBackend {
+    const ws = this.sharedProject(sharedProjectId)?.project.workspace;
+    return ws?.kind === "managed" ? new ManagedWorkspaceClient(sharedProjectId, this.managedCalls()) : this.workspaceClient(sharedProjectId);
+  }
+
+  private mirror(sharedProjectId: string): RemoteMirror {
+    if (!this.deps.workspaceDir) throw new Error("This copy of 0rqestra cannot keep remote workspaces.");
+    return new RemoteMirror(this.deps.workspaceDir(sharedProjectId), this.backend(sharedProjectId));
+  }
+
+  // The remote workspace a local project is linked to (for the Workspace Registry), or null.
+  workspaceFor(localProjectId: string): { sharedProjectId: string; kind: "managed" | "remote"; endpoint: string | null; path: string } | null {
+    const link = this.myLinks().find((l) => l.localProjectId === localProjectId && l.path && this.isMirror(l.path));
+    const ws = link ? this.sharedProject(link.sharedProjectId)?.project.workspace : null;
+    return link && ws ? { sharedProjectId: link.sharedProjectId, kind: ws.kind, endpoint: ws.endpoint, path: link.path } : null;
+  }
+
+  // Owner: the project's files live in a managed workspace (0rqestra Cloud) or on the owner's own
+  // workspace server. Provisioning is idempotent and retried; on success this computer's project is
+  // linked to its copy (filled from the folder the project already works in, then uploaded).
+  async setupProjectWorkspace(raw: unknown): Promise<{ view: TeamsView; report: SyncReport | null }> {
+    const v = (raw ?? {}) as Record<string, unknown>;
+    const id = this.uuid(v.sharedProjectId, "shared project");
+    const found = this.sharedProject(id);
+    if (!found) throw new Error("Unknown shared project.");
+    if (!found.team.isOwner) throw new Error(MESSAGES.not_team_owner);
+    const kind = v.kind === "remote" ? "remote" : "managed";
+    const endpoint = kind === "remote" ? (typeof v.endpoint === "string" ? v.endpoint.trim() : "") : null;
+    if (kind === "remote" && !endpoint) throw new Error("Enter your workspace server's https:// address.");
+    const checked = endpoint ? checkEndpoint(endpoint) : null;
+    const quota = Number.isFinite(Number(v.quotaBytes)) && Number(v.quotaBytes) > 0 ? Math.floor(Number(v.quotaBytes)) : null;
+    const retention = Number.isInteger(Number(v.retentionDays)) && Number(v.retentionDays) >= 1 && Number(v.retentionDays) <= 365 ? Number(v.retentionDays) : null;
+    try {
+      await this.call((api, token) => api.rpc(token, "set_project_workspace", { p_project_id: id, p_kind: kind, p_endpoint: checked, p_quota_bytes: quota, p_retention_days: retention }));
+    } catch (error) {
+      if (error instanceof SupabaseError && (error.code === "PGRST202" || error.status === 404)) throw new Error("The 0rqestra server does not have remote workspaces yet (its database update is missing).", { cause: error });
+      throw new Error(WORKSPACE_MESSAGES[error instanceof SupabaseError ? error.message : ""] ?? friendlyError(error), { cause: error });
+    }
+    this.tickets.delete(id);
+    // A managed workspace is ready at once (the storage bucket exists); an owner-run server provisions it.
+    if (kind === "remote") try {
+      await this.workspaceClient(id).provision(quota ?? 1024 * 1024 * 1024);
+      await this.call((api, token) => api.rpc(token, "set_project_workspace_status", { p_project_id: id, p_status: "ready", p_error: null }));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await this.call((api, token) => api.rpc(token, "set_project_workspace_status", { p_project_id: id, p_status: "failed", p_error: message.slice(0, 500) })).catch(() => undefined);
+      await this.load();
+      this.changed();
+      throw new Error(`The workspace could not be set up: ${message} Press Set up again to retry.`, { cause: error });
+    }
+    await this.load();
+    const localProjectId = this.myLinks().find((l) => l.sharedProjectId === id)?.localProjectId ?? (typeof v.localProjectId === "string" && LOCAL_ID.test(v.localProjectId) ? v.localProjectId : `shared-${id}`);
+    const mirror = this.mirror(id);
+    await mirror.pull();
+    const seed = this.deps.seedFolder?.(localProjectId) ?? null;
+    if (seed && !this.isMirror(seed)) mirror.seedFrom(seed);
+    const report = await mirror.push();
+    this.saveLink(localProjectId, id, found.team.id, found.project.repo?.key ?? "", mirror.filesDir);
+    this.deps.grantCheckout?.(localProjectId, mirror.filesDir);
+    await this.load();
+    return { view: this.changed(), report };
+  }
+
+  async pullWorkspace(raw: unknown): Promise<{ report: SyncReport; view: TeamsView }> {
+    const id = this.uuid(raw, "shared project");
+    if (!this.sharedProject(id)) await this.load();
+    const report = await this.mirror(id).pull();
+    await this.refreshUsage(id);
+    return { report, view: this.changed() };
+  }
+
+  async pushWorkspace(raw: unknown): Promise<{ report: SyncReport; view: TeamsView }> {
+    const id = this.uuid(raw, "shared project");
+    if (!this.sharedProject(id)) await this.load();
+    const report = await this.mirror(id).push();
+    await this.refreshUsage(id);
+    return { report, view: this.changed() };
+  }
+
+  // Owner: ends (or gives back) one member's access to the workspace; they stay in the project.
+  async setWorkspaceAccess(rawProject: unknown, rawUser: unknown, allowed: unknown): Promise<TeamsView> {
+    const id = this.uuid(rawProject, "shared project");
+    const user = this.uuid(rawUser, "member");
+    try {
+      await this.call((api, token) => api.rpc(token, allowed === true ? "restore_workspace_access" : "revoke_workspace_access", { p_project_id: id, p_user_id: user }));
+    } catch (error) {
+      throw new Error(WORKSPACE_MESSAGES[error instanceof SupabaseError ? error.message : ""] ?? friendlyError(error), { cause: error });
+    }
+    await this.load();
+    return this.changed();
+  }
+
+  // Joining a project whose files live in a remote or managed workspace: this computer's copy is
+  // fetched (no address or folder to choose) and linked like a checkout.
+  private async connectWorkspace(found: { team: TeamView; project: SharedProjectView }): Promise<{ localProjectId: string; folder: string; reused: boolean }> {
+    const ws = found.project.workspace!;
+    if (ws.status !== "ready") throw new Error(ws.status === "failed" ? `The project's workspace is not available: ${ws.lastError ?? "the owner's setup failed"}. Ask the owner to set it up again, then press Retry.` : "The owner is still setting up the project's workspace. Press Retry in a moment.");
+    const existing = this.myLinks().find((l) => l.sharedProjectId === found.project.id);
+    const mirror = this.mirror(found.project.id);
+    const reused = Boolean(existing?.path && this.isMirror(existing.path) && fs.existsSync(mirror.filesDir));
+    await mirror.pull();
+    const localProjectId = existing?.localProjectId ?? `shared-${found.project.id}`;
+    this.saveLink(localProjectId, found.project.id, found.team.id, found.project.repo?.key ?? "", mirror.filesDir);
+    this.deps.grantCheckout?.(localProjectId, mirror.filesDir);
+    await this.load();
+    return { localProjectId, folder: mirror.filesDir, reused };
+  }
+
+  // ---- Automatic project joining (project-join.ts) -----------------------------------------------
+
+  private visibleJoins(status: TeamsStatus): JoinView[] {
+    const me = status === "signed_in" ? this.session?.user.id ?? null : null;
+    return this.joinStore.all()
+      .filter((r) => (me ? !r.userId || r.userId === me : r.state === "needs_sign_in"))
+      .map(joinView);
+  }
+
+  // Accept & Join Project: accepts the invitation and connects this computer to the project's
+  // workspace, then reports "joined" with the local project id for the window to open. Waits (and
+  // resumes later by itself) when a 0rqestra or GitHub sign-in is needed.
+  async joinProject(rawInvite: unknown): Promise<{ join: JoinView; view: TeamsView }> {
+    const inviteId = this.uuid(rawInvite, "invitation");
+    const invite = this.projectInvites.find((i) => i.id === inviteId && i.direction === "incoming");
+    const existing = this.joinStore.get(inviteId);
+    if (!existing) {
+      if (!invite) throw new Error(PROJECT_INVITE_MESSAGES.invite_not_found);
+      const at = new Date(this.now()).toISOString();
+      this.joinStore.put({
+        inviteId, sharedProjectId: null, projectName: invite.projectName, state: "working", step: "membership", message: "Joining…", retryable: true,
+        role: null, localProjectId: null, workspace: null, userId: this.session?.user.id ?? null, startedAt: at, updatedAt: at,
+      });
+    }
+    const join = await this.runJoinOnce(inviteId);
+    return { join, view: this.changed() };
+  }
+
+  async retryJoin(rawInvite: unknown): Promise<{ join: JoinView; view: TeamsView }> {
+    const inviteId = this.uuid(rawInvite, "invitation");
+    if (!this.joinStore.get(inviteId)) throw new Error("That join is no longer there.");
+    const join = await this.runJoinOnce(inviteId);
+    return { join, view: this.changed() };
+  }
+
+  // The window opened the joined project (or the person dismissed a join that cannot go on).
+  finishJoin(rawInvite: unknown): TeamsView {
+    const inviteId = this.uuid(rawInvite, "invitation");
+    const r = this.joinStore.get(inviteId);
+    if (r && r.state !== "working") this.joinStore.remove(inviteId);
+    return this.changed();
+  }
+
+  // Resumes joins that waited for what just became available: the 0rqestra sign-in (or a restart that
+  // interrupted a join), or a GitHub sign-in. Runs in the background; progress shows in the view.
+  resumeJoins(reason: "sign_in" | "github"): void {
+    if (!this.session) return;
+    const me = this.session.user.id;
+    const states = reason === "github" ? ["needs_github"] : ["needs_sign_in", "working"];
+    for (const r of this.joinStore.all()) {
+      if ((r.userId && r.userId !== me) || !states.includes(r.state) || this.joinRuns.has(r.inviteId)) continue;
+      void this.runJoinOnce(r.inviteId).then(() => this.changed(), () => this.changed());
+    }
+  }
+
+  // Whether any join waits for a GitHub sign-in (teams-ipc then watches for one).
+  waitingForGithub(): boolean {
+    const me = this.session?.user.id;
+    return Boolean(me) && this.joinStore.all().some((r) => r.state === "needs_github" && (!r.userId || r.userId === me));
+  }
+
+  private runJoinOnce(inviteId: string): Promise<JoinView> {
+    let run = this.joinRuns.get(inviteId);
+    if (!run) {
+      run = this.runJoin(inviteId);
+      this.joinRuns.set(inviteId, run);
+      const forget = () => this.joinRuns.delete(inviteId);
+      run.then(forget, forget);
+    }
+    return run;
+  }
+
+  private async runJoin(inviteId: string): Promise<JoinView> {
+    let r = this.joinStore.get(inviteId)!;
+    const set = (patch: Partial<JoinRecord>): JoinRecord => {
+      r = this.joinStore.put({ ...r, ...patch });
+      this.changed();
+      return r;
+    };
+    const name = r.projectName;
+    if (!this.session) return joinView(set({ state: "needs_sign_in", message: `Sign in to 0rqestra to finish joining ${name}. It continues by itself afterwards.` }));
+    const me = this.session.user.id;
+    if (r.userId && r.userId !== me) return joinView(set({ state: "failed", retryable: false, message: `This invitation to ${name} is for another 0rqestra account. Sign in with that account to join.` }));
+    let kind: "github" | "files" | "managed" | "remote" | null = null;
+    try {
+      // 1. Membership: accept (accepting again returns the same project), then confirm it on the server.
+      set({ state: "working", step: "membership", userId: me, retryable: true, message: `Accepting the invitation to ${name}…` });
+      let projectId = r.sharedProjectId;
+      if (!projectId) {
+        const accepted = await this.social((api, token) => api.rpc<string | null>(token, "respond_project_invite", { p_invite_id: inviteId, p_accept: true }), PROJECT_INVITE_MESSAGES);
+        if (typeof accepted !== "string" || !UUID.test(accepted)) throw new Error(PROJECT_INVITE_MESSAGES.invite_not_found);
+        projectId = accepted;
+        set({ sharedProjectId: projectId });
+      }
+      await this.load();
+      if (this.loadProblem) throw new Error(this.loadProblem);
+      const found = this.sharedProject(projectId);
+      const role = found?.team.members.find((m) => m.isYou)?.role ?? null;
+      if (!found || !role) return joinView(set({ state: "failed", retryable: true, message: `0rqestra could not confirm your membership of ${name} yet. Press Retry in a moment; if it stays, ask the owner to invite you again.` }));
+      // 2. The project's workspace configuration: a GitHub repository, or files in 0rqestra only.
+      const ws = found.project.workspace ?? null;
+      kind = ws ? ws.kind : found.project.repo ? "github" : "files";
+      const repo = found.project.repo;
+      set({ role, step: "workspace", projectName: found.project.name, workspace: { kind, path: null, reused: false }, message: ws ? `${found.project.name} keeps its files in ${ws.kind === "managed" ? "0rqestra Cloud" : "its owner's workspace server"}.` : kind === "github" ? `${found.project.name} uses ${repo!.owner}/${repo!.name} (${found.project.branch}).` : `${found.project.name} keeps its files in 0rqestra.` });
+      // 3. Connect: reuse this computer's valid copy, else clone it (never into a folder holding anything else).
+      set({ step: "provision", message: kind === "github" ? `Connecting to ${repo!.owner}/${repo!.name}…` : kind === "managed" || kind === "remote" ? "Fetching the project's files…" : `Connecting ${found.project.name}…` });
+      let localProjectId: string;
+      let folder: string | null = null;
+      let reused = false;
+      if (kind === "managed" || kind === "remote") {
+        const c = await this.connectWorkspace(found);
+        localProjectId = c.localProjectId;
+        folder = c.folder;
+        reused = c.reused;
+      } else if (kind === "github") {
+        const opened = await this.openSharedProject(projectId);
+        localProjectId = opened.localProjectId;
+        folder = opened.path;
+        reused = opened.reused;
+      } else {
+        const existing = this.myLinks().find((l) => l.sharedProjectId === projectId);
+        localProjectId = existing?.localProjectId ?? `shared-${projectId}`;
+        reused = Boolean(existing);
+        if (!existing) {
+          this.saveLink(localProjectId, projectId, found.team.id, "", "");
+          await this.load();
+        }
+      }
+      // 4. Ready: the window adds the project with this person's own Manager and agent tree, and opens it.
+      const where = kind === "github" ? (reused ? `your copy in ${folder}` : `a new copy in ${folder}`) : kind === "managed" ? "its 0rqestra Cloud workspace" : kind === "remote" ? "its owner's workspace server" : "0rqestra";
+      return joinView(set({ state: "joined", step: "open", localProjectId, workspace: { kind, path: folder, reused }, message: `You joined ${found.project.name}${role === "viewer" ? " as a viewer (read only)" : ""}. It works in ${where}.` }));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!this.session) return joinView(set({ state: "needs_sign_in", message: `Your 0rqestra sign-in ended. Sign in again to finish joining ${name}; it continues by itself afterwards.` }));
+      if (kind === "github" && needsGithub(message)) return joinView(set({ state: "needs_github", message }));
+      const final = message === PROJECT_INVITE_MESSAGES.invite_revoked || message === PROJECT_INVITE_MESSAGES.invite_not_found || message === WORKSPACE_MESSAGES.workspace_access_revoked;
+      return joinView(set({ state: "failed", retryable: !final, message }));
+    }
   }
 
   // The inviter (or the team owner) cancels a pending project invitation.

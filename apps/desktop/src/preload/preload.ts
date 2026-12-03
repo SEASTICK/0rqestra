@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     },
     exportChat: (name: string, text: string) => ipcRenderer.invoke("chat:export", { name: String(name ?? ""), text: String(text ?? "") }),
     attachmentImage: (id: string) => ipcRenderer.invoke("chat:attachment-image", String(id)),
+    workImage: (projectId: string, path: string, big?: boolean) => ipcRenderer.invoke("chat:work-image", String(projectId), String(path), big === true),
     attachProjectFile: (projectId: string, path: string) => ipcRenderer.invoke("chat:attach-project-file", { projectId: String(projectId), path: String(path) }),
     attach: (file: { name: string; data: Uint8Array }) => ipcRenderer.invoke("chat:attach", { name: String(file?.name ?? ""), data: file?.data instanceof Uint8Array ? file.data : null }),
     openLink: (url: string) => ipcRenderer.invoke("chat:open-link", String(url)),
@@ -38,6 +39,15 @@ contextBridge.exposeInMainWorld("orqestra", {
       ipcRenderer.removeAllListeners("chat:event");
       ipcRenderer.on("chat:event", (_event, message: unknown) => listener(message));
     },
+  },
+  // Documents (main/docs/docs-ipc.ts): open a report in Word, as a PDF, in Google Docs, or save a copy.
+  docs: {
+    open: (source: { projectId: string; document?: string; text?: string; title?: string }, format: string) => ipcRenderer.invoke("docs:open", {
+      projectId: String(source?.projectId ?? ""),
+      ...(typeof source?.document === "string" ? { document: source.document } : {}),
+      ...(typeof source?.text === "string" ? { text: source.text } : {}),
+      ...(typeof source?.title === "string" ? { title: source.title } : {}),
+    }, String(format)),
   },
   // Team runs (main/team/team-ipc.ts): start an approved plan, stop it, open the project's folder.
   team: {
@@ -146,6 +156,17 @@ contextBridge.exposeInMainWorld("orqestra", {
         ...(input?.localProjectId ? { localProjectId: String(input.localProjectId), selectionId: String(input.selectionId ?? ""), name: String(input.name ?? ""), remote: input.remote ? String(input.remote) : null } : {}),
       }),
     respondProjectInvite: (inviteId: string, accept: boolean) => ipcRenderer.invoke("teams:respond-project-invite", String(inviteId), accept === true),
+    // Accept & Join Project (automatic joining): the window sends the invitation id only.
+    joinProject: (inviteId: string) => ipcRenderer.invoke("teams:join-project", String(inviteId)),
+    retryJoin: (inviteId: string) => ipcRenderer.invoke("teams:retry-join", String(inviteId)),
+    finishJoin: (inviteId: string) => ipcRenderer.invoke("teams:finish-join", String(inviteId)),
+    // Remote and managed workspaces (phase 3).
+    workspaceConfig: () => ipcRenderer.invoke("teams:workspace-config"),
+    setupWorkspace: (input: { sharedProjectId: string; kind: "managed" | "remote"; endpoint?: string; quotaBytes?: number; retentionDays?: number; localProjectId?: string }) =>
+      ipcRenderer.invoke("teams:workspace-setup", { sharedProjectId: String(input?.sharedProjectId ?? ""), kind: input?.kind === "remote" ? "remote" : "managed", endpoint: String(input?.endpoint ?? ""), ...(input?.quotaBytes ? { quotaBytes: Number(input.quotaBytes) } : {}), ...(input?.retentionDays ? { retentionDays: Number(input.retentionDays) } : {}), ...(input?.localProjectId ? { localProjectId: String(input.localProjectId) } : {}) }),
+    pullWorkspace: (sharedProjectId: string) => ipcRenderer.invoke("teams:workspace-pull", String(sharedProjectId)),
+    pushWorkspace: (sharedProjectId: string) => ipcRenderer.invoke("teams:workspace-push", String(sharedProjectId)),
+    setWorkspaceAccess: (sharedProjectId: string, userId: string, allowed: boolean) => ipcRenderer.invoke("teams:workspace-access", String(sharedProjectId), String(userId), allowed === true),
     revokeProjectInvite: (inviteId: string) => ipcRenderer.invoke("teams:revoke-project-invite", String(inviteId)),
     // Opening a shared project: clones (or reuses) its repository, no folder picker; and the shared tree.
     openShared: (sharedProjectId: string) => ipcRenderer.invoke("teams:open-shared", String(sharedProjectId)),
@@ -168,6 +189,8 @@ contextBridge.exposeInMainWorld("orqestra", {
     deleteTeam: (teamId: string) => ipcRenderer.invoke("teams:delete-team", String(teamId)),
     removeSharedProject: (sharedProjectId: string) => ipcRenderer.invoke("teams:remove-shared-project", String(sharedProjectId)),
     openCheckout: (sharedProjectId: string) => ipcRenderer.invoke("teams:open-checkout", String(sharedProjectId)),
+    // Live Sync phase 3: registers a shown plan as planned work and checks it for overlaps before it is assigned.
+    checkPlan: (payload: { runId: string; projectId: string; plan: unknown }) => ipcRenderer.invoke("teams:check-plan", { runId: String(payload?.runId ?? ""), projectId: String(payload?.projectId ?? ""), plan: payload?.plan ?? null }),
     catchUp: (sharedProjectId: string) => ipcRenderer.invoke("teams:catch-up", String(sharedProjectId)),
     markSeen: (sharedProjectId: string, items: unknown) => ipcRenderer.invoke("teams:mark-seen", String(sharedProjectId), items),
     keepCatchUp: (localProjectId: string, message: unknown) => ipcRenderer.invoke("teams:keep-catch-up", String(localProjectId), message),
@@ -203,6 +226,21 @@ contextBridge.exposeInMainWorld("orqestra", {
       ipcRenderer.on("canvas:progress", handler);
       return () => ipcRenderer.removeListener("canvas:progress", handler);
     },
+  },
+  // Universal Workspace: each project's places for its files and which one is primary. Folders are
+  // named by their id from the app's folder menu, never by a path.
+  workspace: {
+    ensure: (projectIds: string[]) => ipcRenderer.invoke("workspace:ensure", Array.isArray(projectIds) ? projectIds.map(String).slice(0, 500) : []),
+    view: (projectId: string) => ipcRenderer.invoke("workspace:view", String(projectId)),
+    setPrimary: (projectId: string, locationId: string) => ipcRenderer.invoke("workspace:set-primary", String(projectId), String(locationId)),
+    removeLocation: (projectId: string, locationId: string) => ipcRenderer.invoke("workspace:remove-location", String(projectId), String(locationId)),
+    addLocation: (projectId: string, location: { kind: string; choiceId?: string; mountChoiceId?: string; host?: string; user?: string; port?: number | string; path?: string; protocol?: string; uri?: string; label?: string; primary?: boolean }) =>
+      ipcRenderer.invoke("workspace:add-location", String(projectId), {
+        kind: String(location?.kind ?? ""), choiceId: String(location?.choiceId ?? ""), mountChoiceId: String(location?.mountChoiceId ?? ""),
+        host: String(location?.host ?? ""), user: String(location?.user ?? ""), port: location?.port == null ? "" : String(location.port), path: String(location?.path ?? ""),
+        protocol: String(location?.protocol ?? ""), uri: String(location?.uri ?? ""), label: String(location?.label ?? ""), primary: location?.primary === true,
+      }),
+    forget: (projectId: string) => ipcRenderer.invoke("workspace:forget", String(projectId)),
   },
   access: {
     view: (projectId: string) => ipcRenderer.invoke("access:view", String(projectId)),

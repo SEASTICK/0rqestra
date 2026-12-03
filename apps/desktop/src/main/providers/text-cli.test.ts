@@ -101,3 +101,51 @@ describe("Copilot and Kimi as text tools", () => {
     expect(calls()[2].args).toEqual(expect.arrayContaining(["--model", "kimi-code/kimi-for-coding"]));
   });
 });
+
+describe("Kimi's own sign-in on disk", () => {
+  it("counts a saved kimi-code credential, and says nothing when there is none", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { KIMI } = await import("./text-cli.js");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-kimi-"));
+    expect(KIMI.localLogin({ KIMI_SHARE_DIR: dir })).toBeNull();
+    fs.mkdirSync(path.join(dir, "credentials"));
+    fs.writeFileSync(path.join(dir, "credentials", "kimi-code.json"), "{}");
+    expect(KIMI.localLogin({ KIMI_SHARE_DIR: dir })).toEqual({ who: null });
+  });
+});
+
+describe("Kimi Code as it is today", () => {
+  it("finds the sign-in in Kimi Code's own folder (~/.kimi-code, or KIMI_CODE_HOME)", () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "orq-kimi-code-"));
+    try {
+      expect(KIMI.localLogin({ KIMI_CODE_HOME: home, KIMI_SHARE_DIR: path.join(home, "none") })).toBeNull();
+      fs.mkdirSync(path.join(home, "credentials"));
+      fs.writeFileSync(path.join(home, "credentials", "oauth.json"), '{"x":1}');
+      expect(KIMI.localLogin({ KIMI_CODE_HOME: home, KIMI_SHARE_DIR: path.join(home, "none") })).toEqual({ who: null });
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("says on Windows that Git for Windows is needed, and stops asking once Git Bash is there", async () => {
+    const env = { ProgramFiles: path.join(dir, "pf"), PATH: "" };
+    const kimi = (extra: Record<string, string> = {}) => adapter(KIMI, { ...env, ...extra }, { platform: "win32" });
+    const missing = await kimi().status();
+    expect(missing.problem).toMatch(/Git for Windows/);
+    expect(missing.signedIn).toBe(false);
+    const events = await collect(kimi().chat(request({ provider: "kimi" })));
+    expect(events.at(-1)).toMatchObject({ type: "failed", reason: "not_installed" });
+    fs.mkdirSync(path.join(dir, "pf", "Git", "bin"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "pf", "Git", "bin", "bash.exe"), "");
+    expect((await kimi().status()).problem ?? "").not.toMatch(/Git for Windows/);
+    // Not on other systems, and not for Copilot.
+    expect((await adapter(KIMI, env, { platform: "darwin" }).status()).problem ?? "").not.toMatch(/Git/);
+  });
+
+  it("removes Kimi Code's bullet before each paragraph, but keeps list items", async () => {
+    const events = await collect(adapter(KIMI, { FAKE_MODE: "bullets" }).chat(request({ provider: "kimi" })));
+    expect(events.at(-1)).toMatchObject({ type: "completed", text: "Första stycket.\n\nAndra stycket:\n- en punkt i en lista" });
+  });
+});

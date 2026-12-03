@@ -11,7 +11,8 @@ export type StartGate =
   | { kind: "solo" }
   | { kind: "granted"; guard: { authorize(paths: string[]): Promise<void>; release(): Promise<void> } }
   | { kind: "conflict" | "unavailable" | "no_scope"; message: string; conflicts?: { name: string; task: string; branch: string | null; overlaps: { yours: string; theirs: string }[] }[] };
-import { inside, projectWorkspace } from "./workspace";
+import { inside } from "./workspace";
+import { workspaceDir } from "../workspace";
 import { safeRelativePath } from "./plan";
 import { findProducts } from "../preview/products";
 import { rememberPreviewHost } from "../preview/preview-protocol";
@@ -26,9 +27,12 @@ export function registerTeamIpc(
   adapters: AdapterSet,
   observe?: (info: { runId: string; localProjectId: string; plan: Plan }, event: TeamEvent) => void,
   // Teams phase 5: a coordinated start reserves the run's paths first (solo projects pass).
-  gate?: (info: { runId: string; localProjectId: string; plan: Plan }) => Promise<StartGate>,
+  // Live Sync phase 3: notify tells the run card that the start waits for coordination.
+  gate?: (info: { runId: string; localProjectId: string; plan: Plan }, notify?: (notice: { state: "waiting" | "confirmed"; message: string }) => void) => Promise<StartGate>,
   // Teams: what teammates are doing in a project right now, for the Planner.
   teamNow?: (projectId: string) => string | null,
+  // Stop pressed while a start still waits for coordination (Live Sync phase 3).
+  cancelGate?: (runId: string) => void,
 ): void {
   const base = () => app.getPath("userData");
   const cwd = () => {
@@ -36,7 +40,8 @@ export function registerTeamIpc(
     fs.mkdirSync(dir, { recursive: true });
     return dir;
   };
-  const service = new TeamService(adapters, (projectId) => projectWorkspace(base(), projectId), cwd, observe, teamNow, new CheckpointStore(path.join(base(), "team-checkpoints")));
+  // Team runs and direct requests write to the project's staging folder (workspace/resolver.ts, "team-run").
+  const service = new TeamService(adapters, (projectId) => workspaceDir(base(), projectId, "team-run"), cwd, observe, teamNow, new CheckpointStore(path.join(base(), "team-checkpoints")));
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
   };
@@ -45,8 +50,13 @@ export function registerTeamIpc(
   // Starts a prepared run, after Teams coordination (if any) allowed it. Returns { ok: true, runId, plan },
   // or { ok: false, reason, message } when coordination refuses or is unavailable (nothing has started).
   const launch = async (sender: Electron.WebContents, prepared: ReturnType<TeamService["prepare"]>) => {
-    const decision = gate ? await gate({ runId: prepared.runId, localProjectId: prepared.projectId, plan: prepared.plan }) : { kind: "solo" as const };
-    if (decision.kind !== "solo" && decision.kind !== "granted") return { ok: false, reason: decision.kind, message: decision.message };
+    // While coordination is unreachable the start waits; the run card shows why (a "coordination" event).
+    const notify = (notice: { state: "waiting" | "confirmed"; message: string }) => {
+      const window = getWindow();
+      if (window && !window.isDestroyed() && window.webContents === sender && !sender.isDestroyed()) sender.send("team:event", { runId: prepared.runId, event: { type: "coordination", state: notice.state, message: notice.message } });
+    };
+    const decision = gate ? await gate({ runId: prepared.runId, localProjectId: prepared.projectId, plan: prepared.plan }, notify) : { kind: "solo" as const };
+    if (decision.kind !== "solo" && decision.kind !== "granted") return { ok: false, reason: decision.kind, message: decision.message, ...(decision.kind === "conflict" && decision.conflicts ? { conflicts: decision.conflicts } : {}) };
     try {
       const runId = service.launch(prepared, (id, teamEvent) => {
         const window = getWindow();
@@ -110,6 +120,7 @@ export function registerTeamIpc(
   });
   ipcMain.handle("team:stop", (event, runId: unknown) => {
     guard(event);
+    if (typeof runId === "string") cancelGate?.(runId);
     return service.stop(runId);
   });
   // The products in the project's folder, and the preview host that serves them.
@@ -120,7 +131,7 @@ export function registerTeamIpc(
   ipcMain.handle("team:products", (event, projectId: unknown) => {
     guard(event);
     if (typeof projectId !== "string") throw new Error("Invalid project id.");
-    const workspace = projectWorkspace(base(), projectId);
+    const workspace = workspaceDir(base(), projectId, "preview");
     return { host: rememberPreviewHost(projectId, workspace), products: findProducts(workspace) };
   });
   // A document product (a Markdown report): its text for the preview, and the same as a Word file.
@@ -128,7 +139,7 @@ export function registerTeamIpc(
     if (typeof projectId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(projectId)) throw new Error("Unknown project.");
     const file = safeRelativePath(rel);
     if (!file || !/\.md$/i.test(file)) throw new Error("Not a document in the project.");
-    const root = projectWorkspace(base(), projectId);
+    const root = workspaceDir(base(), projectId, "preview");
     const full = inside(root, file);
     const st = fs.statSync(full);
     if (st.size > 3_000_000) throw new Error("The document is too large to show.");
@@ -159,7 +170,7 @@ export function registerTeamIpc(
   ipcMain.handle("team:open-folder", async (event, projectId: unknown) => {
     guard(event);
     if (typeof projectId !== "string") return false;
-    const error = await shell.openPath(projectWorkspace(base(), projectId));
+    const error = await shell.openPath(workspaceDir(base(), projectId, "team-run"));
     return error === "";
   });
   app.on("before-quit", () => service.stopAll());

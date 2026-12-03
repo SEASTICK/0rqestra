@@ -393,6 +393,102 @@ minimatch 11, or if the user approves testing option (b).
 - Code signing and notarization are out of scope until a release stage.
 - File-URL comparison is case-insensitive only on Windows.
 
+## 8b. Universal Workspace (2026-12-03)
+
+A project's identity is separate from where its files are. The identity is the persistent project id
+the window keeps with each project (`crypto.randomUUID()`, localStorage). Where its files are is the
+project's **workspace configuration**, kept in the main process on this computer only
+(`<userData>/workspaces/registry.json`, never sent to Teams): a list of locations and which one is
+primary. Code: `apps/desktop/src/main/workspace/`.
+
+- **Location kinds** (`types.ts`): `app` (the project's own folder in 0rqestra,
+  `<userData>/projects/<id>/workspace`, always present), `local` (a folder on this computer),
+  `github` (a repository, with this computer's checkout path if cloned, `linked` for a Teams
+  checkout), `remote` (a folder on an SSH server, usable through a local mount), and, prepared only,
+  `cloud` (0rqestra Cloud) and `network` (SMB/NFS/WebDAV, usable through a mount). GitHub is optional.
+- **Paths** (`paths.ts`): normalized per platform (Windows drive and UNC paths, macOS/Linux POSIX
+  paths, `~`), compared case-insensitively on Windows and macOS, and kept with the platform they were
+  recorded on, so a path from another kind of computer is never used.
+- **Registry** (`registry.ts`): read on every call, written atomically; an unreadable file is kept
+  aside. **Migration**: the first time a project is seen (the window sends every project id at start,
+  and any resolve does too), its configuration is made from what it already had: folders granted in
+  Computer access (a checkout with a GitHub remote becomes a `github` location) and its Teams
+  checkout. The primary location is the folder Work directly already used (the first granted folder
+  that allows changes), else the Teams checkout, else `app`, so nothing changes for the project.
+- **Resolver** (`resolver.ts`): the one answer to "which folder, for which purpose".
+  `team-run` and `preview` are always the app's folder (agents write there first; the user reviews
+  each change before it reaches the real folder). `direct` (the Manager's Work directly, direct work,
+  the canvas) is the primary location only when Computer access allows changes there, else the first
+  granted folder that allows changes, else the app's folder; the reason for a fallback is reported.
+  `open` is the primary location's folder, else the Teams checkout, else the app's folder. Computer
+  access remains the security boundary and is still enforced where files are read and written.
+- **Kept in step**: granting, revoking or allowing changes in a folder (Computer access), cloning from
+  GitHub and linking a Teams checkout record or drop locations; removing a project forgets its
+  configuration. IPC: `workspace:ensure|view|set-primary|add-location|remove-location|forget`; the
+  window names folders by their id from the app's folder menu, never by a path.
+- **Supabase (prepared, not applied):** `20261203140000_shared_project_workspace_kind.sql` adds
+  `shared_projects.workspace_kind` (`files`, `github`, later `remote`/`cloud`/`network`), kept in step
+  with the repository columns by a trigger. The app does not use it yet. No change to the Live Event
+  Server is needed.
+
+### Automatic project joining (2026-12-03)
+
+An invited person answers a project invitation with **Accept & Join Project** or **Decline** (a
+small card, `ui/ProjectJoin.jsx`, also on the Friends page). Joining never asks for a folder,
+repository, branch or server. `main/teams/project-join.ts` and `TeamsService.joinProject` run:
+
+1. **Membership:** `respond_project_invite` (idempotent; a second press or a retry returns the same
+   project), then the teams are reloaded and the membership and role are confirmed.
+2. **Workspace:** the shared project's configuration: a GitHub repository (owner, name, branch) or
+   files in 0rqestra only.
+3. **Provision:** a valid copy already on this computer is reused as it is (`prepareCheckout`, which
+   never resets or overwrites; paths are compared through the real path, so Windows short names
+   match); otherwise it is cloned into the folder for repositories. The checkout is linked, granted
+   in Computer access and recorded in the Workspace Registry. A files-only project is linked without
+   a folder.
+4. **Open:** the join reports `joined`; the window adds the project with the person's own Manager and
+   agent tree (their saved member tree, else a new one) and opens it, then finishes the join.
+
+A missing 0rqestra sign-in (`needs_sign_in`) or GitHub sign-in (`needs_github`) pauses the join;
+it resumes by itself after the sign-in (GitHub: gh is checked every 5 s while a join waits). Joins
+are kept in `<userData>/teams/joins.json`, so a waiting or interrupted join resumes after a restart.
+A failure creates nothing on this computer (no local project, link or folder; a clone that failed
+removes only what it made); Retry continues from where it stopped. A withdrawn invitation stops with
+a message and no Retry. No database or Live Event Server change is needed.
+
+### Remote and managed workspaces (phase 3, 2026-12-03)
+
+A shared project can keep its files in a shared workspace instead of (or before) GitHub. Supabase
+`project_workspaces` says which kind (no credentials); only the team owner sets it
+(migration `20261203170605_project_workspaces.sql`).
+
+- **Managed (0rqestra Cloud): Supabase Storage**, private bucket `workspaces`, no extra service and no
+  cost beyond the Supabase plan (no Edge Function, no scheduled job). Each member uses their own session;
+  row-level security and storage policies decide on every request, so removing a member or revoking
+  their workspace access (`revoke_workspace_access`) takes effect at once. Contents are stored by SHA-256
+  (`<project>/blobs/<sha256>`) and never overwritten; `workspace_files` maps each path to its content and
+  changes only through `commit_workspace_file` when the writer's base version is still current.
+- **Quotas and cost:** per project at most 5 GB (default 1 GB), and 20 GB in total for all managed
+  workspaces (`private.workspace_limits`), well inside the plan's included storage. `begin_workspace_upload`
+  refuses an upload that would not fit before it is sent. `workspace_usage` reports usage with a warning
+  level (80 % or the owner's `cleanup_at_percent`, 95 %, full), which the app shows.
+- **Automatic cleanup:** old versions and removed files are kept for `retention_days` (7, 30 or 90; default
+  30). After each upload the uploading member's app runs the cleanup: `claim_workspace_cleanup` marks
+  what may go (old versions past the retention; while at or above the cleanup level, or when an upload
+  would not fit, the oldest old versions until it is 10 points below and the upload fits; uploads never
+  committed after a day), the Storage API deletes them (the storage policy allows deleting only marked
+  contents), and `finish_workspace_cleanup` forgets them. Current files are never removed. Contents of
+  deleted projects are cleaned up by the uploader's app (`claim_orphaned_workspace_blobs`).
+- **Remote (owner-run server):** the workspace server in `apps/live-server` (`workspace-main.ts`), reached
+  with short-lived per-member tickets (`issue_workspace_ticket` / `check_workspace_ticket`), so the server
+  never sees a member's Supabase session.
+- **Desktop:** a copy in `<userData>/workspaces/remote/<shared project>/files`
+  (`main/workspace/remote-workspace.ts`, `managed-workspace.ts`), linked and granted like a checkout and
+  recorded in the Workspace Registry (`cloud` or `remote` https location), so the resolver gives it to the
+  Manager and agents. Get latest and Upload my changes move whole files and never overwrite a change made
+  on both sides; losing access never deletes the local copy. Accept & Join Project fetches the copy without
+  an address or folder. GitHub can still be linked later. Automatic incremental sync is phase 4.
+
 ## 9. Open questions
 
 - ~~Stack~~ — resolved 2026-11-16: Electron.

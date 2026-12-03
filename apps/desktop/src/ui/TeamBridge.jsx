@@ -7,7 +7,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pic } from './Avatars.jsx';
 import { LiveTestSection } from './LiveTest.jsx';
 import { LiveAgentBadge, LiveWorkSection } from './LiveWork.jsx';
-import { BRIEF_STATUS_TEXT, NODE_H, NODE_W, STATUS_TEXT, ago, briefsNotice, unsyncedBriefs, bridgeSummary, displayName, memberLabel, memberStatus, personBoxes, repoName, bridgeBackend, checklistProgress, teamCanvasLayout } from './teams-ui.mjs';
+import { BRIEF_STATUS_TEXT, REGISTRY_STATUS_TEXT, NODE_H, NODE_W, STATUS_TEXT, ago, briefsNotice, unsyncedBriefs, bridgeSummary, displayName, memberLabel, memberStatus, personBoxes, repoName, bridgeBackend, checklistProgress, teamCanvasLayout } from './teams-ui.mjs';
 
 // The teammates whose trees are drawn: everyone in the project but me, with their tree from the server (null
 // until they have one), plus the earlier shared tree when it is shown as a reference.
@@ -239,6 +239,21 @@ export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onChe
               ))}</ul>
             : <p className="team-muted">No files reserved.</p>}
           
+        </section>
+        {/* Live Sync phase 3: every Manager's planned, waiting and active tasks in this project. */}
+        <section>
+          <h3>Task register</h3>
+          {project.registry?.length
+            ? <ul className="team-briefs">{project.registry.map((r) => (
+                <li key={r.id}>
+                  <div className="team-brief-head"><strong>{r.title || 'Task'}</strong><span className={`team-brief-status team-registry-${r.status}`}>{REGISTRY_STATUS_TEXT[r.status] || r.status}</span></div>
+                  <small>{r.name || nameOf(r.userId)}{r.userId === view.userId ? ' (you)' : ''} · updated {ago(r.updatedAt)}</small>
+                  {r.paths.length > 0 && <small className="team-brief-paths" title={r.paths.join('\n')}>{r.paths.slice(0, 4).join(', ')}{r.paths.length > 4 ? ` and ${r.paths.length - 4} more` : ''}</small>}
+                  {r.areas.length > 0 && <small className="team-muted">Areas: {r.areas.map((a) => a.replace(/^(folder|product):/, '')).join(', ')}</small>}
+                </li>
+              ))}</ul>
+            : <p className="team-muted">No planned or active tasks right now.</p>}
+          <p className="team-muted">Each Manager's plan is checked against this list before it is assigned: a reserved file makes the plan wait, a shared file or area is shown so you can split the work.</p>
         </section>
         <section>
           <h3>Active work</h3>

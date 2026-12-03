@@ -314,3 +314,49 @@ Only short status lines are sent, never chat, output, files or local paths; see 
 `apps/live-server/README.md`. When the connection drops, the bridge says the information may be out
 of date, and brings it up to date when it reconnects. Solo projects and the app without a Live
 server work as before.
+
+## Live Sync phase 3: Manager Bridge
+
+Your Manager and a teammate's Manager can plan and run work in the same shared project at the same
+time. Overlaps are found before work is assigned, and two agents never write the same reserved file at
+once. Each person keeps their own Manager, agents and AI subscriptions, and the coordination makes no
+AI calls: it is plain rules in the database and the app.
+
+- **Shared task register.** Migration `…_live_sync_task_registry.sql` adds `task_registry`: for every
+  planned, waiting and active task, its run and task id, its owner, a short title, its status, its
+  repository-relative files and folders, and its work areas. Nothing else is shared: no prompts, chat,
+  file contents or local paths. Members read it, nobody writes it directly, and viewers cannot register
+  work. The Team Bridge lists it under **Task register**.
+- **Overlap check before assignment.** When the Manager (or the Planner) shows a plan in a linked
+  project, the app registers it as planned (`register_planned_work`) and the plan card shows the answer:
+  - a file a teammate has **reserved** right now blocks the plan: Start becomes "Waiting for files", with
+    who holds it, their task, the file and which of your tasks needs it; press **Check again** (it is also
+    checked again by itself when the teammate's reservation changes), or **Ask the Manager to plan around
+    them**;
+  - the **same file** in a teammate's planned task, or the **same work area**, is a warning naming that
+    task and its owner: **Ask the Manager to split the work**, or review it and **Start anyway**;
+  - nothing in the way: "No overlap with your team's planned or active work".
+  Work areas come from rules, not from a model: the product a task builds (`product:<name>`) and the
+  folder of each file two levels deep or more (`folder:src/auth`). "Start plans automatically" waits for
+  a person whenever the check found something.
+- **Atomic reservations.** Start still goes through the existing `acquire_reservation` (phase 5): one
+  transaction per project, so of two Managers starting the same file at the same moment exactly one gets
+  it, and a task with several files gets all of them or none. Membership and the editor role are checked
+  in the database. A granted reservation makes the run's register entries active; a blocked start marks
+  them waiting and shows in the activity feed (phase 2) as blocked.
+- **Releasing.** On completion, failure or stop, the app records the outcome in the register and then
+  releases the reservation. Leases last 2 minutes and are renewed every 30 seconds while the run is
+  active; if the app disappears, the reservation and its register entries expire by themselves.
+- **Reconnecting.** Before any write continues after a lost connection, the app proves it still owns its
+  reservation (`resume_reservation`). A lease that is still valid is renewed. An expired one is given
+  back, under a new lease token, only if nobody reserved any of its files after it was last confirmed;
+  otherwise the run stops writing and the card says who took the files over, so you can re-plan or review
+  first. An old token can never renew, release or resume a reservation another task holds.
+- **Coordination unavailable.** A coordinated start waits, and the run card says so, until Supabase
+  confirms the files (up to 10 minutes; Stop cancels the wait). It never starts unprotected.
+- **Solo projects** and the app without a Live server work as before: no register, no checks.
+
+Tests: `supabase/tests/local/task-registry.local.mjs` and
+`apps/desktop/src/main/teams/two-managers.pg.test.ts` run against a local PostgreSQL with every migration
+(set `PG_BIN` and `PG_PORT`; skipped otherwise), and `supabase/tests/live_sync_task_registry_test.sql` runs
+with `supabase test db`.

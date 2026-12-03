@@ -413,6 +413,12 @@ describe('unlinkedShared', () => {
     expect(unlinkedShared({ status: 'signed_out', teams: [] })).toEqual([]);
     expect(unlinkedShared(null)).toEqual([]);
   });
+
+  it('leaves out a project that is being joined (its join card shows it)', async () => {
+    const { unlinkedShared } = await import('./teams-ui.mjs');
+    const view = { status: 'signed_in', teams: [team([{ id: 'sp1', name: 'Joining', link: null }])], joins: [{ inviteId: 'i', sharedProjectId: 'sp1', state: 'failed' }] };
+    expect(unlinkedShared(view)).toEqual([]);
+  });
 });
 
 describe('logbookEntries', () => {

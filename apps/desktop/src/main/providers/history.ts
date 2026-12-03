@@ -64,6 +64,15 @@ export const APP_RULES = [
 ].join("\n");
 
 // The Manager chooses the team for each piece of work; the app creates the agents the plan names (ui/live-chat.mjs teamForPlan).
+// How a written document (a Markdown report) looks, so it reads cleanly in the app, in Word, in PDF and in Google Docs.
+export const DOCUMENT_RULES = [
+  "A document (a .md report, essay or summary) is written for a person to read and hand in, not as a template: no HTML comments",
+  "(<!-- -->), no placeholders or markers (such as json:, tabell:, TODO, [fyll i]) and no notes to other writers. Headings with #.",
+  "A figure is one line ![Figur 1. What it shows](figurer/name.png) with a relative path; its caption is the alt text, so do not",
+  "repeat it below. A table has a caption paragraph above it (Tabell 1. What it shows), then a normal Markdown table.",
+  "Equations in $...$ (inline) or on their own between $$ lines, with ordinary LaTeX (\\frac, \\cdot, _{} and ^{}).",
+].join("\n");
+
 export const TEAM_ROLES = ["Builder", "Tester", "Debugger", "Code Reviewer", "Security Reviewer"];
 export const TEAM_RULES = [
   "Choose the team this work needs in \"team\": 2 to 6 agents, each {\"role\", \"name\"}. Roles: Builder (writes code, pages",
@@ -95,12 +104,21 @@ export const PLAN_RULES = [
   "and have the task write it as Markdown in that folder (rapport/rapport.md): the user watches it as a page while it is",
   "written and saves it as a Word file. Code with nothing to look at has no products.",
   "You may give a task to one agent by name: \"agent\": \"<its name>\" and \"why\": \"<a few words>\" (it must have the task's role);",
-  "without it, the role's agent with the highest priority does the task.",
+  "without it, the app spreads the role's tasks over its agents, so each agent (and each AI) gets its share.",
   "Work in parallel: tasks that do not need each other's results run at the same time, so add dependsOn only when a",
   "task truly needs another's result (for a long text: research or outline parts side by side, then one task writes it).",
+  "Split larger work into parts that can be done side by side, so several AIs work at once instead of one AI doing",
+  "everything: with two or more AIs connected, put one agent per part in \"team\" (for example two Builders on different",
+  "parts of the code) and give each part its own task and files.",
   "For written work several AIs should agree on (a report, an essay, anything to hand in or publish), set \"panel\": true on",
   "the task that writes it: every connected AI reviews it at the same time and the author fixes all their points together,",
   "round after round, until they all approve.",
+  "A document is written by the whole team, not by one agent: put several Builders in the team (each a short name for its part,",
+  "such as \"Teoriskribent\" and \"Beräkningsskribent\") and give each its own sections as its own file in the document's folder",
+  "(rapport/delar/1-inledning.md, rapport/delar/2-berakning.md, ...), side by side without dependsOn. Then one last task,",
+  "dependsOn all of them, puts the parts together into the one document (rapport/rapport.md) with a common voice, numbered",
+  "figures and tables, and a conclusion that fits the parts; set \"panel\": true on that last task.",
+  DOCUMENT_RULES,
 ].join("\n");
 
 const PLANNING = [

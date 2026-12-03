@@ -11,6 +11,8 @@ import { openTerminalWindow } from "../accounts/terminal";
 import { useAccess } from "./registry";
 import { reposFolder, reposFolderFile } from "../github/repos-folder";
 import { addKnownFolders, folderChoices } from "../folders/folders-ipc";
+import { repoOf } from "../folders/local-folders";
+import { workspaceDir, workspaces } from "../workspace";
 
 // Electron wiring for Project → Computer access. Requests come only from the app's window, and the
 // window never sends a path: a folder is granted only after the user chose it in the app's folder
@@ -30,7 +32,7 @@ export function registerAccessIpc(
     const w = getWindow();
     if (w && !w.isDestroyed()) w.webContents.send(channel, payload);
   };
-  const service = new AccessService(new AccessStore(base()), (projectId) => projectWorkspace(base(), projectId), (event) => send("access:event", event), (projectId, paths) => teams.reservedByOthers(projectId, paths), {
+  const service = new AccessService(new AccessStore(base()), (projectId) => workspaceDir(base(), projectId, "team-run"), (event) => send("access:event", event), (projectId, paths) => teams.reservedByOthers(projectId, paths), {
     ledgerDir: path.join(base(), "access", "changes"),
     checkoutFor: (projectId) => teams.linkFor(projectId)?.path ?? null,
     onChanges: (projectId) => send("access:event", { projectId, kind: "changes" }),
@@ -48,7 +50,7 @@ export function registerAccessIpc(
   const state = (projectId: string) => ({
     ...service.store.view(projectId),
     checkout: teams.linkFor(projectId)?.path ?? null,
-    workspace: projectWorkspace(base(), projectId),
+    workspace: workspaceDir(base(), projectId, "team-run"),
     pending: service.pendingFiles(projectId).map((f) => ({ path: f.path, agent: f.agentName, taskId: f.taskId, runId: f.runId })),
     pendingByRun: service.pendingByRun(projectId),
     recent: service.recent(projectId).slice(0, 30),
@@ -64,6 +66,7 @@ export function registerAccessIpc(
     const folder = view.folders.find((f) => f.path.toLowerCase() === real.toLowerCase());
     if (!folder) throw new Error("The folder could not be added.");
     service.store.setFolderWrite(id, folder.id, true);
+    workspaces()?.recordFolder(id, folder.path, true, repoOf);
     return { folderId: folder.id, folder: folder.path, checks: suggestedChecks(folder.path), git: await service.gitState(id, folder.id), view: state(id) };
   };
 
@@ -85,6 +88,7 @@ export function registerAccessIpc(
       const folder = view.folders.find((f) => f.path.toLowerCase() === real.toLowerCase() || f.path.toLowerCase() === chosen.toLowerCase());
       if (folder) service.store.setFolderWrite(id, folder.id, true);
     }
+    workspaces()?.recordFolder(id, chosen, write === true, repoOf);
     send("access:event", { projectId: id, kind: "folders" });
     return state(id);
   });
@@ -165,25 +169,31 @@ export function registerAccessIpc(
     const link = teams.linkFor(id);
     if (!link) throw new Error("This project has no linked checkout on this computer.");
     service.store.addFolder(id, link.path);
+    workspaces()?.recordFolder(id, link.path, false, repoOf);
     return state(id);
   });
   ipcMain.handle("access:open-project-folder", async (event, projectId: unknown) => {
     guard(event);
     const id = project(projectId);
-    const target = teams.linkFor(id)?.path ?? projectWorkspace(base(), id);
+    // The project's primary folder, else its Teams checkout, else its folder in the app (workspace/resolver.ts).
+    const target = workspaces()?.dir(id, "open") ?? teams.linkFor(id)?.path ?? projectWorkspace(base(), id);
     return (await shell.openPath(path.resolve(target))) === "";
   });
   ipcMain.handle("access:set-folder-write", (event, projectId: unknown, folderId: unknown, write: unknown) => {
     guard(event);
     const id = project(projectId);
     service.store.setFolderWrite(id, folderId, write);
+    const changed = service.store.project(id).folders.find((f) => f.id === folderId);
+    if (changed) workspaces()?.recordFolder(id, changed.path, changed.write, repoOf);
     send("access:event", { projectId: id, kind: "folders" });
     return state(id);
   });
   ipcMain.handle("access:revoke-folder", (event, projectId: unknown, folderId: unknown) => {
     guard(event);
     const id = project(projectId);
+    const revoked = service.store.project(id).folders.find((f) => f.id === folderId)?.path ?? null;
     service.store.revokeFolder(id, folderId);
+    if (revoked) workspaces()?.dropFolder(id, revoked);
     send("access:event", { projectId: id, kind: "folders" });
     return state(id);
   });
@@ -256,7 +266,9 @@ export function registerAccessIpc(
   });
   ipcMain.handle("access:forget-project", (event, projectId: unknown) => {
     guard(event);
-    service.forgetProject(project(projectId));
+    const id = project(projectId);
+    service.forgetProject(id);
+    workspaces()?.forget(id);
     return true;
   });
   return service;

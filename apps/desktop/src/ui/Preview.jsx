@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { pickedLabel, previewUrl, problemLine, readPicked } from './live-chat.mjs';
-import { Markdown } from './Markdown.jsx';
+import { Markdown, MarkdownImages } from './Markdown.jsx';
+import { OpenAs } from './OpenAs.jsx';
 
 // A document product's text, read again when its files change, and every few seconds while the team
 // writes it, so the page fills in live.
@@ -168,18 +169,13 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
 
 // A written report as a page, like a Word document on screen, filling in while the team writes it.
 function DocumentPreview({ product, doc, nameOf, Icon, onTree, onClose, onOpenFolder, onReload }) {
-  const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(null);
   const words = doc?.text ? doc.text.replace(/[#*_`>|-]/g, ' ').split(/\s+/).filter(Boolean).length : 0;
-  const save = async () => {
-    setSaving(true);
-    try { const p = await window.orqestra?.team?.exportDocx?.(product.projectId, product.entry); if (p) setSaved(p); } catch (e) { setSaved(`Could not save: ${String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`); } finally { setSaving(false); }
-  };
   return <section className="tree-panel preview-panel doc-preview" aria-label={`Document ${product.name}`}>
     <div className="panel-header">
       <div className="tree-panel-title"><Icon name="edit" size={17} /><strong>{product.name}</strong><span className={`count-label ${product.building ? 'preview-live' : ''}`}>{product.building ? 'Writing · live' : doc?.text ? `${words} words` : 'Not written yet'}</span></div>
       <div className="inline-actions">
-        <button className="preview-select" title="Save the document as a Word file (.docx)" disabled={!doc?.text || saving} onClick={() => void save()}><Icon name="download" size={14} />{saving ? 'Saving…' : 'Save as Word'}</button>
+        {doc?.text && <OpenAs source={{ projectId: product.projectId, document: product.entry }} notify={setSaved} />}
         <button className="icon-button" title="Reload" aria-label="Reload the document" onClick={onReload}><Icon name="refresh" size={15} /></button>
         <button className="icon-button" title="Open project folder" aria-label="Open project folder" onClick={onOpenFolder}><Icon name="folder" size={15} /></button>
         <button className="icon-button" title="Back to the team tree" aria-label="Back to the team tree" onClick={onTree}><Icon name="tree" size={15} /></button>
@@ -187,10 +183,10 @@ function DocumentPreview({ product, doc, nameOf, Icon, onTree, onClose, onOpenFo
       </div>
     </div>
     <div className="doc-stage">
-      {doc?.text ? <article className="doc-page"><Markdown text={doc.text} />{product.building && <span className="live-caret" aria-hidden="true" />}</article>
-        : <div className="preview-empty"><Icon name="edit" size={22} /><strong>{product.building ? 'The team is writing this.' : 'Nothing written yet.'}</strong><p>{product.building ? 'The page appears here as soon as the first draft is saved, and fills in while they write and revise.' : 'Start the plan, and the report shows here while the team writes it.'}</p></div>}
+      {doc?.text ? <article className="doc-page"><MarkdownImages.Provider value={{ projectId: product.projectId, base: product.entry.includes('/') ? product.entry.slice(0, product.entry.lastIndexOf('/')) : '' }}><Markdown text={doc.text} /></MarkdownImages.Provider>{product.building && <span className="live-caret" aria-hidden="true" />}</article>
+        : <div className="preview-empty"><Icon name="edit" size={22} /><strong>{product.building ? 'The team is writing this.' : 'Nothing written yet.'}</strong></div>}
     </div>
-    {saved && <div className="doc-saved" role="status">{saved.startsWith('Could not') ? saved : `Saved: ${saved}`}</div>}
-    <div className="tree-footer"><span><span className="status-dot" />{product.agents?.length ? `Written by ${product.agents.map(nameOf).join(', ')}` : product.entry}</span><span>Markdown in the project folder · Save as Word for Word or Google Docs</span></div>
+    {saved && <div className="doc-saved" role="status">{saved}</div>}
+    <div className="tree-footer"><span><span className="status-dot" />{product.agents?.length ? `Written by ${product.agents.map(nameOf).join(', ')}` : product.entry}</span><span>Open in Word, PDF or Google Docs</span></div>
   </section>;
 }

@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { Plan } from "../team/plan";
-import { ReservationCoordinator, covered, normalizeRepoPath, pathsOverlap, type Gate } from "./reservations";
+import { ReservationCoordinator, WriteRefused, covered, normalizeRepoPath, pathsOverlap, type Gate, type StartNotice } from "./reservations";
 
 describe("repository paths", () => {
   it("normalizes Windows separators and rejects absolute paths and traversal", () => {
@@ -24,7 +24,7 @@ describe("repository paths", () => {
 
 // A stand-in for the database functions, with the same rules: one project, server time, leases.
 class FakeServer {
-  rows: { id: string; user: string; name: string; run: string; task: string; branch: string | null; paths: string[]; status: string; token: string; expires: number }[] = [];
+  rows: { id: string; user: string; name: string; run: string; task: string; branch: string | null; paths: string[]; status: string; token: string; expires: number; created: number; renewed: number }[] = [];
   now = 1_000_000;
   down = false;
   calls: string[] = [];
@@ -42,10 +42,10 @@ class FakeServer {
       if (fn === "acquire_reservation") {
         expire();
         const mine = this.rows.find((r) => r.user === user && r.run === a.p_run_id && r.status === "active");
-        if (mine) { mine.expires = this.now + ttl; return { status: "granted", reservation_id: mine.id, lease_token: mine.token, paths: mine.paths, expires_at: iso(mine.expires), server_now: iso(this.now) }; }
+        if (mine) { mine.expires = this.now + ttl; mine.renewed = this.now; return { status: "granted", reservation_id: mine.id, lease_token: mine.token, paths: mine.paths, expires_at: iso(mine.expires), server_now: iso(this.now) }; }
         const c = conflicts(a.p_paths as string[]);
         if (c.length) return { status: "conflict", conflicts: c, server_now: iso(this.now) };
-        const row = { id: crypto.randomUUID(), user, name: user, run: String(a.p_run_id), task: String(a.p_summary), branch: (a.p_branch as string) ?? null, paths: a.p_paths as string[], status: "active", token: crypto.randomUUID(), expires: this.now + ttl };
+        const row = { id: crypto.randomUUID(), user, name: user, run: String(a.p_run_id), task: String(a.p_summary), branch: (a.p_branch as string) ?? null, paths: a.p_paths as string[], status: "active", token: crypto.randomUUID(), expires: this.now + ttl, created: this.now, renewed: this.now };
         this.rows.push(row);
         return { status: "granted", reservation_id: row.id, lease_token: row.token, paths: row.paths, expires_at: iso(row.expires), server_now: iso(this.now) };
       }
@@ -53,7 +53,22 @@ class FakeServer {
         const r = held(a.p_reservation_id, a.p_lease_token);
         if (!r) return { status: "lost", server_now: iso(this.now) };
         r.expires = this.now + ttl;
+        r.renewed = this.now;
         return { status: "renewed", expires_at: iso(r.expires), server_now: iso(this.now) };
+      }
+      if (fn === "resume_reservation") {
+        // Same rules as the database function (…_live_sync_task_registry.sql).
+        const r = this.rows.find((x) => x.id === a.p_reservation_id);
+        if (!r || r.user !== user || r.token !== a.p_lease_token) return { status: "not_owner", server_now: iso(this.now) };
+        if (r.status === "released") return { status: "released", server_now: iso(this.now) };
+        const granted = (status: string) => ({ status, reservation_id: r.id, lease_token: r.token, paths: r.paths, expires_at: iso(r.expires), server_now: iso(this.now) });
+        if (r.status === "active" && r.expires > this.now) { r.expires = this.now + ttl; r.renewed = this.now; return granted("renewed"); }
+        expire();
+        const taken = this.rows.filter((o) => o.id !== r.id && o.created >= r.renewed && r.paths.some((y) => o.paths.some((t) => pathsOverlap(y, t))))
+          .map((o) => ({ name: o.name, task: o.task, branch: o.branch, overlaps: r.paths.flatMap((y) => o.paths.filter((t) => pathsOverlap(y, t)).map((t) => ({ yours: y, theirs: t }))) }));
+        if (taken.length) { r.status = "expired"; return { status: "superseded", conflicts: taken, server_now: iso(this.now) }; }
+        r.status = "active"; r.token = crypto.randomUUID(); r.expires = this.now + ttl; r.renewed = this.now;
+        return granted("resumed");
       }
       if (fn === "expand_reservation") {
         const r = held(a.p_reservation_id, a.p_lease_token);
@@ -90,6 +105,7 @@ function person(server: FakeServer, user: string, linked = true) {
     sleep: async (ms) => { server.now += ms; },
     ttlSeconds: 120,
     waitForLeaseMs: 30_000,
+    waitForCoordinationMs: 60_000,
   });
   const tick = async (ms: number) => {
     server.now += ms;
@@ -190,9 +206,13 @@ describe("reservations", () => {
     await pending;
     expect(refused).toBe(true); // could not confirm within the wait: nothing written
     server.down = false;
-    // The old lease expired on the server; confirming means acquiring the scope again.
+    // The old lease expired on the server and nobody took the file: it is resumed under a new token.
+    const oldToken = server.rows[0]!.token;
     await g.authorize(["src/a.ts"]);
     expect(server.rows.filter((r) => r.status === "active")).toHaveLength(1);
+    expect(server.rows[0]!.token).not.toBe(oldToken);
+    expect(server.calls).toContain("resume_reservation");
+    expect(server.calls.filter((c) => c === "acquire_reservation")).toHaveLength(1);
   });
 
   it("a stale session cannot write after another run acquired its former scope", async () => {
@@ -203,11 +223,67 @@ describe("reservations", () => {
     server.now += 200_000; // my app was cut off; my lease expired on the server
     server.down = false;
     expect((await start(person(server, "philip"), "p1", ["src/auth/session.ts"])).kind).toBe("granted");
-    await expect(g.authorize(["src/auth/x.ts"])).rejects.toThrow(/Coordination with your team was lost/);
+    const refused = await g.authorize(["src/auth/x.ts"]).catch((e: unknown) => e as WriteRefused);
+    expect(refused).toBeInstanceOf(WriteRefused);
+    expect(refused!.message).toMatch(/philip reserved these files after this run's reservation ran out/);
+    expect(refused!.conflicts[0]).toMatchObject({ name: "philip", overlaps: [{ yours: "src/auth/", theirs: "src/auth/session.ts" }] });
+    // Lost for good: even after Philip finishes, this lease does not come back by itself.
+    await expect(g.authorize(["src/auth/x.ts"])).rejects.toThrow(/reserved these files after/);
     // And the old token cannot renew or release Philip's reservation.
     const stale = server.rows.find((r) => r.user === "me")!;
     expect(await server.forUser("me")("renew_reservation", { p_reservation_id: server.rows.find((r) => r.user === "philip")!.id, p_lease_token: stale.token })).toMatchObject({ status: "lost" });
     expect(await server.forUser("me")("release_reservation", { p_reservation_id: server.rows.find((r) => r.user === "philip")!.id, p_lease_token: stale.token })).toMatchObject({ status: "not_owner" });
     expect(server.rows.find((r) => r.user === "philip")!.status).toBe("active");
+  });
+
+  it("a Start without the server waits, says so, and starts once ownership is confirmed", async () => {
+    const server = new FakeServer();
+    const me = person(server, "me");
+    server.down = true;
+    const notices: StartNotice[] = [];
+    let calls = 0;
+    const realRpc = server.forUser("me");
+    // The server comes back after the third attempt.
+    (me.c as unknown as { deps: { rpc: (fn: string, a: Record<string, unknown>) => Promise<unknown> } }).deps.rpc = async (fn, a) => { if (fn === "acquire_reservation" && ++calls === 3) server.down = false; return realRpc(fn, a); };
+    const g = await me.c.beforeStart({ runId: "m1", localProjectId: "local", plan: plan(["src/a.ts"]) }, (n) => notices.push(n));
+    expect(g.kind).toBe("granted");
+    expect(notices.map((n) => n.state)).toEqual(["waiting", "waiting", "confirmed"]);
+    expect(notices[0]!.message).toMatch(/Nothing runs until it does/);
+  });
+
+  it("a waiting Start can be cancelled, and gives up after its time without running", async () => {
+    const server = new FakeServer();
+    const me = person(server, "me");
+    server.down = true;
+    const cancelled = me.c.beforeStart({ runId: "m1", localProjectId: "local", plan: plan(["src/a.ts"]) }, () => me.c.cancelStart("m1"));
+    expect((await cancelled).kind).toBe("unavailable");
+    const t0 = server.now;
+    const late = await start(me, "m2", ["src/a.ts"]);
+    expect(late.kind).toBe("unavailable");
+    expect(server.now - t0).toBeLessThanOrEqual(60_000);
+    expect(server.rows).toHaveLength(0);
+  });
+
+  it("reconnecting while the lease is still valid keeps the same lease", async () => {
+    const server = new FakeServer();
+    const me = person(server, "me");
+    const g = guardOf(await start(me, "m1", ["src/a.ts"]));
+    const token = server.rows[0]!.token;
+    server.now += 115_000; // locally past the known validity (110 s), but the server lease (120 s) still holds
+    await g.authorize(["src/a.ts"]);
+    expect(server.rows[0]!.token).toBe(token);
+    expect(server.rows[0]!.status).toBe("active");
+  });
+
+  it("a lost lease releases nothing and the new owner keeps the file", async () => {
+    const server = new FakeServer();
+    const me = person(server, "me");
+    const g = guardOf(await start(me, "m1", ["src/auth/"]));
+    server.now += 200_000;
+    guardOf(await start(person(server, "philip"), "p1", ["src/auth/"]));
+    await expect(g.authorize(["src/auth/a.ts"])).rejects.toThrow(WriteRefused);
+    await me.c.onRunFinished("m1");
+    expect(server.rows.find((r) => r.user === "philip")!.status).toBe("active");
+    expect(server.calls.filter((c) => c === "release_reservation")).toHaveLength(0);
   });
 });

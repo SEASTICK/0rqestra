@@ -22,3 +22,19 @@ describe('work steps in a reply', () => {
     expect(stepsLabel(splitSteps('› Opened `https://x`\n\n› Browsed `read page`\n\n› Ran `mv a b`')[0].steps)).toBe('Ran 1 command, used Chrome 2 times');
   });
 });
+
+import { changesLabel, stepImages } from './work-steps.mjs';
+
+describe('pictures and changed files in the work flow', () => {
+  it('finds screenshots in the steps, only inside the folder', () => {
+    const steps = [{ verb: 'Ran', detail: 'npx playwright screenshot http://localhost:5173 screenshots/home.png' }, { verb: 'Read', detail: 'screenshots/home.png' }, { verb: 'Read', detail: '/etc/x.png' }, { verb: 'Read', detail: '../up.png' }, { verb: 'Edited', detail: 'src/App.jsx' }];
+    expect(stepImages(steps)).toEqual(['screenshots/home.png']);
+  });
+
+  it('folds the list of changed files into one line', () => {
+    const segs = splitSteps('Klart.\n\nChanged in app (not committed):\n- src/a.js (changed)\n- shot.png (new)\n- and 3 more');
+    expect(segs[0]).toEqual({ kind: 'text', text: 'Klart.' });
+    expect(segs[1]).toMatchObject({ kind: 'changes', folder: 'app', files: [{ path: 'src/a.js', change: 'changed' }, { path: 'shot.png', change: 'new' }], more: 3 });
+    expect(changesLabel(segs[1])).toBe('Changed 5 files');
+  });
+});

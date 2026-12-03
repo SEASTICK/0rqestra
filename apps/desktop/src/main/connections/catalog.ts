@@ -112,13 +112,13 @@ export const CATALOG: CatalogVendor[] = [
   {
     id: "github", name: "GitHub", product: "Copilot",
     methods: [
-      { id: "copilot-cli", kind: "cli", label: "Copilot CLI (sign in with GitHub)", supported: false, note: NOT_INTEGRATED, billing: "subscription", roles: [], windows: "expected", mac: "expected", docs: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference" },
+      { id: "copilot-cli", kind: "cli", label: "Copilot CLI (sign in with GitHub)", supported: true, tool: "copilot", note: "Your GitHub Copilot plan through GitHub's official CLI. Nothing is billed per use.", billing: "subscription", roles: TEXT_ROLES, windows: "expected", mac: "expected", docs: "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference" },
     ],
   },
   {
     id: "moonshot", name: "Moonshot", product: "Kimi",
     methods: [
-      { id: "kimi-cli", kind: "cli", label: "Kimi Code CLI (Kimi membership)", supported: false, note: "Not yet integrated. Kimi Code is a Kimi membership benefit with its own endpoint and keys; Moonshot warns that tools posing as another coding client can lose membership benefits, so 0rqestra does not reuse it. Use the Moonshot API option.", billing: "subscription", roles: [], windows: "expected", mac: "expected", docs: "https://www.kimi.com/help/kimi-code/membership-guide" },
+      { id: "kimi-cli", kind: "cli", label: "Kimi Code CLI (Kimi membership)", supported: true, tool: "kimi", note: "Your Kimi membership through Moonshot's official Kimi Code CLI. Nothing is billed per use.", billing: "subscription", roles: TEXT_ROLES, windows: "expected", mac: "expected", docs: "https://www.kimi.com/help/kimi-code/membership-guide" },
       { id: "moonshot-api", kind: "api", label: "Moonshot API key (Kimi Open Platform)", supported: true, wire: "chat", baseUrl: "https://api.moonshot.ai/v1", baseUrls: [{ label: "International", url: "https://api.moonshot.ai/v1" }, { label: "China", url: "https://api.moonshot.cn/v1" }], keyRequired: true, modelHint: "a Kimi model id from the platform", note: "A key from the Kimi Open Platform (not a Kimi Code membership key: the endpoint must match the key).", billing: "api", roles: TEXT_ROLES, windows: "expected", mac: "expected", docs: "https://platform.moonshot.ai/docs" },
     ],
   },

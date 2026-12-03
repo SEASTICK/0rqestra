@@ -78,11 +78,14 @@ function keepModel<T extends { model?: string }>(task: T, agent: TeamAgent | und
 }
 
 // The Manager may name the agent for a task. A name that matches a working agent with the task's role
-// becomes that task's first agent; any other name is dropped (the role's usual agent does the task).
+// becomes that task's first agent; any other name is dropped. A task without a (valid) name gets its agent when
+// it starts (runner freeFirst, acceptance criteria AC-21): the role's highest-priority agent that is free then, so
+// tasks that run at the same time go to different agents, and different AIs, instead of all to one.
 export function assignAgents(plan: Plan, agents: TeamAgent[]): Plan {
   return {
     ...plan,
     tasks: plan.tasks.map((t) => {
+      if (t.agentId && agents.some((a) => a.id === t.agentId)) return keepModel(t, agents.find((a) => a.id === t.agentId));
       if (!t.agent) return keepModel(t, agents.filter((a) => a.role === t.role).sort((a, b) => a.priority - b.priority)[0]);
       const match = agents.find((a) => a.role === t.role && a.name.toLowerCase() === t.agent!.toLowerCase());
       if (match) return keepModel({ ...t, agent: match.name, agentId: match.id }, match);

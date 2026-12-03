@@ -1,7 +1,44 @@
 // Draws chat Markdown (markdown.mjs) as React elements, like Claude's chat: readable text, real lists and
 // tables, and code in its own block with a Copy button. Text is only ever text here: no HTML is parsed.
-import React, { useState } from 'react';
-import { parseBlocks, safeLink } from './markdown.mjs';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { parseBlocks, parseInline, safeLink } from './markdown.mjs';
+import { texParts } from './tex.mjs';
+
+// An equation ($…$) as readable text: \cdot → ·, x_{a} → x with a lowered a.
+const Equation = ({ src }) => texParts(src).map((p, i) => (p.s === 'sub' ? <sub key={i}>{p.t}</sub> : p.s === 'sup' ? <sup key={i}>{p.t}</sup> : <React.Fragment key={i}>{p.t}</React.Fragment>));
+
+// Where pictures in the text come from: a project's folders, relative to the document (set by whoever shows
+// a report or a reply). Without it, a picture shows as its caption.
+export const MarkdownImages = createContext(null);
+
+function joinPath(base, src) {
+  const parts = [];
+  for (const p of `${base ? `${base}/` : ''}${src}`.split('/')) {
+    if (!p || p === '.') continue;
+    if (p === '..') { if (!parts.length) return null; parts.pop(); } else parts.push(p);
+  }
+  return parts.join('/');
+}
+
+function Picture({ alt, src, figure }) {
+  const where = useContext(MarkdownImages);
+  const [url, setUrl] = useState(null);
+  const [big, setBig] = useState(false);
+  const local = !/^[a-z]+:/i.test(src) && !src.startsWith('/') && /\.(png|jpe?g|gif|webp)$/i.test(src);
+  const rel = where?.projectId && local ? joinPath(where.base || '', src) : null;
+  useEffect(() => {
+    let live = true;
+    if (rel) window.orqestra?.chat?.workImage?.(where.projectId, rel, true).then((u) => { if (live) setUrl(u || null); }).catch(() => {});
+    return () => { live = false; };
+  }, [where?.projectId, rel]);
+  const caption = alt ? <Inline parts={parseInline(alt)} /> : null;
+  if (!figure) return url ? <img className="md-inline-img" src={url} alt={alt} /> : <em>{caption}</em>;
+  return <figure className="md-figure">
+    {url && <button type="button" className="md-figure-img" aria-label={alt ? `Show ${alt}` : 'Show the picture'} onClick={() => setBig(true)}><img src={url} alt={alt} /></button>}
+    {caption && <figcaption>{caption}</figcaption>}
+    {big && <div className="lightbox" role="dialog" aria-label={alt || 'Picture'} onClick={() => setBig(false)}><img src={url} alt={alt} onClick={(e) => e.stopPropagation()} /><div className="lightbox-bar"><span>{alt}</span><button type="button" aria-label="Close the picture" onClick={() => setBig(false)}>×</button></div></div>}
+  </figure>;
+}
 
 function Inline({ parts }) {
   return parts.map((p, i) => {
@@ -10,7 +47,8 @@ function Inline({ parts }) {
       case 'italic': return <em key={i}><Inline parts={p.c} /></em>;
       case 'strike': return <del key={i}><Inline parts={p.c} /></del>;
       case 'code': return <code key={i} className="md-inline-code">{p.v}</code>;
-      case 'math': return <span key={i} className="md-math">{p.v}</span>;
+      case 'math': return <span key={i} className="md-math"><Equation src={p.v}/></span>;
+      case 'image': return <Picture key={i} alt={p.alt} src={p.src} />;
       case 'link': {
         const href = safeLink(p.href);
         return href
@@ -42,8 +80,9 @@ function Blocks({ blocks }) {
       case 'heading': { const Tag = `h${Math.min(b.level + 1, 6)}`; return <Tag key={i} className={`md-h md-h${b.level}`}><Inline parts={b.inline} /></Tag>; }
       case 'paragraph': return <p key={i}><Inline parts={b.inline} /></p>;
       case 'code': return <CodeBlock key={i} {...b} />;
-      case 'math': return <div key={i} className="md-math-block">{b.text}</div>;
+      case 'math': return <div key={i} className="md-math-block"><Equation src={b.text}/></div>;
       case 'rule': return <hr key={i} />;
+      case 'figure': return <Picture key={i} alt={b.alt} src={b.src} figure />;
       case 'quote': return <blockquote key={i}><Blocks blocks={b.blocks} /></blockquote>;
       case 'list': {
         const Tag = b.ordered ? 'ol' : 'ul';

@@ -70,7 +70,7 @@ async function runChecks(
     "page has no Node.js globals and only the narrow preload API",
     globalsSeen.require === "undefined" &&
       globalsSeen.process === "undefined" &&
-      JSON.stringify(globalsSeen.api) === JSON.stringify(["getAppInfo", "updates", "chat", "team", "accounts", "folders", "teams", "canvas", "access", "capabilities"]),
+      JSON.stringify(globalsSeen.api) === JSON.stringify(["getAppInfo", "updates", "chat", "docs", "team", "accounts", "folders", "teams", "canvas", "workspace", "access", "capabilities"]),
     globalsSeen,
   );
 

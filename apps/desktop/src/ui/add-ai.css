@@ -50,3 +50,68 @@
 .accounts-embedded .provider-grid{margin-top:12px}
 .accounts-embedded-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .accounts-embedded-head p{font-size:10px;line-height:1.7;color:light-dark(#545454, #a5a5a5);margin:0}
+
+/* AI accounts: one tile per AI, a panel opens on click. */
+.ai-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-top:22px}
+.ai-tile{display:flex;flex-direction:column;align-items:stretch;gap:4px;text-align:left;padding:14px 14px 13px;border:1px solid var(--shell-line);border-radius:14px;background:var(--shell-card);transition:border-color .12s,box-shadow .12s,transform .12s;min-height:132px}
+.ai-tile:hover{border-color:light-dark(#c4c4c4,#565656);box-shadow:0 4px 14px light-dark(#0000000d,#0000004d);transform:translateY(-1px)}
+.ai-tile:focus-visible{outline:2px solid light-dark(#333,#ddd);outline-offset:2px}
+.ai-tile.is-unavailable{opacity:.6}
+.ai-tile-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:6px}
+.ai-tile strong{font-size:14.5px;font-weight:600;color:var(--shell-text)}
+.ai-tile-sub{font-size:12px;color:var(--shell-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ai-tile-use{display:flex;align-items:center;gap:8px;margin-top:auto;padding-top:8px;font-size:11px;color:var(--shell-muted)}
+.ai-tile-use i,.provider-limit i{flex:1;height:4px;border-radius:4px;background:var(--shell-hover);overflow:hidden;display:block}
+.ai-tile-use b{display:block;height:100%;background:light-dark(#4a4a4a,#cfcfcf);border-radius:4px}
+.ai-tile-use em{font-style:normal;font-variant-numeric:tabular-nums}
+.ai-mark{display:inline-flex;align-items:center;justify-content:center;border-radius:10px;color:#fff;font-weight:600;flex:0 0 auto;letter-spacing:0}
+.ai-pill{font-size:11px;padding:3px 8px;border-radius:999px;white-space:nowrap;background:var(--shell-hover);color:var(--shell-muted)}
+.ai-pill.is-ready{background:light-dark(#e6f3ea,#1d3426);color:light-dark(#1e6b3a,#9fd9b3)}
+.ai-pill.is-warn{background:light-dark(#fbf1dc,#3a2f15);color:light-dark(#8a5a00,#e8c97a)}
+.ai-pill.is-bad{background:light-dark(#fbe7e7,#3a1d1d);color:light-dark(#9a2a2a,#f2b8b8)}
+.ai-pill.is-busy{background:light-dark(#e8eefc,#1d2640);color:light-dark(#2d55c8,#a9bff5)}
+.ai-sheet-backdrop{position:fixed;inset:0;z-index:60;background:light-dark(#0000002e,#00000080);display:flex;justify-content:center;align-items:flex-start;padding:7vh 16px 16px;overflow:auto}
+.ai-sheet{width:min(560px,100%);background:var(--shell-card);border:1px solid var(--shell-line);border-radius:18px;box-shadow:0 18px 50px #0000002e;padding:20px 22px 22px;display:flex;flex-direction:column;gap:14px}
+.ai-sheet-head{display:flex;align-items:center;gap:12px}
+.ai-sheet-head>div{flex:1;min-width:0}
+.ai-sheet-head h2{margin:0;font-size:18px;font-weight:600}
+.ai-sheet-head small{font-size:12px;color:var(--shell-muted)}
+.ai-sheet-close{border:0;background:none;font-size:22px;line-height:1;width:32px;height:32px;border-radius:8px;color:var(--shell-muted)}
+.ai-sheet-close:hover{background:var(--shell-hover);color:var(--shell-text)}
+.ai-detail-body{display:flex;flex-direction:column;gap:12px}
+.ai-detail-line{margin:0;font-size:14px;line-height:1.5;color:var(--shell-text)}
+.ai-detail-hint{margin:0;font-size:12.5px;line-height:1.5;color:var(--shell-muted)}
+.ai-detail-section{display:flex;flex-direction:column;gap:8px;padding-top:12px;border-top:1px solid var(--shell-line)}
+.ai-detail-section h3{margin:0;font-size:12px;font-weight:600;color:var(--shell-muted);text-transform:none}
+.ai-facts{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:12.5px;padding-top:12px;border-top:1px solid var(--shell-line)}
+.ai-facts>div{display:contents}
+.ai-facts dt{color:var(--shell-muted)}
+.ai-facts dd{margin:0;overflow-wrap:anywhere}
+.ai-methods{display:flex;flex-direction:column;gap:8px}
+.ai-method{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--shell-line);border-radius:10px}
+.ai-method>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ai-method strong{font-size:13px;font-weight:500}
+.ai-method small{font-size:11.5px;color:var(--shell-muted)}
+.ai-sheet .addai-form{border:0;padding:0;margin:0}
+.ai-sheet .addai-cards{grid-template-columns:1fr}
+.ai-group{margin:26px 0 0;font-size:13px;font-weight:600;color:var(--shell-muted)}
+.ai-group+.ai-grid{margin-top:10px}
+.ai-detail-section .setup-use{border-top:0;padding-top:0}
+/* The way to a working AI, step by step (ai-plans.mjs). */
+.ai-steps{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:2px}
+.ai-step{display:flex;gap:12px;align-items:flex-start;padding:9px 10px;border-radius:10px}
+.ai-step>div{display:flex;flex-direction:column;gap:3px;min-width:0}
+.ai-step strong{font-size:13.5px;font-weight:600}
+.ai-step small{font-size:12.5px;line-height:1.5;color:var(--shell-muted)}
+.ai-step-mark{flex:0 0 auto;width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;border:1.5px solid var(--shell-line);color:var(--shell-muted)}
+.ai-step.is-done .ai-step-mark{background:var(--orq-accent-soft);border-color:transparent;color:var(--orq-accent-soft-text)}
+.ai-step.is-done strong{color:var(--shell-muted);font-weight:500}
+.ai-step.is-current{background:var(--orq-accent-soft)}
+.ai-step.is-current .ai-step-mark{background:var(--orq-accent);border-color:var(--orq-accent);color:#fff}
+.ai-step-links{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:2px}
+.ai-step-links .link-button{padding:0;border:0;background:none;font:inherit;font-size:12.5px;font-weight:500;color:var(--orq-accent);cursor:pointer}
+.ai-step-links .link-button:hover{text-decoration:underline}
+.ai-key-choice>summary{cursor:pointer;font-size:13px;font-weight:500;color:var(--shell-muted);list-style-position:inside}
+.ai-key-choice[open]>summary{color:var(--shell-text)}
+.ai-step.is-problem{background:light-dark(#fdf1ee,#3a2622)}
+.ai-step.is-problem .ai-step-mark{background:light-dark(#c2410c,#f97316);border-color:transparent;color:#fff}

@@ -1,7 +1,7 @@
 // The Manager's plan, and the team working on it, as cards in the chat.
 import React, { useEffect, useState } from 'react';
 import { ActivityLog, Working } from './Activity.jsx';
-import { directReply, elapsed, runUsage, TEAM_ROLES, textParts } from './live-chat.mjs';
+import { directReply, elapsed, runUsage, TEAM_ROLES, textParts, TOOL_NAMES, workingNow } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 
 const STATUS_LABEL = {
@@ -19,12 +19,38 @@ function More({ children, label = 'Show more' }) {
 
 const RUN_LABEL = { running: 'The team is working', done: 'Finished', failed: 'Did not finish', stopped: 'Stopped' };
 
-export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart }) {
+// Live Sync phase 3: what the shared task register said about this plan before it is assigned
+// (main/teams/task-registry.ts). blocked: a teammate holds a file, so the plan waits or changes;
+// warn: a file or work area overlaps a teammate's planned or active task, for a person to review.
+function Coordination({ coordination, onRecheck, onReplan }) {
+  if (!coordination) return null;
+  if (coordination.checking && !coordination.result) return <div className="plan-coord" role="status">Checking your team's planned and active work…</div>;
+  const r = coordination.result;
+  if (!r || r.kind === 'solo') return null;
+  const recheck = onRecheck && <button type="button" className="shell-button" disabled={coordination.checking} onClick={onRecheck}>{coordination.checking ? 'Checking…' : 'Check again'}</button>;
+  if (r.kind === 'clear') return <div className="plan-coord plan-coord-clear" role="status">No overlap with your team's planned or active work.</div>;
+  if (r.kind === 'unavailable' || r.kind === 'not_allowed') return <div className="plan-coord plan-coord-warn" role="status"><p>{r.message}</p>{r.kind === 'unavailable' && <div className="plan-coord-actions">{recheck}</div>}</div>;
+  const theirs = (xs) => [...new Set(xs.map((o) => o.theirs.replace(/^(folder|product):/, '')))].join(', ');
+  return (
+    <div className={`plan-coord ${r.kind === 'blocked' ? 'plan-coord-blocked' : 'plan-coord-warn'}`} role="alert">
+      <strong>{r.kind === 'blocked' ? 'Waits for a teammate' : 'Possible overlap — review before you start'}</strong>
+      <ul>
+        {(r.blocking || []).map((b, i) => <li key={`b-${i}`}><span className="plan-coord-kind">Reserved</span> {theirs(b.overlaps)} · <strong>{b.name}</strong>, “{b.task || 'a team run'}”{b.branch ? ` on ${b.branch}` : ''}{b.tasks?.length ? <small> Needed by {b.tasks.map((t) => `“${t.title}”`).join(', ')}</small> : null}</li>)}
+        {(r.warnings || []).map((w, i) => <li key={`w-${i}`}><span className="plan-coord-kind">{w.kind === 'file' ? 'Same file' : 'Same area'}</span> {theirs(w.overlaps)} · <strong>{w.other.yours ? 'you' : w.other.name}</strong>, “{w.other.title || 'a task'}” ({w.other.status === 'active' ? 'working' : w.other.status})<small> Your task “{w.taskTitle}”</small></li>)}
+      </ul>
+      <p className="plan-coord-advice">{r.kind === 'blocked' ? 'Start when the files are free (Check again), or ask the Manager to plan around them.' : 'Split the work with the Manager, or review it and start anyway.'}</p>
+      <div className="plan-coord-actions">{recheck}{onReplan && <button type="button" className="shell-button" onClick={onReplan}>{r.kind === 'blocked' ? 'Ask the Manager to plan around them' : 'Ask the Manager to split the work'}</button>}</div>
+    </div>
+  );
+}
+
+export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan }) {
   // Roles the app cannot create (only the plan's team roles are made automatically) and no agent has.
   const missing = [...new Set(assignments.filter((t) => !t.agent && !TEAM_ROLES.includes(t.role)).map((t) => t.role))];
   const [details, setDetails] = useState(false);
   const inTeam = (name) => (plan.team || []).some((m) => m.name.toLowerCase() === String(name).toLowerCase());
   const who = (t) => (t.planned && inTeam(t.planned) ? t.planned : t.agent?.name || t.planned || (plan.team || []).find((m) => m.role === t.role)?.name || t.role);
+  const coord = coordination?.result?.kind;
   return (
     <div className="plan-card" role="group" aria-label="Plan">
       <div className="plan-head"><span className="plan-eyebrow">{plannedBy ? `Plan by ${plannedBy}` : 'Plan'}</span><strong>{plan.goal}</strong></div>
@@ -36,13 +62,14 @@ export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTre
           </li>
         ))}
       </ol>
+      {!startedRunId && <Coordination coordination={coordination} onRecheck={onRecheck} onReplan={onReplan}/>}
       <div className="plan-actions">
         <button type="button" className="show-more" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? 'Less' : 'Details'}</button>
         {onAutoStart && !startedRunId && <label className="plan-auto" title="Plans in this project start as soon as they are made"><input type="checkbox" checked={autoStart} onChange={(e) => onAutoStart(e.target.checked)}/> Start automatically</label>}
         {missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Set up {missing.join(', ')}</button>}
         {startedRunId
           ? <span className="plan-started">Started</span>
-          : <button type="button" className="shell-button primary" disabled={busy || missing.length > 0} onClick={onStart}>Start</button>}
+          : <button type="button" className="shell-button primary" disabled={busy || missing.length > 0 || coord === 'blocked'} onClick={onStart}>{coord === 'blocked' ? 'Waiting for files' : coord === 'warn' ? 'Start anyway' : 'Start'}</button>}
       </div>
     </div>
   );
@@ -63,7 +90,7 @@ function UsageDetails({ run }) {
   );
 }
 
-const TOOL_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' };
+const TOOL_NAME = TOOL_NAMES;
 
 // Why a failed or blocked task stopped (main/team/recovery.ts). Runs saved before reasons existed
 // get one from the task's note, so they still show what the app saw and offer the Manager's help.
@@ -145,6 +172,7 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
 // applied, and how many of them this run's review could still apply.
 export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPreview, onUndo, onReview, changes, recovery, toolOf = () => null }) {
   const running = run.status === 'running';
+  const now = workingNow(run, toolOf);
   return (
     <div className={`team-card team-${run.status}`} role="status" aria-live="polite">
       <div className="team-head">
@@ -153,6 +181,7 @@ export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPre
           : <><span className="team-dot"/><strong>{RUN_LABEL[run.status] || run.status}</strong>{run.startedAt && run.endedAt ? <span className="team-took">in {elapsed(run.endedAt - run.startedAt)}</span> : null}</>}
         <span className="team-goal">{run.goal}</span>
       </div>
+      {running && run.coordination && <p className="plan-coord plan-coord-warn" role="status">{run.coordination.message}</p>}
       {run.direct && <DirectReply run={run} nameOf={nameOf} />}
       <ul className="team-tasks">
         {run.tasks.map((t) => (
@@ -160,7 +189,7 @@ export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPre
             <span className={`team-chip chip-${t.status}`}>{STATUS_LABEL[t.status] || t.status}</span>
             <div className="team-task-main">
               <strong>{t.title}</strong>
-              {(t.agentId || t.plannedAgentId) && <span>{nameOf(t.agentId || t.plannedAgentId)}</span>}
+              {(t.agentId || t.plannedAgentId) && <span>{nameOf(t.agentId || t.plannedAgentId)}{toolOf(t.agentId || t.plannedAgentId) ? ` · ${TOOL_NAME[toolOf(t.agentId || t.plannedAgentId)] || toolOf(t.agentId || t.plannedAgentId)}` : ''}</span>}
               {(t.note || t.files.length > 0 || t.brief?.summary) && <More label="Details">
               {t.note && <small className="team-note-full">{t.note}</small>}
               {(t.skills || []).filter((s) => s.loaded.length || s.refused.length).map((s) => <small key={`${s.agentId}-${s.kind}`} className="team-skills">
@@ -183,7 +212,7 @@ export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPre
       {!running && changes?.current > 0 && <p className="team-pending">Changes are ready to apply to your folder.</p>}
       {run.undone && <p className="team-undone">Changes undone.</p>}
       <div className="team-foot">
-        <span>{running ? `${run.tasks.filter((t) => t.status === 'done' || t.status === 'unverified').length} of ${run.tasks.length} done` : ''}</span>
+        <span>{running ? `${run.tasks.filter((t) => t.status === 'done' || t.status === 'unverified').length} of ${run.tasks.length} done${now.tools > 1 ? ` · ${now.tools} AIs working at the same time` : ''}` : ''}</span>
         <span className="team-actions">
           {running && <button type="button" className="shell-button" onClick={onStop}>Stop</button>}
           {run.status === 'failed' && onReplan && <button type="button" className="shell-button primary" onClick={onReplan}>Ask the Manager to fix it</button>}

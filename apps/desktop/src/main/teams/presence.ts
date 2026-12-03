@@ -494,7 +494,7 @@ export class PresenceHub {
         this.markLiveIfReady();
         break;
       case "broadcast":
-        if (ch.kind === "briefs" && (payload.event === "brief_changed" || payload.event === "reservation_changed")) this.deps.onBriefs?.(ch.projectId);
+        if (ch.kind === "briefs" && (payload.event === "brief_changed" || payload.event === "reservation_changed" || payload.event === "registry_changed")) this.deps.onBriefs?.(ch.projectId);
         if (ch.kind === "briefs" && payload.event === "team_changed") this.deps.onTeamChanged?.(ch.projectId);
         if (ch.kind === "inbox" && payload.event === "friends_changed") this.deps.onFriendsChanged?.();
         if (ch.kind === "briefs" && payload.event === "message_added") this.deps.onChat?.(ch.projectId);

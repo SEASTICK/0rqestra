@@ -1,9 +1,9 @@
-// Add AI: one screen to connect any supported provider or your own LLM, then choose it for any agent.
-// Subscription tools (Claude Code, Codex, Antigravity) keep their guided sign-in (AccountsSetup.jsx, shown
-// below the picker). API providers and custom endpoints are saved by the main process (main/connections):
-// the key goes there once and never comes back to this window.
+// AI accounts: one tile per AI. Clicking a tile opens its panel: subscription tools (Claude Code, Codex,
+// Antigravity, Copilot, Kimi) with their guided sign-in (AccountsSetup.jsx), and API providers and custom
+// endpoints saved by the main process (main/connections): a key goes there once and never comes back.
 import React, { useEffect, useMemo, useState } from 'react';
-import { BILLING_TEXT, agentsUsing, cliLine, draftFor, draftProblem, platformText, removeQuestion, roleChips, savePayload, testLine, useTargets, vendorTile } from './add-ai-ui.mjs';
+import { BILLING_TEXT, agentsUsing, aiTiles, draftFor, draftProblem, removeQuestion, roleChips, savePayload, testLine, useTargets } from './add-ai-ui.mjs';
+import { AccountDetail, useAccounts } from './AccountsSetup.jsx';
 
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -122,88 +122,113 @@ function ConnectionCard({ c, api, now, notify, nodes, projects, chatTool, onUseF
   );
 }
 
-export function AddAIPage({ statuses = [], projects = [], nodes = [], chatTool = null, notify, onChanged, onUseForManager, onUseForAgent, onBack, backLabel = null, children }) {
+const MARK_COLOR = { anthropic: '#c96f4a', openai: '#3f3f3f', google: '#4a7fd6', github: '#5b5b66', moonshot: '#2f6fe0', xai: '#222', mistral: '#e08a2b', deepseek: '#4d6bfe', alibaba: '#ff6a00', meta: '#1877f2', perplexity: '#20808d', cohere: '#39594d', custom: '#7a7a7a' };
+
+function Mark({ tile, size = 36 }) {
+  return <span className="ai-mark" style={{ width: size, height: size, background: MARK_COLOR[tile.id] || '#777', fontSize: Math.round(size * 0.44) }} aria-hidden="true">{tile.name.slice(0, 1)}</span>;
+}
+
+function AiTile({ tile, onOpen }) {
+  return (
+    <button type="button" role="listitem" className={`ai-tile ${tile.available ? '' : 'is-unavailable'}`} onClick={() => onOpen(tile.id)} aria-label={`${tile.name}: ${tile.status}`}>
+      <span className="ai-tile-top"><Mark tile={tile}/><span className={`ai-pill ${tile.tone}`}>{tile.status}</span></span>
+      <strong>{tile.name}</strong>
+      <span className="ai-tile-sub">{[tile.product === tile.name ? tile.by : tile.product, tile.plan].filter(Boolean).join(' · ')}</span>
+      {tile.used !== null && <span className="ai-tile-use" title={`${tile.used}% of the plan used`}><i><b style={{ width: `${tile.used}%` }}/></i><em>{tile.used}% used</em></span>}
+    </button>
+  );
+}
+
+// The panel that opens over the page when a tile is clicked.
+function AiSheet({ tile, vendor, account, accountsApi, now, refresh, use, connections, api, notify, nodes, projects, chatTool, onUseForManager, onUseForAgent, changed, onClose }) {
+  const [form, setForm] = useState(null);
+  useEffect(() => {
+    const key = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+  const methods = (vendor?.methods || []).filter((m) => m.supported && m.kind !== 'cli');
+  const mine = connections.filter((c) => c.vendor === tile.id);
+  const edit = (c) => {
+    const m = vendor?.methods.find((x) => x.id === c.method);
+    if (m) setForm({ method: m, initial: draftFor(vendor, m, c) });
+  };
+  return (
+    <div className="ai-sheet-backdrop" onClick={onClose}>
+      <section className="ai-sheet" role="dialog" aria-modal="true" aria-label={tile.name} onClick={(e) => e.stopPropagation()}>
+        <header className="ai-sheet-head">
+          <Mark tile={tile} size={44}/>
+          <div><h2>{tile.name}</h2><small>{tile.by} · {tile.product}</small></div>
+          <span className={`ai-pill ${tile.tone}`}>{tile.status}</span>
+          <button type="button" className="ai-sheet-close" aria-label="Close" onClick={onClose}>×</button>
+        </header>
+        {account && <AccountDetail account={account} api={accountsApi} now={now} notify={notify} refresh={refresh} use={use}/>}
+        {tile.tool && !account && <p className="ai-detail-line">Looking for {tile.product}…</p>}
+        {mine.length > 0 && <div className="ai-detail-section"><h3>Your connections</h3><div className="addai-cards">{mine.map((c) => <ConnectionCard key={c.id} c={c} api={api} now={now} notify={notify} nodes={nodes} projects={projects} chatTool={chatTool} onUseForManager={onUseForManager} onUseForAgent={onUseForAgent} onEdit={edit} onChanged={changed}/>)}</div></div>}
+        {methods.length > 0 && !form && (
+          <details className="ai-detail-section ai-key-choice" open={!tile.tool}>
+            <summary>{tile.tool ? `Or: pay per use with ${methods.length === 1 ? 'an API key' : 'a key'} instead` : 'Connect with a key'}</summary>
+            {tile.tool && <p className="ai-detail-hint">Not needed when you use your {tile.name} account above. A key is billed by {tile.by} for each use, outside any subscription.</p>}
+            <div className="ai-methods">
+              {methods.map((m) => (
+                <div key={m.id} className="ai-method">
+                  <div><strong>{m.label}</strong><small>{BILLING_TEXT[m.billing]}</small></div>
+                  <button type="button" className={`button ${tile.subscription ? '' : 'primary-button'}`} onClick={() => setForm({ method: m, initial: draftFor(vendor, m) })}>Connect</button>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+        {form && <ConnectionForm key={`${form.method.id}:${form.initial.id || 'new'}`} vendor={vendor} method={form.method} initial={form.initial} api={api} notify={notify} onCancel={() => setForm(null)} onSaved={async (saved, test) => {
+          setForm(null);
+          notify?.(test ? (test.ok ? `${saved.name} is connected.` : `${saved.name} was saved, but the check failed: ${test.message}`) : `${saved.name} saved.`);
+          await changed();
+        }}/>}
+        {!tile.available && <p className="ai-detail-line">0rqestra cannot use {tile.name} yet.</p>}
+      </section>
+    </div>
+  );
+}
+
+export function AddAIPage({ projects = [], nodes = [], chatTool = null, notify, onChanged, onUseForManager, onUseForAgent, onBack, backLabel = null, focus = null, onProvidersChanged, managerProvider, agents }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.capabilities?.connections : null;
+  const { api: accountsApi, accounts, loading, refresh, now } = useAccounts(onProvidersChanged);
   const [catalog, setCatalog] = useState([]);
   const [connections, setConnections] = useState([]);
-  const [picked, setPicked] = useState(null);
-  const [showOther, setShowOther] = useState(false);
-  const [form, setForm] = useState(null);
-  const [now, setNow] = useState(Date.now());
+  const [open, setOpen] = useState(null);
   const load = async () => {
     if (!api) return;
     try {
       const [cat, list] = await Promise.all([catalog.length ? null : api.catalog(), api.list()]);
       if (cat) setCatalog(cat.catalog || []);
       setConnections(Array.isArray(list) ? list : []);
-      setNow(Date.now());
     } catch (error) { notify?.(message(error)); }
   };
   useEffect(() => { void load(); }, []);
   const changed = async () => { await load(); await onChanged?.(); };
-  const vendor = catalog.find((v) => v.id === picked) || null;
-  const tiles = useMemo(() => catalog.map((v) => vendorTile(v, statuses, connections)), [catalog, statuses, connections]);
-  const openCli = (tool) => document.getElementById(`account-${tool}`)?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
-  const edit = (c) => {
-    const v = catalog.find((x) => x.id === c.vendor);
-    const m = v?.methods.find((x) => x.id === c.method);
-    if (v && m) { setPicked(v.id); setForm({ vendor: v, method: m, initial: draftFor(v, m, c) }); }
-  };
+  const tiles = useMemo(() => aiTiles(catalog, accounts, connections), [catalog, accounts, connections]);
+  // A run card sent the person here to sign in to one tool: open its panel.
+  useEffect(() => { if (focus) { const t = tiles.find((x) => x.tool === focus); if (t) setOpen(t.id); } }, [focus, tiles.length > 0]);
+  const tile = tiles.find((t) => t.id === open) || null;
+  const check = async () => { try { await refresh(); await load(); } catch (error) { notify?.(message(error)); } };
   return (
-    <section className="accounts-page addai-page" aria-label="Add AI">
+    <section className="accounts-page addai-page" aria-label="AI accounts">
       <div className="accounts-heading">
-        <div>
-          <h1>AI accounts</h1>
+        <div><h1>AI accounts</h1></div>
+        <div className="accounts-actions">
+          {accountsApi && <button className="button" disabled={loading} onClick={check}>{loading ? 'Checking…' : 'Check again'}</button>}
+          <button className={`button${backLabel ? ' primary-button' : ''}`} onClick={onBack}>{backLabel || 'Back'}</button>
         </div>
-        <div className="accounts-actions"><button className={`button${backLabel ? ' primary-button' : ''}`} onClick={onBack}>{backLabel || 'Back'}</button></div>
       </div>
-
-      {children}
-
-      {connections.length > 0 && <>
-        <h2 className="addai-section">Your connections</h2>
-        <div className="addai-cards">{connections.map((c) => <ConnectionCard key={c.id} c={c} api={api} now={now} notify={notify} nodes={nodes} projects={projects} chatTool={chatTool} onUseForManager={onUseForManager} onUseForAgent={onUseForAgent} onEdit={edit} onChanged={changed}/>)}</div>
-      </>}
-
-      <button type="button" className="button addai-other-toggle" aria-expanded={showOther || Boolean(form)} onClick={() => setShowOther(!showOther)}>{showOther ? 'Hide other AIs' : 'Add another AI'}</button>
-      {(showOther || form) && <>
-      <div className="addai-vendors" role="list">
-        {tiles.map((t) => (
-          <button key={t.id} role="listitem" type="button" className={`addai-vendor ${picked === t.id ? 'is-picked' : ''} ${t.available ? '' : 'is-unavailable'} ${t.connected ? 'is-connected' : ''}`} aria-pressed={picked === t.id} onClick={() => { setPicked(t.id); setForm(null); }}>
-            <strong>{t.name}</strong><span>{t.product}</span>
-          </button>
-        ))}
-      </div>
-
-      {vendor && (
-        <div className="addai-methods" aria-label={`${vendor.name} connection methods`}>
-          {vendor.methods.map((m) => {
-            const cli = m.kind === 'cli' && m.supported ? statuses.find((s) => s.provider === m.tool) : null;
-            const state = m.kind === 'cli' && m.supported ? cliLine(cli) : null;
-            return (
-              <div key={m.id} className={`addai-method ${m.supported ? '' : 'is-unavailable'}`}>
-                <div className="addai-method-head">
-                  <div title={m.supported ? `${BILLING_TEXT[m.billing]} · ${platformText(m)}. ${m.note}` : m.note}><strong>{m.label}</strong>{!m.supported && <small>Not available yet</small>}</div>
-                  {m.supported ? (m.kind === 'cli'
-                    ? <span className="addai-inline"><span className={`tone-${state.tone}`}>{state.text}</span><button type="button" className="button" onClick={() => openCli(m.tool)}>{cli?.subscription ? 'Check connection' : 'Set up'}</button></span>
-                    : <button type="button" className="button primary-button" onClick={() => setForm({ vendor, method: m, initial: draftFor(vendor, m) })}>Connect</button>)
-                    : null}
-                </div>
-
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {form && <ConnectionForm key={`${form.method.id}:${form.initial.id || 'new'}`} vendor={form.vendor} method={form.method} initial={form.initial} api={api} notify={notify} onCancel={() => setForm(null)} onSaved={async (saved, test) => {
-        setForm(null);
-        notify?.(test ? (test.ok ? `${saved.name} is connected. Choose it for an agent with Use for.` : `${saved.name} was saved, but the check failed: ${test.message}`) : `${saved.name} saved.`);
-        await changed();
-        setTimeout(() => document.getElementById(`connection-${saved.id}`)?.scrollIntoView?.({ block: 'center' }), 50);
-      }}/>}
-
-      </>}
+      {!api && !accountsApi ? <p className="provider-line">Open the installed app to connect an AI.</p>
+        : !tiles.length ? <p className="provider-line">Loading…</p>
+        : <>
+          <h2 className="ai-group">Subscriptions</h2>
+          <div className="ai-grid" role="list">{tiles.filter((t) => t.subscription).map((t) => <AiTile key={t.id} tile={t} onOpen={setOpen}/>)}</div>
+          <h2 className="ai-group">With an API key or your own server</h2>
+          <div className="ai-grid" role="list">{tiles.filter((t) => !t.subscription).map((t) => <AiTile key={t.id} tile={t} onOpen={setOpen}/>)}</div>
+        </>}
+      {tile && <AiSheet tile={tile} vendor={catalog.find((v) => v.id === tile.id)} account={tile.tool ? accounts.find((a) => a.provider === tile.tool) : null} accountsApi={accountsApi} now={now} refresh={check} use={{ managerProvider, agents, onUseForManager, onUseForAgent }} connections={connections} api={api} notify={notify} nodes={nodes} projects={projects} chatTool={chatTool} onUseForManager={onUseForManager} onUseForAgent={onUseForAgent} changed={changed} onClose={() => setOpen(null)}/>}
     </section>
   );
 }

@@ -446,7 +446,9 @@ export class AccountsService {
       poll?.cancel();
       limit.cancel();
       this.deps.killTree?.(proc);
-      this.end(provider, fallback);
+      // No page to show here: go on with the same sign-in in a window by itself, so the person never has to choose.
+      this.end(provider);
+      if (!this.openTerminal(provider, "signIn")) this.end(provider, fallback);
     }, SIGN_IN_NO_LINK_MS);
     const limit = this.setTimer(() => {
       if (!current()) return;

@@ -6,12 +6,15 @@ import { runSmoke } from "./smoke";
 import { registerUpdateIpc, startUpdater } from "./update";
 import { setWorkFolder, createAdapters, registerChatIpc } from "./chat-ipc";
 import { registerTeamIpc } from "./team/team-ipc";
+import { registerDocsIpc } from "./docs/docs-ipc";
 import { registerCapabilitiesIpc } from "./capabilities/capabilities-ipc";
 import { createConnectionService, registerConnectionsIpc } from "./connections/connections-ipc";
 import { registerAccountsIpc } from "./accounts/accounts-ipc";
-import { registerTeamsIpc, setCheckoutGrant, setProjectFolders } from "./teams/teams-ipc";
+import { registerTeamsIpc, setCheckoutGrant, setProjectFolders, setSeedFolder } from "./teams/teams-ipc";
 import { registerCanvasIpc } from "./canvas/canvas-ipc";
-import { projectWorkspace } from "./team/workspace";
+import { Workspaces, useWorkspaces } from "./workspace";
+import { registerWorkspaceIpc } from "./workspace/workspace-ipc";
+import { repoOf } from "./folders/local-folders";
 import fs from "node:fs";
 
 // The zoom (Ctrl + / Ctrl -) is remembered on this computer between starts.
@@ -141,13 +144,35 @@ teamNow = (projectId) => [teams.service.teamNow(projectId), accessService()?.ove
 // Computer access stays on this computer; Teams only answers which checkout is linked and what is reserved.
 registerFolderIpc(isFromMainWindow);
 const access = registerAccessIpc(isFromMainWindow, () => mainWindow, { linkFor: (id) => teams.service.linkFor(id), reservedByOthers: (id, paths) => teams.service.reservedByOthers(id, paths) });
+// Universal Workspace: each project's places for its files (registry) and the folder each purpose
+// works in (resolver). Computer access still decides what agents may read and change.
+const workspaces = new Workspaces(app.getPath("userData"), {
+  grantedFolders: (id) => access.store.project(id).folders.map((f) => ({ path: f.path, write: f.write })),
+  checkoutFor: (id) => teams.service.checkoutFor(id),
+  repoOf,
+});
+useWorkspaces(workspaces);
+registerWorkspaceIpc(isFromMainWindow, workspaces);
 setProjectFolders((id) => access.folderPaths(id));
-setCheckoutGrant((id, folder) => access.grantCheckout(id, folder));
-// Work directly: the project's folder that allows changes, else the project's own folder in the app (the
-// team's workspace), so a project without a folder on this computer (a school report) can still use it.
-setWorkFolder((id) => access.directFolder(id) ?? ensureDir(projectWorkspace(app.getPath("userData"), id)));
-registerCanvasIpc(isFromMainWindow, () => mainWindow, (id) => access.directFolder(id));
-registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info) => teams.beforeStart(info), teamNow);
+setCheckoutGrant((id, folder) => {
+  access.grantCheckout(id, folder);
+  workspaces.recordCheckout(id, teams.service.checkoutFor(id));
+  workspaces.recordRemoteWorkspace(id, teams.service.workspaceFor(id));
+});
+// A new remote workspace starts with the files of the folder the project already works in (its granted
+// folder, else its folder in the app).
+setSeedFolder((id) => workspaces.resolver.resolve(id, "direct").dir);
+// Work directly: the project's primary folder when changes are allowed there, else its first folder that
+// allows changes, else the project's own folder in the app (the team's workspace), so a project without a
+// folder on this computer (a school report) can still use it (workspace/resolver.ts).
+setWorkFolder((id) => ensureDir(workspaces.dir(id, "direct")));
+registerCanvasIpc(isFromMainWindow, () => mainWindow, (id) => workspaces.dir(id, "direct"));
+// Documents look for their images in the project's own folder (when it has one) and its folder in the app.
+registerDocsIpc(isFromMainWindow, () => mainWindow, (id) => {
+  const r = workspaces.resolver.resolve(id, "direct");
+  return r.source === "app" ? null : r.dir;
+});
+registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId));
 
 if (!smoke) {
   app.on("window-all-closed", () => app.quit());

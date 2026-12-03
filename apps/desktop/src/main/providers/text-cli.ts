@@ -38,6 +38,10 @@ export interface TextCliSpec {
   // When the tool's own default model fails with this message (and nothing was answered), the chat is tried once
   // more with the fallback model, and the model that worked is remembered for next time.
   fallback?: { when: RegExp; model: string };
+  // Something else the tool needs on this computer, checked before it is used: a sentence to show, or null.
+  requirement?: (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => string | null;
+  // Cleans the tool's own decoration from the answer (Kimi Code puts a bullet before each paragraph).
+  cleanAnswer?: (text: string) => string;
 }
 
 export interface TextCliOptions {
@@ -50,6 +54,8 @@ export interface TextCliOptions {
   stateFile?: string;
   // Written by the sign-in window when the tool's own login command finished without an error.
   signInMarker?: string;
+  // For tests: the system the requirement check assumes (default: this computer's).
+  platform?: NodeJS.Platform;
 }
 
 export const MAX_TEXT_PROMPT_CHARS = 24_000;
@@ -107,11 +113,42 @@ export const KIMI: TextCliSpec = {
   // "Prompt turn ended with reason: failed", so the model that every Kimi Code membership has is tried instead.
   fallback: { when: /turn ended with reason:\s*failed|model.*(not (available|found|supported)|unavailable)/i, model: "kimi-code/kimi-for-coding" },
   chatArgs: (model, prompt) => ["--prompt", prompt, "--output-format", "text", ...(model && model !== "default" ? ["--model", model] : [])],
-  localLogin: () => null,
+  // `kimi login` keeps the sign-in in Kimi Code's home folder (KIMI_CODE_HOME, else ~/.kimi-code; the older Kimi CLI
+  // used ~/.kimi or KIMI_SHARE_DIR). Its exact file is not documented, so a non-empty credentials file in either
+  // counts; a missing one proves nothing, and a chat that worked (Test) is what settles it.
+  localLogin: (env) => {
+    const dirs = [env.KIMI_CODE_HOME || path.join(home(env), ".kimi-code"), env.KIMI_SHARE_DIR || path.join(home(env), ".kimi")];
+    for (const dir of dirs) {
+      try {
+        const folder = path.join(dir, "credentials");
+        if (fs.readdirSync(folder).some((f) => /\.json$/i.test(f) && fs.statSync(path.join(folder, f)).size > 0)) return { who: null };
+      } catch {
+        /* not here */
+      }
+    }
+    return null;
+  },
+  // Kimi Code on Windows runs its commands in Git Bash, so it needs Git for Windows (or KIMI_SHELL_PATH to a bash.exe).
+  requirement: (env, platform) => (platform === "win32" && !gitBash(env) ? "Kimi Code needs Git for Windows on this computer (it uses Git Bash). Install Git from git-scm.com, then choose Check again." : null),
+  // Kimi Code starts each paragraph of its reply with a bullet.
+  cleanAnswer: (text) => text.replace(/^[ \t]*[•●⏺][ \t]?/gm, ""),
   notSignedIn: /not (logged|signed) in|\/login|kimi login|authenticat|unauthori[sz]ed|\b401\b|api key|credential|no (provider|model)|please (log|sign) in/i,
   quota: /rate.?limit|quota|usage limit|too many requests|\b429\b|insufficient|exceeded|membership/i,
   signInText: "In the window that opens, follow the Kimi sign-in (a browser opens with a code to confirm). Then close it.",
 };
+
+// Git Bash for Kimi Code on Windows: KIMI_SHELL_PATH, Git's usual install folders, or next to git.exe on PATH.
+export function gitBash(env: NodeJS.ProcessEnv): string | null {
+  const candidates = [env.KIMI_SHELL_PATH ?? ""];
+  for (const base of [env.ProgramFiles, env["ProgramFiles(x86)"], env.ProgramW6432, env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, "Programs")]) {
+    if (base) candidates.push(path.join(base, "Git", "bin", "bash.exe"));
+  }
+  const pathKey = Object.keys(env).find((k) => k.toLowerCase() === "path");
+  for (const dir of (pathKey ? env[pathKey] ?? "" : "").split(";").filter(Boolean)) {
+    if (/[\\/]git[\\/](cmd|bin)[\\/]?$/i.test(dir)) candidates.push(path.join(dir, "..", "bin", "bash.exe"));
+  }
+  return candidates.find((c) => c && fs.existsSync(c)) ?? null;
+}
 
 export function classifyText(spec: TextCliSpec, message: string): { reason: Extract<ChatEvent, { type: "failed" }>["reason"]; message: string } {
   const clean = message.replace(ANSI, "").replace(/\s+/g, " ").trim();
@@ -197,6 +234,8 @@ export class TextCliAdapter implements ProviderAdapter {
     if (version.error && /ENOENT|EACCES|spawn/i.test(version.error)) {
       return { ...base, ...found, installed: true, checkFailed: true, problem: `${spec.name} was found but did not start (${version.error}). Reinstall it, or run \`${spec.binary} --version\` in a terminal to see the error.` };
     }
+    const needs = spec.requirement?.(this.options.env ?? toolEnvironment.env(), this.options.platform ?? process.platform) ?? null;
+    if (needs) return { ...base, ...found, installed: true, version: versionText, checkFailed: true, problem: needs };
     const local = spec.localLogin(this.options.env ?? toolEnvironment.env());
     const verified = this.verified();
     const marked = Boolean(this.options.signInMarker && fs.existsSync(this.options.signInMarker));
@@ -226,6 +265,8 @@ export class TextCliAdapter implements ProviderAdapter {
     const bin = this.find();
     if (!bin) return fail("not_installed", `${spec.name} (${spec.binary}) is not installed, or not on PATH.`);
     if (request.model && !MODEL_NAME.test(request.model)) return fail("provider_error", "Invalid model name.");
+    const needs = spec.requirement?.(this.options.env ?? toolEnvironment.env(), this.options.platform ?? process.platform) ?? null;
+    if (needs) return fail("not_installed", needs);
     if ((request.attachments ?? []).some((a) => a.kind === "image")) return fail("provider_error", `${spec.name} cannot take pictures here yet. Choose Claude Code or Codex for those.`);
     const body = request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? []);
     const prompt = `${withTextFiles(body, request.attachments ?? [], true)}\n\n(Answer in text only. Do not use tools: do not read files, run commands or search the web.)`;
@@ -237,7 +278,12 @@ export class TextCliAdapter implements ProviderAdapter {
     }
     const asked = request.model && request.model !== "default" ? request.model : null;
     const first = asked ?? this.savedModel();
-    let child = spawnTool({ bin, prefixArgs: this.options.prefixArgs, args: spec.chatArgs(first, prompt), cwd: request.cwd, env: this.baseEnv() });
+    let child: ReturnType<typeof spawnTool>;
+    try {
+      child = spawnTool({ bin, prefixArgs: this.options.prefixArgs, args: spec.chatArgs(first, prompt), cwd: request.cwd, env: this.baseEnv() });
+    } catch (error) {
+      return fail("crashed", `${spec.name} could not be started: ${error instanceof Error ? error.message : String(error)}`);
+    }
     let usedModel = first;
     let finished = false;
     let stderr = "";
@@ -273,7 +319,8 @@ export class TextCliAdapter implements ProviderAdapter {
     child.on("error", (error) => finish({ type: "failed", reason: "crashed", message: error.message, text }));
     child.on("close", (code) => {
       if (control.stopped) return finish({ type: "cancelled", text });
-      const answer = text.replace(ANSI, "").trim();
+      const plain = text.replace(ANSI, "");
+      const answer = (spec.cleanAnswer ? spec.cleanAnswer(plain) : plain).trim();
       const fb = spec.fallback;
       const failedLine = fb ? `${stderr}\n${answer}`.split(/\r?\n/).some((l) => fb.when.test(l)) : false;
       const realAnswer = fb ? answer.split(/\r?\n/).filter((l) => !fb.when.test(l)).join("\n").trim() : answer;
@@ -283,7 +330,11 @@ export class TextCliAdapter implements ProviderAdapter {
         stderr = "";
         text = "";
         lastOutput = Date.now();
-        child = spawnTool({ bin, prefixArgs: this.options.prefixArgs, args: spec.chatArgs(fb.model, prompt), cwd: request.cwd, env: this.baseEnv() });
+        try {
+          child = spawnTool({ bin, prefixArgs: this.options.prefixArgs, args: spec.chatArgs(fb.model, prompt), cwd: request.cwd, env: this.baseEnv() });
+        } catch (error) {
+          return finish({ type: "failed", reason: "crashed", message: `${spec.name} could not be started: ${error instanceof Error ? error.message : String(error)}`, text });
+        }
         attach();
         return;
       }

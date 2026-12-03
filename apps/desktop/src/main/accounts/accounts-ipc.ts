@@ -40,12 +40,13 @@ export function registerAccountsIpc(
     killTree,
     // Only Kimi needs the mark: the others leave their own sign-in on disk.
     signInMarker: (provider) => (provider === "kimi" ? kimiSignInMarker(app.getPath("userData")) : null),
-    // The tool's own sign-in, hidden: the card shows the page and code it prints. Fixed arguments only.
+    // The tool's own sign-in, hidden: the card shows the page and code it prints. Fixed arguments only. Python
+    // tools (Kimi) hold back what they print while it goes to a pipe, so they are told not to.
     startSignIn: (provider) => {
       const command = signInCommand(provider);
       const bin = command ? findBinary(command.tool, toolEnvironment.env()) : null;
       if (!command || !bin) return null;
-      return spawnTool({ bin, args: command.args, cwd: os.homedir(), env: { ...env(), NO_COLOR: "1" } });
+      return spawnTool({ bin, args: command.args, cwd: os.homedir(), env: { ...env(), NO_COLOR: "1", PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" } });
     },
     // Only links the service took from the tool's output, on the provider's own sites, reach this.
     openUrl: (url) => { if (/^https:\/\//.test(url)) void shell.openExternal(url); },
