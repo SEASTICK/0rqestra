@@ -1,5 +1,5 @@
 // A stand-in for `copilot` and `kimi` in tests: answers in plain text on stdout.
-// FAKE_MODE: ok (default) | k3only | signedout | quota | empty | stall | crash.  FAKE_LOG: file that receives the arguments and the environment check.
+// FAKE_MODE: ok (default) | bullets | k3only | signedout | quota | empty | stall | crash.  FAKE_LOG: file that receives the arguments and the environment check.
 import fs from "node:fs";
 const args = process.argv.slice(2);
 const mode = process.env.FAKE_MODE ?? "ok";
@@ -12,5 +12,6 @@ if (mode === "quota") { console.error("Error: you have exceeded your premium req
 if (mode === "k3only" && !args.includes("--model")) { console.error("Prompt turn ended with reason: failed"); process.exit(1); }
 if (mode === "crash") { console.error("boom"); process.exit(3); }
 if (mode === "empty") process.exit(0);
+if (mode === "bullets") { process.stdout.write("• Första stycket.\n\n• Andra stycket:\n- en punkt i en lista\n"); process.exit(0); }
 if (mode === "stall") { console.log("Start"); setInterval(() => {}, 1000); }
 else { process.stdout.write("Hej "); setTimeout(() => { process.stdout.write("från verktyget\n"); process.exit(0); }, 20); }
