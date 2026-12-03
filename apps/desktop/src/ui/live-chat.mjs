@@ -1080,3 +1080,8 @@ export function productProgress(product, messages) {
 const DOCUMENT_WORDS = /\b(rapport\w*|report\w*|uppsats\w*|essay\w*|essä\w*|labbrapport\w*|lab report\w*|avhandling\w*|thesis|examensarbete\w*)\b/i;
 const WRITE_WORDS = /\b(skriv\w*|write|writing|gör|göra|skapa|create|make|draft|utkast|ta fram|sammanställ\w*)\b/i;
 export const wantsDocument = (text) => DOCUMENT_WORDS.test(String(text || '')) && WRITE_WORDS.test(String(text || ''));
+
+// A message that asks the user to do something or says that something did not happen, as opposed to one that
+// confirms a finished action: shown with an "i" instead of a check mark.
+const NOTICE = /^(wait|connect|choose|pick|add|open|sign in|try|stop|could not|couldn't|cannot|can't|no |not |too |nothing|only|first)|nothing was|did not|didn't|not available|failed|error|is busy|is already|no longer|first[.,]/i;
+export const isNotice = (text) => NOTICE.test(String(text || '').trim());

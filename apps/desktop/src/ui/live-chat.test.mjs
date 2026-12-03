@@ -899,3 +899,14 @@ describe('wantsDocument', () => {
     expect(wantsDocument('vad står det i rapporten?')).toBe(false);
   });
 });
+
+import { isNotice } from './live-chat.mjs';
+describe('isNotice', () => {
+  it('tells a request or a failure from a confirmation', () => {
+    expect(isNotice('Connect Claude Code, Codex, Gemini, Copilot or Kimi in AI accounts. Nothing was sent.')).toBe(true);
+    expect(isNotice('Wait until the reply is done, then start a new chat.')).toBe(true);
+    expect(isNotice('Could not open the file.')).toBe(true);
+    expect(isNotice('Command copied.')).toBe(false);
+    expect(isNotice('Saved to Documents.')).toBe(false);
+  });
+});

@@ -498,3 +498,13 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .nav-project-current>.project-button:hover{filter:none}
 .nav-project .shared-mark{transform:none}
 .node-via-chat{color:var(--shell-muted);font-size:.92em}
+
+/* No AI connected yet: one clear card under the greeting with the way forward. */
+.connect-card{display:flex;align-items:center;gap:16px;margin:18px auto 4px;max-width:620px;padding:14px 16px;border-radius:14px;border:1px solid var(--orq-accent-line);background:var(--orq-accent-soft);text-align:left}
+.connect-card>div{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0}
+.connect-card strong{font-size:14.5px;color:var(--orq-accent-soft-text)}
+.connect-card span{font-size:13px;line-height:1.45;color:var(--shell-text);opacity:.8}
+.connect-card .button{flex:none;white-space:nowrap}
+/* A notice (something to do, or something that did not happen) instead of a confirmation. */
+.toast.toast-notice{font-size:12px}
+.toast.toast-notice>svg{color:light-dark(#d8c8ff,#5b21b6)}
