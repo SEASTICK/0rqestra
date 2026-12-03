@@ -7,9 +7,11 @@ import { listFiles } from "./workspace";
 import { adapterOf, isConnectionId, isToolId, PROVIDER_IDS, type AdapterSet, type ProviderId, type ToolId } from "../providers/types";
 
 // Model ids: a connection's may have a slash (hosted models) and never reach a command line.
+type Prepared = { runId: string; projectId: string; plan: Plan; agents: TeamAgent[]; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels };
 const modelPattern = (tool: unknown) => (isConnectionId(tool) ? MODEL_ID : MODEL_NAME);
 import { directPlan, missingProjectFiles, parsePlan, TEAM_ROLES, type Plan } from "./plan";
 import { agentsFor, reviewerFor, TeamRun, type TeamAgent, type TeamEvent } from "./runner";
+import { isRoutingMode, type RoutingMode, type ToolModel } from "./routing";
 import { toolLabel, type TaskReason } from "./recovery";
 import { MODEL_ID } from "../connections/openai-compatible";
 import { pruneHistory, RunSnapshot, undoRun } from "./history";
@@ -101,7 +103,24 @@ export type TeamEmit = (runId: string, event: TeamEvent) => void;
 
 // A run the window may still retry a task of: kept in memory after it finished, and rebuilt from its
 // checkpoint after the app restarts (checkpoint.ts). emit: where its events go now.
-interface KeptRun { projectId: string; run: TeamRun; plan: Plan; coordId: string; retries: number; emit: TeamEmit | null; panelTools?: ProviderId[] }
+interface KeptRun { projectId: string; run: TeamRun; plan: Plan; coordId: string; retries: number; emit: TeamEmit | null; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels }
+type ToolModels = Partial<Record<string, ToolModel[]>>;
+
+// The models each signed-in AI offers (from its status), for routing: only names the command line accepts.
+export function parseToolModels(raw: unknown): ToolModels {
+  const out: ToolModels = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [tool, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isToolId(tool) || !Array.isArray(list)) continue;
+    out[tool] = list.slice(0, 32).flatMap((m) => {
+      const v = (m ?? {}) as Record<string, unknown>;
+      if (typeof v.id !== "string" || !MODEL_NAME.test(v.id)) return [];
+      const efforts = Array.isArray(v.efforts) ? v.efforts.filter((e): e is string => typeof e === "string" && EFFORT_NAME.test(e)).slice(0, 8) : [];
+      return [{ id: v.id, efforts }];
+    });
+  }
+  return out;
+}
 const KEEP_RUNS = 12;
 
 export type RetryPrepared = { kept: KeptRun; runId: string; taskId: string; agents: TeamAgent[]; coordId: string; scope: Plan; switchTo?: string };
@@ -126,7 +145,7 @@ export class TeamService {
   ) {}
 
   // Validates a start request without starting anything (so a reservation can be made first).
-  prepare(raw: unknown): { runId: string; projectId: string; plan: Plan; agents: TeamAgent[]; panelTools?: ProviderId[] } {
+  prepare(raw: unknown): Prepared {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.runId !== "string" || !ID.test(v.runId)) throw new Error("Invalid run id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
@@ -144,7 +163,10 @@ export class TeamService {
     if ([...this.runs.values()].some((r) => r.projectId === projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
     // The AIs that review a "panel" task: the tools connected with a subscription on this computer.
     const panelTools = Array.isArray(v.panelTools) ? [...new Set(v.panelTools.filter((t): t is ProviderId => PROVIDER_IDS.includes(t as ProviderId)))] : [];
-    return { runId, projectId, plan, agents, ...(panelTools.length ? { panelTools } : {}) };
+    // AI & Billing: how Orqestra chooses a model for each request (routing.ts), and the models to choose from.
+    const routing = isRoutingMode(v.routing) ? v.routing : null;
+    const toolModels = routing ? parseToolModels(v.toolModels) : {};
+    return { runId, projectId, plan, agents, ...(panelTools.length ? { panelTools } : {}), ...(routing ? { routing, toolModels } : {}) };
   }
 
   // A request the user gives one agent directly, from its panel in the tree: a one-task plan for that agent.
@@ -165,12 +187,12 @@ export class TeamService {
     return this.launch(this.prepare(raw), emit, writeGuard);
   }
 
-  launch(prepared: { runId: string; projectId: string; plan: Plan; agents: TeamAgent[]; panelTools?: ProviderId[] }, emit: TeamEmit, writeGuard?: { authorize(paths: string[]): Promise<void> }): string {
+  launch(prepared: Prepared, emit: TeamEmit, writeGuard?: { authorize(paths: string[]): Promise<void> }): string {
     const { runId, projectId, plan, agents } = prepared;
     if (this.runs.has(runId)) throw new Error("This run already exists.");
     if ([...this.runs.values()].some((r) => r.projectId === projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
     const workspace = this.workspaceFor(projectId);
-    const kept: KeptRun = { projectId, run: null as unknown as TeamRun, plan, coordId: runId, retries: 0, emit, ...(prepared.panelTools ? { panelTools: prepared.panelTools } : {}) };
+    const kept: KeptRun = { projectId, run: null as unknown as TeamRun, plan, coordId: runId, retries: 0, emit, ...(prepared.panelTools ? { panelTools: prepared.panelTools } : {}), ...(prepared.routing ? { routing: prepared.routing, toolModels: prepared.toolModels ?? {} } : {}) };
     const run = this.makeRun(runId, kept, agents, writeGuard);
     kept.run = run;
     this.keep(runId, kept);
@@ -202,7 +224,7 @@ export class TeamService {
     const computer = accessService()?.gateFor(projectId, runId);
     const store = this.checkpoints;
     const checkpoints = store ? { save: (state: RunState) => store.save({ version: 1, runId, projectId, plan, savedAt: new Date().toISOString(), ...state }) } : undefined;
-    return new TeamRun({ plan, agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
+    return new TeamRun({ plan, agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
       kept.emit?.(runId, event);
       // The run's review (Manager chat → Review changes) shows what the app saw: outcomes per task.
       try {

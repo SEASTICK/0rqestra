@@ -5,17 +5,19 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus } from "../providers/types.js";
 import { parsePlan } from "./plan.js";
 import { pickAI, TeamRun, type TeamEvent } from "./runner.js";
-import { parseAgents } from "./team-service.js";
+import { parseAgents, parseToolModels } from "./team-service.js";
 
 // The shared AI pool: every signed-in AI works for every role, and the AI is chosen when the work starts.
 
 class Tool implements ProviderAdapter {
   prompts: string[] = [];
   starts: number[] = [];
+  asked: { model: string | null | undefined; effort: string | null | undefined; review: boolean }[] = [];
   constructor(readonly id: ProviderId, private readonly answer: (prompt: string) => string | { fail: string }, private readonly delay = 25) {}
   async status(): Promise<ProviderStatus> { throw new Error("not used"); }
   chat(request: ChatRequest) {
     this.prompts.push(request.text);
+    this.asked.push({ model: request.model, effort: request.effort, review: isReview(request.text) });
     this.starts.push(Date.now());
     const q = new EventQueue<ChatEvent>();
     const a = this.answer(request.text);
@@ -109,5 +111,46 @@ describe("pickAI", () => {
     expect(pickAI(["claude", "codex"], { ...base, unavailable: (t) => t === "codex" })).toBe("claude");
     expect(pickAI(["codex"], { ...base, avoid: ["codex"] })).toBe("codex");
     expect(pickAI(["codex"], { ...base, unavailable: () => true })).toBeNull();
+  });
+});
+
+describe("routing (AI & Billing)", () => {
+  const plan = () => parsePlan({ goal: "x", tasks: [
+    { id: "a", title: "Code", role: "Builder", goal: "Write a.md.", dependsOn: [], deliverables: ["a.md"] },
+    { id: "b", title: "Text", role: "Writer", goal: "Write b.md.", dependsOn: ["a"], deliverables: ["b.md"] },
+  ] }, ["Builder", "Writer", "Code Reviewer"]);
+  const agents = (model: string | null) => parseAgents([
+    { id: "b", name: "Builder", role: "Builder", priority: 1, tool: "codex", model, effort: null },
+    { id: "w", name: "Writer", role: "Writer", priority: 1, tool: "codex", model, effort: null },
+    { id: "r", name: "Fresh eyes", role: "Code Reviewer", priority: 1, tool: "claude", model: null, effort: null },
+  ]);
+  const toolModels = {
+    codex: [{ id: "gpt-5.5", efforts: ["low", "medium", "high"] }, { id: "gpt-5.5-mini", efforts: ["low", "medium"] }, { id: "gpt-5.5-pro", efforts: ["medium", "high"] }],
+    claude: [{ id: "default", efforts: [] }, { id: "opus", efforts: [] }, { id: "haiku", efforts: [] }],
+  };
+  it("Balanced: a strong model for code and its review, a light one for text", async () => {
+    const codex = new Tool("codex", worker), claude = new Tool("claude", worker);
+    await new TeamRun({ plan: plan(), agents: agents(null), adapters: { codex, claude }, workspace: path.join(dir, "ws"), cwd: dir, emit: () => {}, routing: "balanced", toolModels }).start();
+    const work = codex.asked.filter((a) => !a.review);
+    expect(work.map((a) => `${a.model}/${a.effort}`)).toEqual(["gpt-5.5-pro/high", "gpt-5.5-mini/low"]);
+    expect(claude.asked.filter((a) => a.review).map((a) => a.model)).toEqual(["opus", null]);
+  });
+  it("Economy: light models for reviews; a model the person set always wins", async () => {
+    const codex = new Tool("codex", worker), claude = new Tool("claude", worker);
+    await new TeamRun({ plan: plan(), agents: agents("gpt-5.5"), adapters: { codex, claude }, workspace: path.join(dir, "ws"), cwd: dir, emit: () => {}, routing: "economy", toolModels }).start();
+    expect(codex.asked.filter((a) => !a.review).map((a) => a.model)).toEqual(["gpt-5.5", "gpt-5.5"]);
+    expect(claude.asked.filter((a) => a.review).map((a) => a.model)).toEqual(["haiku", "haiku"]);
+  });
+  it("without routing every request keeps the agent's own model", async () => {
+    const codex = new Tool("codex", worker), claude = new Tool("claude", worker);
+    await new TeamRun({ plan: plan(), agents: agents(null), adapters: { codex, claude }, workspace: path.join(dir, "ws"), cwd: dir, emit: () => {} }).start();
+    expect([...codex.asked, ...claude.asked].every((a) => a.model === null && a.effort === null)).toBe(true);
+  });
+});
+
+describe("parseToolModels", () => {
+  it("keeps model names a command line accepts, for known AIs only", () => {
+    expect(parseToolModels({ codex: [{ id: "gpt-5.5", efforts: ["high", "; rm"] }, { id: "--bad flag" }], evil: [{ id: "x" }] })).toEqual({ codex: [{ id: "gpt-5.5", efforts: ["high"] }] });
+    expect(parseToolModels(null)).toEqual({});
   });
 });

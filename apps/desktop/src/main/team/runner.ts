@@ -6,6 +6,7 @@ import { loadSkill } from "../capabilities/registry";
 import { resolveHandoff, type ResolvedHandoff, type TaskOutput } from "./handoff";
 import { followUpPrompt, needKey, parseAnswer, researchedFiles, resolveNeed } from "./context-request";
 import { completeBrief, parseBrief, parseNeeds, type ContextNeed, type ReturnBrief } from "./return-brief";
+import { routeModel, routingNeed, type RoutingMode, type ToolModel } from "./routing";
 import { UsageLedger, type CallKind, type UsageEntry, type UsageTotals } from "./usage-ledger";
 import { outputProblems, unifiedDiff } from "./diff";
 import { applyAnswerEdits } from "./edits";
@@ -119,6 +120,9 @@ export interface RunOptions {
   // The shared AI pool: the signed-in AIs every agent may run on. An agent in the tree is a job (role, name,
   // skills); the AI that does it is chosen each time it is asked (seat()). Absent or one AI: each agent keeps its own.
   pool?: ProviderId[];
+  // AI & Billing: how a model is chosen per request (routing.ts), from the models each AI offers. Absent: defaults.
+  routing?: RoutingMode;
+  toolModels?: Partial<Record<string, ToolModel[]>>;
 }
 
 const byPriority = (a: TeamAgent, b: TeamAgent) => a.priority - b.priority || a.name.localeCompare(b.name);
@@ -274,8 +278,21 @@ export class TeamRun {
     this.calls += 1;
     const seq = this.ledger.open();
     // The task's model when the Manager chose one and this agent's tool offers it; else the agent's own.
-    const model = meta.model && agent.models?.includes(meta.model) ? meta.model : agent.model;
-    const handle = adapterOf(this.o.adapters, agent.tool).chat({ provider: agent.tool, model, effort: agent.effort, history: [], text: prompt, cwd: this.o.cwd, raw: true });
+    const managerChose = Boolean(meta.model && agent.models?.includes(meta.model));
+    let model = managerChose ? meta.model! : agent.model;
+    let effort = agent.effort;
+    // Routing fills in where the agent runs on its AI's default model (a model set by the person always wins).
+    const task = this.o.routing && !managerChose && (!agent.model || agent.model === "default") ? this.o.plan.tasks.find((t) => t.id === meta.taskId) : undefined;
+    if (task && this.o.routing) {
+      const offered = this.o.toolModels?.[agent.tool] ?? [];
+      const routed = routeModel(routingNeed(this.o.routing, task, meta.kind), offered);
+      if (routed.model) {
+        model = routed.model;
+        const efforts = offered.find((m) => m.id === routed.model)?.efforts ?? [];
+        effort = routed.effort ?? (effort && efforts.includes(effort) ? effort : null);
+      } else if (routed.effort && !effort) effort = routed.effort;
+    }
+    const handle = adapterOf(this.o.adapters, agent.tool).chat({ provider: agent.tool, model, effort, history: [], text: prompt, cwd: this.o.cwd, raw: true });
     this.active.add(handle);
     let last: ChatEvent | null = null;
     let text = "";
@@ -300,7 +317,7 @@ export class TeamRun {
       this.active.delete(handle);
       const usage: Usage | null = last?.type === "completed" ? last.usage : null;
       const outcome = last?.type === "completed" ? "completed" : last?.type === "cancelled" || this.stopped ? "cancelled" : "failed";
-      const entry = this.ledger.record(seq, { ...meta, agentId: agent.id, agentName: agent.name, role: agent.role, tool: agent.tool, model: agent.model, outcome }, usage);
+      const entry = this.ledger.record(seq, { ...meta, agentId: agent.id, agentName: agent.name, role: agent.role, tool: agent.tool, model, outcome }, usage);
       if (entry) this.o.emit({ type: "usage", entry });
     }
     if (last?.type === "completed") text = last.text || text;
