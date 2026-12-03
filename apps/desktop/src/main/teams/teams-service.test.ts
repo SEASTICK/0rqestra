@@ -688,6 +688,15 @@ describe("usernames, friends and team invitations", () => {
     expect(a.service.view().avatars[annId]).toBeUndefined();
   });
 
+  it("says plainly when the server has no profile pictures yet", async () => {
+    const server = new FakeSupabase();
+    server.avatarsMissing = true;
+    const a = computer("av-missing", server);
+    await signIn(a.service, "ann@example.test");
+    await expect(a.service.setMyAvatar("data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==")).rejects.toThrow(/does not have profile pictures.*20261201130000_profile_avatars/);
+    expect(a.service.view().avatars).toEqual({});
+  });
+
   it("shares a project without a repository: invite, accept and link without a folder", async () => {
     const server = new FakeSupabase();
     const a = computer("na", server);
