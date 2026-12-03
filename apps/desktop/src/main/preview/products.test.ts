@@ -135,3 +135,25 @@ describe("document products", () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 });
+
+
+it("visar nya PDF- och Wordrapporter och uppdaterar samma produkt när rapporten byts ut", () => {
+  write("rapport/rapport.md", "# Gammal rapport");
+  fs.utimesSync(path.join(dir, "rapport/rapport.md"), 100, 100);
+  write("rapport/KU2.pdf", "%PDF-1.4");
+  fs.utimesSync(path.join(dir, "rapport/KU2.pdf"), 200, 200);
+  expect(findProducts(dir)).toContainEqual(expect.objectContaining({ id: "rapport", entry: "rapport/KU2.pdf", name: "KU2", kind: "document" }));
+  write("ny-rapport/KU3.docx", "test");
+  expect(findProducts(dir)).toContainEqual(expect.objectContaining({ id: "ny-rapport", entry: "ny-rapport/KU3.docx", kind: "document" }));
+  write("canvas/uppgift.pdf", "%PDF-1.4");
+  expect(findProducts(dir).some(p => p.entry.includes("uppgift"))).toBe(false);
+});
+
+
+it("kan visa en rapport bredvid en app i samma mapp utan dubbla produkt-id:n", () => {
+  write("package.json", JSON.stringify({ scripts: { start: "node server.js" } }));
+  write("rapport.pdf", "%PDF-1.4");
+  const products = findProducts(dir);
+  expect(products).toContainEqual(expect.objectContaining({ id: "root", kind: "app" }));
+  expect(products).toContainEqual(expect.objectContaining({ id: "root-document", entry: "rapport.pdf", kind: "document" }));
+});

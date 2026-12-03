@@ -96,3 +96,14 @@ describe('hasAIView', () => {
     expect(hasAIView({ nodes: [node('m', 'Manager', 'claude'), node('x', 'Builder', null)], edges: [] }, [])).toBe(false);
   });
 });
+
+
+it('behåller alla produktkort under agenter och AI-rutor utan att ändra identiteten', async () => {
+  const { aiProducts } = await import('./tree-ai.mjs');
+  const products = [{ id: 'report', name: 'Report' }, { id: 'app', name: 'App' }];
+  const result = aiProducts(products, [{ x: 100, y: 200 }], [{ x: 0, y: 400 }]);
+  expect(result.map(p => p.id)).toEqual(['report', 'app']);
+  expect(result.every(p => p.y > 492)).toBe(true);
+  expect(result[0].x).not.toBe(result[1].x);
+  expect(products[0].x).toBeUndefined();
+});

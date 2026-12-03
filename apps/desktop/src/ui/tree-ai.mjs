@@ -101,3 +101,13 @@ export function aiActivity(graph, run) {
 
 // Whether the AI view has anything to show: an AI that can work, or an agent with an AI.
 export const hasAIView = (graph, tools = []) => aiList(graph, tools).length > 0 || (graph?.nodes || []).some((n) => n.role !== 'Manager' && ownTool(graph, n.id));
+
+
+// Produkterna hör till projektet även i AI-vyn: egna rader under AI:er och roller.
+export function aiProducts(products, nodes, boxes = []) {
+  const all = [...nodes, ...boxes];
+  const center = all.length ? (Math.min(...all.map(n => n.x)) + Math.max(...all.map(n => n.x + 224))) / 2 : 112;
+  const bottom = all.length ? Math.max(...nodes.map(n => n.y + 159), ...boxes.map(b => b.y + AI_BOX_HEIGHT)) : 0;
+  const columns = Math.min(3, products.length);
+  return products.map((p,i) => ({ ...p, x: center - 112 + ((i % columns) - (columns - 1) / 2) * 280, y: bottom + 72 + Math.floor(i / columns) * 230 }));
+}

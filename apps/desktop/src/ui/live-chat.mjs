@@ -105,7 +105,7 @@ export function applyChatEvent(message, event) {
   switch (event && event.type) {
     case 'started': return { ...message, model: event.model || message.model };
     // Auto chose the chatbot and level for this message.
-    case 'routed': return { ...message, routed: true, provider: event.provider, providerName: TOOL_NAMES[event.provider] || event.provider, model: event.model || message.model, routedReason: event.reason || null };
+    case 'routed': return { ...message, ...(event.restart ? { text: '', status: 'streaming', error: null, reason: null } : {}), routed: true, provider: event.provider, providerName: TOOL_NAMES[event.provider] || event.provider, model: event.restart ? event.model || null : event.model || message.model, routedReason: event.reason || null };
     case 'delta': return { ...message, text: message.text + event.text };
     case 'completed': return { ...message, text: event.text || message.text, status: 'done', usage: event.usage || null, limits: event.limits || [] };
     case 'cancelled': return { ...message, text: event.text || message.text, status: 'stopped' };
@@ -744,7 +744,7 @@ export function mergeProducts(found, messages) {
       const match = out.find((p) => p.folder.toLowerCase() === planned.folder.toLowerCase());
       if (match) {
         if (!match.plannedIds.includes(planned.id)) match.plannedIds.push(planned.id);
-        match.name = planned.name;
+        if (match.kind !== 'document' || !match.name) match.name = planned.name;
       } else if (run === latest) {
         const doc = planned.kind === 'document';
         out.push({ id: productKey(planned.folder), folder: planned.folder, entry: doc ? `${planned.folder ? `${planned.folder}/` : ''}rapport.md` : planned.folder ? `${planned.folder}/index.html` : 'index.html', name: planned.name, kind: doc ? 'document' : 'web', files: [], updatedAt: 0, planned: true, plannedIds: [planned.id] });

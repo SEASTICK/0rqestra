@@ -149,7 +149,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPl
   return (
     <MarkdownImages.Provider value={projectId ? { projectId, base: '' } : null}>
     <div className={`message message-manager message-live message-${m.status}`}>
-      <div className="message-body md-body">
+      <div className="message-body md-body">{(/^(Answering in chat:|The previous AI reached)/.test(m.routedReason || '')) && <p className="live-note" role="status">{m.routedReason}</p>}
         {(() => {
           // Work directly: steps fold into one line each, like Claude Code ("Ran 3 commands ›").
           const segments = splitSteps(body);

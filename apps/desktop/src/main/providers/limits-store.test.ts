@@ -54,3 +54,18 @@ describe("limits store", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
+
+
+it("sparar ett kvotfel utan procentsvar och släpper det vid återställning eller ett lyckat svar", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-limit-failed-"));
+  try {
+    let now = 1000;
+    const file = path.join(dir, "limits.json");
+    const store = new LimitsStore(() => now); store.persistTo(file); store.exhausted("claude", 10);
+    expect(store.left()).toEqual({ claude: 0 });
+    const next = new LimitsStore(() => now); next.persistTo(file); expect(next.left()).toEqual({ claude: 0 });
+    now = 11000; expect(store.left()).toEqual({});
+    store.exhausted("claude"); expect(store.left()).toEqual({ claude: 0 });
+    store.record("claude", []); expect(store.left()).toEqual({});
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

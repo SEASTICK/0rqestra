@@ -58,63 +58,46 @@ export async function squareAvatar(file, size = 128) {
   return canvas.toDataURL('image/jpeg', 0.85);
 }
 
-export function ProfileMenu({ name, version, updates, theme, onTheme, onSettings, onHelp, account = null, accountAvailable = false, onSignOut, onSignIn, usage = null, lowUsage = false, onAccounts, onFriends, friendsWaiting = 0, avatar = null, onAvatar, myStatus = null, onSetAway = null }) {
-  const fileRef = useRef(null);
+export function ProfileMenu({ name, updates, onSettings, onHelp, account = null, accountAvailable = false, onSignOut, onSignIn, friendsWaiting = 0, avatar = null }) {
   const [open, setOpen] = useState(false);
-  const [themeOpen, setThemeOpen] = useState(false);
-  const [usageOpen, setUsageOpen] = useState(false);
   const ref = useRef(null);
-  const close = () => { setOpen(false); setThemeOpen(false); setUsageOpen(false); };
+  const close = () => setOpen(false);
   useDismiss(open, close, ref);
-  const status = updateLabel(updates);
   const ready = updates.snapshot?.status === 'ready';
-  const run = (action) => () => { close(); action(); };
-  return (
-    <div className="profile" ref={ref}>
-      {open && (
-        <div className="profile-menu" role="menu" aria-label="Profile">
-          <div className="profile-menu-head">
-            {account ? <><strong>{account.name}</strong><span>{account.email}</span>{myStatus && <span className={`fr-status fr-status-${myStatus.state} profile-status`}><i aria-hidden="true"/>{myStatus.state === 'away' ? (myStatus.manual ? 'Away (set by you)' : 'Away') : myStatus.state === 'idle' ? 'Idle' : 'Online'} · as friends see you</span>}</> : <><strong>{name}</strong><span>{accountAvailable ? 'Not signed in · local projects only' : 'Personal · on this device'}</span></>}
-          </div>
-          {account && onSetAway && (myStatus?.manual
-            ? <button role="menuitem" className="profile-item" onClick={run(() => onSetAway(false))}><ShellIcon name="refresh"/> Back to automatic</button>
-            : <button role="menuitem" className="profile-item" onClick={run(() => onSetAway(true))}><ShellIcon name="user"/> Set me away</button>)}
-          {accountAvailable && (account
-            ? <button role="menuitem" className="profile-item" onClick={run(onSignOut)}><ShellIcon name="user"/> Sign out</button>
-            : <button role="menuitem" className="profile-item" onClick={run(onSignIn)}><ShellIcon name="user"/> Sign in or create account</button>)}
-          {usage && <button role="menuitem" className="profile-item" aria-expanded={usageOpen} onClick={() => setUsageOpen(!usageOpen)}><ShellIcon name="refresh"/> Usage left {lowUsage && <i className="profile-low" title="Little left"/>}<span className="profile-value"><ShellIcon name="chevron" size={13}/></span></button>}
-          {usage && usageOpen && <div className="profile-usage">{usage}</div>}
-          {onAccounts && <button role="menuitem" className="profile-item" onClick={run(onAccounts)}><ShellIcon name="user"/> Add AI</button>}
-          {onFriends && <button role="menuitem" className="profile-item" onClick={run(onFriends)}><ShellIcon name="user"/> Friends {friendsWaiting > 0 && <span className="nav-badge" aria-label={`${friendsWaiting} waiting for your answer`}>{friendsWaiting}</span>}</button>}
-          {onAvatar && <button role="menuitem" className="profile-item" onClick={() => fileRef.current?.click()}><ShellIcon name="user"/> {avatar ? 'Change profile picture' : 'Add profile picture'}</button>}
-          {onAvatar && avatar && <button role="menuitem" className="profile-item" onClick={run(() => onAvatar(null))}><ShellIcon name="user"/> Remove profile picture</button>}
-          <button role="menuitem" className="profile-item" onClick={run(() => onSettings('general'))}><ShellIcon name="settings"/> Settings</button>
-          <div className="profile-separator"/>
-          <button role="menuitem" className="profile-item" aria-expanded={themeOpen} onClick={() => setThemeOpen(!themeOpen)}><ShellIcon name={THEME_ICON[theme]}/> Appearance <span className="profile-value">{THEME_LABEL[theme]} <ShellIcon name="chevron" size={13}/></span></button>
-          {themeOpen && (
-            <div className="profile-themes" role="group" aria-label="Appearance">
-              {Object.keys(THEME_LABEL).map((value) => (
-                <button key={value} className={`profile-theme ${value === theme ? 'is-active' : ''}`} aria-pressed={value === theme} onClick={() => onTheme(value)}><ShellIcon name={THEME_ICON[value]} size={14}/> {THEME_LABEL[value]}</button>
-              ))}
-            </div>
-          )}
-          <button role="menuitem" className="profile-item" disabled={!updates.enabled} title={updates.enabled ? 'Check for updates' : 'Updates work in the installed app'} onClick={run(updates.check)}><ShellIcon name="refresh"/> Check for updates {status && <span className={`profile-value ${ready ? 'is-ready' : ''}`}>{status}</span>}</button>
-          <button role="menuitem" className="profile-item" onClick={run(onHelp)}><ShellIcon name="help"/> Help</button>
-          <div className="profile-separator"/>
-          <button role="menuitem" className="profile-item" onClick={run(() => onSettings('about'))}><ShellIcon name="info"/> About 0rqestra <span className="profile-value">{version ? `Version ${version}` : 'Preview'}</span></button>
-        </div>
-      )}
-      {onAvatar && <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void squareAvatar(f).then((url) => { onAvatar(url); close(); }).catch(() => {}); }}/>}
-      <button className={`profile-button ${open ? 'is-open' : ''}`} aria-haspopup="menu" aria-expanded={open} onClick={() => (open ? close() : setOpen(true))}>
-        <span className={`profile-avatar ${avatar ? 'has-picture' : ''}`}>{avatar ? <img src={avatar} alt=""/> : null}{avatar ? null : ((account ? account.name : name).trim().replace(/^@/, '')[0] || '0').toUpperCase()}{ready && <i className="profile-dot" title="Update ready"/>}{!ready && friendsWaiting > 0 && <i className="profile-dot" title="A friend waits for your answer"/>}</span>
-        <span className="profile-text"><strong>{account ? account.name : name}</strong><span>{ready ? 'Update ready' : account ? account.email : 'Personal'}</span></span>
-        <span className="profile-more" aria-hidden="true">···</span>
-      </button>
-    </div>
-  );
+  const run = action => () => { close(); action(); };
+  return <div className="profile" ref={ref}>
+    {open && <div className="profile-menu" role="menu" aria-label="Profile">
+      <div className="profile-menu-head"><strong>{account?.name || name}</strong><span>{account?.email || 'Personal · on this device'}</span></div>
+      <button role="menuitem" className="profile-item" onClick={run(() => onSettings('general'))}><ShellIcon name="settings"/> Settings{ready && <span className="profile-value is-ready">Update ready</span>}</button>
+      <button role="menuitem" className="profile-item" onClick={run(onHelp)}><ShellIcon name="help"/> Help</button>
+      {accountAvailable && <><div className="profile-separator"/><button role="menuitem" className="profile-item" onClick={run(account ? onSignOut : onSignIn)}><ShellIcon name="user"/>{account ? 'Sign out' : 'Sign in or create account'}</button></>}
+    </div>}
+    <button className={`profile-button ${open ? 'is-open' : ''}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <span className={`profile-avatar ${avatar ? 'has-picture' : ''}`}>{avatar ? <img src={avatar} alt=""/> : ((account?.name || name).trim().replace(/^@/, '')[0] || '0').toUpperCase()}{ready && <i className="profile-dot" title="Update ready"/>}{!ready && friendsWaiting > 0 && <i className="profile-dot" title="A friend waits for your answer"/>}</span>
+      <span className="profile-text"><strong>{account?.name || name}</strong><span>{ready ? 'Update ready' : account?.email || 'Personal'}</span></span>
+      <span className="profile-more" aria-hidden="true">···</span>
+    </button>
+  </div>;
 }
 
-const TABS = [['general', 'General', 'user'], ['appearance', 'Appearance', 'sun'], ['notifications', 'Notifications', 'bell'], ['updates', 'Updates', 'refresh'], ['about', 'About', 'info']];
+function AccountSettings({ profile = {} }) {
+  const file = useRef(null);
+  const [error, setError] = useState('');
+  return <>
+    <h3>Account</h3>
+    <p>{profile.account ? `${profile.account.name} · ${profile.account.email}` : 'Local workspace'}</p>
+    <h4>Profile picture</h4>
+    <div className="settings-actions">
+      <button type="button" className="shell-button" onClick={() => file.current?.click()}>{profile.avatar ? 'Change profile picture' : 'Add profile picture'}</button>
+      {profile.avatar && <button type="button" className="shell-button" onClick={() => profile.onAvatar?.(null)}>Remove profile picture</button>}
+    </div>
+    <input ref={file} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={async e => { const selected = e.target.files?.[0]; e.target.value = ''; if (!selected) return; setError(''); try { profile.onAvatar?.(await squareAvatar(selected)); } catch (e) { setError(e?.message || 'Could not load this picture.'); } }}/>
+    {error && <p role="alert">{error}</p>}
+    {profile.account && profile.onSetAway && <><h4>Presence</h4><p>{profile.myStatus?.manual ? 'Away (set by you)' : 'Automatic: Online while you use 0rqestra'}</p><button type="button" className="shell-button" onClick={() => profile.onSetAway(!profile.myStatus?.manual)}>{profile.myStatus?.manual ? 'Back to automatic' : 'Set me away'}</button></>}
+  </>;
+}
+
+const TABS = [['general', 'General', 'user'], ['account', 'Account', 'user'], ['ai', 'AI & usage', 'refresh'], ['appearance', 'Appearance', 'sun'], ['notifications', 'Notifications', 'bell'], ['updates', 'Updates', 'refresh'], ['about', 'About', 'info']];
 
 function NotificationSettings() {
   const api = window.orqestra?.notifications;
@@ -141,7 +124,7 @@ function NotificationSettings() {
   </>;
 }
 
-export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, name, onName, updates, appInfo }) {
+export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, name, onName, updates, appInfo, profile, usage, onAccounts }) {
   const ref = useRef(null);
   useEffect(() => {
     const onKey = (event) => { if (event.key === 'Escape') onClose(); };
@@ -164,6 +147,8 @@ export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, name, onNa
               <label className="settings-row"><span><strong>Workspace name</strong><small>Shown at the bottom left.</small></span><input className="settings-input" value={name} maxLength={40} onChange={(e) => onName(e.target.value)} onBlur={(e) => { if (!e.target.value.trim()) onName('My workspace'); }}/></label>
               <div className="settings-row"><span><strong>Where your work is kept</strong></span></div>
             </>}
+            {tab === 'account' && <AccountSettings profile={profile}/>}
+            {tab === 'ai' && <><h3>AI & usage</h3><h4>Connected AI</h4><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Manage AI accounts</button><h4>Usage left</h4>{usage}</>}
             {tab === 'appearance' && <>
               <h3>Appearance</h3>
               <div className="theme-cards" role="radiogroup" aria-label="Theme">

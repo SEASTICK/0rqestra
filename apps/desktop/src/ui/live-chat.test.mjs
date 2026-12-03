@@ -1033,3 +1033,10 @@ describe('each agent in the tree shows what it is doing', () => {
     expect(nodeActivity({ ...run, status: 'done' })).toEqual({});
   });
 });
+
+
+it('rensar kvotfelet när Auto fortsätter på en annan AI', () => {
+  const result = applyChatEvent({ text: 'Claude quota', status: 'failed', error: 'limit' }, { type: 'routed', provider: 'codex', model: 'gpt', reason: 'available', restart: true });
+  expect(result).toMatchObject({ provider: 'codex', text: '', status: 'streaming', error: null });
+  expect(applyChatEvent({ model: 'opus', text: 'quota' }, { type: 'routed', provider: 'codex', model: null, restart: true }).model).toBeNull();
+});

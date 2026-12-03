@@ -64,8 +64,10 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
     if (refresh === true) await toolEnvironment.refresh();
     return limitsStore.merge(await service!.providers(refresh === true));
   });
-  ipcMain.handle("chat:send", (event, payload: unknown) => {
+  ipcMain.handle("chat:send", async (event, payload: unknown) => {
     guard(event);
+    await firstPath;
+    await service!.providers(false);
     const sender = event.sender;
     const notify = (payload as { notifyOnCompletion?: unknown } | null)?.notifyOnCompletion === true ? notifications?.watch() : undefined;
     return service!.start(payload, (requestId, chatEvent) => {

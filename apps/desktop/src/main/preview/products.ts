@@ -4,8 +4,8 @@ import path from "node:path";
 import { safeRelativePath } from "../team/plan";
 import { inside, listFiles } from "../team/workspace";
 
-// Products are what the team builds in a project's folder. For now a product is a web page: a folder
-// with an index.html (or, failing that, the shallowest .html file). The tree shows each product as a
+// Products are what the team builds in a project's folder: web pages, apps and reports.
+// The tree shows each product as a
 // node, and the preview shows it through the orqestra-preview scheme below. Nothing here runs the
 // agents' code: the preview is an isolated frame in the window, with no Node.js, no keys and no network.
 
@@ -20,7 +20,7 @@ export interface Product {
   name: string;
   // "web": plain pages, shown straight from the files. "app": a Node.js project (package.json with a
   // "dev" or "start" script) that runs in the sandbox (main/sandbox) and is shown while it runs.
-  // "document": a written report (Markdown) the app shows as a page and can save as a Word file.
+  // "document": a Markdown, PDF or Word report. Binary reports have a text preview and open in their original app.
   kind: "web" | "app" | "document";
   files: string[];
   updatedAt: number;
@@ -78,18 +78,23 @@ export function findProducts(root: string): Product[] {
     // A page folder that holds an app folder: the app is its own product, the page stays a page.
     chosen.push({ folder, entry, kind: "web", appName: null });
   }
-  // Documents: a folder (not the project's root) with Markdown and no page or app, such as rapport/rapport.md.
+  // Documents: reports in Markdown, PDF or Word, grouped by folder with a stable product id.
   // Folders of material the team reads (canvas/, sources/, notes/ …) are inputs, not products.
   const byFolder = new Map<string, string[]>();
-  for (const f of files.filter((x) => /\.md$/i.test(x))) {
+  for (const f of files.filter((x) => /\.(md|pdf|docx)$/i.test(x))) {
     const folder = folderOf(f);
-    if (!folder || INPUT_FOLDERS.test(folder.split("/")[0]!) || chosen.some((c) => within(f, c.folder))) continue;
+    const report = /\.(pdf|docx)$/i.test(f) || /(rapport|report|document|dokument|essay|uppsats)/i.test(path.basename(f));
+    if ((!folder && !report) || INPUT_FOLDERS.test(folder.split("/")[0]!) || (!report && chosen.some(c => within(f, c.folder)))) continue;
     byFolder.set(folder, [...(byFolder.get(folder) ?? []), f]);
   }
   for (const [folder, mds] of [...byFolder].sort((a, b) => depth(a[0]) - depth(b[0]))) {
     if (chosen.length >= MAX_PRODUCTS) break;
-    if (chosen.some((c) => c.folder && within(folder + "/", c.folder))) continue;
-    const entry = mds.find((m) => /(^|\/)(rapport|report|index|main|document|dokument|essay|uppsats)\.md$/i.test(m)) ?? mds.sort()[0]!;
+    if (chosen.some((c) => c.kind === "document" && c.folder && within(folder + "/", c.folder))) continue;
+    const mtime = (rel: string) => { try { return fs.statSync(inside(root, rel)).mtimeMs; } catch { return 0; } };
+    const canonical = /(^|\/)(rapport|report|index|main|document|dokument|essay|uppsats)\.md$/i;
+    const source = mds.filter(m => /\.md$/i.test(m)).sort((a,b) => Number(canonical.test(b)) - Number(canonical.test(a)) || a.localeCompare(b))[0];
+    const candidates = [...(source ? [source] : []), ...mds.filter(m => !/\.md$/i.test(m))];
+    const entry = candidates.sort((a,b) => mtime(b) - mtime(a) || Number(/\.md$/i.test(b)) - Number(/\.md$/i.test(a)) || a.localeCompare(b))[0]!;
     chosen.push({ folder, entry, kind: "document", appName: null });
   }
   return chosen.map(({ folder, entry, kind, appName }) => {
@@ -103,7 +108,7 @@ export function findProducts(root: string): Product[] {
       }
     }
     let name: string | null = null;
-    if (kind === "document") {
+    if (kind === "document" && /\.md$/i.test(entry)) {
       try {
         name = /^#\s+(.+)$/m.exec(fs.readFileSync(inside(root, entry), "utf8").slice(0, 20_000))?.[1]?.trim().slice(0, 60) ?? null;
       } catch {
@@ -117,10 +122,10 @@ export function findProducts(root: string): Product[] {
       }
     }
     return {
-      id: folder || "root",
+      id: kind === "document" && chosen.some(c => c.folder === folder && c.kind !== "document") ? `${folder || "root"}-document` : folder || "root",
       folder,
       entry,
-      name: name ?? appName ?? (folder ? folder.split("/").pop()! : kind === "app" ? "App" : kind === "document" ? "Document" : "Web page"),
+      name: name ?? appName ?? (kind === "document" ? path.basename(entry, path.extname(entry)) : folder ? folder.split("/").pop()! : kind === "app" ? "App" : "Web page"),
       kind,
       files: own.slice(0, 200),
       updatedAt: Math.round(updatedAt),
