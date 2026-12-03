@@ -119,3 +119,46 @@
 .ai-logo{display:inline-block;flex:0 0 auto;vertical-align:middle}
 .ai-logo-mono{background:currentColor;-webkit-mask-size:contain;mask-size:contain;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-position:center;mask-position:center}
 .ai-mark-logo{background:light-dark(#ffffff, #2b2b2b);border:1px solid light-dark(#e3e3e3, #444444);color:light-dark(#1a1a1a, #ececec)}
+
+/* AI & Billing */
+.billing-page{display:flex;flex-direction:column;gap:16px}
+.billing-page .accounts-heading{margin-bottom:6px}
+.billing-card{border:1px solid var(--shell-line);border-radius:14px;background:var(--shell-card);padding:16px 18px;min-width:0}
+.billing-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.billing-card-head h2{font-size:15px;font-weight:600;margin:0;color:var(--shell-text)}
+.billing-card-head>span{font-size:12px;color:var(--shell-muted)}
+.billing-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;align-items:start}
+.billing-modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.billing-mode{display:flex;flex-direction:column;gap:5px;text-align:left;padding:12px 14px;border:1px solid var(--shell-line);border-radius:11px;background:transparent;color:var(--shell-text)}
+.billing-mode strong{font-size:14px;font-weight:600}
+.billing-mode span{font-size:12px;line-height:1.5;color:var(--shell-muted)}
+.billing-mode:hover{border-color:light-dark(#c4c4c4,#565656)}
+.billing-mode.is-on{border-color:light-dark(#1a1a1a,#e6e6e6);box-shadow:inset 0 0 0 1px light-dark(#1a1a1a,#e6e6e6)}
+.billing-mode:focus-visible,.billing-row-open:focus-visible,.billing-switch:focus-visible{outline:2px solid light-dark(#333,#ddd);outline-offset:2px}
+.billing-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.billing-row{display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--shell-line)}
+.billing-row:first-child{border-top:0}
+.billing-row-open{flex:1;min-width:0;display:flex;align-items:center;gap:11px;text-align:left;padding:4px;border-radius:9px;color:var(--shell-text)}
+.billing-row-open:hover{background:var(--shell-hover)}
+.billing-row-open>span:last-child{display:flex;flex-direction:column;min-width:0}
+.billing-row-open strong{font-size:14px;font-weight:600}
+.billing-row-open small{font-size:12px;color:var(--shell-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.billing-switch{flex-shrink:0;width:38px;height:22px;border-radius:999px;background:light-dark(#d4d4d4,#4a4a4a);position:relative;transition:background .15s}
+.billing-switch i{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .15s}
+.billing-switch.is-on{background:light-dark(#1f8a4c,#3fb36f)}
+.billing-switch.is-on i{transform:translateX(16px)}
+.billing-switch:disabled{opacity:.55;cursor:not-allowed}
+.billing-empty,.billing-note-line{font-size:13px;line-height:1.6;color:var(--shell-muted);margin:0}
+.billing-note-line{font-size:12px;margin-top:10px}
+.billing-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px}
+.billing-stats>div{display:flex;flex-direction:column;gap:2px}
+.billing-stats strong{font-size:22px;font-weight:600;color:var(--shell-text);font-variant-numeric:tabular-nums}
+.billing-stats span{font-size:12px;color:var(--shell-muted)}
+.billing-bars{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.billing-bars li{display:grid;grid-template-columns:minmax(120px,180px) 1fr 40px;align-items:center;gap:10px;font-size:13px;color:var(--shell-text)}
+.billing-bar-name{display:flex;align-items:center;gap:7px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.billing-bars i{height:8px;border-radius:5px;background:var(--shell-hover);overflow:hidden;display:block}
+.billing-bars b{display:block;height:100%;border-radius:5px;background:light-dark(#4a4a4a,#cfcfcf)}
+.billing-bars em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums;color:var(--shell-muted)}
+.billing-projects{font-size:12px;color:var(--shell-muted);margin:12px 0 0}
+@media (prefers-reduced-motion:reduce){.billing-switch,.billing-switch i{transition:none}}

@@ -163,7 +163,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPl
       {m.status === 'failed' && (
         <div className="live-note live-error" role="alert">
           <strong>{m.error || 'The reply failed.'}</strong>
-          {['not_installed', 'not_signed_in', 'not_subscription'].includes(m.reason) && <button type="button" className="chat-connect" onClick={onAccounts}>Open AI accounts</button>}
+          {['not_installed', 'not_signed_in', 'not_subscription'].includes(m.reason) && <button type="button" className="chat-connect" onClick={onAccounts}>Open AI &amp; Billing</button>}
         </div>
       )}
       {m.status === 'failed' && m.fallback && <div className="message-body team-fallback">{m.fallback}</div>}

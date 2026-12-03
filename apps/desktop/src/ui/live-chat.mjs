@@ -130,8 +130,8 @@ export function usageLine(message) {
 }
 
 export const FAILURE_HELP = {
-  not_installed: 'Install the tool and sign in. AI accounts shows how.',
-  not_signed_in: 'Sign in to the tool in a terminal, then try again. AI accounts shows how.',
+  not_installed: 'Install the tool and sign in. AI & Billing shows how.',
+  not_signed_in: 'Sign in to the tool in a terminal, then try again. AI & Billing shows how.',
   not_subscription: 'The tool is signed in with an API key. 0rqestra only uses subscriptions, so nothing was sent.',
   usage_limit: "Your plan's usage limit is reached. It resets after a while, or choose another tool below.",
   timeout: 'No answer in time. Try again.',
@@ -171,7 +171,7 @@ export function runProblem(run, statuses, savedName = '') {
     return null;
   }
   if (!status) return null; // Still checking the subscription tools.
-  if (!status.installed || !status.subscription) return `${name} is not connected right now. Sign in under AI accounts, or choose another AI for this agent.`;
+  if (!status.installed || !status.subscription) return `${name} is not connected right now. Sign in under AI & Billing, or choose another AI for this agent.`;
   return null;
 }
 

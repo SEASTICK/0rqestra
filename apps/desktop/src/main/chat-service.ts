@@ -318,7 +318,7 @@ export class ChatService {
     if (payload.provider === "codex" && !payload.directCommands) throw new Error("Codex needs Run commands enabled to work directly. Enable it in Environment, or turn off Work directly to chat with Codex.");
     if (payload.provider !== AUTO && payload.provider !== "claude" && payload.provider !== "codex") throw new Error("This AI cannot work directly in project files. Turn off Work directly to chat with the selected AI.");
     const pick = directTool(ready, Boolean(this.statusCache), { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }, Boolean(payload.directCommands) && (!payload.directBrowser || payload.provider === "codex"), payload.provider === "claude" || payload.provider === "codex" ? payload.provider : null);
-    if (!pick) throw new Error("Working directly uses Claude Code (or Codex, when Run commands is on). Connect one of them with your subscription in AI accounts.");
+    if (!pick) throw new Error("Working directly uses Claude Code (or Codex, when Run commands is on). Connect one of them with your subscription in AI & Billing.");
     let tool = pick.provider;
     const model = payload.provider === tool && payload.model !== AUTO ? payload.model : null;
     emit(payload.requestId, { type: "routed", provider: tool, model, reason: `${pick.why ? `${pick.why}; ` : ""}works directly in ${path.basename(folder)}${payload.directCommands ? " and runs commands there" : ""}${payload.directBrowser && tool === "claude" ? ", with your Chrome" : ""}` });

@@ -92,7 +92,7 @@ export function checklist({ project, graph, providers, access, runChanges = {} }
     steps.push({ id: 'provider', status: 'done', title: 'Connect Claude Code or Codex', detail: `${ready.map((s) => s.name).join(' and ')} ${ready.length === 1 ? 'is' : 'are'} ready.` });
   } else {
     const known = (providers || []).find((s) => s.installed) || (providers || [])[0];
-    steps.push({ id: 'provider', status: 'todo', title: 'Connect Claude Code or Codex', detail: known ? `${known.name}: ${known.installed ? (known.signedIn ? 'not signed in with a subscription' : 'signed out') : 'not installed'}.` : 'Nothing is connected yet.', action: { kind: 'accounts', label: 'Open AI accounts', provider: known?.provider || null } });
+    steps.push({ id: 'provider', status: 'todo', title: 'Connect Claude Code or Codex', detail: known ? `${known.name}: ${known.installed ? (known.signedIn ? 'not signed in with a subscription' : 'signed out') : 'not installed'}.` : 'Nothing is connected yet.', action: { kind: 'accounts', label: 'Open AI & Billing', provider: known?.provider || null } });
   }
 
   // 3. The team (optional when the user only chats with the Manager).
@@ -123,7 +123,7 @@ export function checklist({ project, graph, providers, access, runChanges = {} }
   else if (run.state === 'plan') Object.assign(task, { status: 'active', detail: 'The Manager made a plan. Check it, then click Start on the plan.', action: { kind: 'scroll', label: 'Show the plan', messageId: run.messageId } });
   else if (run.state === 'unverified') Object.assign(task, { status: 'warn', detail: `“${run.run.goal}” finished, but not every task was reviewed. Add a Code Reviewer to the team and run it again to have it checked.`, action: { kind: 'tree', label: 'Add a reviewer' } });
   else if (run.state === 'failed' || run.state === 'stopped') Object.assign(task, { status: 'warn', detail: `“${run.run.goal}” ${run.state === 'stopped' ? 'was stopped' : 'did not finish'}. The run card says what happened and how to retry.`, action: { kind: 'scroll-run', label: 'Show the run', runId: run.run.id } });
-  else if (!canRun) Object.assign(task, { status: 'blocked', detail: !ready.length ? 'Connect Claude Code or Codex first.' : 'At least one agent needs a working provider before the team can build. Set up the team first.', action: !ready.length ? { kind: 'accounts', label: 'Open AI accounts' } : steps[2].action });
+  else if (!canRun) Object.assign(task, { status: 'blocked', detail: !ready.length ? 'Connect Claude Code or Codex first.' : 'At least one agent needs a working provider before the team can build. Set up the team first.', action: !ready.length ? { kind: 'accounts', label: 'Open AI & Billing' } : steps[2].action });
   else Object.assign(task, { status: 'todo', detail: 'Tell the Manager what to build. It makes a plan, and nothing starts until you click Start.', action: { kind: 'compose', label: 'Describe your first task' }, alt: { kind: 'starter', label: 'Use a starter request' } });
   steps.push(task);
 

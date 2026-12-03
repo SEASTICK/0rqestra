@@ -97,7 +97,7 @@ function AccountSettings({ profile = {} }) {
   </>;
 }
 
-const TABS = [['general', 'General', 'user'], ['account', 'Account', 'user'], ['ai', 'AI & usage', 'refresh'], ['appearance', 'Appearance', 'sun'], ['notifications', 'Notifications', 'bell'], ['updates', 'Updates', 'refresh'], ['about', 'About', 'info']];
+const TABS = [['general', 'General', 'user'], ['account', 'Account', 'user'], ['ai', 'AI & Billing', 'refresh'], ['appearance', 'Appearance', 'sun'], ['notifications', 'Notifications', 'bell'], ['updates', 'Updates', 'refresh'], ['about', 'About', 'info']];
 
 function NotificationSettings() {
   const api = window.orqestra?.notifications;
@@ -148,7 +148,7 @@ export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, name, onNa
               <div className="settings-row"><span><strong>Where your work is kept</strong></span></div>
             </>}
             {tab === 'account' && <AccountSettings profile={profile}/>}
-            {tab === 'ai' && <><h3>AI & usage</h3><h4>Connected AI</h4><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Manage AI accounts</button><h4>Usage left</h4>{usage}</>}
+            {tab === 'ai' && <><h3>AI & Billing</h3><h4>Connected AI</h4><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Open AI & Billing</button><h4>Usage left</h4>{usage}</>}
             {tab === 'appearance' && <>
               <h3>Appearance</h3>
               <div className="theme-cards" role="radiogroup" aria-label="Theme">
@@ -196,7 +196,7 @@ export function HelpDialog({ onClose }) {
           <ul>
             <li>Talk only to the <strong>Manager</strong> in the chat. It hands the work to the agents in your tree.</li>
             <li>Open the tree to shape your team. <strong>+</strong> beside an agent adds a connected agent below it.</li>
-            <li>Connect <strong>Claude Code</strong> or <strong>Codex</strong> under AI accounts, then choose it for your Manager below the message box.</li>
+            <li>Connect <strong>Claude Code</strong> or <strong>Codex</strong> under AI & Billing, then choose it for your Manager below the message box.</li>
             <li>When the Manager proposes a plan, nothing runs until you press <strong>Start</strong>. The team's progress shows in the chat.</li>
           </ul>
           <h3>Keyboard</h3>
