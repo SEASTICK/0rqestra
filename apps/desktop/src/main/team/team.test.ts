@@ -443,3 +443,12 @@ describe("two AIs build side by side", () => {
     expect(working.map((e) => e.agentId)).toEqual(["b1", "b1"]);
   });
 });
+
+describe("Gemini, Copilot and Kimi as builders", () => {
+  it("get less of the project in the first prompt, so it fits on their command line", async () => {
+    const { contextBudget } = await import("./runner.js");
+    expect(contextBudget([{ tool: "claude" }, { tool: "codex" }], 60_000)).toBe(60_000);
+    expect(contextBudget([{ tool: "claude" }, { tool: "kimi" }], 60_000)).toBe(14_000);
+    expect(contextBudget([{ tool: "copilot" }], 8_000)).toBe(8_000);
+  });
+});

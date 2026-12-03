@@ -484,22 +484,23 @@ export function firstModel(status) {
 
 // The tool for the n-th agent of a role: the role's preferred tool first, then the other, in turn, so a
 // role with several agents has some on each tool and the Manager can pick per task.
+// The nth agent of a role (0 first) goes on the role's preferred tool, the next ones on the other tools in order, so
+// agents with the same role run on different AIs before any AI gets a second one.
 function toolFor(role, ready, nth) {
   const preferred = ready.find((t) => t.provider === PREFERRED_TOOL[role]) || ready[0];
-  const others = ready.filter((t) => t !== preferred);
-  return nth % 2 === 0 || !others.length ? preferred : others[(Math.floor(nth / 2)) % others.length];
+  const order = [preferred, ...ready.filter((t) => t !== preferred)];
+  return order[nth % order.length];
 }
 
-// Gemini is not given to agents automatically while Claude Code or Codex is connected: the team's markup (plans,
-// files, reviews) is proven on those two. Gemini is then one the user chooses for an agent (for example a
-// reader of long documents). When Gemini is the only tool, every agent runs on it.
-// Add AI connections are never given to agents automatically either: one may be billed per use, so the user
-// chooses it for an agent (Add AI's Use for, or the agent editor).
+// Claude Code and Codex come first: the team's markup (plans, files, reviews) is proven on them. Gemini, Copilot and
+// Kimi come after them, so they become the extra agents (a third builder, a second reviewer) and work alongside; when
+// one of them is the only tool, every agent runs on it.
+// Add AI connections are never given to agents automatically: one may be billed per use, so the user chooses it for an
+// agent (Add AI's Use for, or the agent editor).
 export function teamTools(statuses) {
   const ready = readyProviders(statuses).filter((s) => !isConnectionId(s.provider));
-  // Text-only tools (Gemini, Copilot, Kimi) and Add AI connections are chosen by the user for an agent, not given out automatically.
-  const core = ready.filter((s) => !['gemini', 'copilot', 'kimi'].includes(s.provider));
-  return core.length ? core : ready;
+  const text = ['gemini', 'copilot', 'kimi'];
+  return [...ready.filter((s) => !text.includes(s.provider)), ...ready.filter((s) => text.includes(s.provider))];
 }
 
 export function autoTeam(graph, statuses) {
@@ -1045,6 +1046,9 @@ function stepOf(tasks) {
 }
 
 // The most tasks of one role that can run at the same time.
+// As many as the team runs at the same time (runner DEFAULT_LIMITS.maxParallel).
+export const MAX_SIDE_BY_SIDE = 4;
+
 export function parallelWidth(tasks, role) {
   const depth = stepOf(tasks);
   const depthOf = (t) => depth.get(t.id) ?? 0;
@@ -1063,10 +1067,10 @@ export function teamForPlan(graph, plan, statuses, makeId = (i) => `a${Date.now(
     }
   }
   // Tasks of one role that can run at the same time get one agent each, on different AIs (up to the connected
-  // tools, at most 3), so the AIs work side by side instead of one AI taking every task of its role.
+  // tools, at most MAX_SIDE_BY_SIDE), so the AIs work side by side instead of one AI taking every task of its role.
   const tools = teamTools(statuses).length;
   for (const role of TEAM_ROLES) {
-    const want = Math.min(parallelWidth(plan?.tasks || [], role), tools, 3);
+    const want = Math.min(parallelWidth(plan?.tasks || [], role), tools, MAX_SIDE_BY_SIDE);
     const have = wanted.filter((w) => w.role === role).length + nodes.filter((n) => n.role === role && !madeByApp(n) && !wanted.some((w) => w.role === role && String(n.name).toLowerCase() === w.name.toLowerCase())).length;
     const base = wanted.find((w) => w.role === role)?.name || role;
     for (let k = have + 1; k <= want; k += 1) {

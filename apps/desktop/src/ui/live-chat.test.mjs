@@ -803,15 +803,18 @@ describe('Gemini as the third tool', () => {
     expect(m).toMatchObject({ provider: 'gemini', providerName: 'Gemini', model: 'flash' });
   });
 
-  it('is not given to agents automatically while Claude Code or Codex is connected, but is when it is the only tool', () => {
-    expect(teamTools(all).map((s) => s.provider)).toEqual(['claude', 'codex']);
+  it('becomes an extra agent after Claude Code and Codex, and runs every agent when it is the only tool', () => {
+    expect(teamTools(all).map((s) => s.provider)).toEqual(['claude', 'codex', 'gemini']);
     const { graph: team } = autoTeam(graph, all);
-    expect(team.nodes.every((n) => n.agent?.tool !== 'gemini')).toBe(true);
-    expect(new Set(team.nodes.map((n) => n.agent?.tool))).toEqual(new Set(['claude', 'codex']));
+    const tool = (id) => team.nodes.find((n) => n.id === id).agent?.tool;
+    // Builders: the first on Codex, the second on Claude, the third on Gemini, then round again.
+    expect(['b1', 'b2', 'b3', 'b4'].map(tool)).toEqual(['codex', 'claude', 'gemini', 'codex']);
+    expect(tool('r')).toBe('claude');
     expect(usesOneTool({ nodes: team.nodes.map((n) => ({ ...n, agent: { tool: 'claude', model: null } })) }, all)).toBe(true);
-    expect(mixTeam(team, all).graph.nodes.every((n) => n.agent?.tool !== 'gemini')).toBe(true);
     const alone = autoTeam(graph, [status('gemini', 'Gemini CLI')]).graph;
     expect(alone.nodes.every((n) => n.agent?.tool === 'gemini')).toBe(true);
+    // Copilot and Kimi the same way, after Gemini; Add AI connections are never given out automatically.
+    expect(teamTools([status('kimi', 'Kimi'), status('copilot', 'Copilot'), status('claude', 'Claude Code')]).map((s) => s.provider)).toEqual(['claude', 'kimi', 'copilot']);
   });
 
   it('shows Gemini in the usage list without made-up numbers', () => {
@@ -934,6 +937,10 @@ describe('several AIs work at the same time', () => {
     // The Manager named Skribent for both side-by-side tasks: the second one is spread, so Skribent 2 can take it.
     const named = teamForPlan({ nodes: [manager], edges: [] }, { ...plan, tasks: plan.tasks.map((x) => ({ ...x, agent: 'Skribent' })) }, [ready('claude'), ready('codex')], () => `y${i++}`);
     expect(named.plan.tasks.map((x) => x.agent ?? null)).toEqual(['Skribent', null, 'Skribent']);
+    // Three side-by-side tasks with Kimi connected too: Kimi becomes the third builder.
+    const three = { ...plan, tasks: [t('a', 'Builder'), t('b', 'Builder'), t('c', 'Builder')] };
+    const withKimi = teamForPlan({ nodes: [manager], edges: [] }, three, [ready('claude'), ready('codex'), ready('kimi')], () => `k${i++}`);
+    expect(withKimi.graph.nodes.filter((n) => n.role === 'Builder').map((n) => n.agent?.tool).sort()).toEqual(['claude', 'codex', 'kimi']);
     // With one AI connected, one builder is enough: it can do the tasks itself.
     const one = teamForPlan({ nodes: [manager], edges: [] }, plan, [ready('claude')], () => `x${i++}`);
     expect(one.graph.nodes.filter((n) => n.role === 'Builder')).toHaveLength(1);

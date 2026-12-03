@@ -84,7 +84,7 @@ export interface Limits {
 export const OUTPUT_CHARS = 12_000;
 export const OUTPUT_EVERY_MS = 400;
 
-export const DEFAULT_LIMITS: Limits = { maxCalls: 25, maxAttempts: 3, maxParallel: 3, contextChars: 60_000 };
+export const DEFAULT_LIMITS: Limits = { maxCalls: 25, maxAttempts: 3, maxParallel: 4, contextChars: 60_000 };
 // A panel task: more rounds, and room for every reviewer's request in each of them.
 export const PANEL_ROUNDS = 4;
 
@@ -306,12 +306,16 @@ export class TeamRun {
     if (workers[0]) this.workingOn.set(task.id, workers[0].id);
     // A direct request (no plan, no handoff) may touch any file, so its agent reads the project (up to the limit).
     const existing = task.open ? listFiles(workspace) : [];
-    const openContext = task.open ? readFiles(workspace, existing, this.limits.contextChars) : [];
+    // Gemini, Copilot and Kimi take the prompt on the command line, which holds less: an agent that may do this task on
+    // one of them gets less of the project in its first prompt (the rest when it asks, like any agent).
+    const tries = task.panel ? Math.max(this.limits.maxAttempts, PANEL_ROUNDS) : this.limits.maxAttempts;
+    const budget = contextBudget(workers.slice(0, tries), this.limits.contextChars);
+    const openContext = task.open ? readFiles(workspace, existing, budget) : [];
     // The handoff, with its references resolved now that the tasks before it have finished. A
     // reference that cannot be resolved stops the task here: no agent is asked without it.
     // A discovery task may get files from the code graph as references first (no model call).
     await this.useGraph(task, workers[0]);
-    const resolved = resolveHandoff(plan, task, workspace, this.outputs, this.limits.contextChars);
+    const resolved = resolveHandoff(plan, task, workspace, this.outputs, budget);
     this.addGraphSource(task, resolved);
     this.addResearchedFiles(task, resolved);
     if (resolved.problems.length) {
@@ -719,7 +723,7 @@ export class TeamRun {
         resolved.provided.push(await this.computerNeed(task, worker, { ...need, kind: "computer" }));
         continue;
       }
-      const r = resolveNeed(plan, task, need, workspace, briefs, this.limits.contextChars);
+      const r = resolveNeed(plan, task, need, workspace, briefs, contextBudget([worker], this.limits.contextChars));
       if (r.kind === "provided") resolved.provided.push(`You asked for ${r.label}${need.why ? ` (${need.why})` : ""}:\n${r.content}`);
       else if (r.kind === "refused") {
         resolved.provided.push(`Not given: ${r.message}${need.kind === "question" || need.kind === "finding" ? " Do not ask this again: decide it yourself with the facts you have, state your assumption under \"unresolved\" in your brief, and deliver." : ""}`);
@@ -908,6 +912,13 @@ export function freeFirst(workers: TeamAgent[], task: PlanTask, busy: Set<string
   if (!first || task.agent || task.open || !busy.has(first.id)) return workers;
   const free = workers.find((w) => !busy.has(w.id) && w.ready !== false && !exhausted.has(w.tool));
   return free ? [free, ...workers.filter((w) => w.id !== free.id)] : workers;
+}
+
+// Tools that take the prompt on the command line (about 24 000 characters on Windows) instead of on stdin.
+export const SHORT_PROMPT_TOOLS = new Set(["gemini", "copilot", "kimi"]);
+export const SHORT_CONTEXT_CHARS = 14_000;
+export function contextBudget(workers: { tool: string }[], full: number): number {
+  return workers.some((w) => SHORT_PROMPT_TOOLS.has(w.tool)) ? Math.min(full, SHORT_CONTEXT_CHARS) : full;
 }
 
 export function balanceWorkers(workers: TeamAgent[], left: Partial<Record<string, number>>): { workers: TeamAgent[]; note: string | null } {
