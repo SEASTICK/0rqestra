@@ -22,7 +22,7 @@ export function clampRatio(ratio) {
   return Math.min(RATIO_MAX, Math.max(RATIO_MIN, r));
 }
 
-export const defaultLayout = () => ({ view: 'chat', chatRatio: DEFAULT_RATIO, navOpen: true });
+export const defaultLayout = () => ({ view: 'split', chatRatio: DEFAULT_RATIO, navOpen: true });
 
 // Reads the saved layout. Anything missing or malformed falls back to the default for that field.
 export function readLayout(storage) {

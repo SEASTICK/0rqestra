@@ -9,10 +9,10 @@ const memory = (entries = {}) => ({
 const blocked = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
 
 describe('pane layout storage', () => {
-  it('defaults to chat, the default split and an open sidebar', () => {
-    expect(readLayout(memory())).toEqual({ view: 'chat', chatRatio: DEFAULT_RATIO, navOpen: true });
-    expect(readLayout(blocked)).toEqual({ view: 'chat', chatRatio: DEFAULT_RATIO, navOpen: true });
-    expect(readLayout(null)).toEqual({ view: 'chat', chatRatio: DEFAULT_RATIO, navOpen: true });
+  it('defaults to the split view, the default split and an open sidebar', () => {
+    expect(readLayout(memory())).toEqual({ view: 'split', chatRatio: DEFAULT_RATIO, navOpen: true });
+    expect(readLayout(blocked)).toEqual({ view: 'split', chatRatio: DEFAULT_RATIO, navOpen: true });
+    expect(readLayout(null)).toEqual({ view: 'split', chatRatio: DEFAULT_RATIO, navOpen: true });
   });
 
   it('round-trips a saved layout', () => {
@@ -22,8 +22,8 @@ describe('pane layout storage', () => {
   });
 
   it('ignores malformed fields one by one', () => {
-    expect(readLayout(memory({ [LAYOUT_KEY]: '{not json' }))).toEqual({ view: 'chat', chatRatio: DEFAULT_RATIO, navOpen: true });
-    expect(readLayout(memory({ [LAYOUT_KEY]: JSON.stringify({ view: 'grid', chatRatio: 'wide', navOpen: 'no' }) }))).toEqual({ view: 'chat', chatRatio: DEFAULT_RATIO, navOpen: true });
+    expect(readLayout(memory({ [LAYOUT_KEY]: '{not json' }))).toEqual({ view: 'split', chatRatio: DEFAULT_RATIO, navOpen: true });
+    expect(readLayout(memory({ [LAYOUT_KEY]: JSON.stringify({ view: 'grid', chatRatio: 'wide', navOpen: 'no' }) }))).toEqual({ view: 'split', chatRatio: DEFAULT_RATIO, navOpen: true });
     expect(readLayout(memory({ [LAYOUT_KEY]: JSON.stringify({ view: 'split', chatRatio: 4 }) }))).toEqual({ view: 'split', chatRatio: 0.9, navOpen: true });
   });
 
