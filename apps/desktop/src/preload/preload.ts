@@ -3,6 +3,10 @@ import { contextBridge, ipcRenderer } from "electron";
 // Sandboxed preloads cannot require local modules, so channel names and the flag are repeated here.
 contextBridge.exposeInMainWorld("orqestra", {
   getAppInfo: () => ipcRenderer.invoke("app:get-info"),
+  notifications: {
+    settings: () => ipcRenderer.invoke("notifications:settings"),
+    save: (replies: boolean) => ipcRenderer.invoke("notifications:save", replies),
+  },
   // App updates (main/update/index.ts). The page receives state messages and can only ask for a
   // check or answer the "Restart now / Later" question; the main process decides everything else.
   updates: {

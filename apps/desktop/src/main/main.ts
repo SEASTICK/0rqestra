@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, ipcMain, Menu, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, nextZoom, ZOOM_MAX, ZOOM_MIN, zoomShortcut, type SenderInfo } from "./security";
 import { runSmoke } from "./smoke";
+import { registerNotificationIpc } from "./notifications-ipc";
 import { registerUpdateIpc, startUpdater } from "./update";
 import { setWorkFolder, createAdapters, registerChatIpc } from "./chat-ipc";
 import { registerTeamIpc } from "./team/team-ipc";
@@ -127,6 +128,8 @@ ipcMain.handle("app:get-info", (event) => {
   };
 });
 
+if (process.platform === "win32") app.setAppUserModelId("dev.orqestra.desktop");
+const replyNotifications = registerNotificationIpc(isFromMainWindow, () => mainWindow);
 registerUpdateIpc(isFromMainWindow);
 // Add AI: API providers and the user's own LLMs, beside the subscription tools.
 const connections = createConnectionService();
@@ -134,7 +137,7 @@ const providerAdapters = { ...createAdapters(), connections };
 registerCapabilitiesIpc(isFromMainWindow, () => mainWindow);
 // Teams is registered after chat; the Manager reads "Team right now" through this late binding.
 let teamNow: (projectId: string) => string | null = () => null;
-const chatService = registerChatIpc(isFromMainWindow, () => mainWindow, providerAdapters, (projectId) => teamNow(projectId));
+const chatService = registerChatIpc(isFromMainWindow, () => mainWindow, providerAdapters, (projectId) => teamNow(projectId), replyNotifications);
 registerConnectionsIpc(isFromMainWindow, connections, () => chatService.invalidate());
 registerAccountsIpc(isFromMainWindow, () => mainWindow, providerAdapters, () => chatService.invalidate());
 const teams = registerTeamsIpc(isFromMainWindow, () => mainWindow);

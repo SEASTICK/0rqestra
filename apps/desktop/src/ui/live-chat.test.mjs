@@ -995,3 +995,20 @@ describe('wantsTeam', () => {
     expect(wantsTeam('kör testerna')).toBe(false);
   });
 });
+
+import { teamChangeText } from './live-chat.mjs';
+describe('the chat says how the team changed for this work, and why', () => {
+  it('lists who joined with the reason and the AI, and who left', () => {
+    const before = { nodes: [{ id: 'm', role: 'Manager', name: 'Manager' }, { id: 'p', role: 'Planner', name: 'The architect' }, { id: 'b', role: 'Builder', name: 'Code builder', agent: { tool: 'codex' } }] };
+    const after = { nodes: [before.nodes[0], before.nodes[2], { id: 't', role: 'Tester', name: 'Testaren', agent: { tool: 'claude' } }] };
+    const plan = { team: [{ role: 'Tester', name: 'Testaren', why: 'Appen räknar poäng' }] };
+    expect(teamChangeText(before, after, plan)).toBe('The team for this work:\n+ Testaren (Tester, Claude Code): Appen räknar poäng\n− The architect (Planner): not needed for this work');
+    expect(teamChangeText(before, before, plan)).toBeNull();
+  });
+
+  it('keeps the reason for each agent in the plan team, and up to 8 agents', () => {
+    const team = planTeam(Array.from({ length: 10 }, (_, i) => ({ role: 'Builder', name: `Byggare ${i + 1}`, why: `Del ${i + 1}` })));
+    expect(team).toHaveLength(8);
+    expect(team[0]).toEqual({ role: 'Builder', name: 'Byggare 1', why: 'Del 1' });
+  });
+});

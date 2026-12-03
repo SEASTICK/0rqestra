@@ -141,3 +141,17 @@ describe("the Manager chooses the model for each task", () => {
     expect(text).toContain("Models you can choose per task: Codex: gpt-6.2-sol, gpt-6.2-mini.");
   });
 });
+
+describe("the Manager fits the team to the work", () => {
+  it("reads up to 8 agents with a reason for each, and tells the Manager when to add a Tester, Debugger or Security Reviewer", async () => {
+    const { parseTeam } = await import("./plan.js");
+    const { TEAM_RULES } = await import("../providers/history.js");
+    const team = parseTeam([...Array.from({ length: 9 }, (_, i) => ({ role: "Builder", name: `B${i}`, why: "  part   of it " })), { role: "Wizard", name: "X" }]);
+    expect(team).toHaveLength(8);
+    expect(team[0]).toEqual({ role: "Builder", name: "B0", why: "part of it" });
+    expect(TEAM_RULES).toMatch(/2 to 8 agents/);
+    expect(TEAM_RULES).toMatch(/Security Reviewer when the work touches sign-in/);
+    expect(TEAM_RULES).toMatch(/Debugger when .* last run failed/);
+    expect(TEAM_RULES).toMatch(/Change the team when the work changes/);
+  });
+});
