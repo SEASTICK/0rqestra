@@ -26,7 +26,7 @@ export function CanvasImport({ project, Icon, notify, onClose }) {
   useEffect(() => api?.onProgress?.((p) => { if (p?.projectId === project.id) setProgress(p); }), [project.id]);
 
   const shown = useMemo(() => (items || []).filter((i) => !query.trim() || `${i.name} ${i.folder || ''}`.toLowerCase().includes(query.trim().toLowerCase())), [items, query]);
-  if (!api) return <div><h2 id="dialog-title">Add from Canvas</h2><p className="dialog-description">This works in the installed app.</p></div>;
+  if (!api) return <div><h2 id="dialog-title">Add from Canvas</h2></div>;
 
   const pickCourse = (c) => run(async () => { setCourse(c); setItems(null); setChosen(new Set()); const list = await api.items(c.id); setItems(list); setChosen(new Set(list.map((i) => i.key))); });
   const toggle = (key) => setChosen((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; });
@@ -48,7 +48,7 @@ export function CanvasImport({ project, Icon, notify, onClose }) {
             <label>Canvas address<input value={base} onChange={(e) => setBase(e.target.value)} placeholder="chalmers.instructure.com" required/></label>
             <label>Access token<input type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" required/></label>
           </div>
-          {!status.keptOnDisk && <p className="form-note">This computer has no key store for secrets, so the token is kept only until the app closes.</p>}
+          {!status.keptOnDisk && <p className="form-note">Kept only until the app closes.</p>}
           <div className="dialog-footer"><button className="button" type="button" onClick={onClose}>Cancel</button><button className="button primary-button" type="submit" disabled={busy || !token.trim()}>{busy ? 'Connecting…' : 'Connect'}</button></div>
         </form>
       ) : !course ? (
@@ -61,7 +61,7 @@ export function CanvasImport({ project, Icon, notify, onClose }) {
       ) : (
         <>
           <p className="dialog-description"><button type="button" className="provider-text-link" onClick={() => { setCourse(null); setItems(null); }}>← Courses</button> <strong>{course.name}</strong>. Saved in the project's folder under canvas/. Assignments are saved as text.</p>
-          {!items ? <p className="dialog-description">Reading the course's files…</p> : <>
+          {!items ? <p className="agent-muted">Loading…</p> : <>
             <div className="canvas-tools">
               <input className="canvas-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search files" aria-label="Search files"/>
               <button type="button" className="button" onClick={() => setChosen(new Set(shown.map((i) => i.key)))}>Select all</button>

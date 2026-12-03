@@ -37,7 +37,7 @@ function Invite({ api, friend, view, projects, notify, onView, onDone }) {
     notify?.(`Invitation sent to ${label}.`);
     onDone();
   });
-  if (projects.length === 0) return <div className="fr-invite"><p className="fr-muted">You have no projects yet. Create one in the sidebar, then invite {label} to it.</p><button type="button" className="fr-secondary" onClick={onDone}>Close</button></div>;
+  if (projects.length === 0) return <div className="fr-invite"><p className="fr-muted">No projects yet.</p><button type="button" className="fr-secondary" onClick={onDone}>Close</button></div>;
   return (
     <div className="fr-invite">
       <label className="fr-field">Invite {label} to
@@ -144,7 +144,7 @@ function AddFriendDialog({ api, onView, onClose, onRespond }) {
           </label>
           <button type="submit" className="fr-secondary" disabled={pending || !USERNAME_RULE.test(clean)}>Find</button>
         </form>
-        <p className="fr-muted">Their exact username, with or without the @. Email addresses stay private.</p>
+        
         {found && (
           <div className="fr-candidate">
             <Avatar person={found}/>
@@ -245,7 +245,7 @@ export function FriendsPage({ view, onView: setView, onBack, notify, projects = 
         {!api ? <div className="simulated-notice" role="note"><strong>Preview</strong><h2>Friends works in the installed app.</h2></div>
           : !view ? <p className="provider-line">Loading…</p>
           : view.status === 'unconfigured' ? <div className="provider-card teams-card"><h2>Friends is not available in this build</h2><p className="provider-line">{view.configProblem || 'This build has no 0rqestra server.'}</p></div>
-          : view.status !== 'signed_in' ? <div className="provider-card teams-card">{view.serverProblem && <div className="setup-error" role="alert"><span>{view.serverProblem}</span></div>}<p className="provider-line">Friends needs your 0rqestra account.</p><AccountForms api={api} view={view} onView={onView} initialStep="sign_in"/></div>
+          : view.status !== 'signed_in' ? <div className="provider-card teams-card">{view.serverProblem && <div className="setup-error" role="alert"><span>{view.serverProblem}</span></div>}<AccountForms api={api} view={view} onView={onView} initialStep="sign_in"/></div>
           : <div className="provider-card teams-card">{view.needsUsername ? <UsernameForm api={api} view={view} onView={onView}/> : <p className="provider-line">Loading your account…</p>}</div>}
       </section>
     );

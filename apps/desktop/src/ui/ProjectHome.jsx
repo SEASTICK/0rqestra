@@ -9,33 +9,26 @@ export function ProjectHome({ project, chats, agents, linked, unlinked, Icon, re
     <section className="project-home" aria-label={`${project.name} project`}>
       <header className="project-home-head">
         <div>
-          <div className="eyebrow">YOUR PROJECT</div>
           <h1>{project.name}</h1>
-          <p className="project-home-sub">
-            {agents === 1 ? 'The Manager is ready.' : `The Manager and ${agents - 1} ${agents === 2 ? 'agent' : 'agents'} are ready.`}
-            {linked ? ` Shared with ${linked.team.name}${members ? ` · ${members} ${members === 1 ? 'member' : 'members'}` : ''}.` : ''}
-          </p>
         </div>
       </header>
       <div className="project-home-actions">
         <button type="button" className="button primary-button" onClick={onNewChat}><Icon name="plus" size={14} /> New chat</button>
         <button type="button" className="button" onClick={onTree}><Icon name="tree" size={14} /> Team tree</button>
-        <button type="button" className="button" title="Who can see and change this project" onClick={onAccess}><Icon name="user" size={14} /> Access{members ? <span className="count-badge">{members}</span> : null}</button>
+        <button type="button" className="button" onClick={onAccess}><Icon name="user" size={14} /> Share{members ? <span className="count-badge">{members}</span> : null}</button>
         {linked && <button type="button" className="button" title={`Chat with ${linked.team.name} about this project`} onClick={onGroupChat}><Icon name="chat" size={14} /> Group chat</button>}
       </div>
       {waiting && <div className="project-home-shared" role="note">
         <strong>You joined {waiting.project.name}</strong>
-        <span>Connect it to start working together: the group chat, checklist and what each of you works on.</span>
         <button type="button" className="button primary-button" onClick={() => teamsApi?.linkWithoutCheckout(waiting.project.id, project.id).then(onTeamsView).catch((e) => notify?.(e?.message || 'Could not connect the project.'))}>Connect</button>
       </div>}
       {unlinked.length > 0 && <div className="project-home-shared" role="note">
         <strong>{unlinked.length === 1 ? `${unlinked[0].project.name} is shared with you` : 'Projects are shared with you'}</strong>
-        <span>{unlinked.map((u) => u.project.name).join(', ')}. Add it to your projects to work in it together.</span>
         <button type="button" className="button" onClick={() => onLink(unlinked[0])}>Add to my projects</button>
       </div>}
       <h2 className="project-home-heading">Chats</h2>
       {chats.length === 0
-        ? <p className="project-home-empty">No chats yet. Start one with New chat and the Manager plans the work.</p>
+        ? <p className="project-home-empty">No chats yet.</p>
         : <ul className="project-home-chats">{chats.map((c) => (
           <li key={c.id} className={c.current ? 'is-current' : ''}>
             <button type="button" className="project-home-chat" title={c.title} onClick={() => onOpenChat(c.id)}>

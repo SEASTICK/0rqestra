@@ -6,10 +6,10 @@ const card = (over) => ({ ...base, ...over });
 
 describe('AI accounts cards', () => {
   it('gives each state one clear main action', () => {
-    expect(mainAction(card({ setup: 'missing' }))).toEqual({ kind: 'install', label: 'Install Claude Code' });
+    expect(mainAction(card({ setup: 'missing' }))).toEqual({ kind: 'install', label: 'Install' });
     expect(mainAction(card({ setup: 'signed_out', installed: true }))).toEqual({ kind: 'signIn', label: 'Sign in' });
-    expect(mainAction(card({ setup: 'api_key', provider: 'codex', name: 'Codex' }))).toEqual({ kind: 'signIn', label: 'Sign in with your ChatGPT plan' });
-    expect(mainAction(card({ setup: 'signed_in' }))).toEqual({ kind: 'test', label: 'Test connection' });
+    expect(mainAction(card({ setup: 'api_key', provider: 'codex', name: 'Codex' }))).toEqual({ kind: 'signIn', label: 'Sign in' });
+    expect(mainAction(card({ setup: 'signed_in' }))).toEqual({ kind: 'test', label: 'Test' });
     expect(mainAction(card({ setup: 'failed', lastTest: { ok: false } }))).toEqual({ kind: 'test', label: 'Test again' });
     expect(mainAction(card({ setup: 'failed', checkFailed: true }))).toEqual({ kind: 'refresh', label: 'Check again' });
     expect(mainAction(card({ setup: 'missing', activity: { kind: 'installing', startedAt: 0, log: [] } })).kind).toBe('cancel');
@@ -18,9 +18,9 @@ describe('AI accounts cards', () => {
 
   it('shows four distinct states and the API-key case apart', () => {
     const badges = ['missing', 'signed_out', 'signed_in', 'failed'].map((setup) => badgeFor(card({ setup })).badge);
-    expect(badges).toEqual(['CLI missing', 'Installed · signed out', 'Signed in', 'Connection failed']);
+    expect(badges).toEqual(['Not installed', 'Not signed in', 'Signed in', 'Not working']);
     expect(badgeFor(card({ setup: 'signed_in', lastTest: { ok: true } })).badge).toBe('Connected');
-    expect(badgeFor(card({ setup: 'api_key' })).badge).toBe('Signed in with an API key');
+    expect(badgeFor(card({ setup: 'api_key' })).badge).toBe('API key');
     expect(stateLine(card({ setup: 'api_key', authMethod: 'api_key' }))).toContain('never uses API keys');
     expect(stateLine(card({ setup: 'signed_in', plan: 'max' }))).toContain('max Claude subscription');
   });
@@ -35,8 +35,8 @@ describe('AI accounts cards', () => {
 
   it('describes progress and where the tool came from', () => {
     expect(elapsed(83_400)).toBe('1:23');
-    expect(activityText(card({ activity: { kind: 'installing' } }))).toContain("Anthropic's official installer");
-    expect(activityText(card({ activity: { kind: 'waiting_sign_in' } }))).toContain('updates by itself');
+    expect(activityText(card({ activity: { kind: 'installing' } }))).toBe('Installing…');
+    expect(activityText(card({ activity: { kind: 'signing_in', link: 'https://github.com/login/device', code: 'AB12-CD34' } }))).toContain('code');
     expect(subtitle(card({}))).toBe('Official tool from Anthropic');
     expect(subtitle(card({ installed: true, version: '2.1.400', source: 'winget' }))).toBe('Claude Code · version 2.1.400 · WinGet');
   });

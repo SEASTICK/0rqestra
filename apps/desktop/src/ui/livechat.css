@@ -130,6 +130,10 @@
 .signin-paste{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--shell-muted)}
 .signin-paste div{display:flex;gap:8px}
 .signin-paste input{flex:1;min-width:0;padding:7px 9px;border-radius:7px;border:1px solid var(--shell-line);background:var(--shell-card);color:var(--shell-text);font:inherit}
+.setup-error-line{color:light-dark(#9a2a2a,#f2b8b8)}
+.setup-more{display:flex;flex-direction:column;gap:8px;align-items:flex-start;padding-top:4px;border-top:1px solid var(--shell-line)}
+.setup-more .setup-fallback{align-self:stretch}
+.setup-more-button{margin-left:auto}
 .setup-error{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-radius:10px;font-size:12px;line-height:1.5;background:light-dark(#fdf1f1,#2e1b1b);color:light-dark(#7a2121,#f2b8b8)}
 .setup-actions{display:flex;flex-wrap:wrap;gap:8px}
 .setup-fallback{font-size:12px;color:var(--shell-muted)}
@@ -270,6 +274,8 @@
 .product-node:focus-visible{outline:2px solid light-dark(#444444, #b6b6b6);outline-offset:3px}
 .product-node .node-heading{padding-bottom:8px}
 .product-avatar{background:light-dark(#f1f1f1, #3a3a3a);color:light-dark(#333333, #d0d0d0);border:1px solid light-dark(#e4e4e4, #474747)}
+.product-progress{position:absolute;left:12px;right:12px;bottom:36px;height:3px;border-radius:2px;background:light-dark(#ececec,#3a3a3a);overflow:hidden;z-index:1}
+.product-progress i{display:block;height:100%;border-radius:2px;background:#3b6cf6;transition:width .6s ease}
 .product-thumb{position:relative;height:56px;margin:0 12px 9px;border:1px solid light-dark(#e6e6e6, #444444);border-radius:7px;overflow:hidden;background:#ffffff}
 .product-thumb iframe{position:absolute;top:0;left:0;width:990px;height:280px;border:0;transform:scale(.2);transform-origin:0 0;pointer-events:none;background:#ffffff}
 .product-node .node-bottom{margin-top:auto}
@@ -1025,3 +1031,5 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .fr-note-meta{font-size:12px;color:var(--shell-muted);display:flex;flex-wrap:wrap;gap:4px;align-items:center}
 .fr-note-meta strong{color:var(--shell-text)}
 .fr-note-body{margin:0;font-size:13.5px;white-space:pre-wrap;overflow-wrap:anywhere}
+
+.run-more { padding: 4px 18px 0; }

@@ -51,13 +51,13 @@ export function ImportChats({ Icon, onClose, onImport, onFile }) {
       onImport(picked);
     } catch (e) { setError(errorText(e)); setBusy(false); }
   };
-  if (!api) return <div><h2 id="dialog-title">Import chat</h2><p className="dialog-description">This works in the installed app.</p></div>;
+  if (!api) return <div><h2 id="dialog-title">Import chat</h2></div>;
   const mismatch = lib && source && SOURCES.some((s) => s.id === source) && lib.source !== source;
   return <div className="import-chats">
     <div className="dialog-heading"><span className="dialog-icon"><Icon name="upload" size={21}/></span><button className="icon-button" type="button" aria-label="Close import" onClick={onClose}><Icon name="close"/></button></div>
     <h2 id="dialog-title">Import chat</h2>
     {!lib && <>
-      <p className="dialog-description">Bring a chat from another AI into 0rqestra and continue it here. Where is it from?</p>
+      
       <div className="import-sources" role="radiogroup" aria-label="Where the chats come from">
         {SOURCES.map((s) => <button key={s.id} type="button" role="radio" aria-checked={source === s.id} className={source === s.id ? 'is-on' : ''} onClick={() => setSource(s.id)}><strong>{s.name}</strong><small>From your data export</small></button>)}
         <button type="button" role="radio" aria-checked={source === 'file'} className={source === 'file' ? 'is-on' : ''} onClick={() => setSource('file')}><strong>A file</strong><small>A chat saved from 0rqestra (.md)</small></button>
@@ -70,7 +70,7 @@ export function ImportChats({ Icon, onClose, onImport, onFile }) {
       </div>)}
       {source === 'file' && <div className="import-how">
         <strong>A chat from 0rqestra</strong>
-        <small>Choose a .md file made with “Export this chat”, or any Markdown with “## You” and “## Assistant” headings.</small>
+        
         <div className="setup-actions"><button type="button" className="button primary-button" onClick={() => file.current?.click()}>Choose the file</button></div>
         <input ref={file} type="file" hidden accept=".md,.markdown,.txt" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onFile(f); }}/>
       </div>}
