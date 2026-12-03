@@ -1,20 +1,27 @@
 #!/usr/bin/env node
 // Sets the release version and the channel identity before a release build.
-//   node tools/releasing/prepare-release.mjs <stable|test> <X.Y.Z> [repository-root]
+//   node tools/releasing/prepare-release.mjs <stable|test|commercial> <X.Y.Z> [repository-root]
 // A test build gets its own name, app id, and update address, so it installs next to the real app
 // and only ever follows the test channel.
+// A commercial build is the customer app "Orqestra": its own name, app id, user-data folder and update
+// address (/commercial), and app-flavor.json says "commercial", so it behaves as a new customer's app. Its
+// backend is COMMERCIAL_SUPABASE_URL and COMMERCIAL_SUPABASE_PUBLISHABLE_KEY when set (a separate Supabase
+// project); without them it uses the same backend as Orqestra Dev, and says so here.
+// stable and test stay "Orqestra Dev": the app as it is, with its data, id and updates unchanged.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson, VERSION_PATTERN, writeJson } from "./lib.mjs";
 
 const [channel, version, rootArg] = process.argv.slice(2);
-if (!["stable", "test"].includes(channel) || !VERSION_PATTERN.test(version ?? "")) {
-  console.error("usage: prepare-release.mjs <stable|test> <X.Y.Z> [repository-root]");
+if (!["stable", "test", "commercial"].includes(channel) || !VERSION_PATTERN.test(version ?? "")) {
+  console.error("usage: prepare-release.mjs <stable|test|commercial> <X.Y.Z> [repository-root]");
   process.exit(2);
 }
 const root = rootArg ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const pkgPath = path.join(root, "apps/desktop/package.json");
 const configPath = path.join(root, "apps/desktop/update-config.json");
+const flavorPath = path.join(root, "apps/desktop/app-flavor.json");
+const teamsPath = path.join(root, "apps/desktop/teams-config.json");
 
 const pkg = readJson(pkgPath);
 const config = readJson(configPath);
@@ -24,7 +31,7 @@ if (!config.publicKey) {
 }
 pkg.version = version;
 config.channel = channel;
-config.feedUrl = (process.env.RELEASES_PAGES_URL ?? config.feedUrl).replace(/\/+$/, "").replace(/\/test$/, "");
+config.feedUrl = (process.env.RELEASES_PAGES_URL ?? config.feedUrl).replace(/\/+$/, "").replace(/\/(test|commercial)$/, "");
 if (channel === "test") {
   // The package name decides both the install folder (%LOCALAPPDATA%Programs<name>) and the
   // user-data folder (%APPDATA%<name>). Without its own name a test build installs over the
@@ -33,6 +40,24 @@ if (channel === "test") {
   pkg.build.appId = `${pkg.build.appId}.updatertest`;
   pkg.build.productName = `${pkg.build.productName} Updater Test`;
   config.feedUrl = `${config.feedUrl}/test`;
+}
+if (channel === "commercial") {
+  pkg.name = `${pkg.name}-commercial`;
+  pkg.build.appId = "app.orqestra.desktop";
+  pkg.build.productName = "Orqestra";
+  config.feedUrl = `${config.feedUrl}/commercial`;
+  writeJson(flavorPath, { flavor: "commercial", name: "Orqestra", appUserModelId: pkg.build.appId });
+  const url = process.env.COMMERCIAL_SUPABASE_URL?.trim();
+  const key = process.env.COMMERCIAL_SUPABASE_PUBLISHABLE_KEY?.trim();
+  if (url && key) {
+    if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(url)) {
+      console.error("COMMERCIAL_SUPABASE_URL must look like https://<project>.supabase.co");
+      process.exit(1);
+    }
+    writeJson(teamsPath, { ...readJson(teamsPath), supabaseUrl: url, publishableKey: key });
+  } else {
+    console.warn("No COMMERCIAL_SUPABASE_URL/COMMERCIAL_SUPABASE_PUBLISHABLE_KEY: the customer app uses the same backend as Orqestra Dev.");
+  }
 }
 writeJson(pkgPath, pkg);
 writeJson(configPath, config);

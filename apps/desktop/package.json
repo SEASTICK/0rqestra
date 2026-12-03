@@ -28,7 +28,8 @@
       "dist/**",
       "package.json",
       "update-config.json",
-      "teams-config.json"
+      "teams-config.json",
+      "app-flavor.json"
     ],
     "win": {
       "target": "nsis",

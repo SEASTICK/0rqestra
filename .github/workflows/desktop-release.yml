@@ -12,11 +12,11 @@ on:
         required: false
         type: string
       channel:
-        description: "stable publishes the update everyone receives, after approval. test publishes under /test only and creates no v-tag."
+        description: "stable publishes the update everyone receives, after approval. test publishes under /test only and creates no v-tag. commercial builds the customer app \"Orqestra\" (its own app id and data) under /commercial, as a pre-release."
         required: false
         default: stable
         type: choice
-        options: [stable, test]
+        options: [stable, test, commercial]
       approved_by_starter:
         description: "Set by the app's Publish release button: the approver who starts the run has already confirmed, so no approval issue is opened. Only counts when the one who starts it is an approver."
         required: false
@@ -64,12 +64,12 @@ jobs:
           elif [ -n "$MANUAL_VERSION" ]; then
             version="${MANUAL_VERSION#v}"
           else
-            # Blank field: previous version + 1 (patch). Counts stable (vX.Y.Z) and test (test-vX.Y.Z)
+            # Blank field: previous version + 1 (patch). Counts stable (vX.Y.Z), test (test-vX.Y.Z) and commercial (commercial-vX.Y.Z)
             # tags, so numbers only go up on either channel. A version raised by hand in the source wins.
             git fetch --tags --quiet
             source="$(node -p "require('./apps/desktop/package.json').version")"
             [[ "$source" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid package.json version: $source" >&2; exit 1; }
-            latest="$(git tag --list | sed -nE 's/^(test-)?v([0-9]+\.[0-9]+\.[0-9]+)$/\2/p' | sort -V | tail -n1)"
+            latest="$(git tag --list | sed -nE 's/^(test-|commercial-)?v([0-9]+\.[0-9]+\.[0-9]+)$/\2/p' | sort -V | tail -n1)"
             if [ -n "$latest" ] && [ "$(printf '%s\n%s\n' "$source" "$latest" | sort -V | tail -n1)" = "$latest" ]; then
               IFS=. read -r major minor patch <<< "$latest"
               version="$major.$minor.$((patch + 1))"
@@ -80,6 +80,7 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid release version: $version" >&2; exit 1; }
           channel=stable
           if [ "$REQUESTED_CHANNEL" = "test" ]; then channel=test; fi
+          if [ "$REQUESTED_CHANNEL" = "commercial" ]; then channel=commercial; fi
           {
             echo "version=$version"
             echo "tag=v$version"
@@ -96,7 +97,7 @@ jobs:
             echo "Tag build: skipping the check for an existing tag."
           else
             tag="$RELEASE_TAG"
-            if [ "$CHANNEL" = "test" ]; then tag="test-$RELEASE_TAG"; fi
+            if [ "$CHANNEL" != "stable" ]; then tag="$CHANNEL-$RELEASE_TAG"; fi
             if [ -n "$(git tag --list "$tag")" ]; then echo "$tag is already released. Check the version choice." >&2; exit 1; fi
           fi
       # Fails here, on the cheap Linux runner, before any Windows or macOS minutes are used.
@@ -128,6 +129,10 @@ jobs:
       - run: npm ci
       - run: npm test
       - name: Set release version and channel identity
+        env:
+          # The customer app's own Supabase project (repository variables; the publishable key is not a secret).
+          COMMERCIAL_SUPABASE_URL: ${{ vars.COMMERCIAL_SUPABASE_URL }}
+          COMMERCIAL_SUPABASE_PUBLISHABLE_KEY: ${{ vars.COMMERCIAL_SUPABASE_PUBLISHABLE_KEY }}
         run: node tools/releasing/prepare-release.mjs "$CHANNEL" "$RELEASE_VERSION"
       - name: Build Windows installer
         working-directory: apps/desktop
@@ -165,6 +170,10 @@ jobs:
       - run: npm ci
       - run: npm test
       - name: Set release version and channel identity
+        env:
+          # The customer app's own Supabase project (repository variables; the publishable key is not a secret).
+          COMMERCIAL_SUPABASE_URL: ${{ vars.COMMERCIAL_SUPABASE_URL }}
+          COMMERCIAL_SUPABASE_PUBLISHABLE_KEY: ${{ vars.COMMERCIAL_SUPABASE_PUBLISHABLE_KEY }}
         run: node tools/releasing/prepare-release.mjs "$CHANNEL" "$RELEASE_VERSION"
       - name: Build universal macOS app
         working-directory: apps/desktop
@@ -311,6 +320,25 @@ jobs:
             release-files/*
             latest.json
             downloads.html
+      - name: Publish the customer app as a pre-release
+        # "Orqestra", the customer app: its own app id and data, so it installs next to Orqestra Dev. A
+        # pre-release under its own tag; it only follows /commercial on the update site.
+        if: ${{ needs.version.outputs.channel == 'commercial' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: commercial-v${{ needs.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Orqestra (customer app) ${{ needs.version.outputs.version }}
+          prerelease: true
+          make_latest: "false"
+          body: |
+            The customer app "Orqestra" ${{ needs.version.outputs.version }} from commit ${{ github.sha }}.
+
+            It has its own app id, install folder and data, so it installs next to Orqestra Dev without touching it. It only looks for updates under /commercial.
+          files: |
+            release-files/*
+            latest.json
+            downloads.html
       # 2. Every file the manifest names must answer before any installed app is told about it.
       - name: Verify every public update file
         run: |
@@ -338,7 +366,7 @@ jobs:
           site="$RUNNER_TEMP/updates-site"
           git clone --quiet --depth 1 --branch gh-pages "git@github.com:${RELEASES_REPO}.git" "$site"
           destination="$site"
-          if [ "$CHANNEL" = "test" ]; then destination="$site/test"; fi
+          if [ "$CHANNEL" != "stable" ]; then destination="$site/$CHANNEL"; fi
           mkdir -p "$destination"
           cp latest.json downloads.html "$destination/"
           git -C "$site" add -A

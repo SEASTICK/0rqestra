@@ -44,6 +44,7 @@ import { registerSandboxIpc } from "./sandbox/sandbox-ipc";
 import { registerAccessIpc } from "./access/access-ipc";
 import { registerFolderIpc } from "./folders/folders-ipc";
 import { accessService } from "./access/registry";
+import { readFlavor } from "./flavor";
 import { handlePreviewScheme, isPreviewUrl, registerPreviewScheme, watchPreviewProblems } from "./preview/preview-protocol";
 import {
   createSmokeOutcome,
@@ -117,6 +118,9 @@ app.on("web-contents-created", (_event, contents) => {
   });
 });
 
+// Orqestra Dev or the customer app Orqestra (flavor.ts).
+const FLAVOR = readFlavor(app.getAppPath());
+
 ipcMain.handle("app:get-info", (event) => {
   if (!isFromMainWindow(event)) {
     throw new Error("Rejected IPC from an untrusted sender.");
@@ -125,10 +129,12 @@ ipcMain.handle("app:get-info", (event) => {
     appVersion: app.getVersion(),
     electronVersion: process.versions.electron,
     platform: process.platform,
+    flavor: FLAVOR.flavor,
+    flavorName: FLAVOR.name,
   };
 });
 
-if (process.platform === "win32") app.setAppUserModelId("dev.orqestra.desktop");
+if (process.platform === "win32") app.setAppUserModelId(FLAVOR.appUserModelId);
 const replyNotifications = registerNotificationIpc(isFromMainWindow, () => mainWindow);
 registerUpdateIpc(isFromMainWindow);
 // Add AI: API providers and the user's own LLMs, beside the subscription tools.

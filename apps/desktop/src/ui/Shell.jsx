@@ -164,13 +164,13 @@ export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, name, onNa
             {tab === 'notifications' && <NotificationSettings/>}
             {tab === 'updates' && <>
               <h3>Updates</h3>
-              <div className="settings-row"><span><strong>Current version</strong><small>{version ? `0rqestra ${version}` : 'Interface preview (not the installed app)'}</small></span>{status && <span className={`settings-pill ${updates.snapshot?.status === 'ready' ? 'is-ready' : ''}`}>{status}</span>}</div>
+              <div className="settings-row"><span><strong>Current version</strong><small>{version ? `${appInfo?.flavorName || 'Orqestra Dev'} ${version}` : 'Interface preview (not the installed app)'}</small></span>{status && <span className={`settings-pill ${updates.snapshot?.status === 'ready' ? 'is-ready' : ''}`}>{status}</span>}</div>
               <div className="settings-row"><span><strong>Automatic updates</strong></span></div>
               <div className="settings-actions"><button className="shell-button primary" disabled={!updates.enabled} onClick={() => { onClose(); updates.check(); }}><ShellIcon name="refresh" size={14}/> Check for updates</button></div>
             </>}
             {tab === 'about' && <>
               <h3>About</h3>
-              <div className="about-head"><img src="logo.png" alt="" width="48" height="48"/><div><strong>0rqestra</strong><small>{version ? `Version ${version}` : 'Interface preview'}</small></div></div>
+              <div className="about-head"><img src="logo.png" alt="" width="48" height="48"/><div><strong>{appInfo?.flavorName || 'Orqestra Dev'}</strong><small>{version ? `Version ${version}` : 'Interface preview'}</small></div></div>
               <div className="settings-row"><span><strong>Platform</strong><small>{appInfo ? `${appInfo.platform} · Electron ${appInfo.electronVersion}` : 'Browser preview'}</small></span></div>
               <div className="settings-row"><span><strong>Releases</strong><small>github.com/SEASTICK/0rqestra/releases</small></span></div>
             </>}
