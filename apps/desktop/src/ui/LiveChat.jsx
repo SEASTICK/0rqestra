@@ -1,6 +1,7 @@
 // The parts of the real chat that are shown: the choice of tool, model and effort under the
 // message box, and a reply from a real model while it is written and after.
 import React, { useEffect, useRef, useState } from 'react';
+import { GalleryImage } from './ImageGallery.jsx';
 import { Working } from './Activity.jsx';
 import { Markdown, MarkdownImages } from './Markdown.jsx';
 import { OpenAs, looksLikeDocument } from './OpenAs.jsx';
@@ -74,7 +75,7 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts }) {
 }
 
 // A picture from the project folder (a screenshot the tool took or looked at): small in the chat, big on click.
-function WorkImage({ projectId, path, onOpen }) {
+function WorkImage({ projectId, path }) {
   const [src, setSrc] = useState(null);
   useEffect(() => {
     let live = true;
@@ -82,31 +83,12 @@ function WorkImage({ projectId, path, onOpen }) {
     return () => { live = false; };
   }, [projectId, path]);
   if (!src) return null;
-  return <button type="button" className="work-thumb" title={path} aria-label={`Show ${path}`} onClick={(e) => { e.preventDefault(); onOpen(path); }}><img src={src} alt="" /></button>;
-}
-
-function WorkLightbox({ projectId, path, onClose }) {
-  const [src, setSrc] = useState(null);
-  useEffect(() => {
-    let live = true;
-    window.orqestra?.chat?.workImage?.(projectId, path, true).then((url) => { if (live) setSrc(url || null); }).catch(() => {});
-    const key = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', key);
-    return () => { live = false; window.removeEventListener('keydown', key); };
-  }, [projectId, path]);
-  return <div className="lightbox" role="dialog" aria-label={path} onClick={onClose}>
-    {src ? <img src={src} alt={path} onClick={(e) => e.stopPropagation()} /> : <p>Loading…</p>}
-    <div className="lightbox-bar"><span>{path}</span><button type="button" aria-label="Close the picture" onClick={onClose}>×</button></div>
-  </div>;
+  return <GalleryImage className="work-thumb" item={{ kind: 'work', projectId, path, name: path }} src={src}/>;
 }
 
 function Thumbs({ projectId, paths }) {
-  const [open, setOpen] = useState(null);
   if (!projectId || !paths.length) return null;
-  return <>
-    <span className="work-thumbs">{paths.map((p) => <WorkImage key={p} projectId={projectId} path={p} onOpen={setOpen} />)}</span>
-    {open && <WorkLightbox projectId={projectId} path={open} onClose={() => setOpen(null)} />}
-  </>;
+  return <span className="work-thumbs">{paths.map(p => <WorkImage key={p} projectId={projectId} path={p}/>)}</span>;
 }
 
 // One run of steps: a quiet line that opens to the list of what it ran, read and changed, with its pictures.

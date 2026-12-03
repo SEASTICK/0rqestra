@@ -569,3 +569,22 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .workspace-search-footer{display:flex;flex-wrap:wrap;gap:16px;border-top:1px solid var(--shell-line);padding:12px 24px;font-size:12px;color:var(--shell-muted);flex-shrink:0}
 .workspace-search-footer kbd{font:inherit;border:1px solid var(--shell-line);border-radius:4px;padding:1px 4px}
 @media (max-width:480px){.workspace-search-head{padding:14px 16px 10px}.workspace-search-head input{font-size:16px}.workspace-search-filters{padding:0 16px 12px}}
+
+
+/* Bildgalleri som ligger över hela appen, med filnamn och bläddring under bilden. */
+.image-gallery{position:fixed;inset:0;width:100vw;max-width:none;height:100dvh;max-height:none;margin:0;padding:0;border:0;background:transparent;color:#f5f4ee;overflow:hidden;font:14px var(--look-sans)}
+.image-gallery::backdrop{background:#090909e8}
+.gallery-stage{position:absolute;inset:48px 24px 76px;display:flex;align-items:center;justify-content:center;touch-action:pan-y}
+.gallery-picture{display:block;width:auto;height:auto;max-width:100%;max-height:100%;object-fit:contain;border-radius:12px;box-shadow:0 12px 50px #0006;user-select:none}
+.gallery-stage p{color:#ddd}
+.gallery-close{position:absolute;top:10px;right:16px;width:36px;height:36px;border-radius:50%;font-size:30px;color:inherit;background:#ffffff14;z-index:1}
+.gallery-close:hover{background:#ffffff30;filter:none}
+.gallery-footer{position:absolute;bottom:14px;left:24px;right:24px;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px}
+.gallery-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;font-size:13px;color:#ddd}
+.gallery-navigation{display:flex;align-items:center;gap:14px;grid-column:2}
+.gallery-counter{min-width:82px;text-align:center;font-variant-numeric:tabular-nums}
+.gallery-navigation button{width:36px;height:36px;border-radius:50%;font-size:32px;line-height:1;color:inherit}
+.gallery-navigation button:hover:not(:disabled){background:#ffffff26;filter:none}
+.gallery-navigation button:disabled{opacity:.25}
+.gallery-warning{position:absolute;bottom:0;padding:6px 12px;border-radius:6px;background:#000b;font-size:12px}
+@media (max-width:600px){.gallery-stage{inset:48px 10px 100px}.gallery-footer{left:12px;right:12px;display:flex;flex-direction:column;gap:6px}.gallery-name{max-width:100%}.gallery-navigation{gap:10px}}

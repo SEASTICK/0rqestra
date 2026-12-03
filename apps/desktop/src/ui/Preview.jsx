@@ -182,7 +182,7 @@ function DocumentPreview({ product, doc, nameOf, Icon, onTree, onClose, onOpenFo
         <button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button>
       </div>
     </div>
-    <div className="doc-stage">
+    <div className="doc-stage" data-gallery-scope>
       {doc?.text ? <article className="doc-page"><MarkdownImages.Provider value={{ projectId: product.projectId, base: product.entry.includes('/') ? product.entry.slice(0, product.entry.lastIndexOf('/')) : '' }}><Markdown text={doc.text} /></MarkdownImages.Provider>{product.building && <span className="live-caret" aria-hidden="true" />}</article>
         : <div className="preview-empty"><Icon name="edit" size={22} /><strong>{product.building ? 'The team is writing this.' : 'Nothing written yet.'}</strong></div>}
     </div>
