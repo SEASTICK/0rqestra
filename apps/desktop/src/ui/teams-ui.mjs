@@ -198,6 +198,8 @@ export function personBoxes(view, linked) {
 // ---- Phase 3: work briefs -------------------------------------------------------------------
 
 export const BRIEF_STATUS_TEXT = { in_progress: 'In progress', blocked: 'Blocked', completed: 'Completed', stopped: 'Stopped', failed: 'Failed' };
+// Live Sync phase 3: the shared task register's open statuses.
+export const REGISTRY_STATUS_TEXT = { planned: 'Planned', waiting: 'Waiting', active: 'Working' };
 
 export function ago(then, now = Date.now()) {
   const t = typeof then === 'number' ? then : Date.parse(then);
@@ -521,8 +523,10 @@ export function projectName(view, projectId) {
 // in the sidebar and on the project page, so they know the work is shared and can link their copy.
 export function unlinkedShared(view) {
   if (!view || view.status !== 'signed_in') return [];
+  // A project being joined (Accept & Join Project) shows in the join card instead.
+  const joining = new Set((view.joins || []).map((j) => j.sharedProjectId).filter(Boolean));
   const out = [];
-  for (const team of view.teams || []) for (const project of team.projects || []) if (!project.link) out.push({ team, project });
+  for (const team of view.teams || []) for (const project of team.projects || []) if (!project.link && !joining.has(project.id)) out.push({ team, project });
   return out;
 }
 

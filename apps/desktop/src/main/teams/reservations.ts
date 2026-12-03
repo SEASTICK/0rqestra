@@ -8,6 +8,12 @@ import type { Plan } from "../team/plan";
 // no longer be confirmed, writes pause until Supabase confirms it again. The reservation is
 // released when the run stops writing; after a crash it simply expires.
 //
+// Live Sync phase 3: after a lost connection the app proves it still owns its reservation before any
+// write continues (resume_reservation). If a teammate reserved any of the files after this lease ran
+// out, the lease is lost for good: nothing more is written, and the run card asks for a re-plan or a
+// review. When coordination cannot be reached at Start, a coordinated run waits (and says so) until
+// Supabase confirms the files, instead of starting unprotected.
+//
 // This covers writes through 0rqestra's runner only. Edits made by hand or with other tools are
 // outside this coordination.
 
@@ -56,6 +62,14 @@ export interface CoordinatorDeps {
   ttlSeconds?: number;
   // How long a write waits for the lease to be confirmed again before it is refused.
   waitForLeaseMs?: number;
+  // How long a coordinated Start waits for an unreachable Supabase before it gives up (nothing runs meanwhile).
+  waitForCoordinationMs?: number;
+}
+
+// What a waiting Start tells the run card.
+export interface StartNotice {
+  state: "waiting" | "confirmed";
+  message: string;
 }
 
 const REPO_PATH = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_][A-Za-z0-9_.-]*)*\/?$/;
@@ -115,7 +129,9 @@ class Lease implements WriteGuard {
   // Local time until which the lease is known to be valid (server expiry, adjusted for clock offset,
   // minus a safety margin).
   validUntil: number;
-  state: "valid" | "paused" | "released" = "valid";
+  // lost: a teammate reserved these files after this lease ran out (or it was released elsewhere); final.
+  state: "valid" | "paused" | "released" | "lost" = "valid";
+  lostTo: Conflict[] = [];
   private timer: Timer | null = null;
 
   constructor(
@@ -145,17 +161,18 @@ class Lease implements WriteGuard {
   }
 
   private schedule(): void {
-    if (this.state === "released") return;
+    if (this.state === "released" || this.state === "lost") return;
     this.timer = this.c.setTimer(() => {
       this.timer = null;
       void this.renew().finally(() => this.schedule());
     }, Math.max(5_000, (this.c.ttlSeconds * 1000) / 4));
   }
 
-  // Renews the lease. When it is lost (expired, or replaced), tries to get the same paths again
-  // under a new lease; until that works the lease stays paused and writes wait.
+  // Renews the lease. When the server no longer confirms it (it expired while this app was cut off),
+  // asks to resume it: granted only if nobody reserved any of its paths in the meantime, under a new
+  // token. Until then the lease stays paused and writes wait; if someone did, the lease is lost.
   async renew(): Promise<boolean> {
-    if (this.state === "released") return false;
+    if (this.state === "released" || this.state === "lost") return false;
     try {
       const r = (await this.c.rpc("renew_reservation", { p_reservation_id: this.reservationId, p_lease_token: this.token, p_ttl_seconds: this.c.ttlSeconds })) as Granted | { status: "lost" };
       if (r.status === "renewed") {
@@ -164,22 +181,26 @@ class Lease implements WriteGuard {
         this.c.changed();
         return true;
       }
-      // Lost: never keep writing on an old lease. Ask for the scope again (a new lease token).
+      // Not confirmed: never keep writing on an old lease. Check ownership before anything continues.
       this.state = "paused";
       this.c.changed();
-      const again = (await this.c.rpc("acquire_reservation", {
-        p_project_id: this.projectId, p_run_id: this.runId, p_summary: this.summary, p_branch: this.branch, p_paths: this.paths, p_ttl_seconds: this.c.ttlSeconds,
-      })) as Granted | { status: "conflict" };
-      if (again.status === "granted") {
-        const g = again as Granted;
-        this.reservationId = g.reservation_id!;
-        this.token = g.lease_token!;
+      const again = (await this.c.rpc("resume_reservation", { p_reservation_id: this.reservationId, p_lease_token: this.token, p_ttl_seconds: this.c.ttlSeconds })) as
+        (Omit<Granted, "status"> & { status: "renewed" | "resumed" | "superseded" | "not_owner" | "released"; conflicts?: unknown });
+      if (again.status === "renewed" || again.status === "resumed") {
+        const g = again as unknown as Granted;
+        this.reservationId = g.reservation_id ?? this.reservationId;
+        this.token = g.lease_token ?? this.token;
         this.paths = g.paths ?? this.paths;
         this.validUntil = this.deadline(g);
         this.state = "valid";
         this.c.changed();
         return true;
       }
+      this.state = "lost";
+      this.lostTo = parseConflicts((again as { conflicts?: unknown }).conflicts);
+      if (this.timer) this.c.clearTimer(this.timer);
+      this.timer = null;
+      this.c.changed();
       return false;
     } catch {
       // Unreachable: the lease stays usable only until its known expiry.
@@ -193,12 +214,15 @@ class Lease implements WriteGuard {
 
   async authorize(raw: string[]): Promise<void> {
     if (this.state === "released") throw new WriteRefused("This run's reservation was released; nothing more is written.");
+    if (this.state === "lost") throw this.lostError();
     const paths = raw.map((p) => normalizeRepoPath(p));
     if (paths.some((p) => p === null)) throw new WriteRefused(`Refused a path that is not repository-relative: ${raw.find((_, i) => paths[i] === null)}`);
     // Writes wait while the lease cannot be confirmed, and resume once Supabase confirms it again.
     const deadline = this.c.now() + this.c.waitForLeaseMs;
     while (!this.isValid()) {
       if (await this.renew()) break;
+      // renew() may have found the lease taken over while this app was cut off.
+      if ((this.state as Lease["state"]) === "lost") throw this.lostError();
       if (this.c.now() >= deadline) throw new WriteRefused("Coordination with your team was lost and this run's reservation could not be confirmed, so writing is paused. Check the connection and start the run again.");
       await this.c.sleep(5_000);
     }
@@ -226,14 +250,26 @@ class Lease implements WriteGuard {
     throw new WriteRefused("This run's reservation is no longer held, so writing is paused.");
   }
 
+  private lostError(): WriteRefused {
+    const names = [...new Set(this.lostTo.map((c) => c.name))];
+    return new WriteRefused(
+      names.length
+        ? `Not written: ${names.join(", ")} reserved these files after this run's reservation ran out (${conflictMessage(this.lostTo)}), so they may have changed. Nothing more is written: ask the Manager to change the plan, or review the files before you retry.`
+        : "Not written: this run's reservation is no longer yours (it ran out and was taken or released elsewhere). Nothing more is written: review the files, then retry or ask the Manager to change the plan.",
+      this.lostTo,
+    );
+  }
+
   async release(): Promise<void> {
     if (this.state === "released") return;
+    const wasLost = this.state === "lost";
     this.state = "released";
     if (this.timer) this.c.clearTimer(this.timer);
     this.timer = null;
     this.c.forget(this);
     try {
-      await this.c.rpc("release_reservation", { p_reservation_id: this.reservationId, p_lease_token: this.token });
+      // A lost lease is no longer ours: nothing to release (the server would refuse the old token anyway).
+      if (!wasLost) await this.c.rpc("release_reservation", { p_reservation_id: this.reservationId, p_lease_token: this.token });
     } catch {
       /* it expires by itself */
     }
@@ -244,6 +280,8 @@ class Lease implements WriteGuard {
 export class ReservationCoordinator {
   readonly ttlSeconds: number;
   readonly waitForLeaseMs: number;
+  readonly waitForCoordinationMs: number;
+  private cancelled = new Set<string>();
   private leases = new Map<string, Lease>();
   readonly now: () => number;
   readonly setTimer: (fn: () => void, ms: number) => Timer;
@@ -253,6 +291,7 @@ export class ReservationCoordinator {
   constructor(private readonly deps: CoordinatorDeps) {
     this.ttlSeconds = deps.ttlSeconds ?? 120;
     this.waitForLeaseMs = deps.waitForLeaseMs ?? 90_000;
+    this.waitForCoordinationMs = deps.waitForCoordinationMs ?? 10 * 60_000;
     this.now = deps.now ?? Date.now;
     this.setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.clearTimer = deps.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
@@ -272,7 +311,9 @@ export class ReservationCoordinator {
   }
 
   // Before a run starts: solo projects pass; linked ones need the whole reservation granted.
-  async beforeStart(info: { runId: string; localProjectId: string; plan: Plan }): Promise<Gate> {
+  // While Supabase cannot be reached the start waits (notify tells the run card), retrying with backoff,
+  // until ownership is confirmed, the start is cancelled (cancelStart) or waitForCoordinationMs passes.
+  async beforeStart(info: { runId: string; localProjectId: string; plan: Plan }, notify?: (notice: StartNotice) => void): Promise<Gate> {
     const link = this.deps.linkFor(info.localProjectId);
     if (!link) return { kind: "solo" };
     const existing = this.leases.get(info.runId);
@@ -284,10 +325,26 @@ export class ReservationCoordinator {
     const branch = await this.deps.branchOf(link.path).catch(() => null);
     const summary = info.plan.goal.replace(/\s+/g, " ").trim().slice(0, 160);
     let r: Granted | { status: "conflict"; conflicts: unknown };
-    try {
-      r = (await this.rpc("acquire_reservation", { p_project_id: link.sharedProjectId, p_run_id: info.runId, p_summary: summary, p_branch: branch, p_paths: scope, p_ttl_seconds: this.ttlSeconds })) as typeof r;
-    } catch (error) {
-      return { kind: "unavailable", message: `Coordination with your team is unavailable (${error instanceof Error ? error.message : String(error)}). The run was not started, so it cannot overlap a teammate's work. Try again when the connection works.` };
+    this.cancelled.delete(info.runId);
+    const giveUpAt = this.now() + this.waitForCoordinationMs;
+    let delay = 5_000;
+    let waited = false;
+    for (;;) {
+      try {
+        r = (await this.rpc("acquire_reservation", { p_project_id: link.sharedProjectId, p_run_id: info.runId, p_summary: summary, p_branch: branch, p_paths: scope, p_ttl_seconds: this.ttlSeconds })) as typeof r;
+        if (waited) notify?.({ state: "confirmed", message: "Your team's server answered again." });
+        break;
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        if (this.cancelled.delete(info.runId) || this.now() + delay > giveUpAt) {
+          return { kind: "unavailable", message: `Coordination with your team is unavailable (${reason}). The run was not started, so it cannot overlap a teammate's work. Try again when the connection works.` };
+        }
+        waited = true;
+        notify?.({ state: "waiting", message: `Waiting for your team's server to confirm the files are yours (${reason}). Nothing runs until it does.` });
+        await this.sleep(delay);
+        if (this.cancelled.delete(info.runId)) return { kind: "unavailable", message: "The start was cancelled while it waited for your team's server. Nothing was started." };
+        delay = Math.min(30_000, delay * 2);
+      }
     }
     if (r.status === "conflict") {
       const conflicts = parseConflicts((r as { conflicts: unknown }).conflicts);
@@ -298,6 +355,11 @@ export class ReservationCoordinator {
     this.leases.set(info.runId, lease);
     this.changed();
     return { kind: "granted", guard: lease };
+  }
+
+  // Stop pressed while a start waits for coordination: it gives up at the next attempt.
+  cancelStart(runId: string): void {
+    if (!this.leases.has(runId)) this.cancelled.add(runId);
   }
 
   // Released when the run has stopped writing: completed, failed or stopped.

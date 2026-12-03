@@ -6,10 +6,12 @@ import type { TeamsConfig } from "./teams-config";
 // carries the user's access token as "Authorization: Bearer". It runs in the main process only, so
 // tokens never reach the window.
 
-export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string | Uint8Array; signal?: AbortSignal }) => Promise<{
   ok: boolean;
   status: number;
   text: () => Promise<string>;
+  // Binary answers (Storage downloads).
+  arrayBuffer?: () => Promise<ArrayBuffer>;
 }>;
 
 export interface AuthSession {
@@ -122,6 +124,52 @@ export class SupabaseApi {
   // Ends this computer's session only.
   async signOut(accessToken: string): Promise<void> {
     await this.request("POST", "/auth/v1/logout?scope=local", { token: accessToken });
+  }
+
+  // ---- Storage (managed workspaces): the caller's session, under the bucket's storage policies ----
+
+  private async storage(method: string, path: string, token: string, body?: Uint8Array | string, contentType?: string): Promise<{ status: number; data: Buffer }> {
+    const headers: Record<string, string> = { apikey: this.config.publishableKey, Authorization: `Bearer ${token}` };
+    if (contentType) headers["Content-Type"] = contentType;
+    if (method === "POST") headers["x-upsert"] = "false";
+    let response;
+    try {
+      response = await this.fetchImpl(`${this.config.url}/storage/v1${path}`, { method, headers, ...(body !== undefined ? { body } : {}), signal: AbortSignal.timeout(120_000) });
+    } catch {
+      throw new SupabaseError("Could not reach the Teams server. Check the internet connection and try again.", 0, "network");
+    }
+    const data = response.arrayBuffer ? Buffer.from(await response.arrayBuffer()) : Buffer.from(await response.text(), "utf8");
+    return { status: response.status, data };
+  }
+
+  private static objectPath(name: string): string {
+    return name.split("/").map(encodeURIComponent).join("/");
+  }
+
+  // Uploads an object; an object that already exists counts as uploaded (workspace contents are stored
+  // by their SHA-256, so the same name always has the same content).
+  async uploadObject(token: string, bucket: string, name: string, data: Buffer): Promise<void> {
+    const r = await this.storage("POST", `/object/${bucket}/${SupabaseApi.objectPath(name)}`, token, new Uint8Array(data), "application/octet-stream");
+    if (r.status < 300) return;
+    const body = (parseJson(r.data.toString("utf8")) ?? {}) as Record<string, unknown>;
+    if (r.status === 409 || /duplicate|already exists/i.test(String(body.error ?? body.message ?? ""))) return;
+    throw errorFrom(r.status, body);
+  }
+
+  async downloadObject(token: string, bucket: string, name: string): Promise<Buffer> {
+    const r = await this.storage("GET", `/object/authenticated/${bucket}/${SupabaseApi.objectPath(name)}`, token);
+    if (r.status >= 300) throw errorFrom(r.status, parseJson(r.data.toString("utf8")));
+    return r.data;
+  }
+
+  // Deletes objects; returns the names that were deleted (the storage policies decide which may go).
+  async removeObjects(token: string, bucket: string, names: string[]): Promise<string[]> {
+    if (!names.length) return [];
+    const r = await this.storage("DELETE", `/object/${bucket}`, token, JSON.stringify({ prefixes: names }), "application/json");
+    const body = parseJson(r.data.toString("utf8"));
+    if (r.status >= 300) throw errorFrom(r.status, body);
+    const rows = Array.isArray(body) ? body : [];
+    return (rows as { name?: unknown }[]).map((x) => String(x.name ?? "")).filter(Boolean);
   }
 
   select<T>(token: string, table: string, query: string): Promise<T[]> {

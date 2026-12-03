@@ -19,8 +19,34 @@ function More({ children, label = 'Show more' }) {
 
 const RUN_LABEL = { running: 'The team is working', done: 'Finished', failed: 'Did not finish', stopped: 'Stopped' };
 
-export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart }) {
+// Live Sync phase 3: what the shared task register said about this plan before it is assigned
+// (main/teams/task-registry.ts). blocked: a teammate holds a file, so the plan waits or changes;
+// warn: a file or work area overlaps a teammate's planned or active task, for a person to review.
+function Coordination({ coordination, onRecheck, onReplan }) {
+  if (!coordination) return null;
+  if (coordination.checking && !coordination.result) return <div className="plan-coord" role="status">Checking your team's planned and active work…</div>;
+  const r = coordination.result;
+  if (!r || r.kind === 'solo') return null;
+  const recheck = onRecheck && <button type="button" className="shell-button" disabled={coordination.checking} onClick={onRecheck}>{coordination.checking ? 'Checking…' : 'Check again'}</button>;
+  if (r.kind === 'clear') return <div className="plan-coord plan-coord-clear" role="status">No overlap with your team's planned or active work.</div>;
+  if (r.kind === 'unavailable' || r.kind === 'not_allowed') return <div className="plan-coord plan-coord-warn" role="status"><p>{r.message}</p>{r.kind === 'unavailable' && <div className="plan-coord-actions">{recheck}</div>}</div>;
+  const theirs = (xs) => [...new Set(xs.map((o) => o.theirs.replace(/^(folder|product):/, '')))].join(', ');
+  return (
+    <div className={`plan-coord ${r.kind === 'blocked' ? 'plan-coord-blocked' : 'plan-coord-warn'}`} role="alert">
+      <strong>{r.kind === 'blocked' ? 'Waits for a teammate' : 'Possible overlap — review before you start'}</strong>
+      <ul>
+        {(r.blocking || []).map((b, i) => <li key={`b-${i}`}><span className="plan-coord-kind">Reserved</span> {theirs(b.overlaps)} · <strong>{b.name}</strong>, “{b.task || 'a team run'}”{b.branch ? ` on ${b.branch}` : ''}{b.tasks?.length ? <small> Needed by {b.tasks.map((t) => `“${t.title}”`).join(', ')}</small> : null}</li>)}
+        {(r.warnings || []).map((w, i) => <li key={`w-${i}`}><span className="plan-coord-kind">{w.kind === 'file' ? 'Same file' : 'Same area'}</span> {theirs(w.overlaps)} · <strong>{w.other.yours ? 'you' : w.other.name}</strong>, “{w.other.title || 'a task'}” ({w.other.status === 'active' ? 'working' : w.other.status})<small> Your task “{w.taskTitle}”</small></li>)}
+      </ul>
+      <p className="plan-coord-advice">{r.kind === 'blocked' ? 'Start when the files are free (Check again), or ask the Manager to plan around them.' : 'Split the work with the Manager, or review it and start anyway.'}</p>
+      <div className="plan-coord-actions">{recheck}{onReplan && <button type="button" className="shell-button" onClick={onReplan}>{r.kind === 'blocked' ? 'Ask the Manager to plan around them' : 'Ask the Manager to split the work'}</button>}</div>
+    </div>
+  );
+}
+
+export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan }) {
   const missing = [...new Set(assignments.filter((t) => !t.agent).map((t) => t.role))];
+  const coord = coordination?.result?.kind;
   return (
     <div className="plan-card" role="group" aria-label="Plan">
       <div className="plan-head"><span className="plan-eyebrow">{plannedBy ? `PLAN BY ${plannedBy.toUpperCase()}` : 'PLAN'}</span><strong>{plan.goal}</strong>{summary && <small className="plan-summary">{summary}</small>}</div>
@@ -42,13 +68,14 @@ export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTre
           </li>
         ))}
       </ol>
+      {!startedRunId && <Coordination coordination={coordination} onRecheck={onRecheck} onReplan={onReplan}/>}
       <div className="plan-actions">
         {onAutoStart && <label className="plan-auto" title="Plans in this project start as soon as they are made"><input type="checkbox" checked={autoStart} onChange={(e) => onAutoStart(e.target.checked)}/> Start plans automatically</label>}
         {missing.length > 0 && <span className="plan-warning">Set an agent on Claude Code, Codex, Gemini, Copilot or Kimi for: {missing.join(', ')}</span>}
         {missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Open team tree</button>}
         {startedRunId
           ? <span className="plan-started">Started — the team's progress is below.</span>
-          : <button type="button" className="shell-button primary" disabled={busy || missing.length > 0} onClick={onStart}>Start</button>}
+          : <button type="button" className="shell-button primary" disabled={busy || missing.length > 0 || coord === 'blocked'} onClick={onStart}>{coord === 'blocked' ? 'Waiting for files' : coord === 'warn' ? 'Start anyway' : 'Start'}</button>}
       </div>
     </div>
   );
@@ -160,6 +187,7 @@ export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPre
           : <><span className="team-dot"/><strong>{RUN_LABEL[run.status] || run.status}</strong>{run.startedAt && run.endedAt ? <span className="team-took">in {elapsed(run.endedAt - run.startedAt)}</span> : null}</>}
         <span className="team-goal">{run.goal}</span>
       </div>
+      {running && run.coordination && <p className="plan-coord plan-coord-warn" role="status">{run.coordination.message}</p>}
       {run.direct && <DirectReply run={run} nameOf={nameOf} />}
       <ul className="team-tasks">
         {run.tasks.map((t) => (

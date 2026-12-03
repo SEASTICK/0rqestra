@@ -245,6 +245,19 @@ export class LiveWorkPublisher {
     return { runId: run.runId, taskId, agentId: t.agentId, agentName: t.agentName, role: t.role, status: t.status, title: t.title, summary: t.summary, attempt: t.attempt, rev: t.rev };
   }
 
+  // Live Sync phase 3: a start held back by coordination (a teammate holds its files, or ownership could
+  // not be confirmed) shows in the feed as blocked, with the plan's title only.
+  coordinationBlocked(info: { runId: string; localProjectId: string; title: string }): void {
+    const link = this.deps.linkFor(info.localProjectId);
+    if (!link || !SHORT_ID.test(info.runId)) return;
+    const run = { projectId: link.sharedProjectId, userId: link.userId } as RunState;
+    const n = (this.blockedCount.get(info.runId) ?? 0) + 1;
+    this.blockedCount.set(info.runId, n);
+    this.activity(run, { action: "task_blocked", runId: info.runId, title: line(info.title, 160) || "Team run" }, stableId(link.userId, info.runId, "coordination_blocked", n));
+    this.schedule();
+  }
+  private blockedCount = new Map<string, number>();
+
   private activity(run: RunState, payload: ActivityPayload, id: string): void {
     const list = this.outbox.get(run.projectId) ?? [];
     if (!list.some((a) => a.id === id)) list.push({ id, payload });

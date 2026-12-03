@@ -79,6 +79,19 @@
 .plan-files span{font-size:11.5px;color:var(--shell-muted)}
 .plan-actions,.team-foot{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:12px 18px 14px;flex-wrap:wrap}
 .plan-warning{margin-right:auto;font-size:12.5px;color:light-dark(#9b2c2c,#f2a8a8)}
+/* Live Sync phase 3: the task register's answer on a plan before it is assigned. */
+.plan-coord{margin:0 18px 4px;padding:10px 12px;border-radius:8px;font-size:12.5px;line-height:1.45;border:1px solid var(--shell-border,rgba(127,127,127,.25))}
+.plan-coord p{margin:0}
+.plan-coord ul{margin:6px 0;padding-left:18px}
+.plan-coord li small{display:block;color:var(--shell-muted)}
+.plan-coord-clear{color:var(--shell-muted)}
+.plan-coord-warn{background:light-dark(#fff8e6,rgba(214,158,46,.12));border-color:light-dark(#f0d48a,rgba(214,158,46,.35))}
+.plan-coord-blocked{background:light-dark(#fdeeee,rgba(197,48,48,.12));border-color:light-dark(#f2b8b8,rgba(197,48,48,.35))}
+.plan-coord-kind{display:inline-block;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;margin-right:4px;color:var(--shell-muted)}
+.plan-coord-advice{margin-top:4px!important;color:var(--shell-muted)}
+.plan-coord-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.plan-coord-actions:empty{display:none}
+.team-card>.plan-coord{margin:8px 18px 0}
 .plan-started{font-size:12.5px;color:var(--shell-muted)}
 .team-head{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--shell-line)}
 .team-head strong{font-size:14.5px;color:var(--shell-text)}
@@ -605,6 +618,28 @@
 .access-toggles label,.access-folder-actions label{display:inline-flex;gap:5px;align-items:center}
 .access-folder-actions{display:inline-flex;gap:14px;align-items:center;font-size:12px}
 .access-agents>li{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+/* Computer access → Workspace (Workspace.jsx) */
+.workspace-direct{font-size:12px;margin:0 0 8px}
+.workspace-direct.is-fallback{color:light-dark(#8a5a1a,#d9a35c)}
+.workspace-badge{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:550;background:light-dark(#e6efe6,#2c3b2e);color:light-dark(#2f5b33,#a9d3ad);vertical-align:1px}
+.workspace-form{display:flex;flex-direction:column;gap:8px;margin-top:8px;font-size:12px}
+.workspace-form>.button{align-self:flex-start}
+.workspace-mount{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.workspace-check{display:inline-flex;gap:6px;align-items:center}
+.workspace-warning{font-size:12px;margin:0;padding:8px 10px;border-radius:8px;background:light-dark(#fbf3e2,#3a3122);color:light-dark(#7a5212,#e0b56a)}
+.workspace-warning.is-full{background:light-dark(#fbe7e2,#3d2622);color:light-dark(#8a2f1c,#eb9a87)}
+.workspace-shared{margin-bottom:12px;display:flex;flex-direction:column;gap:8px}
+.workspace-url{min-width:220px;flex:1;height:33px;border:1px solid light-dark(#e2e2e2,#404040);border-radius:7px;padding:0 10px;background:transparent;font-size:12px}
+/* Project invitations: Accept & Join Project (ProjectJoin.jsx) */
+.project-join{position:fixed;right:22px;bottom:22px;z-index:150;display:flex;flex-direction:column;gap:10px;width:min(380px,calc(100vw - 44px))}
+.project-join-card{background:light-dark(#ffffff,#303030);border:1px solid light-dark(#e2e2e2,#404040);border-radius:12px;padding:14px 15px;box-shadow:0 12px 40px #0000001f;display:flex;flex-direction:column;gap:11px;animation:enter .18s ease-out}
+.project-join-card.is-failed,.project-join-card.is-needs_github,.project-join-card.is-needs_sign_in{border-color:light-dark(#e3cfa8,#5a4a2c)}
+.project-join-text{display:flex;flex-direction:column;gap:4px;font-size:12px}
+.project-join-text strong{font-weight:550;display:flex;align-items:center;gap:8px}
+.project-join-text small{font-size:11px;line-height:1.55;color:light-dark(#545454,#a5a5a5);overflow-wrap:anywhere}
+.project-join-actions{display:flex;gap:8px;flex-wrap:wrap}
+.project-join-spin{width:11px;height:11px;border-radius:50%;border:2px solid light-dark(#d4d4d4,#4a4a4a);border-top-color:light-dark(#4c4c4c,#c4c4c4);animation:project-join-spin .8s linear infinite;flex-shrink:0}
+@keyframes project-join-spin{to{transform:rotate(360deg)}}
 .access-command-fields{display:grid;grid-template-columns:1fr 2fr;gap:8px;font-size:12px}
 .access-command-fields label{display:flex;flex-direction:column;gap:3px}
 .access-approve-line{font-size:12px;margin:8px 0}

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { FolderMenu } from './FolderMenu.jsx';
+import { SharedWorkspace, WorkspaceLocations } from './Workspace.jsx';
 
 // Project → Computer access: the folders on this computer that this project's agents may use, what
 // each agent may do there, the checks they may run, and reviewing agent changes before they reach a
@@ -180,6 +181,11 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack }) {
         {view?.checkout && !checkoutGranted && <button type="button" className="button" disabled={busy} onClick={() => run((a) => a.addCheckout(project.id))}>Add this computer’s checkout</button>}
       </div>
       {!view ? <p className="agent-muted">Loading…</p> : <>
+        <section className="access-section">
+          <h3>Workspace</h3>
+          <SharedWorkspace project={project} notify={notify}/>
+          <WorkspaceLocations projectId={project.id} notify={notify}/>
+        </section>
         <section className="access-section">
           <h3>Granted folders</h3>
           {!view.folders.length && <p className="agent-muted">No folders yet. Agents cannot read anything on this computer.</p>}

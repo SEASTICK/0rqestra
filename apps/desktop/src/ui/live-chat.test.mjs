@@ -830,3 +830,17 @@ describe("the Manager's own skill references (Capabilities)", () => {
     expect(managerSkillRefs({ nodes: [] })).toEqual({});
   });
 });
+
+describe('Live Sync phase 3: a start waiting for coordination', () => {
+  it('shows the waiting message on the run card until the server confirms, and clears it when the run starts', () => {
+    let run = newTeamRun('plan-1', { goal: 'Login', tasks: [{ id: 't1', title: 'Form', role: 'Builder', deliverables: ['src/a.ts'] }] }, 0);
+    run = applyTeamEvent(run, { type: 'coordination', state: 'waiting', message: 'Waiting for your team\'s server to confirm the files are yours.' });
+    expect(run.coordination).toEqual({ message: 'Waiting for your team\'s server to confirm the files are yours.' });
+    expect(run.status).toBe('running');
+    run = applyTeamEvent(run, { type: 'coordination', state: 'confirmed', message: 'ok' });
+    expect(run.coordination).toBeNull();
+    run = applyTeamEvent(run, { type: 'coordination', state: 'waiting', message: 'again' });
+    run = applyTeamEvent(run, { type: 'run-started', tasks: [{ id: 't1', agentId: 'b1', agentName: 'Builder' }] });
+    expect(run.coordination).toBeNull();
+  });
+});

@@ -5,7 +5,8 @@ commit, push or pull. Phase 1 carries a minimal, validated **test event** (`live
 transport, authentication and channel isolation. Phase 2 carries **what each person's agents are
 doing**: agent status, the current task, an activity feed and checklist changes. Each person keeps
 their own Manager, agents and AI subscriptions; only short status lines travel. Manager Bridge, file
-sync, Live Preview and GitHub publishing come in later phases (see the roadmap at the end).
+sync, Live Preview and GitHub publishing come in later phases (see the roadmap at the end). Phase 3
+(Manager Bridge) coordinates the Managers' tasks through Supabase and needs no change to this server.
 
 ## How it works
 
@@ -63,6 +64,34 @@ sync, Live Preview and GitHub publishing come in later phases (see the roadmap a
 - **Reconnecting:** while an app is disconnected its Team Bridge says the information may be out of
   date. On rejoin it gets the work state, re-reads the checklist and briefs, and resends its own
   agent status.
+
+## Workspace server (Universal Workspace phase 3)
+
+The same package has a second program, `dist/workspace-main.js`: a workspace server a shared project's
+**owner** can run on a server of their own, so members work on the same files without GitHub. (0rqestra
+Cloud, the managed workspaces, needs no server at all: it lives in the Supabase project's Storage, see
+`docs/architecture.md`, "Remote and managed workspaces".) Nothing here is deployed on the droplet.
+
+- **Access per member, revocable:** the app asks Supabase for a workspace ticket with the member's own
+  session (`issue_workspace_ticket`, migration `…_project_workspaces.sql`). A ticket is random, bound to
+  one member, one project and this server's public address, valid 15 minutes, and stored only as a
+  hash. The server checks it with `check_workspace_ticket` (publishable key only; no secret) and reuses
+  an answer for at most `WORKSPACE_ACCESS_TTL_MS` (5 s). Supabase answers only while the person is still
+  a member and the owner has not revoked their workspace access. The server never receives a member's
+  Supabase session.
+- **Storage:** `<root>/<project id>/` per project, named only from the project's UUID; an index with
+  each file's size and SHA-256; a quota per project (the owner asks, capped by
+  `WORKSPACE_MAX_QUOTA_MB`); writes need the version the writer last saw (`If-Match`) or
+  `If-None-Match: *`; atomic writes; links never followed. Viewers read only. Behind a TLS proxy only
+  HTTPS requests are taken. Provisioning a project (`POST /v1/workspaces/<id>/provision`, owner only) is
+  idempotent.
+- **Run it:** the image of this package with `node dist/workspace-main.js`, a volume for
+  `WORKSPACE_ROOT`, and a TLS proxy (for example Caddy) in front. Environment: see
+  `src/workspace-main.ts`; API: see the top of `src/workspace/server.ts`.
+- **Tests:** `src/workspace/workspace.test.ts` (store, HTTP API, tickets) and
+  `src/workspace/workspace-join.e2e.test.mjs` (two desktop accounts and an outsider: managed workspaces
+  against the stand-in Supabase's Storage, and this server over HTTP). The database rules are checked on a
+  local PostgreSQL by `supabase/tests/local/project-workspaces.local.mjs`.
 
 ## Why no Redis (yet)
 
@@ -147,6 +176,19 @@ the real Supabase project, with who, where and when).
   `orqestra-live:p2-202612021855`; the phase 1 image is kept for `--rollback`): `/healthz`, TLS and
   a forged token refused by the real Supabase checked from outside. **Not yet verified live** with
   two real accounts on two computers running a phase 2 build of the app.
-- **Phase 3, Manager Bridge:** not started.
+- **Phase 3, Manager Bridge (shared task register, atomic reservations, overlap check, conflict
+  handling):** implemented, verified locally (2026-12-03, one Windows computer): the migration
+  `supabase/migrations/20261203122145_live_sync_task_registry.sql` applied with every earlier migration to
+  a local PostgreSQL 18 (`supabase/tests/local/task-registry.local.mjs`: 47 checks, including two psql
+  sessions racing for the same file in 20 rounds with exactly one winner each time), two Managers' app code
+  (`TaskRegistryClient` and `ReservationCoordinator`) against that database
+  (`apps/desktop/src/main/teams/two-managers.pg.test.ts`, 8 scenarios), and unit tests. It needs **no change
+  to this server**: the register lives in Supabase, changes are announced on the existing private briefs
+  topic, and a blocked start shows in the phase 2 activity feed as a `task_blocked` activity. Applied to the
+  production Supabase project on 2026-12-03 (migration version `20261203122145`, with the user's approval);
+  checked there: row-level security on, members may only read the register, no write privileges for
+  signed-in users, nothing callable without signing in, lease tokens still unreadable, and no new security
+  advisor findings beyond the project's usual pattern of signed-in RPC functions. **Not yet verified live**
+  with two real accounts on two computers running a phase 3 build of the app. Details: "Live Sync phase 3" in `docs/teams-setup.md`.
 - **Phase 4, file sync and Live Preview:** not started.
 - **Phase 5, GitHub publishing:** not started.

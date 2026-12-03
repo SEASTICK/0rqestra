@@ -288,16 +288,17 @@ export function FriendsPage({ view, onView: setView, onBack, notify, projects = 
                     <span className="fr-row-main"><Avatar person={i}/><span className="fr-who"><strong>{i.projectName}</strong><small>from {friendLabel(i).name}</small></span></span>
                     <span className="fr-row-actions">
                       <button type="button" className="fr-primary fr-small" disabled={pending} onClick={() => run(async () => {
+                        // Accept & Join Project: main accepts, connects the workspace (cloning or reusing the
+                        // repository), and the window opens the project by itself when it is ready (App.jsx).
+                        if (api.joinProject) { const r = await api.joinProject(i.id); onView(r.view); return; }
                         const r = await api.respondProjectInvite(i.id, true);
                         onView(r.view);
-                        // The project is in the sidebar at once and connected: group chat and checklist work right away.
                         if (r.projectId && onCreateProject) {
                           const localId = onCreateProject(i.projectName, r.projectId);
                           try { onView(await api.linkWithoutCheckout(r.projectId, localId)); } catch { /* the project page offers it again */ }
                         }
                         notify?.(`You joined ${i.projectName}. It is in your projects now.`);
-                        setSelectedId(i.userId); setInviting(false); setDetailOpen(true);
-                      })}>Accept</button>
+                      })}>Accept &amp; Join Project</button>
                       <button type="button" className="fr-secondary fr-small" disabled={pending} onClick={() => run(async () => { const r = await api.respondProjectInvite(i.id, false); onView(r.view); })}>Decline</button>
                     </span>
                   </li>

@@ -96,6 +96,19 @@ export function progressOf(text: string): { percent: number; stage: string } | n
   return { percent, stage };
 }
 
+// The same folder, also when one path uses Windows short names (C:\Users\MINDAT~1) or a link.
+function sameDir(a: string, b: string): boolean {
+  const real = (p: string) => {
+    try {
+      return fs.realpathSync.native(path.resolve(p));
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const [x, y] = [real(a), real(b)];
+  return process.platform === "linux" ? x === y : x.toLowerCase() === y.toLowerCase();
+}
+
 function isEmptyDir(dir: string): boolean {
   try {
     return fs.readdirSync(dir).length === 0;
@@ -140,7 +153,7 @@ export async function prepareCheckout(input: {
       continue;
     }
     const facts = await readCheckout(dir, read);
-    if (facts.ok && path.resolve(facts.facts.root) === path.resolve(dir) && remoteMatching(facts.facts.remotes, repo.key)) {
+    if (facts.ok && sameDir(facts.facts.root, dir) && remoteMatching(facts.facts.remotes, repo.key)) {
       onProgress({ phase: "reusing", percent: 100, message: `Using the copy already in ${dir}.` });
       return { ok: true, path: path.resolve(dir), reused: true };
     }
