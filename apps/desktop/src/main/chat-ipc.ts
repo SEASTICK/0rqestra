@@ -42,7 +42,7 @@ export function setWorkFolder(fn: (projectId: string) => string | null): void {
   workFolder = fn;
 }
 
-export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, adapters = createAdapters(), teamNow: (projectId: string) => string | null = () => null, notifications?: ReplyNotifications): ChatService {
+export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, adapters: AdapterSet = createAdapters(), teamNow: (projectId: string) => string | null = () => null, notifications?: ReplyNotifications): ChatService {
   // An empty folder that is the working directory of every chat. The tools get no tools in a
   // chat, but if one ever looked around, there is nothing here to find.
   const cwd = () => {

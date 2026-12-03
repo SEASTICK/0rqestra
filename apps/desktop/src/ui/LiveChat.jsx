@@ -38,7 +38,7 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts }) {
     return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', key); };
   }, [open]);
   const set = (patch) => onChange({ provider: target.provider, model: target.model, effort: target.effort, ...patch });
-  if (ready.length === 0) return <span className="chat-target"><button type="button" className="chat-connect" onClick={onAccounts}>Connect Claude Code, Codex, Gemini, Copilot or Kimi</button></span>;
+  if (ready.length === 0) return <span className="chat-target"><button type="button" className="chat-connect" onClick={onAccounts}>Connect an AI</button></span>;
   const auto = target.provider === 'auto';
   const label = auto ? 'Auto' : [current?.name || 'Choose', model && target.model !== 'auto' ? model.label : 'Auto level', target.effort].filter(Boolean).join(' · ');
   const Check = ({ on }) => <span className="picker-check" aria-hidden="true">{on ? '✓' : ''}</span>;

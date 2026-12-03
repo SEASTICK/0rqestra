@@ -45,6 +45,7 @@ import { registerAccessIpc } from "./access/access-ipc";
 import { registerFolderIpc } from "./folders/folders-ipc";
 import { accessService } from "./access/registry";
 import { readFlavor } from "./flavor";
+import { customerAdapters } from "./providers/customer";
 import { handlePreviewScheme, isPreviewUrl, registerPreviewScheme, watchPreviewProblems } from "./preview/preview-protocol";
 import {
   createSmokeOutcome,
@@ -139,7 +140,8 @@ const replyNotifications = registerNotificationIpc(isFromMainWindow, () => mainW
 registerUpdateIpc(isFromMainWindow);
 // Add AI: API providers and the user's own LLMs, beside the subscription tools.
 const connections = createConnectionService();
-const providerAdapters = { ...createAdapters(), connections };
+// The customer app starts no subscription tool that its AI company has not approved (providers/customer.ts).
+const providerAdapters = { ...(FLAVOR.flavor === "commercial" ? customerAdapters(createAdapters()) : createAdapters()), connections };
 registerCapabilitiesIpc(isFromMainWindow, () => mainWindow);
 // Teams is registered after chat; the Manager reads "Team right now" through this late binding.
 let teamNow: (projectId: string) => string | null = () => null;
