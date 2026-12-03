@@ -491,3 +491,9 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .open-as-menu button{display:flex;justify-content:space-between;align-items:center;gap:12px;border:0;background:none;padding:7px 10px;border-radius:7px;font-size:13px;text-align:left;color:var(--shell-text)}
 .open-as-menu button:hover{background:var(--shell-hover)}
 .open-as-menu small{color:var(--shell-muted);font-size:11px}
+
+/* The project you are in: a soft gray row, like the selected chat in Claude. The shared mark keeps its shape. */
+.nav-project-current{background:light-dark(#e6e6e6,#3a3a3a);border-radius:10px;--shared-mark-ring:light-dark(#e6e6e6,#3a3a3a)}
+.nav-project-current>.project-button .project-name{color:light-dark(#141414,#f2f2f2)}
+.nav-project-current>.project-button:hover{filter:none}
+.nav-project .shared-mark{transform:none}
