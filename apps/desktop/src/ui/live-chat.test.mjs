@@ -1012,3 +1012,24 @@ describe('the chat says how the team changed for this work, and why', () => {
     expect(team[0]).toEqual({ role: 'Builder', name: 'Byggare 1', why: 'Del 1' });
   });
 });
+
+import { nodeActivity } from './live-chat.mjs';
+describe('each agent in the tree shows what it is doing', () => {
+  it('gives the task and the latest line per working agent, and "Writing <file>" inside a file', () => {
+    const run = { status: 'running', tasks: [
+      { id: 't1', title: 'Sidan', status: 'working', agentId: 'b1' },
+      { id: 't2', title: 'Logiken', status: 'reviewing', agentId: 'b2' },
+      { id: 't3', title: 'Klar', status: 'done', agentId: 'b3' },
+      { id: 't4', title: 'Väntar', status: 'waiting', agentId: null }],
+    outputs: [
+      { taskId: 't1', agentId: 'b1', kind: 'work', text: 'Jag bygger sidan.\n<orqestra-file path="index.html">\n<h1>', done: false, at: 2 },
+      { taskId: 't2', agentId: 'r1', kind: 'review', text: '**Kollar** formuläret\n- saknar etikett', done: false, at: 3 },
+      { taskId: 't3', agentId: 'b3', kind: 'work', text: 'klart', done: true, at: 1 }] };
+    expect(nodeActivity(run)).toEqual({
+      b1: { task: 'Sidan', kind: 'work', line: 'Writing index.html', at: 2 },
+      b2: { task: 'Logiken', kind: 'in-review', line: '' },
+      r1: { task: 'Logiken', kind: 'review', line: 'saknar etikett', at: 3 },
+    });
+    expect(nodeActivity({ ...run, status: 'done' })).toEqual({});
+  });
+});

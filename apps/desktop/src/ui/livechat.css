@@ -1068,3 +1068,10 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .fr-note-body{margin:0;font-size:13.5px;white-space:pre-wrap;overflow-wrap:anywhere}
 
 .run-more { padding: 4px 18px 0; }
+/* What an agent is doing right now, in its node while the team works side by side. */
+.agent-node .node-bottom{display:flex;flex-direction:column;gap:3px;min-width:0}
+.agent-node .node-bottom>span:first-child{display:flex;align-items:center;gap:5px;min-width:0;white-space:nowrap}
+.agent-node .node-bottom .node-task{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.node-task{color:var(--shell-text);font-weight:500}
+.node-live-line{font-size:11px;color:var(--shell-muted);font-style:italic;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agent-node .node-bottom{text-align:left;align-items:stretch}

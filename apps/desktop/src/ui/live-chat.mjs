@@ -1187,3 +1187,33 @@ export function teamChangeText(before, after, plan) {
   for (const n of left) lines.push(`− ${n.name} (${n.role}): not needed for this work`);
   return lines.join('\n');
 }
+
+// What each agent in the tree is doing right now, for its node: the task, whether it writes or reviews, and the latest
+// line it wrote ("Writing index.html" while it writes a file). Only agents with work going on are listed.
+const BUSY_NOW = new Set(['working', 'waiting_context', 'reviewing']);
+function latestLine(text) {
+  const t = String(text || '');
+  const open = [...t.matchAll(/<orqestra-file path="([^"]{1,200})">/g)].at(-1);
+  if (open && t.lastIndexOf('</orqestra-file>') < open.index) return `Writing ${open[1]}`;
+  const plain = t.replace(/<orqestra-file[\s\S]*?<\/orqestra-file>/g, '').replace(/<\/?orqestra-[^>]*>/g, '');
+  const line = plain.split('\n').map((l) => l.replace(/^[#>*\-\s`]+|[*`_]+/g, '').trim()).filter(Boolean).at(-1) || '';
+  return line.length > 90 ? `${line.slice(0, 89)}…` : line;
+}
+export function nodeActivity(run) {
+  const out = {};
+  if (!run || run.status !== 'running') return out;
+  for (const t of run.tasks || []) {
+    if (!BUSY_NOW.has(t.status) || !t.agentId) continue;
+    // The author of a task in review waits for its reviewers; the reviewers' own outputs say they review.
+    out[t.agentId] = { task: t.title, kind: t.status === 'reviewing' ? 'in-review' : 'work', line: '' };
+  }
+  for (const o of run.outputs || []) {
+    if (o.done) continue;
+    const task = (run.tasks || []).find((t) => t.id === o.taskId);
+    if (!task || !BUSY_NOW.has(task.status)) continue;
+    const prev = out[o.agentId];
+    if (prev?.at && prev.at > o.at) continue;
+    out[o.agentId] = { task: task.title, kind: o.kind, line: latestLine(o.text), at: o.at };
+  }
+  return out;
+}
