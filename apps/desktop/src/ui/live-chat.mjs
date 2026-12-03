@@ -1148,6 +1148,11 @@ const DOCUMENT_WORDS = /\b(rapport\w*|report\w*|uppsats\w*|essay\w*|essä\w*|lab
 const WRITE_WORDS = /\b(skriv\w*|write|writing|gör|göra|skapa|create|make|draft|utkast|ta fram|sammanställ\w*)\b/i;
 export const wantsDocument = (text) => DOCUMENT_WORDS.test(String(text || '')) && WRITE_WORDS.test(String(text || ''));
 
+// A request that asks for the team or for several AIs ("låt teamet", "flera AI", "alla AI:er", "the whole team"): the
+// team plans and works on it, also when the project works directly in a folder, where only one AI would answer.
+const TEAM_WORDS = /(^|[^\p{L}])(teamet|hela teamet|med teamet|the team|whole team|your team|ditt team|flera ai|alla ai|several ais|multiple ais|all the ais|all ais|flera agenter|alla agenter|several agents)(?![\p{L}])/iu;
+export const wantsTeam = (text) => wantsDocument(text) || TEAM_WORDS.test(String(text || ''));
+
 // A message that asks the user to do something or says that something did not happen, as opposed to one that
 // confirms a finished action: shown with an "i" instead of a check mark.
 const NOTICE = /^(wait|connect|choose|pick|add|open|sign in|try|stop|could not|couldn't|cannot|can't|no |not |too |nothing|only|first)|nothing was|did not|didn't|not available|failed|error|is busy|is already|no longer|first[.,]/i;

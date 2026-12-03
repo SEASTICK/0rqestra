@@ -960,3 +960,17 @@ describe('the run card says how many AIs work at once', () => {
     expect(workingNow(null)).toEqual({ agents: 0, tools: 0 });
   });
 });
+
+import { wantsTeam } from './live-chat.mjs';
+describe('wantsTeam', () => {
+  it('sends requests that ask for the team or several AIs to the team', () => {
+    expect(wantsTeam('Låt teamet bygga inloggningen')).toBe(true);
+    expect(wantsTeam('använd flera AI samtidigt för det här')).toBe(true);
+    expect(wantsTeam('Alla AI:er ska granska koden')).toBe(true);
+    expect(wantsTeam('Have the whole team build the settings page')).toBe(true);
+    expect(wantsTeam('Skriv rapporten om vindkraft')).toBe(true);
+    expect(wantsTeam('fixa knappen i menyn')).toBe(false);
+    expect(wantsTeam('teamets färg ska vara lila')).toBe(false);
+    expect(wantsTeam('kör testerna')).toBe(false);
+  });
+});
