@@ -2,6 +2,7 @@
 // Manager chat. The main process does every step (main/accounts/accounts-ipc.ts); this shows what comes back.
 import React, { useEffect, useState } from 'react';
 import { activityText, agentChoices, canUse, detailLine, elapsed, mainAction, subtitle } from './account-setup.mjs';
+import { setupSteps } from './ai-plans.mjs';
 
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -107,6 +108,7 @@ export function AccountDetail({ account, api, now, notify, refresh, use }) {
     <div className="ai-detail-body">
       {line && <p className={`ai-detail-line ${account.error ? 'setup-error-line' : ''}`} role={account.error ? 'alert' : undefined}>{line}</p>}
       {account.error?.advice && <p className="ai-detail-hint">{account.error.advice}</p>}
+      <SetupSteps account={account}/>
       {activity && (
         <div className="setup-activity" role="status" aria-live="polite">
           <div className="setup-activity-head"><span className="setup-spinner" aria-hidden="true"/><span>{activityText(account)}</span><em>{elapsed(now - activity.startedAt)}</em></div>
@@ -147,6 +149,27 @@ export function AccountDetail({ account, api, now, notify, refresh, use }) {
         </div>
       )}
     </div>
+  );
+}
+
+// The way there, step by step: an account with the right plan (with links to make one), the tool, the sign-in, a test.
+function SetupSteps({ account }) {
+  const steps = setupSteps(account);
+  if (!steps.length) return null;
+  const open = (url) => window.orqestra?.chat?.openLink?.(url);
+  return (
+    <ol className="ai-steps" aria-label="Steps">
+      {steps.map((s, i) => (
+        <li key={s.id} className={`ai-step is-${s.state}${s.problem ? ' is-problem' : ''}`}>
+          <span className="ai-step-mark" aria-hidden="true">{s.state === 'done' ? '✓' : s.problem ? '!' : i + 1}</span>
+          <div>
+            <strong>{s.title}</strong>
+            <small>{s.text}</small>
+            {s.links && s.state !== 'done' && <span className="ai-step-links">{s.links.map((l) => <button key={l.url} type="button" className="link-button" onClick={() => open(l.url)}>{l.label} ↗</button>)}</span>}
+          </div>
+        </li>
+      ))}
+    </ol>
   );
 }
 

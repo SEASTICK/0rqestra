@@ -166,8 +166,9 @@ function AiSheet({ tile, vendor, account, accountsApi, now, refresh, use, connec
         {tile.tool && !account && <p className="ai-detail-line">Looking for {tile.product}…</p>}
         {mine.length > 0 && <div className="ai-detail-section"><h3>Your connections</h3><div className="addai-cards">{mine.map((c) => <ConnectionCard key={c.id} c={c} api={api} now={now} notify={notify} nodes={nodes} projects={projects} chatTool={chatTool} onUseForManager={onUseForManager} onUseForAgent={onUseForAgent} onEdit={edit} onChanged={changed}/>)}</div></div>}
         {methods.length > 0 && !form && (
-          <div className="ai-detail-section">
-            {tile.subscription && <h3>Or use a key</h3>}
+          <details className="ai-detail-section ai-key-choice" open={!tile.tool}>
+            <summary>{tile.tool ? `Or: pay per use with ${methods.length === 1 ? 'an API key' : 'a key'} instead` : 'Connect with a key'}</summary>
+            {tile.tool && <p className="ai-detail-hint">Not needed when you use your {tile.name} account above. A key is billed by {tile.by} for each use, outside any subscription.</p>}
             <div className="ai-methods">
               {methods.map((m) => (
                 <div key={m.id} className="ai-method">
@@ -176,7 +177,7 @@ function AiSheet({ tile, vendor, account, accountsApi, now, refresh, use, connec
                 </div>
               ))}
             </div>
-          </div>
+          </details>
         )}
         {form && <ConnectionForm key={`${form.method.id}:${form.initial.id || 'new'}`} vendor={vendor} method={form.method} initial={form.initial} api={api} notify={notify} onCancel={() => setForm(null)} onSaved={async (saved, test) => {
           setForm(null);

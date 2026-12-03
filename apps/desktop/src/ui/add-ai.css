@@ -97,3 +97,21 @@
 .ai-group{margin:26px 0 0;font-size:13px;font-weight:600;color:var(--shell-muted)}
 .ai-group+.ai-grid{margin-top:10px}
 .ai-detail-section .setup-use{border-top:0;padding-top:0}
+/* The way to a working AI, step by step (ai-plans.mjs). */
+.ai-steps{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:2px}
+.ai-step{display:flex;gap:12px;align-items:flex-start;padding:9px 10px;border-radius:10px}
+.ai-step>div{display:flex;flex-direction:column;gap:3px;min-width:0}
+.ai-step strong{font-size:13.5px;font-weight:600}
+.ai-step small{font-size:12.5px;line-height:1.5;color:var(--shell-muted)}
+.ai-step-mark{flex:0 0 auto;width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;border:1.5px solid var(--shell-line);color:var(--shell-muted)}
+.ai-step.is-done .ai-step-mark{background:var(--orq-accent-soft);border-color:transparent;color:var(--orq-accent-soft-text)}
+.ai-step.is-done strong{color:var(--shell-muted);font-weight:500}
+.ai-step.is-current{background:var(--orq-accent-soft)}
+.ai-step.is-current .ai-step-mark{background:var(--orq-accent);border-color:var(--orq-accent);color:#fff}
+.ai-step-links{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:2px}
+.ai-step-links .link-button{padding:0;border:0;background:none;font:inherit;font-size:12.5px;font-weight:500;color:var(--orq-accent);cursor:pointer}
+.ai-step-links .link-button:hover{text-decoration:underline}
+.ai-key-choice>summary{cursor:pointer;font-size:13px;font-weight:500;color:var(--shell-muted);list-style-position:inside}
+.ai-key-choice[open]>summary{color:var(--shell-text)}
+.ai-step.is-problem{background:light-dark(#fdf1ee,#3a2622)}
+.ai-step.is-problem .ai-step-mark{background:light-dark(#c2410c,#f97316);border-color:transparent;color:#fff}
