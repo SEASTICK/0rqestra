@@ -38,7 +38,7 @@ export function saveTarget(storage, target) {
 
 // What will actually answer: the chosen tool if it is ready, with the chosen model if it still
 // exists (otherwise the tool's default), and the chosen effort only if that model supports it.
-const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', kimi: 'Kimi' };
+export const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', kimi: 'Kimi' };
 
 export function effectiveTarget(target, statuses) {
   const ready = readyProviders(statuses);
@@ -1128,3 +1128,11 @@ export const wantsDocument = (text) => DOCUMENT_WORDS.test(String(text || '')) &
 // confirms a finished action: shown with an "i" instead of a check mark.
 const NOTICE = /^(wait|connect|choose|pick|add|open|sign in|try|stop|could not|couldn't|cannot|can't|no |not |too |nothing|only|first)|nothing was|did not|didn't|not available|failed|error|is busy|is already|no longer|first[.,]/i;
 export const isNotice = (text) => NOTICE.test(String(text || '').trim());
+
+// The agents of a run that are working right now (writing, waiting for context or in review), and on how many AIs:
+// the run card says when several AIs work at the same time.
+const ACTIVE_NOW = new Set(['working', 'waiting_context', 'reviewing']);
+export function workingNow(run, toolOf = () => null) {
+  const agents = [...new Set((run?.tasks || []).filter((t) => ACTIVE_NOW.has(t.status) && t.agentId).map((t) => t.agentId))];
+  return { agents: agents.length, tools: new Set(agents.map((a) => toolOf(a) || a)).size };
+}

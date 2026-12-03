@@ -946,3 +946,13 @@ describe('several AIs work at the same time', () => {
     expect(who).toEqual(['b2', 'b1', 'b1', 'b2']);
   });
 });
+
+import { workingNow } from './live-chat.mjs';
+describe('the run card says how many AIs work at once', () => {
+  it('counts the agents and AIs that are working, waiting for context or in review', () => {
+    const run = { tasks: [{ agentId: 'a', status: 'working' }, { agentId: 'b', status: 'reviewing' }, { agentId: 'c', status: 'done' }, { agentId: 'a', status: 'waiting_context' }, { agentId: null, status: 'waiting' }] };
+    expect(workingNow(run, (id) => ({ a: 'claude', b: 'codex' })[id])).toEqual({ agents: 2, tools: 2 });
+    expect(workingNow(run, () => 'claude')).toEqual({ agents: 2, tools: 1 });
+    expect(workingNow(null)).toEqual({ agents: 0, tools: 0 });
+  });
+});

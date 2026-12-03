@@ -1,7 +1,7 @@
 // The Manager's plan, and the team working on it, as cards in the chat.
 import React, { useEffect, useState } from 'react';
 import { ActivityLog, Working } from './Activity.jsx';
-import { directReply, elapsed, runUsage, TEAM_ROLES, textParts } from './live-chat.mjs';
+import { directReply, elapsed, runUsage, TEAM_ROLES, textParts, TOOL_NAMES, workingNow } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 
 const STATUS_LABEL = {
@@ -63,7 +63,7 @@ function UsageDetails({ run }) {
   );
 }
 
-const TOOL_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' };
+const TOOL_NAME = TOOL_NAMES;
 
 // Why a failed or blocked task stopped (main/team/recovery.ts). Runs saved before reasons existed
 // get one from the task's note, so they still show what the app saw and offer the Manager's help.
@@ -145,6 +145,7 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
 // applied, and how many of them this run's review could still apply.
 export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPreview, onUndo, onReview, changes, recovery, toolOf = () => null }) {
   const running = run.status === 'running';
+  const now = workingNow(run, toolOf);
   return (
     <div className={`team-card team-${run.status}`} role="status" aria-live="polite">
       <div className="team-head">
@@ -160,7 +161,7 @@ export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPre
             <span className={`team-chip chip-${t.status}`}>{STATUS_LABEL[t.status] || t.status}</span>
             <div className="team-task-main">
               <strong>{t.title}</strong>
-              {(t.agentId || t.plannedAgentId) && <span>{nameOf(t.agentId || t.plannedAgentId)}</span>}
+              {(t.agentId || t.plannedAgentId) && <span>{nameOf(t.agentId || t.plannedAgentId)}{toolOf(t.agentId || t.plannedAgentId) ? ` · ${TOOL_NAME[toolOf(t.agentId || t.plannedAgentId)] || toolOf(t.agentId || t.plannedAgentId)}` : ''}</span>}
               {(t.note || t.files.length > 0 || t.brief?.summary) && <More label="Details">
               {t.note && <small className="team-note-full">{t.note}</small>}
               {(t.skills || []).filter((s) => s.loaded.length || s.refused.length).map((s) => <small key={`${s.agentId}-${s.kind}`} className="team-skills">
@@ -183,7 +184,7 @@ export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPre
       {!running && changes?.current > 0 && <p className="team-pending">Changes are ready to apply to your folder.</p>}
       {run.undone && <p className="team-undone">Changes undone.</p>}
       <div className="team-foot">
-        <span>{running ? `${run.tasks.filter((t) => t.status === 'done' || t.status === 'unverified').length} of ${run.tasks.length} done` : ''}</span>
+        <span>{running ? `${run.tasks.filter((t) => t.status === 'done' || t.status === 'unverified').length} of ${run.tasks.length} done${now.tools > 1 ? ` · ${now.tools} AIs working at the same time` : ''}` : ''}</span>
         <span className="team-actions">
           {running && <button type="button" className="shell-button" onClick={onStop}>Stop</button>}
           {run.status === 'failed' && onReplan && <button type="button" className="shell-button primary" onClick={onReplan}>Ask the Manager to fix it</button>}
