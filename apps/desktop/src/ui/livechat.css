@@ -1075,3 +1075,22 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .node-task{color:var(--shell-text);font-weight:500}
 .node-live-line{font-size:11px;color:var(--shell-muted);font-style:italic;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .agent-node .node-bottom{text-align:left;align-items:stretch}
+/* AI view of the tree: one box per AI between the Manager and the role boxes, and arms while they work. */
+.ai-box{position:absolute;width:224px;display:flex;align-items:center;gap:12px;padding:0 16px;background:light-dark(#f7f7f7, #2a2a2a);border:1px solid light-dark(#dedede, #444444);border-radius:12px;box-shadow:0 4px 11px #0000000d;pointer-events:auto;cursor:default;transition:border-color .2s,box-shadow .2s}
+.ai-box>div{display:flex;flex-direction:column;gap:3px;min-width:0}
+.ai-box strong{font-size:14px;font-weight:600;color:light-dark(#1f1f1f, #e2e2e2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ai-box span{font-size:12px;color:light-dark(#626262, #a3a3a3)}
+.ai-box-mark{width:34px;height:34px;flex-shrink:0;display:flex;align-items:center;justify-content:center;border-radius:10px;background:light-dark(#ffffff, #363636);border:1px solid light-dark(#e2e2e2, #484848);font-size:15px!important;font-weight:650;color:light-dark(#2b2b2b, #dadada)!important}
+.ai-box-busy{border-color:light-dark(#8c8c8c, #8a8a8a);box-shadow:0 0 0 3px light-dark(#0000000a, #ffffff0d),0 6px 14px #00000014}
+.ai-box-busy>div>span{color:light-dark(#2f2f2f, #d0d0d0);font-weight:550}
+.ai-link-home .edge-line{stroke-dasharray:2 5}
+.ai-link.edge-flowing .edge-line{stroke-dasharray:7 5}
+.ai-arm-review .edge-line{stroke:light-dark(#2e2e2e, #d6d6d6);stroke-width:4;stroke-dasharray:.1 8;stroke-linecap:round;animation-duration:1.2s}
+.ai-arm-review circle{fill:light-dark(#3d3d3d, #cfcfcf)}
+.ai-arm-review{pointer-events:stroke}
+@media(prefers-reduced-motion:reduce){.ai-arm-review .edge-line{animation:none!important}}
+.ai-legend{position:absolute;left:16px;bottom:14px;display:flex;gap:16px;padding:7px 12px;border-radius:9px;background:light-dark(#ffffffe6, #303030e6);border:1px solid light-dark(#e4e4e4, #424242);font-size:12px;color:light-dark(#4a4a4a, #b9b9b9)}
+.ai-legend span{display:flex;align-items:center;gap:7px}
+.ai-legend i{display:inline-block;width:24px;height:0}
+.ai-legend-work{border-top:2.8px dashed light-dark(#717171, #939393)}
+.ai-legend-review{border-top:4px dotted light-dark(#2e2e2e, #d6d6d6)}
