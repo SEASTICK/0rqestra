@@ -5,8 +5,8 @@
 // and only ever follows the test channel.
 // A commercial build is the customer app "Orqestra": its own name, app id, user-data folder and update
 // address (/commercial), and app-flavor.json says "commercial", so it behaves as a new customer's app. Its
-// backend is COMMERCIAL_SUPABASE_URL and COMMERCIAL_SUPABASE_PUBLISHABLE_KEY when set (a separate Supabase
-// project); without them it uses the same backend as Orqestra Dev, and says so here.
+// backend is COMMERCIAL_SUPABASE_URL and COMMERCIAL_SUPABASE_PUBLISHABLE_KEY (a separate Supabase project).
+// Without them, or with Orqestra Dev's project, the build stops: the customer app never uses Dev's backend.
 // stable and test stay "Orqestra Dev": the app as it is, with its data, id and updates unchanged.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +22,8 @@ const pkgPath = path.join(root, "apps/desktop/package.json");
 const configPath = path.join(root, "apps/desktop/update-config.json");
 const flavorPath = path.join(root, "apps/desktop/app-flavor.json");
 const teamsPath = path.join(root, "apps/desktop/teams-config.json");
+// Orqestra Dev's Supabase project (also in apps/desktop/src/main/teams/teams-config.ts).
+const DEV_BACKEND_REFS = ["wlwspolislzdkdqukdfd"];
 
 const pkg = readJson(pkgPath);
 const config = readJson(configPath);
@@ -47,17 +49,27 @@ if (channel === "commercial") {
   pkg.build.productName = "Orqestra";
   config.feedUrl = `${config.feedUrl}/commercial`;
   writeJson(flavorPath, { flavor: "commercial", name: "Orqestra", appUserModelId: pkg.build.appId });
-  const url = process.env.COMMERCIAL_SUPABASE_URL?.trim();
+  const url = process.env.COMMERCIAL_SUPABASE_URL?.trim().replace(/\/+$/, "");
   const key = process.env.COMMERCIAL_SUPABASE_PUBLISHABLE_KEY?.trim();
-  if (url && key) {
-    if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(url)) {
-      console.error("COMMERCIAL_SUPABASE_URL must look like https://<project>.supabase.co");
-      process.exit(1);
-    }
-    writeJson(teamsPath, { ...readJson(teamsPath), supabaseUrl: url, publishableKey: key });
-  } else {
-    console.warn("No COMMERCIAL_SUPABASE_URL/COMMERCIAL_SUPABASE_PUBLISHABLE_KEY: the customer app uses the same backend as Orqestra Dev.");
+  if (!url || !key) {
+    console.error("The customer app needs its own backend: set the repository variables COMMERCIAL_SUPABASE_URL and COMMERCIAL_SUPABASE_PUBLISHABLE_KEY. It never uses Orqestra Dev's.");
+    process.exit(1);
   }
+  if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(url)) {
+    console.error("COMMERCIAL_SUPABASE_URL must look like https://<project>.supabase.co");
+    process.exit(1);
+  }
+  const dev = readJson(teamsPath);
+  if (url === String(dev.supabaseUrl ?? "").trim().replace(/\/+$/, "") || DEV_BACKEND_REFS.some((ref) => url.includes(`//${ref}.`))) {
+    console.error("COMMERCIAL_SUPABASE_URL is Orqestra Dev's project. The customer app needs a separate one.");
+    process.exit(1);
+  }
+  if (!key.startsWith("sb_publishable_")) {
+    console.error("COMMERCIAL_SUPABASE_PUBLISHABLE_KEY must be the project's publishable key (sb_publishable_…).");
+    process.exit(1);
+  }
+  // Only the customer backend: nothing else from Dev's file (such as a Live server) comes along.
+  writeJson(teamsPath, { supabaseUrl: url, publishableKey: key });
 }
 writeJson(pkgPath, pkg);
 writeJson(configPath, config);

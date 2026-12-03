@@ -5,6 +5,12 @@
 //   1. ORQESTRA_SUPABASE_URL and ORQESTRA_SUPABASE_PUBLISHABLE_KEY (for development)
 //   2. teams-config.json in the app's user-data folder (to configure an installed app)
 //   3. teams-config.json next to the app (shipped with a build)
+//
+// The customer app (the commercial flavor) refuses the Orqestra Dev backend from any source, so it can never
+// fall back to Dev's database: without its own backend its account features are simply not set up.
+
+// The Supabase project Orqestra Dev uses (its teams-config.json).
+export const DEV_BACKEND_HOSTS: readonly string[] = ["wlwspolislzdkdqukdfd.supabase.co"];
 
 export interface TeamsConfig {
   url: string;
@@ -65,7 +71,15 @@ export function parseConfigFile(text: string, source: string): ConfigResult {
   return checkConfig(raw as RawConfig, source);
 }
 
-export function loadTeamsConfig(opts: { env: NodeJS.ProcessEnv; readFile: (file: string) => string | null; userFile: string; bundledFile: string }): ConfigResult {
+export function loadTeamsConfig(opts: { env: NodeJS.ProcessEnv; readFile: (file: string) => string | null; userFile: string; bundledFile: string; refuseHosts?: readonly string[] }): ConfigResult {
+  const result = findTeamsConfig(opts);
+  if (result.ok && opts.refuseHosts?.includes(new URL(result.config.url).hostname)) {
+    return { ok: false, problem: `${result.config.source} points to the Orqestra Dev backend, which this app never uses.` };
+  }
+  return result;
+}
+
+function findTeamsConfig(opts: { env: NodeJS.ProcessEnv; readFile: (file: string) => string | null; userFile: string; bundledFile: string }): ConfigResult {
   const { env } = opts;
   if (env.ORQESTRA_SUPABASE_URL || env.ORQESTRA_SUPABASE_PUBLISHABLE_KEY) {
     return checkConfig({ supabaseUrl: env.ORQESTRA_SUPABASE_URL, publishableKey: env.ORQESTRA_SUPABASE_PUBLISHABLE_KEY }, "The ORQESTRA_SUPABASE_* environment variables");

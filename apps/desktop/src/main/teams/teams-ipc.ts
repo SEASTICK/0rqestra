@@ -66,7 +66,8 @@ export function setCheckoutGrant(fn: (localProjectId: string, folder: string) =>
   grantCheckout = fn;
 }
 
-export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null): TeamsWiring {
+// refuseHosts: Supabase projects this app must never use (the customer app refuses Orqestra Dev's).
+export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, opts: { refuseHosts?: readonly string[] } = {}): TeamsWiring {
   const dir = () => path.join(app.getPath("userData"), "teams");
   const config = () =>
     loadTeamsConfig({
@@ -74,6 +75,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       readFile,
       userFile: path.join(app.getPath("userData"), "teams-config.json"),
       bundledFile: path.join(app.getAppPath(), "teams-config.json"),
+      refuseHosts: opts.refuseHosts ?? [],
     });
   const fetchImpl: FetchLike = async (url, init) => {
     const response = await net.fetch(url, { method: init.method, headers: init.headers, ...(init.body !== undefined ? { body: init.body } : {}), ...(init.signal ? { signal: init.signal } : {}) });
