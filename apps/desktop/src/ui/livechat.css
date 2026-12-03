@@ -1100,3 +1100,12 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .ai-arm{animation:ai-arm-in .4s ease-out}
 @keyframes ai-arm-in{from{opacity:0}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){.ai-arm{animation:none}}
+/* Each AI's colour (ai-logos.mjs): its arms, and its box while it works. */
+.ai-box-mark .ai-logo{color:light-dark(#1a1a1a, #ececec)}
+.ai-box-busy{border-color:var(--ai-color, light-dark(#8c8c8c, #8a8a8a));box-shadow:0 0 0 3px color-mix(in srgb, var(--ai-color, #888) 18%, transparent),0 6px 14px #00000014}
+.ai-link.edge-flowing .edge-line,.ai-arm-work .edge-line{stroke:var(--ai-color, light-dark(#6a6a6a, #9a9a9a))}
+.ai-arm-review .edge-line{stroke:var(--ai-color, light-dark(#2e2e2e, #d6d6d6))}
+.ai-link.edge-flowing circle,.ai-arm circle{fill:var(--ai-color, light-dark(#3d3d3d, #cfcfcf))}
+.node-model .node-logo{margin-right:5px}
+.node-now-on{display:inline-flex;align-items:center}
+.addai-card header .ai-logo{margin-top:2px}

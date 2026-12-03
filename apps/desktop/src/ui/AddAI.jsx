@@ -4,6 +4,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { BILLING_TEXT, agentsUsing, aiTiles, draftFor, draftProblem, removeQuestion, roleChips, savePayload, testLine, useTargets } from './add-ai-ui.mjs';
 import { AccountDetail, useAccounts } from './AccountsSetup.jsx';
+import { logoFor } from './ai-logos.mjs';
 
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -104,7 +105,7 @@ function ConnectionCard({ c, api, now, notify, nodes, projects, chatTool, onUseF
   };
   return (
     <article className="addai-card" id={`connection-${c.id}`}>
-      <header><span className={`provider-dot provider-${c.vendor}`}/><div><strong>{c.name}</strong><small>{c.vendorName} · {c.methodLabel}</small></div></header>
+      <header>{logoFor(c.vendor)?<AILogo id={c.vendor} size={18}/>:<span className={`provider-dot provider-${c.vendor}`}/>}<div><strong>{c.name}</strong><small>{c.vendorName} · {c.methodLabel}</small></div></header>
       <dl>
         <div><dt>Model</dt><dd>{c.model}</dd></div>
         <div><dt>Billing</dt><dd>{BILLING_TEXT[c.billing]}</dd></div>
@@ -124,7 +125,16 @@ function ConnectionCard({ c, api, now, notify, nodes, projects, chatTool, onUseF
 
 const MARK_COLOR = { anthropic: '#c96f4a', openai: '#3f3f3f', google: '#4a7fd6', github: '#5b5b66', moonshot: '#2f6fe0', xai: '#222', mistral: '#e08a2b', deepseek: '#4d6bfe', alibaba: '#ff6a00', meta: '#1877f2', perplexity: '#20808d', cohere: '#39594d', custom: '#7a7a7a' };
 
+// An AI's own logo (ai-logos.mjs): a one-colour logo takes the text colour, so it shows in light and dark mode.
+export function AILogo({ id, size = 20, className = '' }) {
+  const logo = logoFor(id);
+  if (!logo) return null;
+  if (logo.mono) return <span className={`ai-logo ai-logo-mono ${className}`} style={{ width: size, height: size, WebkitMaskImage: `url("${logo.url}")`, maskImage: `url("${logo.url}")` }} aria-hidden="true"/>;
+  return <img className={`ai-logo ${className}`} src={logo.url} width={size} height={size} alt="" aria-hidden="true" draggable={false}/>;
+}
+
 function Mark({ tile, size = 36 }) {
+  if (logoFor(tile.id)) return <span className="ai-mark ai-mark-logo" style={{ width: size, height: size }} aria-hidden="true"><AILogo id={tile.id} size={Math.round(size * 0.56)}/></span>;
   return <span className="ai-mark" style={{ width: size, height: size, background: MARK_COLOR[tile.id] || '#777', fontSize: Math.round(size * 0.44) }} aria-hidden="true">{tile.name.slice(0, 1)}</span>;
 }
 

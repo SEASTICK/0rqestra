@@ -115,3 +115,7 @@
 .ai-key-choice[open]>summary{color:var(--shell-text)}
 .ai-step.is-problem{background:light-dark(#fdf1ee,#3a2622)}
 .ai-step.is-problem .ai-step-mark{background:light-dark(#c2410c,#f97316);border-color:transparent;color:#fff}
+/* The AIs' own logos (ai-logos.mjs). A one-colour logo is a mask filled with the text colour. */
+.ai-logo{display:inline-block;flex:0 0 auto;vertical-align:middle}
+.ai-logo-mono{background:currentColor;-webkit-mask-size:contain;mask-size:contain;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-position:center;mask-position:center}
+.ai-mark-logo{background:light-dark(#ffffff, #2b2b2b);border:1px solid light-dark(#e3e3e3, #444444);color:light-dark(#1a1a1a, #ececec)}
