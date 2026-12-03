@@ -94,6 +94,11 @@ function client(userId, port, opts = {}) {
 }
 
 const live = (x) => x.c.state().projects[P1] === "live";
+// Publishing needs a live connection at that moment; on a slow machine a heartbeat can briefly drop one, so wait for it.
+async function publishWhenLive(x, project, message) {
+  await until(() => x.c.isLive(project), 5000, "publisher live");
+  return x.c.publishTest(project, message);
+}
 const bobConnections = () => server.stats().perConnection.filter((c) => c.userId === BOB);
 
 beforeEach(async () => {
@@ -144,13 +149,13 @@ describe("desktop Live Sync client with the Live Event Server", () => {
     alice.c.setProjects([P1]);
     bob.c.setProjects([P1]);
     await until(() => live(alice) && live(bob), 5000, "both live");
-    await alice.c.publishTest(P1, "before");
+    await publishWhenLive(alice, P1, "before");
     await until(() => bob.events.length === 1);
 
     net1.cut();
     // The client notices without any close from the network (missed pong) and starts reconnecting.
     await until(() => bob.c.state().connection === "reconnecting", 3000, "outage detected");
-    await alice.c.publishTest(P1, "during the outage");
+    await publishWhenLive(alice, P1, "during the outage");
     // The server, too, drops the dead connection on its heartbeat.
     await until(() => bobConnections().length === 0, 3000, "server dropped the dead connection");
     await new Promise((r) => setTimeout(r, 500)); // several failed reconnect attempts
@@ -164,7 +169,7 @@ describe("desktop Live Sync client with the Live Event Server", () => {
     // Exactly one connection and one subscription for Bob, and a new event arrives once.
     expect(bobConnections()).toEqual([{ userId: BOB, projects: [P1] }]);
     expect(server.stats().subscriptions[P1]).toBe(2);
-    await alice.c.publishTest(P1, "after");
+    await publishWhenLive(alice, P1, "after");
     await until(() => bob.events.length === 3);
     await new Promise((r) => setTimeout(r, 300));
     expect(bob.events.map((e) => e.message)).toEqual(["before", "during the outage", "after"]);
