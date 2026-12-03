@@ -380,20 +380,23 @@ export function teamAgents(graph, statuses = []) {
 // The agent the Manager named for the task (when it has the task's role), else the role's first agent.
 export function planAssignments(plan, graph, statuses = []) {
   const agents = teamAgents(graph, statuses);
-  // The same spreading as the app's main process (team-service assignAgents): a named agent keeps its task, and the
-  // other tasks of a role go to the role's agent with the fewest tasks, preferring the tool with the fewest.
+  // The same choice the run makes (runner freeFirst, AC-21): a named agent keeps its task; the other tasks of a role
+  // take the role's highest-priority agent that is free at their step of the plan, so tasks that run at the same time
+  // go to different agents and a later task goes back to the first.
   const namedFor = (t) => (typeof t.agent === 'string' ? agents.find((a) => a.role === t.role && a.name.toLowerCase() === t.agent.toLowerCase()) : null) || null;
-  const load = new Map();
-  const toolLoad = new Map();
-  const add = (a) => { load.set(a.id, (load.get(a.id) ?? 0) + 1); toolLoad.set(a.tool, (toolLoad.get(a.tool) ?? 0) + 1); };
-  for (const t of plan.tasks) { const a = namedFor(t); if (a) add(a); }
+  const steps = stepOf(plan.tasks);
+  const busy = new Map();
+  const take = (step, a) => { if (!busy.has(step)) busy.set(step, new Set()); busy.get(step).add(a.id); };
   return plan.tasks.map((t) => {
     const named = namedFor(t);
     let agent = named;
-    if (!agent) {
+    if (agent) take(steps.get(t.id), agent);
+    else {
       const all = agents.filter((a) => a.role === t.role);
-      agent = (all.some((a) => a.ready !== false) ? all.filter((a) => a.ready !== false) : all).sort(byPriority).sort((a, b) => (load.get(a.id) ?? 0) - (load.get(b.id) ?? 0) || (toolLoad.get(a.tool) ?? 0) - (toolLoad.get(b.tool) ?? 0))[0] || null;
-      if (agent) add(agent);
+      const order = (all.some((a) => a.ready !== false) ? all.filter((a) => a.ready !== false) : all).sort(byPriority);
+      const taken = busy.get(steps.get(t.id)) || new Set();
+      agent = order.find((a) => !taken.has(a.id)) || order[0] || null;
+      if (agent) take(steps.get(t.id), agent);
     }
     // The model this task runs on: the Manager's choice when the agent's tool offers it, else the agent's own.
     const runsOn = t.model && agent?.models?.includes(t.model) ? t.model : agent?.model || null;

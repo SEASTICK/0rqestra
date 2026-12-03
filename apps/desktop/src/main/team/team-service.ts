@@ -78,34 +78,23 @@ function keepModel<T extends { model?: string }>(task: T, agent: TeamAgent | und
 }
 
 // The Manager may name the agent for a task. A name that matches a working agent with the task's role
-// becomes that task's first agent; any other name is dropped. A task without a (valid) name is spread over
-// the role's agents: it goes to the one with the fewest tasks so far, preferring a tool that has the fewest,
-// so several AIs work at the same time instead of one AI doing every task of its role.
+// becomes that task's first agent; any other name is dropped. A task without a (valid) name gets its agent when
+// it starts (runner freeFirst, acceptance criteria AC-21): the role's highest-priority agent that is free then, so
+// tasks that run at the same time go to different agents, and different AIs, instead of all to one.
 export function assignAgents(plan: Plan, agents: TeamAgent[]): Plan {
-  const named = plan.tasks.map((t) => {
-    if (t.agentId && agents.some((a) => a.id === t.agentId)) return t;
-    if (!t.agent) return t;
-    const match = agents.find((a) => a.role === t.role && a.name.toLowerCase() === t.agent!.toLowerCase());
-    if (match) return { ...t, agent: match.name, agentId: match.id };
-    const rest = { ...t };
-    delete rest.agent;
-    delete rest.why;
-    return rest;
-  });
-  const load = new Map<string, number>();
-  const toolLoad = new Map<string, number>();
-  const add = (a: TeamAgent) => { load.set(a.id, (load.get(a.id) ?? 0) + 1); toolLoad.set(a.tool, (toolLoad.get(a.tool) ?? 0) + 1); };
-  for (const t of named) { const a = t.agentId ? agents.find((x) => x.id === t.agentId) : undefined; if (a) add(a); }
-  const tasks = named.map((t) => {
-    if (t.agentId) return keepModel(t, agents.find((a) => a.id === t.agentId));
-    const all = agents.filter((a) => a.role === t.role).sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name));
-    const candidates = all.some((a) => a.ready !== false) ? all.filter((a) => a.ready !== false) : all;
-    const pick = [...candidates].sort((a, b) => (load.get(a.id) ?? 0) - (load.get(b.id) ?? 0) || (toolLoad.get(a.tool) ?? 0) - (toolLoad.get(b.tool) ?? 0))[0];
-    if (!pick) return t;
-    add(pick);
-    return keepModel({ ...t, agentId: pick.id }, pick);
-  });
-  return { ...plan, tasks };
+  return {
+    ...plan,
+    tasks: plan.tasks.map((t) => {
+      if (t.agentId && agents.some((a) => a.id === t.agentId)) return keepModel(t, agents.find((a) => a.id === t.agentId));
+      if (!t.agent) return keepModel(t, agents.filter((a) => a.role === t.role).sort((a, b) => a.priority - b.priority)[0]);
+      const match = agents.find((a) => a.role === t.role && a.name.toLowerCase() === t.agent!.toLowerCase());
+      if (match) return keepModel({ ...t, agent: match.name, agentId: match.id }, match);
+      const rest = { ...t };
+      delete rest.agent;
+      delete rest.why;
+      return rest;
+    }),
+  };
 }
 
 export type TeamEmit = (runId: string, event: TeamEvent) => void;

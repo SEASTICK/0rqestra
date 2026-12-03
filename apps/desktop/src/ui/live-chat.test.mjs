@@ -185,7 +185,7 @@ describe('plans and team runs', () => {
   it('lists the team for the Manager and the working agents for a run', () => {
     expect(teamMembers(graph)).toEqual([{ name: 'Backup builder', role: 'Builder', ready: true, tool: 'claude', model: 'opus' }, { name: 'Code builder', role: 'Builder', ready: true, tool: 'codex', model: 'gpt-6.1-sol' }, { name: 'Reviewer', role: 'Code Reviewer', ready: false }]);
     expect(teamAgents(graph).map((a) => [a.id, a.tool, a.model])).toEqual([['b2', 'claude', 'opus'], ['b1', 'codex', 'gpt-6.1-sol']]);
-    expect(planAssignments(parsePlan(reply).plan, graph).map((t) => t.agent?.id)).toEqual(['b1', 'b2']);
+    expect(planAssignments(parsePlan(reply).plan, graph).map((t) => t.agent?.id)).toEqual(['b1', 'b1']);
   });
 
   it('follows a run and shows it in the tree', () => {
@@ -943,10 +943,11 @@ describe('several AIs work at the same time', () => {
     const graph = { nodes: [manager,
       { id: 'b1', name: 'Kod', role: 'Builder', priority: 1, agent: { tool: 'claude', model: null } },
       { id: 'b2', name: 'Gränssnitt', role: 'Builder', priority: 2, agent: { tool: 'codex', model: null } }], edges: [] };
-    const plan = { goal: 'g', tasks: [t('a', 'Builder'), t('b', 'Builder'), { ...t('c', 'Builder'), agent: 'Kod' }, t('d', 'Builder')] };
+    const plan = { goal: 'g', tasks: [t('a', 'Builder'), t('b', 'Builder'), { ...t('c', 'Builder'), agent: 'Kod' }, t('d', 'Builder', ['a', 'b', 'c'])] };
     const who = planAssignments(plan, graph, [ready('claude'), ready('codex')]).map((a) => a.agent?.id);
-    // Kod has c (named); a goes to the idle Gränssnitt, then b and d alternate.
-    expect(who).toEqual(['b2', 'b1', 'b1', 'b2']);
+    // a, b and c start together in plan order: a takes Kod (priority 1), b the free Gränssnitt, c is named for Kod.
+    // d runs after them, when Kod is free again.
+    expect(who).toEqual(['b1', 'b2', 'b1', 'b1']);
   });
 });
 

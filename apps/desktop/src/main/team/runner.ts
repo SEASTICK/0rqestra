@@ -296,7 +296,7 @@ export class TeamRun {
 
   private async runTask(task: PlanTask): Promise<void> {
     const { plan, agents, workspace } = this.o;
-    // The task's own agent first (the one the user asked, the Manager named, or the plan spread it to), then others with its role.
+    // A direct request goes to the agent the user asked first, then to others with its role.
     const listed = task.agentId ? [...agents.filter((a) => a.id === task.agentId), ...agentsFor(task.role, agents).filter((a) => a.id !== task.agentId)] : agentsFor(task.role, agents);
     // Spread the subscriptions: a task meant for an agent whose tool is nearly used up starts on an agent
     // with the same role whose tool has clearly more left, before the limit stops it halfway.
@@ -900,8 +900,9 @@ function withComputer(prompt: string, access: string | null | undefined): string
 
 // The agent a task starts on, given how much each tool has left: the first agent keeps the task unless
 // its tool has under 25% left and another agent with the same role has at least 30 points more.
-// A task the plan spread to an agent that is busy with another task right now starts on an agent with the same role
-// that is free, so the AIs work side by side. A task the Manager or the user gave to one agent keeps that agent.
+// Same-role selection (acceptance criteria AC-21): a task starts on the highest-priority agent of its role that is
+// free right now, so tasks that run at the same time go to different agents (and AIs). When every one is busy it
+// stays with the first. A task the Manager or the user gave to one agent keeps that agent.
 export function freeFirst(workers: TeamAgent[], task: PlanTask, busy: Set<string>, exhausted: Map<string, unknown>): TeamAgent[] {
   const first = workers[0];
   if (!first || task.agent || task.open || !busy.has(first.id)) return workers;

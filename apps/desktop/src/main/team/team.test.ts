@@ -432,4 +432,14 @@ describe("two AIs build side by side", () => {
     expect(codex.prompts).toHaveLength(1);
     expect(claude.prompts).toHaveLength(1);
   });
+
+  it("gives a task that runs later to the highest-priority builder again when it is free (AC-21)", async () => {
+    const claudeBuilder: TeamAgent = { id: "b2", name: "Interface builder", role: "Builder", priority: 2, tool: "claude", model: "opus", effort: null };
+    const codex = new ScriptedTool("codex", deliverOwned);
+    const claude = new ScriptedTool("claude", () => approve);
+    const { events, finished } = await run(parsePlan(planValue, roles), [builder, claudeBuilder, reviewer], codex, claude);
+    expect(finished).toMatchObject({ status: "done" });
+    const working = events.filter((e) => e.type === "task" && e.status === "working") as { agentId: string }[];
+    expect(working.map((e) => e.agentId)).toEqual(["b1", "b1"]);
+  });
 });
