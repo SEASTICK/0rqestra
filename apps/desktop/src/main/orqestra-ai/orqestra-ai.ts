@@ -1,0 +1,332 @@
+import { cleanError, MODEL_ID, promptFor, usageOf, type FetchLike } from "../connections/openai-compatible";
+import { EventQueue, type ChatEvent, type ChatHandle, type ChatRequest, type ConnectionAdapters, type ConnectionId, type FailureReason, type ProviderAdapter, type ProviderStatus, type Usage } from "../providers/types";
+
+// Orqestra AI in the customer app: AI paid from the person's Orqestra credits, through Orqestra's gateway (the Edge
+// Function supabase/functions/ai-gateway, docs/orqestra-ai.md). The gateway speaks the OpenAI format; the key is the
+// person's own Orqestra sign-in, fetched fresh for every request and never stored here.
+//
+// It shows up as one more connection (a fixed id), so the chat, the Manager's model choice, the team pool and
+// automatic routing use it like any API connection. The models are the ones the gateway lists; until it is switched
+// on (or the person is signed out) Orqestra AI is shown as not ready, with the reason, and never called.
+
+export const ORQESTRA_AI_ID: ConnectionId = "conn_orqestraai";
+export const ORQESTRA_AI_NAME = "Orqestra AI";
+
+export interface Backend {
+  url: string;
+  publishableKey: string;
+}
+
+export interface OrqestraAIDeps {
+  backend: () => Backend | null;
+  token: () => Promise<string | null>;
+  fetch?: FetchLike;
+  now?: () => number;
+  // How long a model list is kept before it is read again.
+  refreshMs?: number;
+}
+
+export type AIState = "ready" | "no_backend" | "signed_out" | "not_enabled" | "unreachable" | "checking";
+
+const PROBLEMS: Record<AIState, string> = {
+  ready: "",
+  no_backend: "Orqestra AI is not available in this build.",
+  signed_out: "Sign in to Orqestra to use Orqestra AI.",
+  not_enabled: "Orqestra AI is not switched on yet.",
+  unreachable: "Orqestra AI could not be reached. Check your connection.",
+  checking: "Checking Orqestra AI…",
+};
+
+// What the person sees when the gateway refuses, by its error code (supabase/functions/ai-gateway/core.ts).
+const REFUSALS: Record<string, { reason: FailureReason; message: string }> = {
+  no_credits: { reason: "usage_limit", message: "Your Orqestra AI for this month is used up. It fills up again next month." },
+  budget: { reason: "usage_limit", message: "Your own monthly AI budget is reached. Raise it in AI & Billing." },
+  rate_limited: { reason: "usage_limit", message: "Too many requests in a minute. Wait a moment and try again." },
+  too_many_open: { reason: "usage_limit", message: "Too many requests at the same time for your plan. Wait for one to finish." },
+  unconfirmed: { reason: "not_signed_in", message: "Confirm your email address to use Orqestra AI." },
+  not_signed_in: { reason: "not_signed_in", message: "Sign in to Orqestra again to use Orqestra AI." },
+  service_cap: { reason: "usage_limit", message: "Orqestra AI has reached its limit for this month. It is not your plan; try again later." },
+  free_cap: { reason: "usage_limit", message: "Free Orqestra AI is used up for this month. A paid plan still works." },
+  not_enabled: { reason: "provider_error", message: PROBLEMS.not_enabled },
+  model_not_offered: { reason: "provider_error", message: "Orqestra AI does not offer this model. Choose another in the agent's settings." },
+  too_long: { reason: "provider_error", message: "This request is too long for Orqestra AI. Start a new chat or attach less text." },
+  provider_busy: { reason: "usage_limit", message: "The AI company is busy. Try again in a moment. Nothing was charged." },
+};
+
+export function refusalFor(status: number, body: string): { reason: FailureReason; message: string } {
+  let code = "";
+  let message = "";
+  try {
+    const e = (JSON.parse(body) as { error?: { code?: unknown; message?: unknown } }).error;
+    code = typeof e?.code === "string" ? e.code : "";
+    message = typeof e?.message === "string" ? cleanError(e.message) : "";
+  } catch {
+    // Not the gateway's format (a proxy or Supabase itself).
+  }
+  const known = REFUSALS[code];
+  if (known) return known;
+  if (status === 401) return REFUSALS.not_signed_in!;
+  return { reason: "provider_error", message: message || `Orqestra AI answered ${status}. Nothing was charged.` };
+}
+
+export function gatewayUrl(backend: Backend): string {
+  return `${backend.url.replace(/\/+$/, "")}/functions/v1/ai-gateway`;
+}
+
+// The person's Orqestra AI this month (my_ai_billing in the migration), in micro-dollars.
+export interface AIBilling {
+  plan: string;
+  planMicros: number;
+  balanceMicros: number;
+  spentMicros: number;
+  budgetMicros: number | null;
+  periodStart: string;
+  paymentsMode: string;
+  models: { provider: string; model: string; requests: number; inputTokens: number; outputTokens: number; chargedMicros: number }[];
+}
+
+const n = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+
+export function parseBilling(raw: unknown): AIBilling | null {
+  if (!raw || typeof raw !== "object") return null;
+  const v = raw as Record<string, unknown>;
+  if (typeof v.plan !== "string") return null;
+  return {
+    plan: v.plan,
+    planMicros: n(v.plan_micros),
+    balanceMicros: n(v.balance_micros),
+    spentMicros: n(v.spent_micros),
+    budgetMicros: typeof v.budget_micros === "number" ? v.budget_micros : null,
+    periodStart: typeof v.period_start === "string" ? v.period_start : "",
+    paymentsMode: typeof v.payments_mode === "string" ? v.payments_mode : "test",
+    models: (Array.isArray(v.models) ? v.models : []).slice(0, 100).map((m) => {
+      const x = (m ?? {}) as Record<string, unknown>;
+      return { provider: String(x.provider ?? ""), model: String(x.model ?? ""), requests: n(x.requests), inputTokens: n(x.input_tokens), outputTokens: n(x.output_tokens), chargedMicros: n(x.charged_micros) };
+    }),
+  };
+}
+
+// Reads server-sent events ("data: …" lines).
+async function readEvents(body: ReadableStream<Uint8Array>, onData: (data: string) => void): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let rest = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    rest += decoder.decode(value, { stream: true });
+    const lines = rest.split(/\r?\n/);
+    rest = lines.pop() ?? "";
+    for (const line of lines) if (line.startsWith("data:")) onData(line.slice(5).trim());
+  }
+  if (rest.startsWith("data:")) onData(rest.slice(5).trim());
+}
+
+export class OrqestraAI {
+  private models: string[] = [];
+  private state: AIState = "checking";
+  private checkedAt = 0;
+  private checking: Promise<void> | null = null;
+  private readonly fetchImpl: FetchLike;
+  private readonly now: () => number;
+
+  constructor(private readonly deps: OrqestraAIDeps) {
+    this.fetchImpl = deps.fetch ?? (fetch as unknown as FetchLike);
+    this.now = deps.now ?? Date.now;
+  }
+
+  // Reads the gateway's model list, at most once per refreshMs while it works and once a minute while it does not (or
+  // now, with force). Signed out or without a backend, nothing is sent, so that is looked at every time.
+  async refresh(force = false): Promise<void> {
+    const every = this.state === "ready" ? (this.deps.refreshMs ?? 5 * 60_000) : this.state === "not_enabled" || this.state === "unreachable" ? 60_000 : 0;
+    if (!force && this.checkedAt && this.now() - this.checkedAt < every) return;
+    this.checking ??= this.check().finally(() => {
+      this.checking = null;
+    });
+    return this.checking;
+  }
+
+  private async check(): Promise<void> {
+    const set = (state: AIState, models: string[] = []) => {
+      this.state = state;
+      this.models = models;
+      this.checkedAt = this.now();
+    };
+    const backend = this.deps.backend();
+    if (!backend) return set("no_backend");
+    const token = await this.deps.token();
+    if (!token) return set("signed_out");
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 10_000);
+    try {
+      const res = await this.fetchImpl(`${gatewayUrl(backend)}/models`, { method: "GET", headers: { authorization: `Bearer ${token}`, apikey: backend.publishableKey }, signal: abort.signal });
+      const text = await res.text();
+      // A gateway that is not deployed yet answers 404 from Supabase: the same as switched off.
+      if (res.status === 401) return set("signed_out");
+      if (!res.ok) return set(res.status >= 500 && res.status !== 503 ? "unreachable" : "not_enabled");
+      const list = (JSON.parse(text) as { data?: { id?: unknown }[] }).data ?? [];
+      const ids = list.map((m) => (typeof m?.id === "string" ? m.id : "")).filter((id) => MODEL_ID.test(id)).slice(0, 100);
+      set(ids.length ? "ready" : "not_enabled", ids);
+    } catch {
+      set("unreachable");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Signed in or out, or a new backend: read again on the next status.
+  invalidate(): void {
+    this.checkedAt = 0;
+  }
+
+  currentState(): AIState {
+    return this.state;
+  }
+
+  status(): ProviderStatus {
+    const ready = this.state === "ready";
+    return {
+      provider: ORQESTRA_AI_ID,
+      name: ORQESTRA_AI_NAME,
+      installed: true,
+      version: null,
+      signedIn: ready,
+      plan: "Orqestra AI, from your credits",
+      // Ready to use: it is part of the person's Orqestra account and never billed outside it.
+      subscription: ready,
+      models: this.models.map((id, i) => ({ id, label: id, efforts: [], isDefault: i === 0 })),
+      limits: [],
+      problem: PROBLEMS[this.state] || null,
+      authMethod: "other",
+      billing: "orqestra",
+      connection: { id: ORQESTRA_AI_ID, vendor: "orqestra", method: "orqestra-ai", roles: ["chat", "planning", "research"] },
+    };
+  }
+
+  adapter(): ProviderAdapter {
+    return {
+      id: ORQESTRA_AI_ID,
+      status: async () => {
+        await this.refresh();
+        return this.status();
+      },
+      chat: (request) => this.chat(request),
+    };
+  }
+
+  chat(request: ChatRequest): ChatHandle {
+    const queue = new EventQueue<ChatEvent>();
+    const abort = new AbortController();
+    const control = { stopped: false };
+    void this.run(request, queue, abort, control);
+    return {
+      events: queue,
+      stop: () => {
+        control.stopped = true;
+        abort.abort();
+      },
+    };
+  }
+
+  private async run(request: ChatRequest, queue: EventQueue<ChatEvent>, abort: AbortController, control: { stopped: boolean }): Promise<void> {
+    let text = "";
+    let finished = false;
+    const finish = (event: ChatEvent) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timeout);
+      queue.push(event);
+      queue.end();
+    };
+    const fail = (reason: FailureReason, message: string) => finish({ type: "failed", reason, message, text });
+    let timedOut = false;
+    const timeout = setTimeout(() => { timedOut = true; abort.abort(); }, 10 * 60_000);
+
+    await this.refresh();
+    const backend = this.deps.backend();
+    if (!backend) return fail("not_installed", PROBLEMS.no_backend);
+    const token = await this.deps.token();
+    if (!token) return fail("not_signed_in", PROBLEMS.signed_out);
+    if (this.state !== "ready") return fail(this.state === "signed_out" ? "not_signed_in" : "provider_error", PROBLEMS[this.state]);
+    const model = request.model && request.model !== "auto" && request.model !== "default" ? request.model : this.models[0]!;
+    if (!this.models.includes(model)) return fail("provider_error", REFUSALS.model_not_offered!.message);
+    if ((request.attachments ?? []).some((a) => a.kind !== "text")) return fail("provider_error", "Orqestra AI cannot take pictures or PDFs yet.");
+
+    try {
+      const res = await this.fetchImpl(`${gatewayUrl(backend)}/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "text/event-stream", authorization: `Bearer ${token}`, apikey: backend.publishableKey },
+        body: JSON.stringify({ model, stream: true, messages: [{ role: "user", content: promptFor(request) }] }),
+        signal: abort.signal,
+      });
+      if (!res.ok) {
+        const f = refusalFor(res.status, await res.text());
+        if (f.reason === "not_signed_in" || res.status === 503) this.invalidate();
+        return fail(f.reason, f.message);
+      }
+      if (!res.body) return fail("provider_error", "Orqestra AI sent an empty answer. Nothing was charged.");
+      queue.push({ type: "started", model });
+      let usage: Usage | null = null;
+      let broke: string | null = null;
+      let done = false;
+      await readEvents(res.body, (data) => {
+        if (!data) return;
+        if (data === "[DONE]") { done = true; return; }
+        let json: Record<string, unknown>;
+        try { json = JSON.parse(data) as Record<string, unknown>; } catch { return; }
+        if (json.error) {
+          const e = json.error as { message?: unknown };
+          broke = typeof e.message === "string" ? cleanError(e.message) : "The answer broke off. Nothing was charged.";
+          return;
+        }
+        const choice = (Array.isArray(json.choices) ? json.choices[0] : null) as { delta?: { content?: unknown } } | null;
+        const delta = typeof choice?.delta?.content === "string" ? choice.delta.content : "";
+        if (delta) { text += delta; queue.push({ type: "delta", text: delta }); }
+        if (json.usage) {
+          const charged = (json.orqestra as { charged_micros?: unknown } | undefined)?.charged_micros;
+          usage = { ...(usageOf(json.usage) ?? { inputTokens: null, outputTokens: null }), ...(typeof charged === "number" ? { chargedMicros: charged } : {}) };
+        }
+      });
+      if (control.stopped) return finish({ type: "cancelled", text });
+      // A broken-off answer was not charged, so it is not kept as a finished one.
+      if (broke) return fail("provider_error", broke);
+      if (!done || !usage) return fail("provider_error", "The answer broke off. Nothing was charged.");
+      if (!text.trim()) return fail("provider_error", "Orqestra AI sent an empty answer.");
+      finish({ type: "completed", text: text.replace(/\s+$/, ""), usage, limits: [] });
+    } catch {
+      if (control.stopped) return finish({ type: "cancelled", text });
+      if (timedOut) return fail("timeout", "No answer within the time limit.");
+      this.invalidate();
+      fail("provider_error", PROBLEMS.unreachable);
+    }
+  }
+
+  // The person's Orqestra AI this month, or why it cannot be read.
+  async billing(): Promise<{ ok: true; billing: AIBilling } | { ok: false; state: AIState }> {
+    const backend = this.deps.backend();
+    if (!backend) return { ok: false, state: "no_backend" };
+    const token = await this.deps.token();
+    if (!token) return { ok: false, state: "signed_out" };
+    try {
+      const res = await this.fetchImpl(`${backend.url.replace(/\/+$/, "")}/rest/v1/rpc/my_ai_billing`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}`, apikey: backend.publishableKey }, body: "{}" });
+      // Not set up in this backend yet (the migration is not applied): the same as switched off.
+      if (!res.ok) return { ok: false, state: res.status === 401 ? "signed_out" : res.status >= 500 ? "unreachable" : "not_enabled" };
+      const billing = parseBilling(JSON.parse(await res.text()));
+      return billing ? { ok: true, billing } : { ok: false, state: "not_enabled" };
+    } catch {
+      return { ok: false, state: "unreachable" };
+    }
+  }
+}
+
+// The person's connections plus Orqestra AI first, for the customer app.
+export function withOrqestraAI(connections: ConnectionAdapters, ai: OrqestraAI): ConnectionAdapters {
+  const adapter = ai.adapter();
+  return {
+    adapter: (id) => (id === ORQESTRA_AI_ID ? adapter : connections.adapter(id)),
+    statuses: async () => {
+      await ai.refresh();
+      return [ai.status(), ...(await connections.statuses())];
+    },
+  };
+}

@@ -8,6 +8,7 @@ import { parseTeamMembers } from "./team/team-service";
 import { instructionsFor, loadSkill, parseSkillRefs, profileStore, skillsFor } from "./capabilities/registry";
 import { adapterOf, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type TeamMember, type ToolId, type Usage } from "./providers/types";
 import { MODEL_ID } from "./connections/openai-compatible";
+import { modelTier } from "./team/routing";
 
 // The chat between the window and the provider tools, free of Electron so it is unit-tested.
 // Everything that arrives from the window is validated here before any tool is started.
@@ -109,7 +110,8 @@ export function autoModel(provider: ToolId,payload: { text: string; history: Cha
     if (!quick) return null;
     return offered.find((m) => /flash/i.test(m.id) || /flash/i.test(m.label))?.id ?? null;
   }
-  const light = offered.find((m) => /mini|nano|fast|lite/i.test(m.id));
+  // A light model by its name (whole words: "gemini" is not "mini"), as team routing reads it.
+  const light = offered.find((m) => modelTier(m.id) === "light");
   if (quick && light) return light.id;
   return offered.find((m) => m.isDefault)?.id ?? null;
 }
@@ -231,8 +233,11 @@ export class ChatService {
       return found;
     });
     // "Auto" as the tool: the message decides which connected tool answers (pickTool), and then its model.
-    // Auto chooses among the subscription tools only; a connection is used when the user picks it.
+    // Auto chooses among the subscription tools only; a connection is used when the user picks it. The exception is
+    // Orqestra AI in the customer app (paid from the person's Orqestra credits): Auto uses it when no subscription
+    // tool is connected.
     const ready = (this.statusCache?.value ?? []).filter((s) => s.installed && s.subscription).map((s) => s.provider).filter(isProviderId);
+    const builtIn = (this.statusCache?.value ?? []).find((s) => s.billing === "orqestra" && s.installed && s.subscription)?.provider ?? null;
     let chatFallback: string | null = null;
     if (payload.direct) {
       const left = { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) };
@@ -244,7 +249,7 @@ export class ChatService {
       chatFallback = payload.provider === "codex" ? "Answering in chat: enable Run commands in Environment for Codex to change files." : "Answering in chat: no available AI can work directly with the current permissions.";
       payload.direct = false;
     }
-    const routed = payload.provider === AUTO ? pickTool(payload.text, attachments, ready, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }) : null;
+    const routed: { provider: ToolId; reason: string } | null = payload.provider === AUTO && !ready.length && builtIn ? { provider: builtIn, reason: "Orqestra AI answers." } : payload.provider === AUTO ? pickTool(payload.text, attachments, ready, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }) : null;
     const provider: ToolId = routed ? routed.provider : (payload.provider as ToolId);
     // "Auto" as the model: a quick question gets a light, fast model; work, files and longer questions a stronger one.
     const model = payload.model === AUTO || routed ? autoModel(provider, payload, attachments.length > 0, this.statusCache?.value ?? []) : payload.model;

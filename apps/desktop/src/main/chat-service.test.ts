@@ -319,6 +319,24 @@ describe("Auto picks the tool", () => {
     expect(events[0]).toEqual({ type: "routed", provider: "codex", model: "gpt-6.2-mini", reason: "code" });
     expect(used).toEqual(["codex:gpt-6.2-mini"]);
   });
+
+  it("uses Orqestra AI for Auto in the customer app when no subscription tool is connected", async () => {
+    const used: string[] = [];
+    const off = (id: "claude" | "codex") => ({ id, status: async () => ({ provider: id, name: id, installed: false, version: null, signedIn: false, plan: null, subscription: false, models: [], limits: [], problem: "not offered" }), chat: () => { throw new Error("must not start"); } });
+    const builtIn = { id: "conn_orqestraai", status: async () => ({ provider: "conn_orqestraai", name: "Orqestra AI", installed: true, version: null, signedIn: true, plan: null, subscription: true, billing: "orqestra", models: [{ id: "claude-sonnet-x", isDefault: true }, { id: "claude-haiku-x" }], limits: [], problem: null }), chat: (r: { model: string | null }) => {
+      used.push(`orqestra:${r.model}`);
+      return { events: (async function* () { yield { type: "completed", text: "ok", usage: null, limits: [] }; })(), stop() {} };
+    } };
+    const connections = { adapter: (id: string) => (id === "conn_orqestraai" ? builtIn : null), statuses: async () => [await builtIn.status()] };
+    const { ChatService } = await import("./chat-service.js");
+    const service = new ChatService({ claude: off("claude"), codex: off("codex"), connections } as never, () => "/tmp");
+    await service.providers(true);
+    const events: unknown[] = [];
+    await new Promise<void>((resolve) => service.start({ ...valid, provider: "auto", model: "auto", text: "Vad är 2+2?" }, (_id, e) => { events.push(e); if (e.type === "completed") resolve(); }));
+    // A quick question: its light model.
+    expect(events[0]).toEqual({ type: "routed", provider: "conn_orqestraai", model: "claude-haiku-x", reason: "Orqestra AI answers." });
+    expect(used).toEqual(["orqestra:claude-haiku-x"]);
+  });
 });
 
 

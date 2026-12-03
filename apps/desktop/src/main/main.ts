@@ -11,7 +11,9 @@ import { registerDocsIpc } from "./docs/docs-ipc";
 import { registerCapabilitiesIpc } from "./capabilities/capabilities-ipc";
 import { createConnectionService, registerConnectionsIpc } from "./connections/connections-ipc";
 import { registerAccountsIpc } from "./accounts/accounts-ipc";
-import { registerTeamsIpc, setCheckoutGrant, setProjectFolders, setSeedFolder } from "./teams/teams-ipc";
+import { registerTeamsIpc, setCheckoutGrant, setProjectFolders, setSeedFolder, type TeamsWiring } from "./teams/teams-ipc";
+import { OrqestraAI, withOrqestraAI } from "./orqestra-ai/orqestra-ai";
+import { registerOrqestraAIIpc } from "./orqestra-ai/orqestra-ai-ipc";
 import { DEV_BACKEND_HOSTS } from "./teams/teams-config";
 import { registerCanvasIpc } from "./canvas/canvas-ipc";
 import { Workspaces, useWorkspaces } from "./workspace";
@@ -141,8 +143,12 @@ const replyNotifications = registerNotificationIpc(isFromMainWindow, () => mainW
 registerUpdateIpc(isFromMainWindow);
 // Add AI: API providers and the user's own LLMs, beside the subscription tools.
 const connections = createConnectionService();
-// The customer app starts no subscription tool that its AI company has not approved (providers/customer.ts).
-const providerAdapters = { ...(FLAVOR.flavor === "commercial" ? customerAdapters(createAdapters()) : createAdapters()), connections };
+// The customer app starts no subscription tool that its AI company has not approved (providers/customer.ts), and
+// offers Orqestra AI (paid from the person's Orqestra credits) as one more connection. Orqestra Dev has neither change.
+// Orqestra AI reads the account through Teams, which is registered below.
+let teamsWiring: TeamsWiring | null = null;
+const orqestraAI = FLAVOR.flavor === "commercial" ? new OrqestraAI({ backend: () => teamsWiring?.backend() ?? null, token: async () => (await teamsWiring?.service.accessToken()) ?? null }) : null;
+const providerAdapters = { ...(orqestraAI ? customerAdapters(createAdapters()) : createAdapters()), connections: orqestraAI ? withOrqestraAI(connections, orqestraAI) : connections };
 registerCapabilitiesIpc(isFromMainWindow, () => mainWindow);
 // Teams is registered after chat; the Manager reads "Team right now" through this late binding.
 let teamNow: (projectId: string) => string | null = () => null;
@@ -150,6 +156,8 @@ const chatService = registerChatIpc(isFromMainWindow, () => mainWindow, provider
 registerConnectionsIpc(isFromMainWindow, connections, () => chatService.invalidate());
 registerAccountsIpc(isFromMainWindow, () => mainWindow, providerAdapters, () => chatService.invalidate());
 const teams = registerTeamsIpc(isFromMainWindow, () => mainWindow, { refuseHosts: FLAVOR.flavor === "commercial" ? DEV_BACKEND_HOSTS : [] });
+teamsWiring = teams;
+registerOrqestraAIIpc(isFromMainWindow, orqestraAI, () => chatService.invalidate());
 registerSandboxIpc(isFromMainWindow, () => mainWindow);
 // What teammates do now, and the code this project works on (Computer access), for the Manager and the Planner.
 teamNow = (projectId) => [teams.service.teamNow(projectId), accessService()?.overview(projectId) ?? null].filter(Boolean).join("\n\n") || null;

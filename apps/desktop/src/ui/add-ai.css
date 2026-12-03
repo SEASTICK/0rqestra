@@ -159,6 +159,15 @@
 .billing-bar-name{display:flex;align-items:center;gap:7px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .billing-bars i{height:8px;border-radius:5px;background:var(--shell-hover);overflow:hidden;display:block}
 .billing-bars b{display:block;height:100%;border-radius:5px;background:light-dark(#4a4a4a,#cfcfcf)}
+.billing-credits{display:flex;flex-direction:column;gap:6px}
+.billing-credits>div{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.billing-credits strong{font-size:22px;font-weight:600;color:var(--shell-text);font-variant-numeric:tabular-nums}
+.billing-credits span,.billing-credits small{font-size:12px;color:var(--shell-muted)}
+.billing-credits i{height:8px;border-radius:5px;background:var(--shell-hover);overflow:hidden;display:block}
+.billing-credits b{display:block;height:100%;border-radius:5px;background:light-dark(#4a4a4a,#cfcfcf)}
+.billing-credit-models{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:4px}
+.billing-credit-models li{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--shell-text)}
+.billing-credit-models em{font-style:normal;color:var(--shell-muted);font-variant-numeric:tabular-nums}
 .billing-bars em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums;color:var(--shell-muted)}
 .billing-projects{font-size:12px;color:var(--shell-muted);margin:12px 0 0}
 @media (prefers-reduced-motion:reduce){.billing-switch,.billing-switch i{transition:none}}

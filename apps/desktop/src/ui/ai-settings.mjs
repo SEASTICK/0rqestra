@@ -67,3 +67,44 @@ export function usageSummary(projects, at = Date.now()) {
   const tools = [...byTool.values()].sort((a, b) => b.calls - a.calls).map((r) => ({ ...r, share: calls ? r.calls / calls : 0 }));
   return { from, calls, teamCalls, chatCalls, inputTokens, outputTokens, unreported, tools, projects: byProject.sort((a, b) => b.calls - a.calls) };
 }
+
+// Money from Orqestra AI is counted in micro-dollars (0.000001 USD). Shown in dollars, never rounded down to nothing.
+export function dollars(micros) {
+  const m = Number(micros) || 0;
+  if (m > 0 && m < 10_000) return 'under $0.01';
+  return `$${(m / 1_000_000).toFixed(2)}`;
+}
+
+const PLAN_NAMES = { free: 'Free', pro: 'Pro', team: 'Team' };
+
+const AI_STATES = {
+  off: { pill: 'Not on yet', tone: 'is-off', text: 'Built-in AI without your own account: Orqestra sends the work through its own server and counts it against your plan\'s credits. It is part of the customer app Orqestra.' },
+  no_backend: { pill: 'Not available', tone: 'is-off', text: 'This build has no Orqestra server set up, so Orqestra AI cannot be used. Your own API keys still work.' },
+  signed_out: { pill: 'Sign in', tone: 'is-warn', text: 'Sign in to your Orqestra account to use Orqestra AI.' },
+  not_enabled: { pill: 'Not on yet', tone: 'is-off', text: 'Orqestra AI switches on when Orqestra\'s server and its AI company accounts are in place. Nothing is billed before that. Until then, add your own API key.' },
+  unreachable: { pill: 'Offline', tone: 'is-warn', text: 'Orqestra AI could not be reached. Check your internet connection and press Check again.' },
+  checking: { pill: 'Checking…', tone: 'is-off', text: 'Checking Orqestra AI…' },
+  ready: { pill: 'On', tone: 'is-ready', text: 'Built-in AI, paid from your credits. The Manager and the team can use it.' },
+};
+
+// The Orqestra AI card in AI & Billing, from main's answer (orqestra-ai:billing). Only real numbers: when the credits
+// cannot be read, it says so and shows none.
+export function orqestraAIView(answer) {
+  const state = AI_STATES[answer?.state] ? answer.state : 'off';
+  const base = AI_STATES[state];
+  const b = answer?.billing || null;
+  const models = Array.isArray(answer?.models) ? answer.models : [];
+  if (state !== 'ready') return { ...base, state, models: [], credits: null };
+  if (!b) return { ...base, state, models, credits: null, note: 'Your credits could not be read right now. Press Check again.' };
+  const credits = {
+    plan: PLAN_NAMES[b.plan] || b.plan,
+    left: dollars(b.balanceMicros),
+    of: dollars(b.planMicros),
+    used: dollars(b.spentMicros),
+    share: b.planMicros > 0 ? Math.max(0, Math.min(1, b.balanceMicros / b.planMicros)) : 0,
+    budget: b.budgetMicros === null || b.budgetMicros === undefined ? null : dollars(b.budgetMicros),
+    test: b.paymentsMode !== 'live',
+    models: (b.models || []).map((m) => ({ model: m.model, requests: m.requests, charged: dollars(m.chargedMicros) })),
+  };
+  return { ...base, state, models, credits };
+}

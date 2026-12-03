@@ -38,7 +38,8 @@ export function saveTarget(storage, target) {
 
 // What will actually answer: the chosen tool if it is ready, with the chosen model if it still
 // exists (otherwise the tool's default), and the chosen effort only if that model supports it.
-export const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', kimi: 'Kimi' };
+// conn_orqestraai: Orqestra AI in the customer app (main/orqestra-ai), a built-in connection with a fixed id.
+export const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', kimi: 'Kimi', conn_orqestraai: 'Orqestra AI' };
 
 export function effectiveTarget(target, statuses) {
   const ready = readyProviders(statuses);
@@ -498,15 +499,19 @@ function toolFor(role, ready, nth) {
 // Kimi come after them, so they become the extra agents (a third builder, a second reviewer) and work alongside; when
 // one of them is the only tool, every agent runs on it.
 // Add AI connections are never given to agents automatically: one may be billed per use, so the user chooses it for an
-// agent (Add AI's Use for, or the agent editor).
+// agent (Add AI's Use for, or the agent editor). Orqestra AI in the customer app is the exception: it is the app's own
+// AI, paid from the person's Orqestra credits, and comes after the subscription tools.
 export function teamTools(statuses) {
-  const ready = readyProviders(statuses).filter((s) => !isConnectionId(s.provider));
+  const ready = readyProviders(statuses).filter((s) => !isConnectionId(s.provider) || s.billing === 'orqestra');
   const text = ['gemini', 'copilot', 'kimi'];
-  return [...ready.filter((s) => !text.includes(s.provider)), ...ready.filter((s) => text.includes(s.provider))];
+  const builtIn = ready.filter((s) => s.billing === 'orqestra');
+  const tools = ready.filter((s) => s.billing !== 'orqestra');
+  return [...tools.filter((s) => !text.includes(s.provider)), ...tools.filter((s) => text.includes(s.provider)), ...builtIn];
 }
 
 export function autoTeam(graph, statuses) {
-  const ready = teamTools(statuses).sort((a, b) => TOOL_ORDER.indexOf(a.provider) - TOOL_ORDER.indexOf(b.provider));
+  const rank = (s) => (TOOL_ORDER.includes(s.provider) ? TOOL_ORDER.indexOf(s.provider) : TOOL_ORDER.length);
+  const ready = teamTools(statuses).sort((a, b) => rank(a) - rank(b));
   if (!ready.length) return { graph, changed: [] };
   const changed = [];
   const seen = {};
@@ -530,7 +535,8 @@ export function usesOneTool(graph, statuses) {
 }
 
 export function mixTeam(graph, statuses) {
-  const ready = teamTools(statuses).sort((a, b) => TOOL_ORDER.indexOf(a.provider) - TOOL_ORDER.indexOf(b.provider));
+  const rank = (s) => (TOOL_ORDER.includes(s.provider) ? TOOL_ORDER.indexOf(s.provider) : TOOL_ORDER.length);
+  const ready = teamTools(statuses).sort((a, b) => rank(a) - rank(b));
   if (ready.length < 2) return { graph, changed: [] };
   const changed = [];
   const seen = {};

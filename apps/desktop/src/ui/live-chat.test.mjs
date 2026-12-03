@@ -228,6 +228,16 @@ describe('setting up the team', () => {
     expect(graph.nodes.every((n) => n.agent.tool === 'codex')).toBe(true);
   });
 
+  it('gives the team Orqestra AI in the customer app, but never a per-use API connection on its own', () => {
+    const builtIn = { provider: 'conn_orqestraai', name: 'Orqestra AI', installed: true, subscription: true, signedIn: true, billing: 'orqestra', models: [{ id: 'claude-x', label: 'claude-x', efforts: [], isDefault: true }], connection: { id: 'conn_orqestraai', vendor: 'orqestra', method: 'orqestra-ai', roles: ['chat'] } };
+    const own = { provider: 'conn_abcdefghij', name: 'My OpenAI', installed: true, subscription: true, signedIn: true, billing: 'api', models: [{ id: 'gpt-x', label: 'gpt-x', efforts: [], isDefault: true }] };
+    const { graph } = autoTeam(demoGraph, [own, builtIn]);
+    expect(graph.nodes.every((n) => n.agent.tool === 'conn_orqestraai' && n.agent.model === 'claude-x')).toBe(true);
+    expect(autoTeam(demoGraph, [own]).changed).toEqual([]);
+    // Subscription tools still come first where they exist (Orqestra Dev).
+    expect(autoTeam(demoGraph, [builtIn, codex]).graph.nodes.find((n) => n.id === 'b').agent.tool).toBe('codex');
+  });
+
   it('keeps agents the user already set, and does nothing without a connected tool', () => {
     const custom = { ...demoGraph, nodes: demoGraph.nodes.map((n) => (n.id === 'b' ? { ...n, provider: 'Claude Code', model: 'Opus', agent: { tool: 'claude', model: 'opus', effort: null } } : n)) };
     const { graph, changed } = autoTeam(custom, [claude, codex]);

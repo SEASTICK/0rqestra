@@ -24,7 +24,7 @@ export function AgentRunsOn({ run, onChange, tools, canAuto = false, problem = n
           <option value="none">No tool yet (cannot work)</option>
           {unavailable && <option value={run.provider}>{savedName || 'Saved AI'} · needs reconfiguring</option>}
           {canAuto && tools.length > 0 && <option value="auto">Auto (0rqestra picks the tool and level)</option>}
-          {tools.map((t) => <option key={t.provider} value={t.provider}>{t.name}{t.billing === 'api' ? ' · API key, billed per use' : t.billing === 'local' ? ' · your own model' : ''}</option>)}
+          {tools.map((t) => <option key={t.provider} value={t.provider}>{t.name}{t.billing === 'api' ? ' · API key, billed per use' : t.billing === 'local' ? ' · your own model' : t.billing === 'orqestra' ? ' · from your Orqestra credits' : ''}</option>)}
         </select>
         {problem && <small className="tone-warn" role="status">{problem}</small>}
         {roles && <small>Can do: {roles.map((r) => ROLE_WORDS[r]).filter(Boolean).join(', ')}.</small>}

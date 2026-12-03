@@ -11,7 +11,7 @@ no AI company has been called through it.
 | Plans, credits, limits, usage | `supabase/migrations/20261203230000_ai_gateway_credits.sql` | Against a real PostgreSQL 16 with every migration (`supabase/tests/local/ai-gateway.local.mjs`, 20 checks, including 60 and 100 reservations at the same time). Not applied to any Supabase project. |
 | Gateway logic | `supabase/functions/ai-gateway/core.ts` | Unit tests with a fake AI company (streamed answers in both companies' formats) and a fake database (`core.test.ts`, in `npm test`). |
 | Edge Function | `supabase/functions/ai-gateway/index.ts` | Type-checked only. Not run: it needs Deno and a Supabase project. |
-| The app's "Orqestra AI" column | AI & Billing | Shows "Not on yet". The app does not call the gateway yet. |
+| The customer app | `apps/desktop/src/main/orqestra-ai/` | Unit tests with a fake gateway, and a contract test against the gateway's real logic (`app-contract.test.ts`). Screenshots with a simulated window. Not tried against a real server. |
 
 ## The API
 
@@ -36,6 +36,22 @@ Errors use the OpenAI shape, `{ error: { message, type: "orqestra_error", code }
 | `unconfirmed` | 403 | The email address is not confirmed. |
 | `service_cap`, `free_cap` | 503 | Orqestra's own monthly cap, for everyone or for free accounts. |
 | `provider_error`, `provider_unreachable`, `provider_busy` | 502/503 | The AI company. Nothing is charged. |
+
+## In the customer app
+
+Orqestra AI is part of the customer app only (flavor `commercial`); Orqestra Dev is unchanged.
+
+- It is a built-in connection (`conn_orqestraai`) listed first, so the chat picker, the agent editor, the Manager's
+  model choice and team routing use it like any AI. Its models are the ones the gateway lists (`GET …/models`).
+- Every request uses the person's Orqestra sign-in, fetched fresh; nothing extra is stored. The answer streams in.
+  Stop aborts the request, and the gateway charges only what was written.
+- The chat's **Auto** uses it when no subscription tool is connected. **Set up the team** gives it to the agents
+  (per-use API keys are still never given to agents automatically).
+- **AI & Billing** shows its state (Sign in, Not on yet, Offline, On) and, when on, the credits left this month,
+  what was used per model, and that the credits are test credits. The numbers come from `my_ai_billing()`; when they
+  cannot be read, none are shown.
+- Until Philip deploys the gateway and sets `GATEWAY_ENABLED=true`, it shows "Not on yet" and is never called for a
+  chat. A gateway that is not deployed answers 404 from Supabase, which the app treats the same way.
 
 ## One request
 
@@ -128,8 +144,9 @@ with the AI companies' own usage pages. Set the plan sizes and prices only from 
 
 ## Not done yet
 
-- The customer app does not send requests to the gateway (an "Orqestra AI" provider in the app), and the AI &
-  Billing tab does not read `my_ai_billing()` yet.
+- Setting the person's own monthly cap from the app (`set_ai_budget` exists; there is no field for it yet).
+- Pictures and PDFs through Orqestra AI.
 - No payment provider and no checkout.
 - A shared budget for a project (several people's spending on one project).
-- Tool calls and images through the gateway: text messages only.
+- Tool calls through the gateway: text messages only. Agents that work directly in a folder still need a
+  subscription tool, which the customer app does not offer yet.

@@ -1,5 +1,5 @@
 // AI & Billing: how Orqestra chooses a model, the person's subscriptions (with a switch for whether the team may use
-// each), Orqestra AI (the built-in AI, not on yet), their own API keys, and this month's usage from the app's records.
+// each), Orqestra AI (the built-in AI, with the person's credits), their own API keys, and this month's usage from the app's records.
 // Clicking an AI opens its panel: subscription tools (Claude Code, Codex, Antigravity, Copilot, Kimi) with their guided
 // sign-in (AccountsSetup.jsx), and API providers and custom endpoints saved by the main process (main/connections): a
 // key goes there once and never comes back.
@@ -7,7 +7,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { BILLING_TEXT, agentsUsing, aiTiles, draftFor, draftProblem, removeQuestion, roleChips, savePayload, testLine, useTargets } from './add-ai-ui.mjs';
 import { AccountDetail, useAccounts } from './AccountsSetup.jsx';
 import { colorFor, logoFor } from './ai-logos.mjs';
-import { ROUTING_MODES, toggleAI, usageSummary } from './ai-settings.mjs';
+import { orqestraAIView, ROUTING_MODES, toggleAI, usageSummary } from './ai-settings.mjs';
 import { TOOL_NAMES } from './live-chat.mjs';
 
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -211,6 +211,34 @@ function SubRow({ tile, on, last, onOpen, onToggle }) {
   );
 }
 
+// Orqestra AI: its state and the person's credits this month, read from Orqestra's server (main/orqestra-ai).
+function OrqestraAICard({ commercial, refreshKey }) {
+  const api = typeof window !== 'undefined' ? window.orqestra?.capabilities?.orqestraAI : null;
+  const [answer, setAnswer] = useState(commercial && api ? { state: 'checking' } : { state: 'off' });
+  useEffect(() => {
+    if (!commercial || !api) return undefined;
+    let live = true;
+    api.billing(refreshKey > 0).then((a) => { if (live) setAnswer(a); }).catch(() => { if (live) setAnswer({ state: 'unreachable' }); });
+    return () => { live = false; };
+  }, [commercial, refreshKey]);
+  const v = orqestraAIView(answer);
+  return (
+    <section className="billing-card" aria-label="Orqestra AI">
+      <div className="billing-card-head"><h2>Orqestra AI</h2><span className={`ai-pill ${v.tone}`}>{v.pill}</span></div>
+      {v.credits ? <>
+        <div className="billing-credits">
+          <div><strong>{v.credits.left}</strong><span>left this month, of {v.credits.of} ({v.credits.plan})</span></div>
+          <i aria-hidden="true"><b style={{ width: `${Math.round(v.credits.share * 100)}%` }}/></i>
+          <small>{v.credits.used} used{v.credits.budget ? ` · your own cap ${v.credits.budget}` : ''}</small>
+        </div>
+        {v.credits.models.length > 0 && <ul className="billing-credit-models" aria-label="Orqestra AI per model">{v.credits.models.map((m) => <li key={m.model}><span>{m.model}</span><em>{m.requests} {m.requests === 1 ? 'request' : 'requests'} · {m.charged}</em></li>)}</ul>}
+        {v.credits.test && <p className="billing-note-line">Test credits: no payment is taken.</p>}
+      </> : <p className="billing-empty">{v.note || v.text}</p>}
+      {v.models.length > 0 && <p className="billing-note-line">Models: {v.models.join(', ')}</p>}
+    </section>
+  );
+}
+
 function UsageCard({ projects, now }) {
   const monthKey = new Date(now).toISOString().slice(0, 7);
   const u = useMemo(() => usageSummary(projects, now), [projects, monthKey]);
@@ -259,7 +287,8 @@ export function AddAIPage({ projects = [], nodes = [], chatTool = null, notify, 
   // A run card sent the person here to sign in to one tool: open its panel.
   useEffect(() => { if (focus) { const t = tiles.find((x) => x.tool === focus); if (t) setOpen(t.id); } }, [focus, tiles.length > 0]);
   const tile = tiles.find((t) => t.id === open) || null;
-  const check = async () => { try { await refresh(); await load(); } catch (error) { notify?.(message(error)); } };
+  const [checks, setChecks] = useState(0);
+  const check = async () => { setChecks((n) => n + 1); try { await refresh(); await load(); } catch (error) { notify?.(message(error)); } };
   const commercial = Boolean(flavor?.commercial);
   const subs = tiles.filter((t) => t.subscription);
   // Every AI with an API key or an endpoint, also one that has a subscription tool (Google: Antigravity and Gemini API).
@@ -295,10 +324,7 @@ export function AddAIPage({ projects = [], nodes = [], chatTool = null, notify, 
               : <ul className="billing-list">{subs.map((t) => <SubRow key={t.id} tile={t} on={!aiSettings.off.includes(t.tool)} last={teamOn.length <= 1} onOpen={setOpen} onToggle={toggle}/>)}</ul>}
             {!commercial && <p className="billing-note-line">Switched off: the AI still answers in the chat, but the team does not use it.</p>}
           </section>
-          <section className="billing-card" aria-label="Orqestra AI">
-            <div className="billing-card-head"><h2>Orqestra AI</h2><span className="ai-pill is-off">Not on yet</span></div>
-            <p className="billing-empty">Built-in AI without your own account: Orqestra sends the work through its own server and counts it against your plan's credits. It switches on when Orqestra's server and its AI company accounts are in place. Nothing is billed before that.</p>
-          </section>
+          <OrqestraAICard commercial={commercial} refreshKey={checks}/>
           <section className="billing-card" aria-label="My API keys">
             <div className="billing-card-head"><h2>My API keys</h2><span>Billed by the AI company</span></div>
             <ul className="billing-list">{keyed.map((t) => (

@@ -1,0 +1,205 @@
+import { describe, expect, it } from "vitest";
+import type { FetchLike } from "../connections/openai-compatible";
+import type { ChatEvent, ChatRequest, ConnectionAdapters } from "../providers/types";
+import { ORQESTRA_AI_ID, OrqestraAI, parseBilling, refusalFor, withOrqestraAI } from "./orqestra-ai";
+
+// A fake Orqestra gateway: no network, no real sign-in. The token is a made-up string.
+const BACKEND = { url: "https://shop123.supabase.co", publishableKey: "sb_publishable_test" };
+const GATEWAY = "https://shop123.supabase.co/functions/v1/ai-gateway";
+
+interface Sent { url: string; method: string; headers: Record<string, string>; body: Record<string, unknown> | null; signal?: AbortSignal }
+
+const sse = (events: unknown[]) => events.map((e) => `data: ${typeof e === "string" ? e : JSON.stringify(e)}\n\n`).join("");
+const chunk = (t: string) => ({ object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: t }, finish_reason: null }] });
+const final = { object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 120, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 100 } }, orqestra: { charged_micros: 42, balance_micros: 999_958 } };
+
+function stream(text: string, opts: { hang?: AbortSignal } = {}): ReadableStream<Uint8Array> {
+  const bytes = new TextEncoder().encode(text);
+  return new ReadableStream({
+    start(c) {
+      for (let i = 0; i < bytes.length; i += 9) c.enqueue(bytes.slice(i, i + 9));
+      if (opts.hang) opts.hang.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
+      else c.close();
+    },
+  });
+}
+
+type Route = (sent: Sent) => { status?: number; text?: string; hang?: boolean } | Error;
+
+function fakeGateway(routes: Record<string, Route>) {
+  const sent: Sent[] = [];
+  const fetch: FetchLike = async (url, init) => {
+    const s: Sent = { url, method: init.method, headers: init.headers, body: init.body ? (JSON.parse(init.body) as Record<string, unknown>) : null, ...(init.signal ? { signal: init.signal } : {}) };
+    sent.push(s);
+    const route = Object.entries(routes).find(([path]) => url.endsWith(path))?.[1];
+    const r = route ? route(s) : { status: 404, text: "" };
+    if (r instanceof Error) throw r;
+    const status = r.status ?? 200;
+    const text = r.text ?? "";
+    return { ok: status < 300, status, headers: { get: () => "text/event-stream" }, text: async () => text, body: stream(text, r.hang && init.signal ? { hang: init.signal } : {}) };
+  };
+  return { fetch, sent };
+}
+
+const MODELS = { text: JSON.stringify({ object: "list", data: [{ id: "claude-x", object: "model" }, { id: "gpt-x", object: "model" }] }) };
+
+function make(routes: Record<string, Route>, opts: { token?: string | null; backend?: typeof BACKEND | null } = {}) {
+  const gw = fakeGateway(routes);
+  let now = 1_000_000;
+  const ai = new OrqestraAI({ backend: () => (opts.backend === undefined ? BACKEND : opts.backend), token: async () => (opts.token === undefined ? "test-token" : opts.token), fetch: gw.fetch, now: () => now });
+  return { ai, sent: gw.sent, tick: (ms: number) => { now += ms; } };
+}
+
+const request = (over: Partial<ChatRequest> = {}): ChatRequest => ({ provider: ORQESTRA_AI_ID, model: null, effort: null, history: [], text: "Hej", cwd: "/tmp", raw: true, ...over });
+
+async function events(handle: { events: AsyncIterable<ChatEvent> }): Promise<ChatEvent[]> {
+  const out: ChatEvent[] = [];
+  for await (const e of handle.events) out.push(e);
+  return out;
+}
+
+describe("Orqestra AI status", () => {
+  it("lists the gateway's models with the person's sign-in, and is ready", async () => {
+    const { ai, sent } = make({ "/models": () => MODELS });
+    await ai.refresh();
+    expect(sent[0]).toMatchObject({ url: `${GATEWAY}/models`, method: "GET", headers: { authorization: "Bearer test-token", apikey: "sb_publishable_test" } });
+    expect(ai.status()).toMatchObject({ provider: ORQESTRA_AI_ID, name: "Orqestra AI", signedIn: true, subscription: true, billing: "orqestra", problem: null, models: [{ id: "claude-x", isDefault: true }, { id: "gpt-x", isDefault: false }] });
+  });
+  it("is not ready, with the reason, when signed out, without a backend, switched off, not deployed or unreachable", async () => {
+    const cases: [ReturnType<typeof make>, string][] = [
+      [make({ "/models": () => MODELS }, { token: null }), "Sign in to Orqestra"],
+      [make({ "/models": () => MODELS }, { backend: null }), "not available in this build"],
+      [make({ "/models": () => ({ text: JSON.stringify({ object: "list", data: [] }) }) }), "not switched on"],
+      [make({}), "not switched on"], // not deployed: Supabase answers 404
+      [make({ "/models": () => ({ status: 503, text: "{}" }) }), "not switched on"],
+      [make({ "/models": () => new Error("ECONNRESET") }), "could not be reached"],
+    ];
+    for (const [{ ai }, problem] of cases) {
+      await ai.refresh();
+      expect(ai.status()).toMatchObject({ signedIn: false, subscription: false, models: [] });
+      expect(ai.status().problem).toContain(problem);
+    }
+  });
+  it("reads the list again after five minutes while it works, after a minute while it does not, and never sends without a sign-in", async () => {
+    const { ai, sent, tick } = make({ "/models": () => MODELS });
+    await ai.refresh();
+    tick(4 * 60_000);
+    await ai.refresh();
+    expect(sent.length).toBe(1);
+    tick(2 * 60_000);
+    await ai.refresh();
+    expect(sent.length).toBe(2);
+    const off = make({});
+    await off.ai.refresh();
+    off.tick(30_000);
+    await off.ai.refresh();
+    expect(off.sent.length).toBe(1);
+    off.tick(31_000);
+    await off.ai.refresh();
+    expect(off.sent.length).toBe(2);
+    const out = make({ "/models": () => MODELS }, { token: null });
+    await out.ai.refresh();
+    await out.ai.refresh();
+    expect(out.sent).toEqual([]);
+  });
+  it("comes first among the connections, and only its own id reaches it", async () => {
+    const { ai } = make({ "/models": () => MODELS });
+    const other = { id: "conn_abcdefghij" };
+    const connections: ConnectionAdapters = { adapter: (id) => (id === "conn_abcdefghij" ? (other as never) : null), statuses: async () => [{ provider: "conn_abcdefghij" } as never] };
+    const all = withOrqestraAI(connections, ai);
+    expect((await all.statuses()).map((s) => s.provider)).toEqual([ORQESTRA_AI_ID, "conn_abcdefghij"]);
+    expect(all.adapter(ORQESTRA_AI_ID)?.id).toBe(ORQESTRA_AI_ID);
+    expect(all.adapter("conn_abcdefghij")).toBe(other);
+    expect(all.adapter("conn_zzzzzzzzzz")).toBeNull();
+  });
+});
+
+describe("Orqestra AI chat", () => {
+  it("streams the answer from the gateway and reports tokens and what was charged", async () => {
+    const { ai, sent } = make({ "/models": () => MODELS, "/chat/completions": () => ({ text: sse([chunk("Hej"), chunk(" då"), final, "[DONE]"]) }) });
+    const got = await events(ai.chat(request({ model: "gpt-x" })));
+    expect(got).toEqual([
+      { type: "started", model: "gpt-x" },
+      { type: "delta", text: "Hej" },
+      { type: "delta", text: " då" },
+      { type: "completed", text: "Hej då", usage: { inputTokens: 120, outputTokens: 7, cachedInputTokens: 100, chargedMicros: 42 }, limits: [] },
+    ]);
+    const call = sent.find((s) => s.url.endsWith("/chat/completions"))!;
+    expect(call.url).toBe(`${GATEWAY}/chat/completions`);
+    expect(call.headers.authorization).toBe("Bearer test-token");
+    expect(call.body).toEqual({ model: "gpt-x", stream: true, messages: [{ role: "user", content: "Hej" }] });
+  });
+  it("uses the first model when the agent has none, and refuses a model the gateway does not list", async () => {
+    const { ai, sent } = make({ "/models": () => MODELS, "/chat/completions": () => ({ text: sse([chunk("x"), final, "[DONE]"]) }) });
+    expect((await events(ai.chat(request({ model: "auto" }))))[0]).toEqual({ type: "started", model: "claude-x" });
+    const refused = await events(ai.chat(request({ model: "gpt-unknown" })));
+    expect(refused).toEqual([expect.objectContaining({ type: "failed", reason: "provider_error", message: expect.stringContaining("does not offer this model") })]);
+    expect(sent.filter((s) => s.url.endsWith("/chat/completions")).length).toBe(1);
+  });
+  it("never calls the gateway while signed out or switched off", async () => {
+    const out = make({ "/models": () => MODELS }, { token: null });
+    expect(await events(out.ai.chat(request()))).toEqual([expect.objectContaining({ type: "failed", reason: "not_signed_in" })]);
+    const off = make({ "/models": () => ({ text: JSON.stringify({ data: [] }) }) });
+    expect(await events(off.ai.chat(request()))).toEqual([expect.objectContaining({ type: "failed", message: "Orqestra AI is not switched on yet." })]);
+    expect([...out.sent, ...off.sent].filter((s) => s.url.endsWith("/chat/completions"))).toEqual([]);
+  });
+  it("turns the gateway's refusals into plain words", async () => {
+    const cases: [number, string, string, string][] = [
+      [402, "no_credits", "usage_limit", "used up"],
+      [402, "budget", "usage_limit", "Raise it in AI & Billing"],
+      [429, "rate_limited", "usage_limit", "Wait a moment"],
+      [403, "unconfirmed", "not_signed_in", "Confirm your email"],
+      [503, "service_cap", "usage_limit", "It is not your plan"],
+      [503, "free_cap", "usage_limit", "A paid plan still works"],
+    ];
+    for (const [status, code, reason, words] of cases) {
+      const { ai } = make({ "/models": () => MODELS, "/chat/completions": () => ({ status, text: JSON.stringify({ error: { code, message: "x", type: "orqestra_error" } }) }) });
+      const [e] = await events(ai.chat(request()));
+      expect(e).toMatchObject({ type: "failed", reason });
+      expect((e as { message: string }).message).toContain(words);
+    }
+    expect(refusalFor(401, "")).toMatchObject({ reason: "not_signed_in" });
+    expect(refusalFor(500, "<html>")).toMatchObject({ reason: "provider_error", message: "Orqestra AI answered 500. Nothing was charged." });
+  });
+  it("an answer that broke off fails (it was not charged), even with text", async () => {
+    const broke = make({ "/models": () => MODELS, "/chat/completions": () => ({ text: sse([chunk("Hej"), { error: { message: "The answer broke off. Nothing was charged.", code: "provider_error" } }, "[DONE]"]) }) });
+    expect((await events(broke.ai.chat(request()))).at(-1)).toMatchObject({ type: "failed", text: "Hej", message: "The answer broke off. Nothing was charged." });
+    const cut = make({ "/models": () => MODELS, "/chat/completions": () => ({ text: sse([chunk("Hej")]) }) });
+    expect((await events(cut.ai.chat(request()))).at(-1)).toMatchObject({ type: "failed", message: expect.stringContaining("broke off") });
+    const down = make({ "/models": () => MODELS, "/chat/completions": () => new Error("ECONNRESET") });
+    expect((await events(down.ai.chat(request()))).at(-1)).toMatchObject({ type: "failed", message: expect.stringContaining("could not be reached") });
+  });
+  it("Stop aborts the request to the gateway, which then charges only what was written", async () => {
+    const { ai, sent } = make({ "/models": () => MODELS, "/chat/completions": () => ({ text: sse([chunk("Hello there, ")]), hang: true }) });
+    const handle = ai.chat(request());
+    const seen: ChatEvent[] = [];
+    for await (const e of handle.events) {
+      seen.push(e);
+      if (e.type === "delta") handle.stop();
+    }
+    expect(seen.at(-1)).toEqual({ type: "cancelled", text: "Hello there, " });
+    expect(sent.find((s) => s.url.endsWith("/chat/completions"))!.signal!.aborted).toBe(true);
+  });
+  it("refuses pictures and PDFs before sending", async () => {
+    const { ai, sent } = make({ "/models": () => MODELS });
+    const got = await events(ai.chat(request({ attachments: [{ kind: "image" } as never] })));
+    expect(got[0]).toMatchObject({ type: "failed", message: expect.stringContaining("pictures") });
+    expect(sent.filter((s) => s.url.endsWith("/chat/completions"))).toEqual([]);
+  });
+});
+
+describe("Orqestra AI billing", () => {
+  const row = { plan: "free", plan_micros: 1_000_000, balance_micros: 958, spent_micros: 999_042, budget_micros: null, period_start: "2026-12-01", payments_mode: "test", models: [{ provider: "openai", model: "gpt-x", requests: 3, input_tokens: 360, output_tokens: 21, charged_micros: 126 }] };
+  it("reads the person's own month with their sign-in", async () => {
+    const { ai, sent } = make({ "/rest/v1/rpc/my_ai_billing": () => ({ text: JSON.stringify(row) }) });
+    expect(await ai.billing()).toEqual({ ok: true, billing: { plan: "free", planMicros: 1_000_000, balanceMicros: 958, spentMicros: 999_042, budgetMicros: null, periodStart: "2026-12-01", paymentsMode: "test", models: [{ provider: "openai", model: "gpt-x", requests: 3, inputTokens: 360, outputTokens: 21, chargedMicros: 126 }] } });
+    expect(sent[0]).toMatchObject({ url: "https://shop123.supabase.co/rest/v1/rpc/my_ai_billing", method: "POST", headers: { authorization: "Bearer test-token", apikey: "sb_publishable_test" } });
+  });
+  it("says why it cannot be read, and never makes numbers up", async () => {
+    expect(await make({}, { token: null }).ai.billing()).toEqual({ ok: false, state: "signed_out" });
+    expect(await make({}, { backend: null }).ai.billing()).toEqual({ ok: false, state: "no_backend" });
+    expect(await make({}).ai.billing()).toEqual({ ok: false, state: "not_enabled" }); // the migration is not applied: 404
+    expect(await make({ "/rest/v1/rpc/my_ai_billing": () => new Error("offline") }).ai.billing()).toEqual({ ok: false, state: "unreachable" });
+    expect(parseBilling({ nope: 1 })).toBeNull();
+  });
+});

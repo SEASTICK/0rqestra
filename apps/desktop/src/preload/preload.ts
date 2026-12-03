@@ -320,6 +320,10 @@ contextBridge.exposeInMainWorld("orqestra", {
         ...(input?.id ? { id: String(input.id) } : {}), ...(input?.method ? { method: String(input.method) } : {}), ...(input?.baseUrl ? { baseUrl: String(input.baseUrl) } : {}), ...(input?.key ? { key: String(input.key) } : {}),
       }),
     },
+    // Orqestra AI in the customer app (main/orqestra-ai): its state and the person's credits this month.
+    orqestraAI: {
+      billing: (refresh?: boolean) => ipcRenderer.invoke("orqestra-ai:billing", refresh === true),
+    },
   },
 });
 

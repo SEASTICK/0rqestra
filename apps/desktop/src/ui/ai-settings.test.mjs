@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AI_SETTINGS_KEY, cleanAISettings, forTeam, readAISettings, saveAISettings, toggleAI, usageSummary } from './ai-settings.mjs';
+import { AI_SETTINGS_KEY, cleanAISettings, dollars, forTeam, orqestraAIView, readAISettings, saveAISettings, toggleAI, usageSummary } from './ai-settings.mjs';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; };
 
@@ -53,5 +53,27 @@ describe('usageSummary', () => {
   });
   it('is empty without anything this month', () => {
     expect(usageSummary([], dec)).toMatchObject({ calls: 0, tools: [], projects: [] });
+  });
+});
+
+describe('Orqestra AI card', () => {
+  it('shows dollars from micro-dollars, and a tiny amount is not shown as nothing', () => {
+    expect(dollars(1_000_000)).toBe('$1.00');
+    expect(dollars(0)).toBe('$0.00');
+    expect(dollars(42)).toBe('under $0.01');
+    expect(dollars(19_999_958)).toBe('$20.00');
+  });
+  it('shows the state with no numbers until it is on and the credits are read', () => {
+    for (const state of ['off', 'no_backend', 'signed_out', 'not_enabled', 'unreachable', 'checking', 'nonsense']) {
+      const v = orqestraAIView({ state, billing: { plan: 'free', balanceMicros: 5 } });
+      expect(v.credits).toBeNull();
+      expect(v.text.length).toBeGreaterThan(10);
+    }
+    expect(orqestraAIView({ state: 'signed_out' }).pill).toBe('Sign in');
+    expect(orqestraAIView({ state: 'ready', billing: null, models: ['claude-x'] })).toMatchObject({ pill: 'On', credits: null, note: expect.stringContaining('could not be read'), models: ['claude-x'] });
+  });
+  it('shows what is left, what was used and per model, from the server', () => {
+    const v = orqestraAIView({ state: 'ready', models: ['claude-x'], billing: { plan: 'free', planMicros: 1_000_000, balanceMicros: 250_000, spentMicros: 750_000, budgetMicros: null, paymentsMode: 'test', models: [{ model: 'claude-x', requests: 3, chargedMicros: 750_000 }] } });
+    expect(v.credits).toEqual({ plan: 'Free', left: '$0.25', of: '$1.00', used: '$0.75', share: 0.25, budget: null, test: true, models: [{ model: 'claude-x', requests: 3, charged: '$0.75' }] });
   });
 });

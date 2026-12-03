@@ -86,6 +86,8 @@ export interface Usage {
   inputTokens: number | null;
   outputTokens: number | null;
   cachedInputTokens?: number | null;
+  // What Orqestra AI charged for it, in micro-dollars (0.000001 USD). Only Orqestra AI reports it.
+  chargedMicros?: number | null;
 }
 
 export interface RateLimit {
@@ -148,7 +150,8 @@ export interface ProviderStatus {
   checkFailed?: boolean;
   // How using it is paid: the user's subscription, an API key billed per use by the provider, or a local model.
   // For a connection, `subscription` above means "the user set it up and accepted how it is billed".
-  billing?: "subscription" | "api" | "local";
+  // "orqestra": Orqestra AI, paid from the person's Orqestra credits (main/orqestra-ai).
+  billing?: "subscription" | "api" | "local" | "orqestra";
   // Set for connections added under Add AI.
   connection?: ConnectionSummary;
 }
