@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ToolEngine } from "./engine";
-import { bwrapArgs, commandsAllowed, detectSandbox, dockerArgs, macProfile, TOOL_DIRS } from "./isolation";
+import { bwrapArgs, commandsAllowed, detectSandbox, dockerArgs, macProfile, pathToolDirs, TOOL_DIRS } from "./isolation";
 import { sandboxedRunner } from "./permissions";
 import type { ModelClient, ToolCall } from "./standard";
 
@@ -24,18 +24,21 @@ afterEach(() => {
 describe("the sandbox's rules", () => {
   const spec = { folder: "/Users/ann/code/app", home: "/private/var/folders/x/T/orq-home-1", command: "npm test", network: false };
 
-  it("macOS: no network, nothing read in the home folder but tools and the project, writes only in the project and temp", () => {
-    const p = macProfile(spec, "/Users/ann", ["/private/var/folders/x/T", "/private/tmp"]);
+  it("macOS: no network, nothing read in the home folder but tools and the project, writes only in the project and its own home", () => {
+    const p = macProfile(spec, "/Users/ann");
     expect(p).toContain("(deny network*)");
     expect(p).toContain('(deny file-read* (subpath "/Users/ann"))');
     expect(p).toContain('(subpath "/Users/ann/.nvm")');
+    // Only facts about folders in the home folder, not what is in them.
+    expect(p).toContain('(allow file-read-metadata (subpath "/Users/ann"))');
+    expect(p).not.toContain("(literal \"/Users/ann\")");
     expect(p).toContain("(deny file-write*)");
-    expect(p).toContain('(allow file-read* file-write* (subpath "/Users/ann/code/app") (subpath "/private/var/folders/x/T/orq-home-1") (subpath "/private/var/folders/x/T") (subpath "/private/tmp"))');
+    expect(p).toContain('(allow file-read* file-write* (subpath "/Users/ann/code/app") (subpath "/private/var/folders/x/T/orq-home-1"))');
     // The order matters: the allowances come after the denials.
     expect(p.indexOf("(deny file-write*)")).toBeLessThan(p.indexOf("(allow file-read* file-write*"));
-    expect(macProfile({ ...spec, network: true }, "/Users/ann", [])).not.toContain("deny network");
+    expect(macProfile({ ...spec, network: true }, "/Users/ann")).not.toContain("deny network");
     // A path with a quote cannot break out of the profile.
-    expect(macProfile({ ...spec, folder: '/Users/ann/a"b' }, "/Users/ann", [])).toContain('(subpath "/Users/ann/a\\"b")');
+    expect(macProfile({ ...spec, folder: '/Users/ann/a"b' }, "/Users/ann")).toContain('(subpath "/Users/ann/a\\"b")');
   });
 
   it("Linux: its own namespaces, an empty home, the project the only writable folder", () => {
@@ -46,6 +49,12 @@ describe("the sandbox's rules", () => {
     expect(a.join(" ")).toContain("--tmpfs /home/ann");
     expect(a.join(" ")).toContain("--bind /home/ann/app /home/ann/app --chdir /home/ann/app /bin/sh -c npm test");
     expect(bwrapArgs({ ...spec, network: true }, "/home/ann")).toContain("--share-net");
+  });
+
+  it("programs installed in the home folder (on PATH) stay readable, but not the home folder or folders with secrets", () => {
+    const PATH = "/usr/bin:/Users/runner/hostedtoolcache/node/22.1.0/arm64/bin:/Users/runner/bin:/Users/runner/.local/bin:/Users/runner/.ssh/bin:/Users/runner/Library/x/bin:/Users/runner/.claude/x/refuse:/opt/homebrew/bin";
+    expect(pathToolDirs("/Users/runner", PATH)).toEqual(["/Users/runner/hostedtoolcache/node/22.1.0/arm64", "/Users/runner/bin", "/Users/runner/.local/bin"]);
+    expect(macProfile(spec, "/Users/runner", ["/Users/runner/hostedtoolcache/node/22.1.0/arm64"])).toContain('(subpath "/Users/runner/hostedtoolcache/node/22.1.0/arm64")');
   });
 
   it("Docker: a locked container with only the project folder", () => {
@@ -100,7 +109,7 @@ describe.skipIf(!native)(`commands in the real sandbox (${native?.label ?? "none
     fs.writeFileSync(path.join(outside, "secret.txt"), "s3cret");
     const r = await run(`ls -A ${JSON.stringify(realHome)} 2>/dev/null; echo HOME=$HOME; cat ${JSON.stringify(path.join(outside, "secret.txt"))} 2>/dev/null || echo NO-READ`);
     const lines = r.output.trim().split("\n");
-    // Linux: an empty home with only developer tools put back, read-only; macOS: listing it is refused.
+    // Linux: an empty home with only developer tools put back, read-only; macOS: listing it is refused (no lines).
     const tools = new Set(TOOL_DIRS.map((d) => d.split("/")[0]));
     expect(lines.slice(0, -2).filter((l) => !tools.has(l))).toEqual([]);
     expect(lines.at(-2)).not.toBe(`HOME=${realHome}`);

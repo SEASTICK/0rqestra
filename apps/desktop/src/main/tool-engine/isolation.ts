@@ -7,7 +7,7 @@ import path from "node:path";
 // cover the file tools; a command can run any program, and that program could read or write anything the person
 // can. So every such command runs inside the operating system's own sandbox:
 //
-// - macOS: sandbox-exec with a profile written here. Writes only in the project folder and temporary folders; no
+// - macOS: sandbox-exec with a profile written here. Writes only in the project folder and its own home; no
 //   reading of the home folder except the project and installed developer tools (nvm, volta, pyenv, ...); no
 //   network unless the person approved the command for it.
 // - Linux: bubblewrap (bwrap). The same rules, plus its own process, IPC and network namespaces: the computer's
@@ -50,30 +50,53 @@ export const TOOL_DIRS = [
   ".local/share/fnm", ".local/share/mise", ".local/share/uv", ".local/pipx", "go", ".dotnet", "Library/pnpm", ".npm-global",
 ];
 
+// Program folders on PATH that lie in the home folder (a node or python installed there, anywhere) stay readable.
+// A `bin` folder deep enough in (like ~/hostedtoolcache/node/22/arm64/bin) brings its tool folder with it, for the
+// tool's lib; a shallow one (~/.local/bin) only itself, so ~/.local, ~/.claude and the like stay closed. Never the
+// home folder itself, and never a path through a folder that holds secrets or personal files.
+export function pathToolDirs(realHome: string, pathVar: string | undefined, sep = ":"): string[] {
+  const out = new Set<string>();
+  const home = realHome.replace(/\/+$/, "");
+  for (const entry of (pathVar ?? "").split(sep)) {
+    const p = entry.trim().replace(/\/+$/, "");
+    if (!p.startsWith(`${home}/`)) continue;
+    const parent = path.posix.dirname(p);
+    const depth = parent.slice(home.length).split("/").filter(Boolean).length;
+    const dir = path.posix.basename(p) === "bin" && depth >= 2 ? parent : p;
+    const parts = dir.slice(home.length + 1).split("/");
+    if (parts.some((x) => [".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker", ".config", ".claude", ".codex", ".gemini", "Library", "Documents", "Desktop", "Downloads"].includes(x))) continue;
+    out.add(dir);
+  }
+  return [...out];
+}
+
 const QUOTE = (s: string) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 
-// The macOS sandbox profile. Rules later in the profile take precedence over earlier ones.
-export function macProfile(spec: SandboxSpec, realHome: string, tmp: string[]): string {
+// The macOS sandbox profile. Rules later in the profile take precedence over earlier ones. Paths here are always
+// macOS paths (posix), whatever computer builds the profile.
+export function macProfile(spec: SandboxSpec, realHome: string, extraRead: string[] = []): string {
   const lines = ["(version 1)", "(allow default)"];
   if (!spec.network) lines.push("(deny network*)", '(allow network* (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))');
-  // Reading: nothing in the person's home folder, except developer tools, the project and the command's own home.
+  // Reading: nothing in the person's home folder, except developer tools and the project. Facts about folders
+  // (file-read-metadata: that a folder exists, not what is in it) stay readable, so the project can be reached.
   lines.push(`(deny file-read* (subpath ${QUOTE(realHome)}))`);
-  lines.push(`(allow file-read* (literal ${QUOTE(realHome)}) ${TOOL_DIRS.map((d) => `(subpath ${QUOTE(path.join(realHome, d))})`).join(" ")})`);
-  // Writing: only the project, the command's home and temporary folders (and the usual devices).
+  lines.push(`(allow file-read-metadata (subpath ${QUOTE(realHome)}))`);
+  lines.push(`(allow file-read* ${[...TOOL_DIRS.map((d) => path.posix.join(realHome, d)), ...extraRead].map((d) => `(subpath ${QUOTE(d)})`).join(" ")})`);
+  // Writing: only the project and the command's own home (its TMPDIR is in there too), and the usual devices.
   lines.push("(deny file-write*)");
-  const writable = [spec.folder, spec.home, ...tmp].map((p) => `(subpath ${QUOTE(p)})`).join(" ");
+  const writable = [spec.folder, spec.home].map((p) => `(subpath ${QUOTE(p)})`).join(" ");
   lines.push(`(allow file-read* file-write* ${writable})`);
   lines.push('(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (regex #"^/dev/tty") (regex #"^/dev/fd/"))');
   return lines.join("\n");
 }
 
-export function bwrapArgs(spec: SandboxSpec, realHome: string): string[] {
+export function bwrapArgs(spec: SandboxSpec, realHome: string, extraRead: string[] = []): string[] {
   const args = ["--die-with-parent", "--new-session", "--unshare-all", ...(spec.network ? ["--share-net"] : [])];
   args.push("--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs", "/var/tmp");
   // The person's home is replaced by an empty one; developer tools are put back, read-only.
   if (realHome && realHome !== "/") {
     args.push("--tmpfs", realHome);
-    for (const d of TOOL_DIRS) args.push("--ro-bind-try", path.join(realHome, d), path.join(realHome, d));
+    for (const d of [...TOOL_DIRS.map((t) => path.posix.join(realHome, t)), ...extraRead]) args.push("--ro-bind-try", d, d);
   }
   args.push("--bind", spec.home, spec.home, "--bind", spec.folder, spec.folder, "--chdir", spec.folder, "/bin/sh", "-c", spec.command);
   return args;
@@ -118,13 +141,11 @@ export function detectSandbox(o: { platform?: NodeJS.Platform; docker?: string |
   const realHome = (() => {
     try { return fs.realpathSync.native(os.homedir()); } catch { return os.homedir(); }
   })();
-  const tmp = [...new Set([os.tmpdir(), "/private/tmp", "/private/var/folders"].map((p) => {
-    try { return fs.realpathSync.native(p); } catch { return p; }
-  }))];
+  const tools = platform === "win32" ? [] : pathToolDirs(realHome, process.env.PATH);
   if (platform === "darwin") {
     const exec = existing(["/usr/bin/sandbox-exec"]);
     if (exec) {
-      const box: Sandbox = { kind: "macos", label: "the macOS sandbox", wrap: (s) => ({ file: exec, args: ["-p", macProfile(s, realHome, tmp), "/bin/sh", "-c", s.command] }) };
+      const box: Sandbox = { kind: "macos", label: "the macOS sandbox", wrap: (s) => ({ file: exec, args: ["-p", macProfile(s, realHome, tools), "/bin/sh", "-c", s.command] }) };
       const probe = fs.mkdtempSync(path.join(os.tmpdir(), "orq-probe-"));
       try {
         const w = box.wrap({ folder: probe, home: probe, command: "true", network: false });
@@ -137,7 +158,7 @@ export function detectSandbox(o: { platform?: NodeJS.Platform; docker?: string |
   if (platform === "linux") {
     const bwrap = existing(["/usr/bin/bwrap", "/usr/local/bin/bwrap"]);
     if (bwrap) {
-      const box: Sandbox = { kind: "bubblewrap", label: "bubblewrap", wrap: (s) => ({ file: bwrap, args: bwrapArgs(s, realHome) }) };
+      const box: Sandbox = { kind: "bubblewrap", label: "bubblewrap", wrap: (s) => ({ file: bwrap, args: bwrapArgs(s, realHome, tools) }) };
       const probe = fs.mkdtempSync(path.join(os.tmpdir(), "orq-probe-"));
       try {
         const w = box.wrap({ folder: probe, home: probe, command: "true", network: false });

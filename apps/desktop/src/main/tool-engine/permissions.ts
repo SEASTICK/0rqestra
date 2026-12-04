@@ -108,7 +108,9 @@ export function sandboxedRunner(sandbox: Sandbox): CommandRunner {
     try {
       const realHome = fs.realpathSync.native(home);
       const w = sandbox.wrap({ folder: opts.cwd, home: realHome, command, network: Boolean(opts.network) });
-      const env = { ...commandEnv(), HOME: realHome, USERPROFILE: realHome, XDG_CONFIG_HOME: path.join(realHome, ".config"), XDG_CACHE_HOME: path.join(realHome, ".cache") };
+      const tmp = path.join(realHome, "tmp");
+      fs.mkdirSync(tmp);
+      const env = { ...commandEnv(), HOME: realHome, USERPROFILE: realHome, TMPDIR: tmp, TMP: tmp, TEMP: tmp, XDG_CONFIG_HOME: path.join(realHome, ".config"), XDG_CACHE_HOME: path.join(realHome, ".cache") };
       return await collect(spawn(w.file, w.args, { cwd: opts.cwd, env, shell: false, windowsHide: true }), opts);
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
