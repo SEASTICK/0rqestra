@@ -17,7 +17,7 @@ export function ProjectMenu({ project, link, Icon, onAction }) {
     const measure = () => {
       const b = button.current.getBoundingClientRect();
       const h = list.current.scrollHeight;
-      setPlace(placeMenu(b, { width: 248, height: h }, { width: window.innerWidth, height: window.innerHeight }));
+      setPlace(placeMenu(b, { width: 300, height: h }, { width: window.innerWidth, height: window.innerHeight }));
     };
     measure();
     const close = () => setOpen(false);
