@@ -145,11 +145,26 @@ estimate is marked as estimated.
 
 `apps/desktop/scripts/e2e-orqestra-ai.mjs` is the test of the whole thing as a customer sees it: a fresh test user with
 no AI accounts of their own signs in, and Orqestra AI builds a small to-do app with tests from an empty folder, with
-several agents. The script then checks the result itself (files there, `npm test` passes here, more than one agent
-worked) and prints the cost per agent and every approval question.
+several agents. The request names the interface of the logic module (`src/todos.js` with `addTodo`, `toggleTodo`,
+`removeTodo` and `remaining`).
+
+The script then checks the result itself, on a separate copy and in the sandbox:
+
+- the files are there, and the page uses the module;
+- the agents' own tests pass (`npm test`);
+- **Orqestra's acceptance tests pass** (`scripts/e2e/todos.acceptance.test.mjs`, 7 tests). The agents never see them:
+  they are not in the folder during the run, and are copied into a separate copy only afterwards, so the agents
+  cannot change them or write code just for them;
+- more than one agent worked, and the run completed.
+
+It prints the cost per agent and every approval question. Commands run as in the customer app: in a sandbox or not at
+all. Installing packages is approved; everything else that would ask the person is refused.
 
 It makes real, paid calls, so it never runs in CI. It needs a TEST Supabase project with the migrations and the
 gateway deployed with provider keys, and a test user with a confirmed email; every value comes from environment
 variables (see the top of the file). It sets the test user's own monthly cap first (`ORQESTRA_E2E_MAX_USD`, at most
-5 USD) and refuses to run without `ORQESTRA_E2E_CONFIRM=yes`. Installing packages in the test folder is approved;
-everything else that would ask the person is refused.
+5 USD) and refuses to run without `ORQESTRA_E2E_CONFIRM=yes`.
+
+`ORQESTRA_E2E_CHECK_ONLY=<folder>` runs only the checks, without AI. Tried that way on a hand-written solution: all
+checks pass; with one function changed to modify the list it is given, its own test still passes but the acceptance
+tests fail (6 of 7), as they should.
