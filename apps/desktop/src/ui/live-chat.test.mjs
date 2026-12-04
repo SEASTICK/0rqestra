@@ -236,6 +236,8 @@ describe('setting up the team', () => {
     expect(autoTeam(demoGraph, [own]).changed).toEqual([]);
     // Subscription tools still come first where they exist (Orqestra Dev).
     expect(autoTeam(demoGraph, [builtIn, codex]).graph.nodes.find((n) => n.id === 'b').agent.tool).toBe('codex');
+    // ...also when Orqestra AI is listed first: it is never ranked ahead of a subscription tool.
+    expect(autoTeam(demoGraph, [builtIn, claude]).graph.nodes.find((n) => n.id === 'b').agent.tool).toBe('claude');
   });
 
   it('keeps agents the user already set, and does nothing without a connected tool', () => {
