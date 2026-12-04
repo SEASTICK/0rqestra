@@ -72,7 +72,7 @@ describe("Work directly with an API model", () => {
     const adapter = new OpenAICompatibleAdapter({
       id: "conn_mine", fetch: srv.fetch,
       endpoint: () => ({ baseUrl: "https://api.example.com/v1", wire: "chat", key: "test-key" }),
-      status: () => ({ provider: "conn_mine", name: "My AI", installed: true, version: null, signedIn: true, plan: null, subscription: false, models: [{ id: "model-x", label: "model-x", efforts: [], isDefault: true }], limits: [], problem: null, authMethod: "api-key" }),
+      status: () => ({ provider: "conn_mine", name: "My AI", installed: true, version: null, signedIn: true, plan: null, subscription: false, models: [{ id: "model-x", label: "model-x", efforts: [], isDefault: true }], limits: [], problem: null, authMethod: "api_key" }),
     });
     const events = await all(adapter.chat({ provider: "conn_mine", model: null, effort: null, history: [], text: "Write a.txt", cwd: dir, workFolder: dir }).events);
     expect(events.at(-1)).toMatchObject({ type: "completed", text: expect.stringContaining("Wrote a.txt.") });
