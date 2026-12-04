@@ -47,7 +47,7 @@ export interface TurnRequest {
   reasoning: "low" | "medium" | "high" | null;
   maxTokens: number;
   // Sent to Orqestra AI so its usage is recorded per agent and per task (ignored by other providers).
-  metadata: { agent?: string; task?: string; project_id?: string };
+  metadata: { agent?: string; task?: string; project_id?: string; run_id?: string; run_budget_micros?: number };
   signal: AbortSignal;
   // Each piece of text as it streams in.
   onText?: (text: string) => void;
@@ -62,7 +62,8 @@ export interface ModelClient {
 export type ModelErrorKind = "auth" | "limit" | "budget" | "refused" | "unreachable" | "broken" | "cancelled";
 
 export class ModelError extends Error {
-  constructor(message: string, readonly kind: ModelErrorKind, readonly status: number | null = null) {
+  // code: the provider's own error code when it sent one (Orqestra AI: run_budget, project_budget, ...).
+  constructor(message: string, readonly kind: ModelErrorKind, readonly status: number | null = null, readonly code: string | null = null) {
     super(message);
   }
 }

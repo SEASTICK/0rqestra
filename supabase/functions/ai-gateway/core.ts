@@ -68,6 +68,10 @@ export interface GatewayRequest {
   // Which agent and task the request is for (cost per agent and task), when the app says so.
   agent: string | null;
   task: string | null;
+  // One Tool Engine run and its money limit (micro-dollars, what the person is charged): every request of the run
+  // counts against it on the server, so agents working at the same time can never go over it together.
+  runId: string | null;
+  runCapMicros: number | null;
 }
 
 // ok: answered. failed: the AI company refused with an error status before answering; recorded with the status for
@@ -91,7 +95,7 @@ export interface SettleInfo {
 }
 
 export interface Database {
-  reserve(user: string, provider: Provider, model: string, project: string | null, micros: number, providerMicros: number, agent: string | null, task: string | null): Promise<{ ok: boolean; reason?: string; hold_id?: string; balance_micros?: number }>;
+  reserve(user: string, provider: Provider, model: string, project: string | null, micros: number, providerMicros: number, agent: string | null, task: string | null, run?: { id: string; capMicros: number } | null): Promise<{ ok: boolean; reason?: string; hold_id?: string; balance_micros?: number }>;
   settle(hold: string, outcome: Outcome, usage: Usage, providerCost: number, charged: number, info: SettleInfo): Promise<{ settled: boolean; balance_micros?: number }>;
 }
 
@@ -101,6 +105,7 @@ const MODEL = /^[A-Za-z0-9._:-]{1,80}$/;
 const PROJECT = /^[A-Za-z0-9_-]{1,80}$/;
 const AGENT = /^[A-Za-z0-9 ._-]{1,60}$/;
 const TASK = /^[A-Za-z0-9._:-]{1,80}$/;
+const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 const CALL_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const MAX_TEXT = 1_000_000;
@@ -304,9 +309,13 @@ export function parseRequest(body: unknown, config: GatewayConfig): GatewayReque
   const project = typeof v.project_id === "string" ? v.project_id : typeof meta.project_id === "string" ? meta.project_id : null;
   const agent = typeof meta.agent === "string" && AGENT.test(meta.agent) ? meta.agent : null;
   const task = typeof meta.task === "string" && TASK.test(meta.task) ? meta.task : null;
+  const runId = typeof meta.run_id === "string" && RUN_ID.test(meta.run_id) ? meta.run_id.toLowerCase() : null;
+  const cap = meta.run_budget_micros;
+  const runCapMicros = runId && typeof cap === "number" && Number.isInteger(cap) && cap >= 1 && cap <= 1_000_000_000 ? cap : null;
   return {
     model: v.model, system: system.length ? system.join("\n\n") : null, messages, tools, toolChoice: toolChoice as ToolChoice, reasoning,
     maxTokens: Math.min(asked, config.maxOutputTokens), stream: v.stream === true, projectId: project && PROJECT.test(project) ? project : null, agent, task,
+    runId: runCapMicros !== null ? runId : null, runCapMicros,
   };
 }
 
@@ -503,6 +512,7 @@ const REFUSED: Record<string, { status: number; message: string }> = {
   no_credits: { status: 402, message: "Not enough Orqestra AI left this month." },
   budget: { status: 402, message: "Your own monthly AI budget is used up. Raise it in AI & Billing." },
   project_budget: { status: 402, message: "This project's shared AI budget is used up for this month. The team owner can raise it." },
+  run_budget: { status: 402, message: "This run's budget is used up." },
   rate_limited: { status: 429, message: "Too many requests in a minute. Wait a moment." },
   too_many_open: { status: 429, message: "Too many requests at the same time for your plan." },
   unconfirmed: { status: 403, message: "Confirm your email address first." },
@@ -547,7 +557,8 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
   if (!key) return error(503, "not_enabled", "Orqestra AI is not switched on for this model yet.");
   const mostCost = maxProviderMicros(rate, req);
   const most = chargeFor(config, mostCost);
-  const hold = await db.reserve(user, rate.provider, req.model, req.projectId, most, mostCost, req.agent, req.task);
+  const hold = await db.reserve(user, rate.provider, req.model, req.projectId, most, mostCost, req.agent, req.task,
+    req.runId && req.runCapMicros !== null ? { id: req.runId, capMicros: req.runCapMicros } : null);
   if (!hold.ok || !hold.hold_id) {
     const r = REFUSED[hold.reason ?? "no_credits"] ?? REFUSED.no_credits!;
     return error(r.status, hold.reason ?? "no_credits", r.message);

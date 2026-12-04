@@ -349,6 +349,52 @@ describe("a run", () => {
     expect(r.status).toBe("failed");
   });
 
+  it("reserves each turn's most before it is sent, so turns running at the same time cannot overspend together", () => {
+    const b = new RunBudget({ ...DEFAULT_LIMITS, maxMicros: 100_000 });
+    const lead = { id: "a1", name: "Lead", taskId: "main" };
+    // 10,000 input tokens at $3/M is 30,000 micros; what is left pays for 4,666 output tokens at $15/M.
+    const first = b.reserve({ inputTokens: 10_000, maxOutput: 8000, inputPrice: 3, outputPrice: 15 });
+    expect(first).toMatchObject({ maxOutput: 4666, micros: 99_990 });
+    // While it runs, nothing is left for a second turn, even though nothing has been charged yet.
+    expect(b.reserve({ inputTokens: 1000, maxOutput: 8000, inputPrice: 3, outputPrice: 15 })).toEqual({ refused: expect.stringMatching(/budget of \$0\.10 is used up \(counting the turns still running\)/) });
+    // It used less: after it, the real charge counts and there is room again.
+    const used = { inputTokens: 10_000, outputTokens: 500, cachedInputTokens: 0, chargedMicros: 37_500, estimated: false };
+    b.release(first as Exclude<typeof first, { refused: string }>, used);
+    b.record(lead, "m", used);
+    expect(b.reserve({ inputTokens: 1000, maxOutput: 8000, inputPrice: 3, outputPrice: 15 })).toMatchObject({ maxOutput: 3966 });
+    // A turn that reported no usage counts as if it used everything it held.
+    const t = new RunBudget({ ...DEFAULT_LIMITS, maxTokens: 20_000, maxMicros: null });
+    const blind = t.reserve({ inputTokens: 5000, maxOutput: 8000 });
+    t.release(blind as Exclude<typeof blind, { refused: string }>, null);
+    expect(t.tokens).toBe(13_000);
+    expect(t.reserve({ inputTokens: 5000, maxOutput: 8000 })).toMatchObject({ maxOutput: 2000 });
+  });
+
+  it("parallel agents stay within the run's money limit, and the gateway is told the run and its cap", async () => {
+    const priced: OfferedModel[] = MODELS.map((m) => ({ ...m, inputPrice: 1 }));
+    const seen: TurnRequest[] = [];
+    // A fake AI that always uses all the output it may: the worst case for the limit.
+    const greedy = (r: TurnRequest): ModelTurn => ({ ...turn([call("list_files", {})]), usage: { inputTokens: 100, outputTokens: r.maxTokens, cachedInputTokens: 0, chargedMicros: 100 + r.maxTokens * (priced.find((m) => m.id === r.model)!.outputPrice ?? 0), estimated: false } });
+    const client = scripted({
+      lead: [() => turn([1, 2, 3].map((i) => call("delegate", { title: `Part ${i}`, instructions: "Look around.", role: "Builder", areas: [`part${i}`], need: "strong" }))), () => turn([call("wait_for_agents", {})])],
+      "Builder 1": Array.from({ length: 30 }, () => greedy), "Builder 2": Array.from({ length: 30 }, () => greedy), "Builder 3": Array.from({ length: 30 }, () => greedy),
+    }, seen);
+    const cap = 1_500_000;
+    const r = await new ToolEngine({ folder: dir, goal: "x", client, models: priced, commands: false, browse: false, limits: { maxMicros: cap } }).run();
+    expect(r.totals.chargedMicros).toBeLessThanOrEqual(cap);
+    expect(seen.some((x) => x.maxTokens < 8000)).toBe(true);
+    const runs = new Set(seen.map((x) => x.metadata.run_id));
+    expect(runs.size).toBe(1);
+    expect([...runs][0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(seen.every((x) => x.metadata.run_budget_micros === cap)).toBe(true);
+  });
+
+  it("a refusal for the run's own budget from Orqestra AI stops the run at its limit instead of failing it", async () => {
+    const refusing: ModelClient = { name: "x", turn: async () => { throw errorFor(402, JSON.stringify({ error: { code: "run_budget", message: "This run's budget is used up." } })); } };
+    const r = await new ToolEngine({ folder: dir, goal: "x", client: refusing, models: MODELS, commands: false, browse: false }).run();
+    expect(r).toMatchObject({ status: "limit", summary: expect.stringContaining("This run's budget is used up.") });
+  });
+
   it("counts a run's usage per agent and task, and stops on turns, tokens or time", () => {
     let now = 0;
     const b = new RunBudget({ ...DEFAULT_LIMITS, maxTurns: 3, maxMs: 1000 }, () => now);

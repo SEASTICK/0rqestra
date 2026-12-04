@@ -194,6 +194,7 @@ export class OrqestraAI {
   private models: string[] = [];
   private abilities = new Map<string, ModelAbilities>();
   private prices = new Map<string, number>();
+  private inputPrices = new Map<string, number>();
   private state: AIState = "checking";
   private checkedAt = 0;
   private checking: Promise<void> | null = null;
@@ -217,11 +218,12 @@ export class OrqestraAI {
   }
 
   private async check(): Promise<void> {
-    const set = (state: AIState, models: string[] = [], abilities = new Map<string, ModelAbilities>(), prices = new Map<string, number>()) => {
+    const set = (state: AIState, models: string[] = [], abilities = new Map<string, ModelAbilities>(), prices = new Map<string, number>(), inputPrices = new Map<string, number>()) => {
       this.state = state;
       this.models = models;
       this.abilities = abilities;
       this.prices = prices;
+      this.inputPrices = inputPrices;
       this.checkedAt = this.now();
     };
     const backend = this.deps.backend();
@@ -239,14 +241,18 @@ export class OrqestraAI {
       const list = (JSON.parse(text) as { data?: { id?: unknown; orqestra?: unknown }[] }).data ?? [];
       const abilities = new Map<string, ModelAbilities>();
       const prices = new Map<string, number>();
+      const inputPrices = new Map<string, number>();
       for (const m of list) {
         if (typeof m?.id !== "string" || !MODEL_ID.test(m.id) || abilities.size >= 100) continue;
         abilities.set(m.id, abilitiesOf(m.orqestra));
-        const price = (m.orqestra as { output_per_million?: unknown } | undefined)?.output_per_million;
+        const listed = m.orqestra as { output_per_million?: unknown; input_per_million?: unknown } | undefined;
+        const price = listed?.output_per_million;
         if (typeof price === "number" && Number.isFinite(price) && price >= 0) prices.set(m.id, price);
+        const input = listed?.input_per_million;
+        if (typeof input === "number" && Number.isFinite(input) && input >= 0) inputPrices.set(m.id, input);
       }
       const ids = [...abilities.keys()];
-      set(ids.length ? "ready" : "not_enabled", ids, abilities, prices);
+      set(ids.length ? "ready" : "not_enabled", ids, abilities, prices, inputPrices);
     } catch {
       set("unreachable");
     } finally {
@@ -269,8 +275,8 @@ export class OrqestraAI {
   }
 
   // The models offered with what each can do, for the router.
-  offered(): { id: string; abilities: ModelAbilities; outputPrice: number | null }[] {
-    return this.models.map((id) => ({ id, abilities: this.abilitiesFor(id), outputPrice: this.prices.get(id) ?? null }));
+  offered(): { id: string; abilities: ModelAbilities; outputPrice: number | null; inputPrice: number | null }[] {
+    return this.models.map((id) => ({ id, abilities: this.abilitiesFor(id), outputPrice: this.prices.get(id) ?? null, inputPrice: this.inputPrices.get(id) ?? null }));
   }
 
   status(): ProviderStatus {

@@ -286,6 +286,35 @@ await check("a shared project's budget counts every member's use, and only the t
   assert((await r(B, 9000)).ok, "no budget: no project limit");
 });
 
+await check("a run's own cap holds for requests at the same time, and counts what was charged after settling", async () => {
+  await ann("set_ai_budget", { p_micros: null });
+  const RUN = "6f1d2c3b-0a9e-4c7d-8b6a-5e4f3d2c1b0a";
+  const r = (micros, run = RUN, cap = 5000) => gateway("gateway_reserve", A, "anthropic", "claude-test", "p1", micros, micros, "Builder 1", "t1", run, cap);
+  // Two at the same time fit (2000 + 2000), a third (2000) would make 6000: refused, even before either settles.
+  const one = await r(2000);
+  const two = await r(2000);
+  assert(one.ok && two.ok, JSON.stringify([one, two]));
+  const three = await r(2000);
+  assert(!three.ok && three.reason === "run_budget", JSON.stringify(three));
+  // Settled for less than held: only the charge counts afterwards (500 + 2000 held), so 2000 more fits again.
+  await settle(one.hold_id, "ok", 500, 500);
+  const four = await r(2000);
+  assert(four.ok, "room after settling: " + JSON.stringify(four));
+  assert(!(await r(1000)).ok, "500 + 2000 + 2000 + 1000 is over 5000");
+  // Another run, or a request without a run, is not limited by this run's cap.
+  assert((await r(2000, "0e1d2c3b-0a9e-4c7d-8b6a-5e4f3d2c1b0a")).ok, "another run has its own cap");
+  const free = await gateway("gateway_reserve", A, "anthropic", "claude-test", "p1", 2000, 2000);
+  assert(free.ok, "no run: no run cap");
+  const held = Number(last(await psql(`select count(*) from public.gateway_holds where run_id = '${RUN}'`)));
+  assert(held === 3, `three holds of the run were recorded, got ${held}`);
+  for (const h of [two, four]) await settle(h.hold_id, "failed", 0, 0, 0, 0, false, 400);
+  // Really at the same time: five connections ask at once for 2000 each under a cap of 5000; exactly two get it.
+  const PAR = "1a2b3c4d-0a9e-4c7d-8b6a-5e4f3d2c1b0a";
+  const all = await Promise.all([1, 2, 3, 4, 5].map(() => r(2000, PAR)));
+  assert(all.filter((x) => x.ok).length === 2 && all.filter((x) => x.reason === "run_budget").length === 3, JSON.stringify(all));
+  for (const h of all.filter((x) => x.ok)) await settle(h.hold_id, "failed", 0, 0, 0, 0, false, 400);
+});
+
 await check("bad numbers are refused", async () => {
   await refuses(() => reserve(A, -1), "invalid_amount");
   await refuses(() => reserve(A, 10, 20), "invalid_amount");

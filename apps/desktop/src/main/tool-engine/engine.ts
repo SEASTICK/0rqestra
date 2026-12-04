@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { WorkAreas } from "./areas";
 import { DEFAULT_LIMITS, RunBudget, type RunLimits, type UsageLine } from "./budget";
 import { WorkspaceGuard } from "./guard";
@@ -136,6 +137,8 @@ export class ToolEngine {
   private readonly slots: Semaphore;
   private readonly files = new Map<string, { kind: "write" | "delete"; agent: string }>();
   private agents = 0;
+  // Sent with every Orqestra AI request of this run, so the gateway holds the run to its money limit too.
+  private readonly runId = randomUUID();
 
   constructor(private readonly o: EngineOptions) {
     this.guard = new WorkspaceGuard(o.folder);
@@ -234,13 +237,20 @@ export class ToolEngine {
     };
   }
 
-  private async turn(agent: Agent, system: string, messages: EngineMessage[], tools: ReturnType<typeof toolsFor>): Promise<ModelTurn> {
+  // What a turn will send, in tokens, estimated on the high side (about three characters a token; code and JSON run
+  // denser than prose), so the reservation is not too small.
+  private inputEstimate(system: string, messages: EngineMessage[], tools: ReturnType<typeof toolsFor>): number {
+    return Math.ceil((system.length + JSON.stringify(messages).length + JSON.stringify(tools.map((t) => t.spec)).length) / 3) + 200;
+  }
+
+  private async turn(agent: Agent, system: string, messages: EngineMessage[], tools: ReturnType<typeof toolsFor>, maxTokens: number): Promise<ModelTurn> {
     let tries = 0;
+    const cap = this.budget.limits.maxMicros;
     for (;;) {
       try {
         return await this.o.client.turn({
-          model: agent.model, system, messages, tools: tools.map((t) => t.spec), reasoning: agent.reasoning, maxTokens: MAX_TOKENS,
-          metadata: { agent: agent.name, task: agent.taskId, ...(this.o.projectId ? { project_id: this.o.projectId } : {}) }, signal: this.abort.signal,
+          model: agent.model, system, messages, tools: tools.map((t) => t.spec), reasoning: agent.reasoning, maxTokens,
+          metadata: { agent: agent.name, task: agent.taskId, ...(this.o.projectId ? { project_id: this.o.projectId } : {}), ...(cap !== null ? { run_id: this.runId, run_budget_micros: cap } : {}) }, signal: this.abort.signal,
           ...(agent.kind === "lead" ? { onText: (text: string) => this.emit({ type: "text", text }) } : {}),
         });
       } catch (error) {
@@ -280,16 +290,22 @@ export class ToolEngine {
       if (this.abort.signal.aborted) return end({ status: "stopped", summary: "Stopped." });
       const limit = this.budget.stopReason() ?? (step >= AGENT_TURNS ? `${agent.name} reached its limit of ${AGENT_TURNS} turns.` : null);
       if (limit) return end({ status: "limit", summary: `${limit}${lastText ? `\n\nWhere ${agent.name} was: ${lastText.slice(0, 1500)}` : ""}` });
-      this.budget.turnStarted();
+      const price = this.o.models.find((m) => m.id === agent.model);
+      const held = this.budget.reserve({ inputTokens: this.inputEstimate(system, messages, tools), maxOutput: MAX_TOKENS, inputPrice: price?.inputPrice ?? null, outputPrice: price?.outputPrice ?? null });
+      if ("refused" in held) return end({ status: "limit", summary: `${held.refused}${lastText ? `\n\nWhere ${agent.name} was: ${lastText.slice(0, 1500)}` : ""}` });
       let turn: ModelTurn;
       try {
-        turn = await this.turn(agent, system, messages, tools);
+        turn = await this.turn(agent, system, messages, tools, held.maxOutput);
       } catch (error) {
         const e = error as ModelError;
+        this.budget.release(held, null);
         if (e.kind === "cancelled") return end({ status: "stopped", summary: "Stopped." });
         this.budget.record(agent, agent.model, null);
+        // Orqestra AI refused the turn for the run's own limit: the run is at its limit, it did not fail.
+        if (e.code === "run_budget") return end({ status: "limit", summary: `${e.message}${lastText ? `\n\nWhere ${agent.name} was: ${lastText.slice(0, 1500)}` : ""}` });
         return end({ status: "failed", summary: e.message, failure: { kind: e.kind, message: e.message } });
       }
+      this.budget.release(held, turn.usage);
       this.budget.record(agent, agent.model, turn.usage);
       if (turn.text.trim()) lastText = turn.text.trim();
       messages.push({ role: "assistant", content: turn.text, toolCalls: turn.toolCalls });

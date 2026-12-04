@@ -35,12 +35,28 @@ export interface UsageLine {
   estimated: boolean;
 }
 
+// What one model turn may use at most, held while it runs (see RunBudget.reserve).
+export interface Reservation {
+  readonly id: number;
+  // The most output tokens the turn may ask for.
+  readonly maxOutput: number;
+  readonly tokens: number;
+  readonly micros: number;
+}
+
+// The least output worth a turn: with less room than this, the run stops instead of starting a turn it cannot finish.
+export const MIN_OUTPUT = 1000;
+
 export class RunBudget {
   readonly startedAt: number;
   turns = 0;
   tokens = 0;
   micros = 0;
   private lines = new Map<string, UsageLine>();
+  // Turns that are running, with what each may still use. Counted together with what is used, so agents working at
+  // the same time can never go over a limit together.
+  private open = new Map<number, Reservation>();
+  private nextId = 1;
 
   constructor(readonly limits: RunLimits, private readonly now: () => number = Date.now) {
     this.startedAt = now();
@@ -55,8 +71,42 @@ export class RunBudget {
     return null;
   }
 
-  turnStarted(): void {
+  // Before a turn: hold the most it can use. inputTokens is a generous estimate of what is sent; prices are USD per
+  // million tokens (that is, micro-dollars per token), null when unknown. The turn's output is cut to what is left;
+  // when not even MIN_OUTPUT is left the turn is refused, with the reason. A turn counts once it is reserved.
+  reserve(o: { inputTokens: number; maxOutput: number; inputPrice?: number | null; outputPrice?: number | null }): Reservation | { refused: string } {
+    const reason = this.stopReason();
+    if (reason) return { refused: reason };
+    let heldTokens = 0;
+    let heldMicros = 0;
+    for (const r of this.open.values()) {
+      heldTokens += r.tokens;
+      heldMicros += r.micros;
+    }
+    const input = Math.max(0, Math.ceil(o.inputTokens));
+    const byTokens = this.limits.maxTokens - this.tokens - heldTokens - input;
+    const priced = typeof o.inputPrice === "number" && typeof o.outputPrice === "number" && o.outputPrice > 0;
+    const byMoney = this.limits.maxMicros !== null && priced
+      ? Math.floor((this.limits.maxMicros - this.micros - heldMicros - input * o.inputPrice!) / o.outputPrice!)
+      : Infinity;
+    const maxOutput = Math.min(o.maxOutput, byTokens, byMoney);
+    if (maxOutput < Math.min(MIN_OUTPUT, o.maxOutput)) {
+      return { refused: byMoney <= byTokens
+        ? `The run's budget of $${(this.limits.maxMicros! / 1_000_000).toFixed(2)} is used up (counting the turns still running).`
+        : `The run's limit of ${this.limits.maxTokens.toLocaleString("en-US")} tokens is reached (counting the turns still running).` };
+    }
+    const r: Reservation = { id: this.nextId++, maxOutput, tokens: input + maxOutput, micros: priced ? Math.ceil(input * o.inputPrice! + maxOutput * o.outputPrice!) : 0 };
+    this.open.set(r.id, r);
     this.turns += 1;
+    return r;
+  }
+
+  // After the turn, whatever happened: the hold goes. What was used is recorded with record(); for the limits, a turn
+  // that reported no usage (or no charge, when it was priced) counts as if it used all it held.
+  release(r: Reservation, usage: TurnUsage | null): void {
+    this.open.delete(r.id);
+    if (!usage || usage.inputTokens === null || usage.outputTokens === null) this.tokens += r.tokens;
+    if (r.micros > 0 && typeof usage?.chargedMicros !== "number") this.micros += r.micros;
   }
 
   record(agent: { id: string; name: string; taskId: string }, model: string, usage: TurnUsage | null): void {

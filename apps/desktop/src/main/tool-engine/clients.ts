@@ -36,7 +36,7 @@ export function errorFor(status: number, text: string): ModelError {
   }
   const message = cleanError(text) || `The AI answered ${status}.`;
   const kind: ModelErrorKind = CODES[code] ?? (status === 401 || status === 403 ? "auth" : status === 402 ? "budget" : status === 429 ? "limit" : status >= 500 ? "unreachable" : "refused");
-  return new ModelError(message, kind, status);
+  return new ModelError(message, kind, status, code || null);
 }
 
 async function post(fetchImpl: FetchLike, url: string, headers: Record<string, string>, body: unknown, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {

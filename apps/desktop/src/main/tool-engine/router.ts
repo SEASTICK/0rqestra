@@ -9,8 +9,9 @@ import type { ModelAbilities } from "./standard";
 export interface OfferedModel {
   id: string;
   abilities: ModelAbilities;
-  // USD per million output tokens, when known.
+  // USD per million output and input tokens, when known (for Orqestra AI: what the person is charged).
   outputPrice?: number | null;
+  inputPrice?: number | null;
 }
 
 export type Need = "light" | "standard" | "strong";

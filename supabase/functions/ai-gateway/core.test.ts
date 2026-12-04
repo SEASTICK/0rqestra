@@ -19,14 +19,14 @@ const noSleep = async () => {};
 interface Settled { hold: string; outcome: Outcome; usage: Usage; cost: number; charged: number; info: SettleInfo }
 
 function fakeDb(balance = 1_000_000, opts: { settleFailures?: number; refuse?: string } = {}) {
-  const reserved: { micros: number; providerMicros: number; provider: string; model: string; project: string | null; agent: string | null; task: string | null }[] = [];
+  const reserved: { micros: number; providerMicros: number; provider: string; model: string; project: string | null; agent: string | null; task: string | null; run: { id: string; capMicros: number } | null }[] = [];
   const settled: Settled[] = [];
   const holds = new Map<string, number>();
   let left = balance;
   let failures = opts.settleFailures ?? 0;
   const db: Database = {
-    async reserve(_user, provider, model, project, micros, providerMicros, agent, task) {
-      reserved.push({ micros, providerMicros, provider, model, project, agent, task });
+    async reserve(_user, provider, model, project, micros, providerMicros, agent, task, run) {
+      reserved.push({ micros, providerMicros, provider, model, project, agent, task, run: run ?? null });
       if (opts.refuse) return { ok: false, reason: opts.refuse };
       if (micros > left) return { ok: false, reason: "no_credits", balance_micros: left };
       left -= micros;
@@ -134,7 +134,19 @@ describe("rates and requests", () => {
   });
   it("reads the OpenAI format: system and developer messages become the system text", () => {
     const r = parseRequest({ model: "gpt-x", messages: [{ role: "system", content: "A" }, { role: "developer", content: "B" }, { role: "user", content: "Hej" }], max_completion_tokens: 50, stream: true, metadata: { project_id: "p2" } }, config());
-    expect(r).toEqual({ model: "gpt-x", system: "A\n\nB", messages: [{ role: "user", content: [{ type: "text", text: "Hej" }] }], tools: [], toolChoice: "auto", reasoning: null, maxTokens: 50, stream: true, projectId: "p2", agent: null, task: null });
+    expect(r).toEqual({ model: "gpt-x", system: "A\n\nB", messages: [{ role: "user", content: [{ type: "text", text: "Hej" }] }], tools: [], toolChoice: "auto", reasoning: null, maxTokens: 50, stream: true, projectId: "p2", agent: null, task: null, runId: null, runCapMicros: null });
+  });
+  it("reads a run's id and cap, and ignores a cap without a valid run id or a cap that is not a sane number", () => {
+    const run = "6F1D2C3B-0A9E-4C7D-8B6A-5E4F3D2C1B0A";
+    expect(parseRequest({ ...ask, metadata: { run_id: run, run_budget_micros: 2_000_000 } }, config())).toMatchObject({ runId: run.toLowerCase(), runCapMicros: 2_000_000 });
+    for (const metadata of [{ run_id: "not-a-uuid", run_budget_micros: 5 }, { run_id: run }, { run_id: run, run_budget_micros: 0 }, { run_id: run, run_budget_micros: 1.5 }, { run_id: run, run_budget_micros: 2e9 }])
+      expect(parseRequest({ ...ask, metadata }, config())).toMatchObject({ runId: null, runCapMicros: null });
+  });
+  it("passes the run to the reservation", async () => {
+    const { db, reserved } = fakeDb();
+    const ai = fakeAI({ status: 400 });
+    await handle("u1", { ...ask, metadata: { run_id: "6f1d2c3b-0a9e-4c7d-8b6a-5e4f3d2c1b0a", run_budget_micros: 900_000 } }, { config: config(), db, fetch: ai.fetch, sleep: noSleep });
+    expect(reserved[0]!.run).toEqual({ id: "6f1d2c3b-0a9e-4c7d-8b6a-5e4f3d2c1b0a", capMicros: 900_000 });
   });
   it("refuses a model without a rate, broken messages and a request that does not end with the person", () => {
     const c = config();
@@ -226,7 +238,7 @@ describe("handle, not streamed", () => {
     expect(settled[0]!.cost).toBeGreaterThan(reserved[0]!.providerMicros);
   });
   it("refuses with the database's reason, before anything is sent", async () => {
-    const cases: [string, number][] = [["no_credits", 402], ["budget", 402], ["rate_limited", 429], ["too_many_open", 429], ["unconfirmed", 403], ["service_cap", 503], ["free_cap", 503]];
+    const cases: [string, number][] = [["no_credits", 402], ["budget", 402], ["rate_limited", 429], ["too_many_open", 429], ["unconfirmed", 403], ["service_cap", 503], ["free_cap", 503], ["project_budget", 402], ["run_budget", 402]];
     for (const [reason, status] of cases) {
       const { db } = fakeDb(1_000_000, { refuse: reason });
       const ai = fakeAI({});
