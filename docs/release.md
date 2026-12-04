@@ -53,7 +53,7 @@ Decided by Philip (2026-12-03): one repository, two apps that can be installed a
 | Data folder | the one the app always had, so projects, settings and sign-ins stay | its own (`Orqestra`) |
 | Updates | root of the update site (`/test` for test) | `/commercial` |
 | `app-flavor.json` | `dev` (what the repository ships) | `commercial` (written by `prepare-release.mjs`) |
-| Backend | `teams-config.json` | its own Supabase project, from the repository variables `COMMERCIAL_SUPABASE_URL` and `COMMERCIAL_SUPABASE_PUBLISHABLE_KEY`. **Never Dev's**: without them, or with Dev's project, the build stops, and the installed app refuses Dev's project from any setting |
+| Backend | `teams-config.json` | its own Supabase project, from the repository variables `COMMERCIAL_SUPABASE_URL` and `COMMERCIAL_SUPABASE_PUBLISHABLE_KEY`, or else `tools/releasing/commercial-backend.json` (now orqestra-commercial). **Never Dev's**: without them, or with Dev's project, the build stops, and the installed app refuses Dev's project from any setting |
 | In the window | "Orqestra" with an orange **Dev** mark | "Orqestra" |
 
 The installed Dev app keeps its name on the desktop and in the install folder ("0rqestra"): changing those would move

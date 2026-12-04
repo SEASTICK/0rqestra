@@ -7,6 +7,23 @@ skriver aldrig till produktionsprojektet utan att du har sagt till.
 **Orqestra Dev och all befintlig data rörs inte.** Dev-projektet i Supabase (`wlwspolislzdkdqukdfd`) behålls som det
 är, och Dev-appen fortsätter att använda det.
 
+## Läget (4 december 2026)
+
+Claude har gjort detta, med Philips godkännande:
+
+- Kundversion 0.1.46 är borttagen: releasen (av Philip) och `commercial/`-filerna på nedladdningssidan.
+- Supabase-projektet **orqestra-commercial** (`pcvfhmoedimxzpvsybkh`, eu-north-1, Micro, i Pro-organisationen) är
+  skapat. Alla 26 migreringar är inlagda. E-postinloggning med sexsiffrig kod (giltig en timme) är inställd. Orqestras
+  tak är 5 USD i månaden, varav 1 USD för gratiskonton.
+- Gatewayen är driftsatt med pristabell för Claude Sonnet 5.5 och Haiku 5.5, men **avstängd**: inga AI-nycklar och
+  ingen `GATEWAY_ENABLED`.
+- Kundappens backend står i `tools/releasing/commercial-backend.json` (publika värden), så repo-variablerna behövs inte.
+- Dropleten används inte av kundappen (den kör bara Live-servern, som kundappen inte har).
+- Dev-projektet är inte ändrat.
+
+Kvar för Philip: AI-nycklar och krediter (steg 3 och 4), egen e-posttjänst (SMTP) innan riktiga kunder. Resten av
+guiden beskriver alla steg, även de som redan är gjorda.
+
 Gör stegen i den här ordningen. Varje steg slutar med en kontroll, så att du vet att det blev rätt innan du går vidare.
 
 > Om menyerna: namnen på knappar och sidor nedan stämde när guiden skrevs (december 2026). AI-företagen och Supabase
