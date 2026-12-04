@@ -107,7 +107,12 @@ cost, rounded up to the next micro-dollar, not to a cent.
   `charged_micros` is what the person pays: the cost times `GATEWAY_MARKUP` (1 to 10, default 1), never more than was
   held. People can read only their own charge, never the cost.
 - **Cached input** is priced at the cache rates: `cache_read` and `cache_write` in the rate table, or else Anthropic's
-  published multipliers (0.1 and 1.25 times input) and, for OpenAI, the full input price (never less than the cost).
+  published multipliers (0.1 and 1.25 times input) and, for OpenAI, the full input price for reads and 1.25 times it
+  for writes. OpenAI reports tokens written to its cache (`cache_write_tokens`, GPT-5.6 and later) and they are billed
+  at the write price.
+- **Long input**: a model whose price list is higher for long input gets a `long` entry, for example
+  `"long":{"above":272000,"input":4,"output":15,"cache_read":0.2,"cache_write":5}`. A request whose input (cached or
+  not) is above `above` tokens is priced with it; the hold uses it whenever the input could be that long.
 - **A new month** fills the balance up to the plan's amount. A hold from last month that settles in the new month is
   counted in the month it was made, and does not refund last month's money into the new balance.
 - The person can set their own monthly cap (`set_ai_budget`). The app reads its numbers with `my_ai_billing()`.

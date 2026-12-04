@@ -68,10 +68,10 @@ const anthropicStream = (text: string[], usage: { input: number; output: number;
   { type: "message_stop" },
 ];
 
-const openaiStream = (text: string[], usage: { prompt: number; completion: number; cached?: number }) => [
+const openaiStream = (text: string[], usage: { prompt: number; completion: number; cached?: number; written?: number }) => [
   ...text.map((t) => ({ choices: [{ index: 0, delta: { content: t }, finish_reason: null }] })),
   { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
-  { choices: [], usage: { prompt_tokens: usage.prompt, completion_tokens: usage.completion, prompt_tokens_details: { cached_tokens: usage.cached ?? 0 } } },
+  { choices: [], usage: { prompt_tokens: usage.prompt, completion_tokens: usage.completion, prompt_tokens_details: { cached_tokens: usage.cached ?? 0, cache_write_tokens: usage.written ?? 0 } } },
   "[DONE]",
 ];
 
@@ -114,7 +114,7 @@ describe("rates and requests", () => {
     expect(rates["claude-x"]).toMatchObject({ tools: true, vision: true, pdf: true, reasoning: false });
     expect(rates["plain-x"]).toMatchObject({ tools: false, vision: false, pdf: false });
     expect(rates["claude-x"]).toMatchObject({ input: 3, cacheRead: 0.3, cacheWrite: 3.75 });
-    expect(rates["gpt-x"]).toMatchObject({ cacheRead: 0.125, cacheWrite: 1.25 });
+    expect(rates["gpt-x"]).toMatchObject({ cacheRead: 0.125, cacheWrite: 1.5625, long: null });
     expect(rates["tiny-x"]).toMatchObject({ cacheRead: 0.05 });
     expect(parseRates("not json")).toEqual({});
     expect(configFrom(() => undefined)).toMatchObject({ enabled: false, rates: {}, maxOutputTokens: 8000, markup: 1 });
@@ -176,6 +176,20 @@ describe("cost", () => {
     expect(providerMicros(rates["claude-x"]!, u(1000, 100, 10_000, 2000))).toBe(3000 + 3000 + 7500 + 1500);
     expect(providerMicros(rates["gpt-x"]!, u(0, 0, 8000))).toBe(1000);
   });
+  it("uses the long-input prices only above their limit, counting cached input too", () => {
+    const r = parseRates(JSON.stringify({ "gpt-long": { provider: "openai", input: 2, output: 10, cache_read: 0.1, long: { above: 272_000, input: 4, output: 15, cache_read: 0.2 } } }))["gpt-long"]!;
+    expect(r.long).toEqual({ above: 272_000, input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5 });
+    expect(providerMicros(r, u(272_000, 1000))).toBe(272_000 * 2 + 10_000);
+    expect(providerMicros(r, u(2000, 1000, 270_000, 1))).toBe(2000 * 4 + 270_000 * 0.2 + 5 + 15_000);
+    // A long price that cannot be read leaves the model out instead of guessing.
+    expect(parseRates(JSON.stringify({ "gpt-bad": { provider: "openai", input: 2, output: 10, long: { above: 272_000, input: 4 } } }))).toEqual({});
+  });
+  it("holds a request at the long price when its input could be long", () => {
+    const r = parseRates(JSON.stringify({ "h": { provider: "anthropic", input: 0.1, output: 0.5, long: { above: 10, input: 0.5, output: 2.5 } } }))["h"]!;
+    const req = parseRequest({ ...ask, model: "claude-x", messages: [{ role: "user", content: "Hejå" }] }, config());
+    if ("error" in req) throw new Error(req.error);
+    expect(maxProviderMicros(r, req)).toBe(Math.ceil(56 * 0.625 + 1000 * 2.5));
+  });
   it("charges the cost times the markup, kept apart from the cost", () => {
     expect(chargeFor(config(), 1001)).toBe(1001);
     expect(chargeFor(config({ markup: 1.5 }), 1001)).toBe(1502);
@@ -228,6 +242,13 @@ describe("handle, not streamed", () => {
     expect(ai.sent[0]!.body).toMatchObject({ stream: true, stream_options: { include_usage: true }, max_completion_tokens: 1000, messages: [{ role: "system", content: "Be brief." }, { role: "user", content: "Hej" }] });
     expect(settled[0]!.usage).toEqual({ input: 100, output: 50, cacheRead: 8000, cacheWrite: 0 });
     expect(settled[0]!.cost).toBe(Math.ceil(100 * 1.25 + 8000 * 0.125 + 50 * 10));
+  });
+  it("bills tokens OpenAI wrote to its cache at the cache-write price (GPT-5.6 and later)", async () => {
+    const { db, settled } = fakeDb();
+    const ai = fakeAI({ events: openaiStream(["Hi"], { prompt: 9100, completion: 50, cached: 1000, written: 8000 }) });
+    await handle("u1", { ...ask, model: "gpt-x" }, { config: config(), db, fetch: ai.fetch, sleep: noSleep });
+    expect(settled[0]!.usage).toEqual({ input: 100, output: 50, cacheRead: 1000, cacheWrite: 8000 });
+    expect(settled[0]!.cost).toBe(Math.ceil(100 * 1.25 + 1000 * 0.125 + 8000 * 1.5625 + 50 * 10));
   });
   it("records the real cost even above the hold, and never charges the person more than was held", async () => {
     const { db, reserved, settled } = fakeDb();

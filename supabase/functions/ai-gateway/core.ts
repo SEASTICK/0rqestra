@@ -14,8 +14,18 @@ export type Provider = "anthropic" | "openai";
 
 // What a model costs Orqestra, in USD per million tokens, exactly as on the AI company's price list (GATEWAY_RATES),
 // and what it can do. cache_read and cache_write are the prices of cached input; left out, Anthropic's published
-// multipliers are used (reads 0.1 times, writes 1.25 times the input price) and for OpenAI the full input price (never
-// less than the cost). tools, vision (pictures), pdf default to true; reasoning (a reasoning level is passed on) to false.
+// multipliers are used (reads 0.1 times, writes 1.25 times the input price) and for OpenAI the full input price for
+// reads and 1.25 times it for writes (GPT-5.6 and later; never less than the cost). tools, vision (pictures), pdf default
+// to true; reasoning (a reasoning level is passed on) to false.
+// long: the prices when a request's input (all of it, cached or not) is more than `above` tokens, for models whose
+// price list has a higher price for long input (OpenAI above 272K, Claude Haiku 5.5 above 100K).
+export interface Prices {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
 export interface Rate {
   provider: Provider;
   input: number;
@@ -26,6 +36,7 @@ export interface Rate {
   vision: boolean;
   pdf: boolean;
   reasoning: boolean;
+  long: (Prices & { above: number }) | null;
 }
 
 export interface GatewayConfig {
@@ -140,16 +151,27 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
     const output = price(x.output);
     if (input === null || output === null) continue;
     const anthropic = x.provider === "anthropic";
+    const cacheRead = (inp: number, v: unknown) => price(v) ?? (anthropic ? round6(inp * 0.1) : inp);
+    const cacheWrite = (inp: number, v: unknown) => price(v) ?? round6(inp * 1.25);
+    const l = (x.long ?? null) as Record<string, unknown> | null;
+    const above = l && typeof l.above === "number" && Number.isInteger(l.above) && l.above > 0 ? l.above : null;
+    const longInput = l ? price(l.input) : null;
+    const longOutput = l ? price(l.output) : null;
+    // A long price that cannot be read leaves the model out: guessing could mean charging less than the cost.
+    if (l && (above === null || longInput === null || longOutput === null)) continue;
     out[model] = {
       provider: x.provider,
       input,
       output,
-      cacheRead: price(x.cache_read) ?? (anthropic ? round6(input * 0.1) : input),
-      cacheWrite: price(x.cache_write) ?? (anthropic ? round6(input * 1.25) : input),
+      cacheRead: cacheRead(input, x.cache_read),
+      cacheWrite: cacheWrite(input, x.cache_write),
       tools: flag(x.tools, true),
       vision: flag(x.vision, true),
       pdf: flag(x.pdf, true),
       reasoning: flag(x.reasoning, false),
+      long: l && above !== null && longInput !== null && longOutput !== null
+        ? { above, input: longInput, output: longOutput, cacheRead: cacheRead(longInput, l.cache_read), cacheWrite: cacheWrite(longInput, l.cache_write) }
+        : null,
     };
   }
   return out;
@@ -320,8 +342,14 @@ export function parseRequest(body: unknown, config: GatewayConfig): GatewayReque
 }
 
 // What tokens cost Orqestra, in micro-dollars (USD per million tokens times tokens), rounded up to the next one.
+// The prices for a request with this much input (cached or not, in tokens).
+export function pricesFor(rate: Rate, inputTokens: number): Prices {
+  return rate.long && inputTokens > rate.long.above ? rate.long : rate;
+}
+
 export function providerMicros(rate: Rate, u: Usage): number {
-  return Math.max(0, Math.ceil(u.input * rate.input + u.cacheRead * rate.cacheRead + u.cacheWrite * rate.cacheWrite + u.output * rate.output - 1e-9));
+  const p = pricesFor(rate, u.input + u.cacheRead + u.cacheWrite);
+  return Math.max(0, Math.ceil(u.input * p.input + u.cacheRead * p.cacheRead + u.cacheWrite * p.cacheWrite + u.output * p.output - 1e-9));
 }
 
 export const chargeFor = (config: GatewayConfig, providerCost: number) => Math.ceil(providerCost * config.markup - 1e-9);
@@ -355,8 +383,12 @@ export function inputBound(req: GatewayRequest): number {
 }
 
 // The most a request can cost Orqestra: the input at its dearest price (a cache write) and the full answer.
+// The bound is never less than the real input in tokens, so a request priced at the normal rate here can never turn
+// out to be a long one.
 export function maxProviderMicros(rate: Rate, req: GatewayRequest): number {
-  return providerMicros({ ...rate, input: Math.max(rate.input, rate.cacheWrite) }, { input: inputBound(req), output: req.maxTokens, cacheRead: 0, cacheWrite: 0 });
+  const bound = inputBound(req);
+  const p = pricesFor(rate, bound);
+  return Math.max(0, Math.ceil(bound * Math.max(p.input, p.cacheWrite) + req.maxTokens * p.output - 1e-9));
 }
 
 // What the AI company sends while it answers, the same for both.
@@ -426,8 +458,11 @@ export async function* providerPieces(provider: Provider, body: ReadableStream<U
       if (typeof choice?.finish_reason === "string") yield { stop: choice.finish_reason };
       if (json.usage) {
         const u = json.usage as Record<string, unknown>;
-        const cached = num((u.prompt_tokens_details as Record<string, unknown> | undefined)?.cached_tokens);
-        yield { usage: { input: Math.max(0, num(u.prompt_tokens) - cached), cacheRead: cached, cacheWrite: 0, output: num(u.completion_tokens) } };
+        const details = (u.prompt_tokens_details ?? {}) as Record<string, unknown>;
+        const cached = num(details.cached_tokens);
+        // GPT-5.6 and later bill tokens written to the cache at the cache-write price (prompt_tokens counts them too).
+        const written = Math.min(num(details.cache_write_tokens), Math.max(0, num(u.prompt_tokens) - cached));
+        yield { usage: { input: Math.max(0, num(u.prompt_tokens) - cached - written), cacheRead: cached, cacheWrite: written, output: num(u.completion_tokens) } };
       }
       if (json.error) yield { error: "provider_error" };
     }
