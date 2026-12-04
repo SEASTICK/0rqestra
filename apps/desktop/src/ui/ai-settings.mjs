@@ -108,3 +108,29 @@ export function orqestraAIView(answer) {
   };
   return { ...base, state, models, credits };
 }
+
+// A budget typed in dollars ("5", "2.50", "$10") as micro-dollars. Empty: no budget (null). Anything else: an error.
+export function budgetMicros(text) {
+  const t = String(text ?? '').trim().replace(/^\$/, '').replace(',', '.');
+  if (!t) return { ok: true, micros: null };
+  if (!/^\d{1,5}(\.\d{1,2})?$/.test(t)) return { ok: false, message: 'Enter an amount in dollars, like 5 or 2.50.' };
+  return { ok: true, micros: Math.round(Number(t) * 1_000_000) };
+}
+
+// The amount as it is typed back into the field.
+export function budgetText(micros) {
+  return micros === null || micros === undefined ? '' : String(Math.round(micros / 10_000) / 100);
+}
+
+// A shared project's Orqestra AI this month, from main's answer (orqestra-ai:project-usage). Only real numbers.
+export function projectBudgetView(usage) {
+  if (!usage) return null;
+  const budget = usage.budgetMicros;
+  return {
+    budget: budget === null || budget === undefined ? null : dollars(budget),
+    spent: dollars(usage.spentMicros),
+    share: budget ? Math.max(0, Math.min(1, usage.spentMicros / budget)) : 0,
+    members: (usage.members || []).map((m) => ({ who: m.email, requests: m.requests, charged: dollars(m.chargedMicros) })),
+    agents: (usage.agents || []).map((a) => ({ agent: a.agent, requests: a.requests, tokens: (a.inputTokens || 0) + (a.outputTokens || 0), charged: dollars(a.chargedMicros) })),
+  };
+}

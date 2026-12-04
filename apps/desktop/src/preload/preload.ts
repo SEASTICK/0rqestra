@@ -323,6 +323,9 @@ contextBridge.exposeInMainWorld("orqestra", {
     // Orqestra AI in the customer app (main/orqestra-ai): its state and the person's credits this month.
     orqestraAI: {
       billing: (refresh?: boolean) => ipcRenderer.invoke("orqestra-ai:billing", refresh === true),
+      setBudget: (micros: number | null) => ipcRenderer.invoke("orqestra-ai:set-budget", micros === null ? null : Number(micros)),
+      projectUsage: (project: string) => ipcRenderer.invoke("orqestra-ai:project-usage", String(project)),
+      setProjectBudget: (project: string, micros: number | null) => ipcRenderer.invoke("orqestra-ai:set-project-budget", String(project), micros === null ? null : Number(micros)),
     },
   },
 });

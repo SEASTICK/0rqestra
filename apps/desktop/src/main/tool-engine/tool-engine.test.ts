@@ -57,6 +57,22 @@ function scripted(script: Record<string, ((r: TurnRequest) => ModelTurn)[]>, see
 }
 
 describe("the folder guard", () => {
+  it("accepts absolute paths in the folder's own form when a parent folder is a link (macOS /var, Windows short names)", () => {
+    const real = fs.mkdtempSync(path.join(os.tmpdir(), "orq-real-"));
+    const via = path.join(dir, "via");
+    fs.symlinkSync(real, via);
+    fs.mkdirSync(path.join(real, "proj", "src"), { recursive: true });
+    fs.writeFileSync(path.join(real, "proj", "src", "a.ts"), "x");
+    try {
+      const g = new WorkspaceGuard(path.join(via, "proj"));
+      expect(g.forRead(path.join(via, "proj", "src", "a.ts")).rel).toBe("src/a.ts");
+      expect(g.forRead(path.join(real, "proj", "src", "a.ts")).rel).toBe("src/a.ts");
+      expect(() => g.forRead(path.join(via, "other.txt"))).toThrow(/outside the project/);
+    } finally {
+      fs.rmSync(real, { recursive: true, force: true });
+    }
+  });
+
   it("keeps every path inside the project folder and away from secrets", () => {
     fs.mkdirSync(path.join(dir, "src"));
     fs.writeFileSync(path.join(dir, "src", "a.ts"), "x");

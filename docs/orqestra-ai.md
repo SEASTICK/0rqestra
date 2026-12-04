@@ -116,6 +116,12 @@ cost, rounded up to the next micro-dollar, not to a cent.
   against it, and a request that would go over is refused with `project_budget` before anything is sent. Members read
   it with `project_ai_usage(project)`: the budget, what is spent, and the use per member and per agent. The project
   budget comes on top of each person's own credits and cap; it never pays for anyone.
+- **In the app** (AI & Billing): the Orqestra AI card has *Your own monthly cap* (empty means no cap), and *Shared
+  project budgets* lists each shared project the person is in, with what is spent this month, by whom and by which
+  agent. The owner can set or remove the budget there; others only read it. A chat in a project linked to a shared
+  project sends the project's id (`sharedProjectId` in the app, `metadata.project_id` to the gateway), so its use
+  counts against that budget. The app checks that the id looks like a project id; the server checks that the person
+  is a member before it counts anything.
 
 ## Protection against runaway cost
 

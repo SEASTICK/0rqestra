@@ -18,6 +18,8 @@ export const MAX_RUNNING = 3;
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const PROJECT_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
+const SHARED_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export interface SendPayload {
   requestId: string;
   projectId: string;
@@ -38,6 +40,8 @@ export interface SendPayload {
   directCommands?: boolean;
   // With direct: it may also use the person's Chrome through the Claude in Chrome extension.
   directBrowser?: boolean;
+  // A shared (Teams) project: its id, so Orqestra AI counts the use against the project's shared budget.
+  sharedProjectId?: string;
 }
 
 export function parseSend(value: unknown): SendPayload {
@@ -69,7 +73,7 @@ export function parseSend(value: unknown): SendPayload {
   if (!Array.isArray(attachments) || attachments.length > MAX_PER_MESSAGE || !attachments.every((a) => typeof a === "string")) throw new Error("Invalid attachments.");
   const memory = v.memory ?? [];
   if (!Array.isArray(memory) || memory.length > MAX_MEMORY || !memory.every((m) => typeof m === "string" && m.trim() && m.length <= 300)) throw new Error("Invalid project memory.");
-  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}) };
+  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}) };
 }
 
 // What the Manager may use, read from the skill store now (so a skill added, turned off or removed
@@ -263,6 +267,7 @@ export class ChatService {
       ...(attachments.length ? { attachments } : {}),
       ...(payload.memory?.length ? { memory: payload.memory } : {}),
       ...(payload.manager ? { manager: payload.manager } : {}),
+      ...(payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}),
     };
     let stopped = false;
     const current: { handle: ChatHandle | null } = { handle: null };
@@ -328,6 +333,7 @@ export class ChatService {
       provider: tool, model, effort: null, history: payload.history, text: payload.text, cwd: this.cwd(), workFolder: folder,
       ...(payload.directCommands ? { workCommands: true } : {}), ...(payload.directBrowser ? { workBrowser: true } : {}),
       ...(attachments.length ? { attachments } : {}), ...(payload.memory?.length ? { memory: payload.memory } : {}),
+      ...(payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}),
     });
     this.running.set(payload.requestId, { projectId: payload.projectId, handle });
     const root = folder;

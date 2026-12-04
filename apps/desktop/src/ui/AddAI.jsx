@@ -7,7 +7,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { BILLING_TEXT, agentsUsing, aiTiles, draftFor, draftProblem, removeQuestion, roleChips, savePayload, testLine, useTargets } from './add-ai-ui.mjs';
 import { AccountDetail, useAccounts } from './AccountsSetup.jsx';
 import { colorFor, logoFor } from './ai-logos.mjs';
-import { orqestraAIView, ROUTING_MODES, toggleAI, usageSummary } from './ai-settings.mjs';
+import { budgetMicros, budgetText, orqestraAIView, projectBudgetView, ROUTING_MODES, toggleAI, usageSummary } from './ai-settings.mjs';
 import { TOOL_NAMES } from './live-chat.mjs';
 
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -212,7 +212,7 @@ function SubRow({ tile, on, last, onOpen, onToggle }) {
 }
 
 // Orqestra AI: its state and the person's credits this month, read from Orqestra's server (main/orqestra-ai).
-function OrqestraAICard({ commercial, refreshKey }) {
+function OrqestraAICard({ commercial, refreshKey, onChanged }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.capabilities?.orqestraAI : null;
   const [answer, setAnswer] = useState(commercial && api ? { state: 'checking' } : { state: 'off' });
   useEffect(() => {
@@ -233,8 +233,74 @@ function OrqestraAICard({ commercial, refreshKey }) {
         </div>
         {v.credits.models.length > 0 && <ul className="billing-credit-models" aria-label="Orqestra AI per model">{v.credits.models.map((m) => <li key={m.model}><span>{m.model}</span><em>{m.requests} {m.requests === 1 ? 'request' : 'requests'} · {m.charged}</em></li>)}</ul>}
         {v.credits.test && <p className="billing-note-line">Test credits: no payment is taken.</p>}
+        <BudgetForm label="Your own monthly cap" hint="Orqestra AI stops for you when this much is used in a month, even with credits left. Empty: no cap of your own." current={answer?.billing?.budgetMicros ?? null} save={(micros) => api.setBudget(micros)} onSaved={onChanged}/>
       </> : <p className="billing-empty">{v.note || v.text}</p>}
       {v.models.length > 0 && <p className="billing-note-line">Models: {v.models.join(', ')}</p>}
+    </section>
+  );
+}
+
+// An amount in dollars with Save, for a monthly cap or a project's budget. The server checks it again.
+function BudgetForm({ label, hint, current, save, onSaved, disabled = false }) {
+  const [text, setText] = useState(budgetText(current));
+  const [note, setNote] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setText(budgetText(current)); }, [current]);
+  const submit = async (e) => {
+    e.preventDefault();
+    const parsed = budgetMicros(text);
+    if (!parsed.ok) { setNote(parsed.message); return; }
+    setBusy(true);
+    try {
+      const r = await save(parsed.micros);
+      setNote(r?.ok ? (parsed.micros === null ? 'Removed.' : 'Saved.') : r?.message || 'It could not be saved.');
+      if (r?.ok) onSaved?.();
+    } catch {
+      setNote('It could not be saved.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="billing-budget" onSubmit={submit}>
+      <label><span>{label}</span><span className="billing-budget-input">$<input inputMode="decimal" value={text} placeholder="No cap" disabled={disabled || busy} onChange={(e) => { setText(e.target.value); setNote(null); }} aria-label={`${label} in dollars`}/></span></label>
+      <button type="submit" className="shell-button" disabled={disabled || busy}>{busy ? 'Saving…' : 'Save'}</button>
+      <small>{note || hint}</small>
+    </form>
+  );
+}
+
+// Shared projects (Teams): the project's own monthly Orqestra AI budget, what each member and each agent used. Every
+// member sees it; only the team's owner sets the budget.
+function ProjectBudgetsCard({ commercial, sharedProjects }) {
+  const api = typeof window !== 'undefined' ? window.orqestra?.capabilities?.orqestraAI : null;
+  const [chosen, setChosen] = useState(sharedProjects[0]?.id || null);
+  const [answer, setAnswer] = useState(null);
+  const [reload, setReload] = useState(0);
+  const project = sharedProjects.find((p) => p.id === chosen) || sharedProjects[0] || null;
+  useEffect(() => {
+    if (!commercial || !api?.projectUsage || !project) return undefined;
+    let live = true;
+    setAnswer(null);
+    api.projectUsage(project.id).then((a) => { if (live) setAnswer(a); }).catch(() => { if (live) setAnswer({ ok: false, message: 'It could not be read.' }); });
+    return () => { live = false; };
+  }, [commercial, project?.id, reload]);
+  if (!commercial || !project) return null;
+  const v = answer?.ok ? projectBudgetView(answer.usage) : null;
+  return (
+    <section className="billing-card" aria-label="Shared project budgets">
+      <div className="billing-card-head"><h2>Shared project budget</h2>{sharedProjects.length > 1 && <select value={project.id} onChange={(e) => setChosen(e.target.value)} aria-label="Shared project">{sharedProjects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}</div>
+      <p className="billing-note-line billing-note-top">{project.name} · {project.teamName}. Everyone's Orqestra AI use in this project counts against it; each person still pays from their own credits.</p>
+      {!answer ? <p className="billing-empty">Reading…</p> : !v ? <p className="billing-empty">{answer.message}</p> : <>
+        <div className="billing-credits">
+          <div><strong>{v.spent}</strong><span>{v.budget ? `used this month, of ${v.budget}` : 'used this month · no budget set'}</span></div>
+          {v.budget && <i aria-hidden="true"><b style={{ width: `${Math.round(v.share * 100)}%` }}/></i>}
+        </div>
+        {v.members.length > 0 && <ul className="billing-credit-models" aria-label="Use per member">{v.members.map((m) => <li key={m.who}><span>{m.who}</span><em>{m.requests} {m.requests === 1 ? 'request' : 'requests'} · {m.charged}</em></li>)}</ul>}
+        {v.agents.length > 0 && <ul className="billing-credit-models" aria-label="Use per agent">{v.agents.map((a) => <li key={a.agent}><span>{a.agent}</span><em>{a.tokens.toLocaleString('en-US')} tokens · {a.charged}</em></li>)}</ul>}
+        {!v.members.length && <p className="billing-note-line">No Orqestra AI use in this project this month.</p>}
+      </>}
+      <BudgetForm label="Monthly budget for the project" hint={project.isOwner ? 'Empty: no project budget.' : 'Only the team’s owner can change it.'} disabled={!project.isOwner} current={answer?.ok ? answer.usage.budgetMicros : null} save={(micros) => api.setProjectBudget(project.id, micros)} onSaved={() => setReload((n) => n + 1)}/>
     </section>
   );
 }
@@ -267,7 +333,7 @@ function UsageCard({ projects, now }) {
   );
 }
 
-export function AddAIPage({ projects = [], nodes = [], chatTool = null, notify, onChanged, onUseForManager, onUseForAgent, onBack, backLabel = null, focus = null, onProvidersChanged, managerProvider, agents, flavor = null, aiSettings = { off: [], mode: 'balanced' }, onAISettings }) {
+export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chatTool = null, notify, onChanged, onUseForManager, onUseForAgent, onBack, backLabel = null, focus = null, onProvidersChanged, managerProvider, agents, flavor = null, aiSettings = { off: [], mode: 'balanced' }, onAISettings }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.capabilities?.connections : null;
   const { api: accountsApi, accounts, loading, refresh, now } = useAccounts(onProvidersChanged);
   const [catalog, setCatalog] = useState([]);
@@ -324,7 +390,8 @@ export function AddAIPage({ projects = [], nodes = [], chatTool = null, notify, 
               : <ul className="billing-list">{subs.map((t) => <SubRow key={t.id} tile={t} on={!aiSettings.off.includes(t.tool)} last={teamOn.length <= 1} onOpen={setOpen} onToggle={toggle}/>)}</ul>}
             {!commercial && <p className="billing-note-line">Switched off: the AI still answers in the chat, but the team does not use it.</p>}
           </section>
-          <OrqestraAICard commercial={commercial} refreshKey={checks}/>
+          <OrqestraAICard commercial={commercial} refreshKey={checks} onChanged={() => setChecks((n) => n + 1)}/>
+          <ProjectBudgetsCard commercial={commercial} sharedProjects={sharedProjects}/>
           <section className="billing-card" aria-label="My API keys">
             <div className="billing-card-head"><h2>My API keys</h2><span>Billed by the AI company</span></div>
             <ul className="billing-list">{keyed.map((t) => (

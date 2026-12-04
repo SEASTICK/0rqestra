@@ -50,6 +50,8 @@ export interface ChatRequest {
   // With workFolder: it may also use the person's own Chrome through the Claude in Chrome extension
   // (their sign-ins, like Canvas): open pages, read them, click and download.
   workBrowser?: boolean;
+  // A shared (Teams) project's id: Orqestra AI records the use against its shared budget.
+  sharedProjectId?: string;
   // The Manager's own skills (Capabilities), read from the skill store for this message: names and
   // short descriptions, plus the full instructions of a skill the user invoked by name (/id).
   manager?: ManagerSkills;

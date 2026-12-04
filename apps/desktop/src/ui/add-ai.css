@@ -171,3 +171,11 @@
 .billing-bars em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums;color:var(--shell-muted)}
 .billing-projects{font-size:12px;color:var(--shell-muted);margin:12px 0 0}
 @media (prefers-reduced-motion:reduce){.billing-switch,.billing-switch i{transition:none}}
+.billing-budget{display:grid;grid-template-columns:1fr auto;gap:6px 10px;align-items:end;margin-top:14px;padding-top:12px;border-top:1px solid var(--shell-line)}
+.billing-budget label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--shell-text)}
+.billing-budget-input{display:flex;align-items:center;gap:4px;border:1px solid var(--shell-line);border-radius:8px;padding:0 10px;height:34px;background:var(--shell-card);color:var(--shell-muted)}
+.billing-budget-input input{border:0;outline:0;background:transparent;font:inherit;color:var(--shell-text);width:100%;min-width:0}
+.billing-budget small{grid-column:1/-1;font-size:12px;color:var(--shell-muted);line-height:1.5}
+.billing-budget .shell-button{height:34px}
+.billing-note-top{margin:0 0 12px}
+.billing-card-head select{font:inherit;font-size:13px;border:1px solid var(--shell-line);border-radius:8px;padding:4px 8px;background:var(--shell-card);color:var(--shell-text)}

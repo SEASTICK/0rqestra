@@ -117,6 +117,37 @@ export function parseBilling(raw: unknown): AIBilling | null {
   };
 }
 
+// A shared project's Orqestra AI this month (project_ai_usage in the migration), in micro-dollars.
+export interface ProjectUsage {
+  budgetMicros: number | null;
+  spentMicros: number;
+  members: { email: string; requests: number; chargedMicros: number }[];
+  agents: { agent: string; requests: number; inputTokens: number; outputTokens: number; chargedMicros: number }[];
+}
+
+export function parseProjectUsage(raw: unknown): ProjectUsage | null {
+  if (!raw || typeof raw !== "object") return null;
+  const v = raw as Record<string, unknown>;
+  const list = (x: unknown) => (Array.isArray(x) ? x : []).slice(0, 100).map((m) => (m ?? {}) as Record<string, unknown>);
+  return {
+    budgetMicros: typeof v.budget_micros === "number" ? v.budget_micros : null,
+    spentMicros: n(v.spent_micros),
+    members: list(v.members).map((m) => ({ email: typeof m.email === "string" ? m.email : "A member", requests: n(m.requests), chargedMicros: n(m.charged_micros) })),
+    agents: list(v.agents).map((a) => ({ agent: typeof a.agent === "string" && a.agent ? a.agent : "Chat", requests: n(a.requests), inputTokens: n(a.input_tokens), outputTokens: n(a.output_tokens), chargedMicros: n(a.charged_micros) })),
+  };
+}
+
+// What the server's refusal means, in plain words (the functions raise these codes).
+const RPC_REFUSALS: Record<string, string> = {
+  not_owner: "Only the team's owner can set the project's AI budget.",
+  not_member: "You are not a member of this project's team.",
+  not_signed_in: "Sign in to Orqestra first.",
+  invalid_budget: "Enter an amount of 0 or more, or remove the budget.",
+};
+
+const MAX_BUDGET_MICROS = 10_000_000_000;
+const SHARED_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // Reads server-sent events ("data: …" lines).
 async function readEvents(body: ReadableStream<Uint8Array>, onData: (data: string) => void): Promise<void> {
   const reader = body.getReader();
@@ -310,7 +341,7 @@ export class OrqestraAI {
         },
       });
       if (stopped) { queue.push({ type: "cancelled", text: "" }); queue.end(); return; }
-      inner = directWork(request, { client, models, approve });
+      inner = directWork(request, { client, models, approve, projectId: request.sharedProjectId ?? null });
       for await (const event of inner.events) queue.push(event);
       queue.end();
     })();
@@ -354,7 +385,7 @@ export class OrqestraAI {
       const res = await this.fetchImpl(`${gatewayUrl(backend)}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", accept: "text/event-stream", authorization: `Bearer ${token}`, apikey: backend.publishableKey },
-        body: JSON.stringify({ model, stream: true, messages: [{ role: "user", content }] }),
+        body: JSON.stringify({ model, stream: true, messages: [{ role: "user", content }], ...(request.sharedProjectId ? { metadata: { project_id: request.sharedProjectId } } : {}) }),
         signal: abort.signal,
       });
       if (!res.ok) {
@@ -397,6 +428,50 @@ export class OrqestraAI {
       this.invalidate();
       fail("provider_error", PROBLEMS.unreachable);
     }
+  }
+
+  // One call to a database function with the person's sign-in. A refusal comes back in plain words.
+  private async rpc(name: string, body: Record<string, unknown>): Promise<{ ok: true; json: unknown } | { ok: false; message: string }> {
+    const backend = this.deps.backend();
+    if (!backend) return { ok: false, message: PROBLEMS.no_backend };
+    const token = await this.deps.token();
+    if (!token) return { ok: false, message: PROBLEMS.signed_out };
+    try {
+      const res = await this.fetchImpl(`${backend.url.replace(/\/+$/, "")}/rest/v1/rpc/${name}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}`, apikey: backend.publishableKey }, body: JSON.stringify(body) });
+      const text = await res.text();
+      if (!res.ok) {
+        let code = "";
+        try { code = String((JSON.parse(text) as { message?: unknown }).message ?? ""); } catch { /* not JSON */ }
+        return { ok: false, message: RPC_REFUSALS[code] ?? (res.status === 401 ? PROBLEMS.signed_out : res.status === 404 ? PROBLEMS.not_enabled : "Orqestra could not save it. Try again.") };
+      }
+      return { ok: true, json: text ? JSON.parse(text) : null };
+    } catch {
+      return { ok: false, message: PROBLEMS.unreachable };
+    }
+  }
+
+  // The person's own monthly cap on Orqestra AI (set_ai_budget); null removes it.
+  async setBudget(micros: number | null): Promise<{ ok: true } | { ok: false; message: string }> {
+    if (micros !== null && (!Number.isInteger(micros) || micros < 0 || micros > MAX_BUDGET_MICROS)) return { ok: false, message: RPC_REFUSALS.invalid_budget! };
+    const r = await this.rpc("set_ai_budget", { p_micros: micros });
+    return r.ok ? { ok: true } : r;
+  }
+
+  // A shared project's budget and use this month, for its members.
+  async projectUsage(project: string): Promise<{ ok: true; usage: ProjectUsage } | { ok: false; message: string }> {
+    if (!SHARED_ID.test(project)) return { ok: false, message: "Not a shared project." };
+    const r = await this.rpc("project_ai_usage", { p_project: project });
+    if (!r.ok) return r;
+    const usage = parseProjectUsage(r.json);
+    return usage ? { ok: true, usage } : { ok: false, message: "The project's AI use could not be read." };
+  }
+
+  // A shared project's monthly budget (set_project_ai_budget; the team's owner only); null removes it.
+  async setProjectBudget(project: string, micros: number | null): Promise<{ ok: true } | { ok: false; message: string }> {
+    if (!SHARED_ID.test(project)) return { ok: false, message: "Not a shared project." };
+    if (micros !== null && (!Number.isInteger(micros) || micros < 0 || micros > MAX_BUDGET_MICROS)) return { ok: false, message: RPC_REFUSALS.invalid_budget! };
+    const r = await this.rpc("set_project_ai_budget", { p_project: project, p_micros: micros });
+    return r.ok ? { ok: true } : r;
   }
 
   // The person's Orqestra AI this month, or why it cannot be read.

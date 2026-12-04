@@ -16,4 +16,22 @@ export function registerOrqestraAIIpc(isTrusted: (event: IpcMainInvokeEvent) => 
     const billing = await ai.billing();
     return { state: ai.currentState(), billing: billing.ok ? billing.billing : null, billingState: billing.ok ? "ready" : billing.state, models: ai.status().models.map((m) => m.id) };
   });
+  const micros = (v: unknown) => (v === null ? null : typeof v === "number" ? v : NaN);
+  // The person's own monthly cap (micro-dollars, or null to remove it).
+  ipcMain.handle("orqestra-ai:set-budget", async (event, value: unknown) => {
+    guard(event);
+    if (!ai) return { ok: false, message: "Orqestra AI is part of the customer app." };
+    return ai.setBudget(micros(value));
+  });
+  // A shared project's budget and use, and setting it (the team's owner).
+  ipcMain.handle("orqestra-ai:project-usage", async (event, project: unknown) => {
+    guard(event);
+    if (!ai) return { ok: false, message: "Orqestra AI is part of the customer app." };
+    return ai.projectUsage(String(project ?? ""));
+  });
+  ipcMain.handle("orqestra-ai:set-project-budget", async (event, project: unknown, value: unknown) => {
+    guard(event);
+    if (!ai) return { ok: false, message: "Orqestra AI is part of the customer app." };
+    return ai.setProjectBudget(String(project ?? ""), micros(value));
+  });
 }
