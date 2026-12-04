@@ -68,8 +68,10 @@ engine's steps the same way ("Wrote `src/app.js` · Builder 1"), and the app add
 - **No secrets.** `.env` files (not `.env.example`), keys, certificates, `.npmrc`, `.netrc`, credentials files and
   folders like `.ssh` and `.aws` are never read or written. `.git` is changed only through the git tool.
 - **Commands** run only with **Run commands** on, and **in a sandbox** (`isolation.ts`):
-  - macOS: `sandbox-exec`. Writes only in the project folder and temporary folders; nothing in the home folder can be
-    read except the project and installed developer tools (nvm, volta, pyenv, cargo, ...); no network.
+  - macOS: `sandbox-exec`. Writes only in the project folder and the command's own home folder (its temporary folder
+    is in there too); nothing in the home folder can be read except the project and installed developer tools (nvm,
+    volta, pyenv, cargo, ..., and program folders on PATH that are in the home folder, never `.ssh`, `.config` and the
+    like). Only the fact that a folder exists can be seen, not what is in it. No network.
   - Linux: bubblewrap. The same, plus its own processes and network: the home folder is replaced by an empty one with
     only the developer tools put back read-only, `/tmp` is empty, and other processes are not visible.
   - Windows (or where neither works): Docker, if Docker Desktop is installed, running Linux containers: a locked
@@ -83,7 +85,7 @@ engine's steps the same way ("Wrote `src/app.js` · Builder 1"), and the app add
   - git and gh (fixed programs with fixed arguments) are not run in the sandbox: pushing needs the person's own sign-in.
 - **No approver means no.** Without a window, or in tests, every approval is refused.
 - **What the sandbox does not cover:** system folders can still be read (not written) on macOS and Linux, and on macOS
-  other temporary folders can be read too. `sandbox-exec` is deprecated by Apple, though it still works. On Windows
+  other temporary folders can be read too (not written). `sandbox-exec` is deprecated by Apple, though it still works. On Windows
   without Docker there is no sandbox yet, so the customer app runs no commands there. A built-in Windows sandbox
   (AppContainer, or a small Linux VM through WSL) is the next step for Windows customers.
 

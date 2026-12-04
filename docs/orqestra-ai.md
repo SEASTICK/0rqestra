@@ -153,6 +153,8 @@ The gateway, its tables and its keys belong in a separate Supabase project for t
 
 Nothing here creates an account or a paid resource. These are Philip's steps, when he decides:
 
+The full step-by-step guide, in Swedish, with every setting: [kom-igang-kundapp.md](kom-igang-kundapp.md).
+
 1. **A separate Supabase project for the customer app**. Apply all migrations to it, and set the repository variables
    `COMMERCIAL_SUPABASE_URL` and `COMMERCIAL_SUPABASE_PUBLISHABLE_KEY` (see release.md).
 2. **API accounts at the AI companies** (Anthropic Console, OpenAI Platform), with a spending limit set there as well.
