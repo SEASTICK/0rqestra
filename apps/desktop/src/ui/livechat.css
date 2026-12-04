@@ -643,6 +643,12 @@
 .workspace-check{display:inline-flex;gap:6px;align-items:center}
 .workspace-warning{font-size:12px;margin:0;padding:8px 10px;border-radius:8px;background:light-dark(#fbf3e2,#3a3122);color:light-dark(#7a5212,#e0b56a)}
 .workspace-warning.is-full{background:light-dark(#fbe7e2,#3d2622);color:light-dark(#8a2f1c,#eb9a87)}
+.workspace-sync{font-size:12px;margin:0;padding:6px 10px;border-radius:8px;background:light-dark(#eef5ee,#22312a);color:light-dark(#2f5b3a,#9fd1ad)}
+.workspace-sync.is-busy{background:light-dark(#eef1f5,#252b33);color:light-dark(#3d4b5c,#aebdcc)}
+.workspace-sync.is-warn{background:light-dark(#fbf3e2,#3a3122);color:light-dark(#7a5212,#e0b56a)}
+.workspace-sync.is-off{background:light-dark(#f1f1f1,#2b2b2b);color:light-dark(#555,#aaa)}
+.workspace-worklog{display:flex;flex-direction:column;gap:4px;font-size:12px}
+.workspace-worklog ul{margin:0;padding-left:16px}
 .workspace-shared{margin-bottom:12px;display:flex;flex-direction:column;gap:8px}
 .workspace-url{min-width:220px;flex:1;height:33px;border:1px solid light-dark(#e2e2e2,#404040);border-radius:7px;padding:0 10px;background:transparent;font-size:12px}
 /* Project invitations: Accept & Join Project (ProjectJoin.jsx) */

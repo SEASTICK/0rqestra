@@ -263,6 +263,30 @@ describe("coordinated writes (Teams phase 5)", () => {
     expect(finished.summary).not.toMatch(/\.\.$/);
   });
 
+  it("publishes only over the version the agent saw: a file changed meanwhile is not overwritten (phase 5)", async () => {
+    fs.writeFileSync(path.join(dir, "index.html"), "<h1>Before</h1>");
+    // While the agent works, someone else (another Manager's agent, a teammate's sync, an editor) saves the file.
+    const codex = new ScriptedTool("codex", (prompt, n) => {
+      if (n === 1) fs.writeFileSync(path.join(dir, "index.html"), "<h1>Teammate's newer version</h1>");
+      return deliverOwned(prompt);
+    });
+    const claude = new ScriptedTool("claude", () => approve);
+    const events: TeamEvent[] = [];
+    const asked: { paths: string[]; taskId?: string }[] = [];
+    const team = new TeamRun({ plan, agents: [builder, reviewer], adapters: { codex, claude }, workspace: dir, cwd: dir, emit: (e) => void events.push(e),
+      writeGuard: { authorize: async (paths, taskId) => { asked.push({ paths, ...(taskId ? { taskId } : {}) }); } } });
+    await team.start();
+    expect(fs.readFileSync(path.join(dir, "index.html"), "utf8")).toBe("<h1>Teammate's newer version</h1>");
+    const blocked = events.find((e) => e.type === "task" && e.taskId === "t1" && e.status === "blocked") as Extract<TeamEvent, { type: "task" }>;
+    expect(blocked.reason).toMatchObject({ kind: "stale_version", title: expect.stringMatching(/index\.html changed while the agent worked/) });
+    // The lease and the claim were checked first, for this task.
+    expect(asked[0]).toEqual({ paths: ["index.html"], taskId: "t1" });
+    // A retry redoes the task on the current file, and then publishes.
+    await team.retry("t1", [builder, reviewer]);
+    expect(fs.readFileSync(path.join(dir, "index.html"), "utf8")).toBe("<h1>Log</h1>");
+    expect(codex.prompts.at(-2) ?? "").toContain("Teammate's newer version");
+  });
+
   it("never writes through a Windows junction or a link created inside the workspace", () => {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "orq-outside-"));
     try {

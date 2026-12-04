@@ -201,6 +201,15 @@ export const BRIEF_STATUS_TEXT = { in_progress: 'In progress', blocked: 'Blocked
 // Live Sync phase 3: the shared task register's open statuses.
 export const REGISTRY_STATUS_TEXT = { planned: 'Planned', waiting: 'Waiting', active: 'Working' };
 
+// Universal Workspace phase 5: a shared task's status line in the Team Bridge (who holds it).
+export function sharedTaskStatus(t) {
+  if (t.status === 'claimed') return t.mine ? 'Yours' : `Held by ${t.owner || 'a teammate'}`;
+  if (t.status === 'expired') return `${t.owner || 'A teammate'}'s claim ran out`;
+  if (t.status === 'done') return t.owner ? `Done by ${t.owner}` : 'Done';
+  if (t.status === 'cancelled') return 'Withdrawn';
+  return t.blockedBy?.length ? 'Blocked' : 'Open';
+}
+
 export function ago(then, now = Date.now()) {
   const t = typeof then === 'number' ? then : Date.parse(then);
   if (!Number.isFinite(t)) return 'unknown';

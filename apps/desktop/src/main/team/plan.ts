@@ -62,6 +62,11 @@ export interface PlanTask {
   // Reviewed by every connected AI at once (Claude, Codex, Gemini); the author fixes all their points
   // together, round after round, until all of them approve. For written work several AIs should agree on.
   panel?: boolean;
+  // Universal Workspace phase 5 (linked projects): the teammate's shared task this task takes on (its
+  // key), and shared tasks of teammates that must be done before this one starts. Coordination only:
+  // the app claims them before the run starts (teams/shared-tasks.ts).
+  shared?: string;
+  needs?: string[];
 }
 
 // Something the user can see, such as a web page: it becomes a node in the tree as soon as the run starts.
@@ -214,6 +219,17 @@ export function fileOwner(plan: Plan, file: string): PlanTask | null {
   return plan.tasks.find((t) => t.deliverables.some((d) => d.toLowerCase() === key)) ?? null;
 }
 
+const SHARED_KEY = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
+
+// The phase 5 fields, kept only when well-formed (a plan with a malformed key still runs, uncoordinated by it).
+function sharedFields(t: Record<string, unknown>): { shared?: string; needs?: string[] } {
+  const out: { shared?: string; needs?: string[] } = {};
+  if (typeof t.shared === "string" && SHARED_KEY.test(t.shared)) out.shared = t.shared;
+  const needs = Array.isArray(t.needs) ? [...new Set(t.needs.filter((k): k is string => typeof k === "string" && SHARED_KEY.test(k)))].slice(0, 10) : [];
+  if (needs.length) out.needs = needs;
+  return out;
+}
+
 export function parsePlan(value: unknown, roles: string[]): Plan {
   if (!value || typeof value !== "object") throw new Error("The plan is not readable.");
   const v = value as Record<string, unknown>;
@@ -252,7 +268,7 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
     const agent = str(t.agent, 48);
     const model = typeof t.model === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(t.model) ? t.model : null;
     const why = str(t.why, 160);
-    return { id, title, role, goal: taskGoal, dependsOn: dependsOn as string[], deliverables: deliverables as string[], ...(agent ? { agent } : {}), ...(why ? { why } : {}), ...(model ? { model } : {}), ...(knownProduct ? { product: knownProduct } : {}), ...(handoff ? { handoff } : {}), ...(t.panel === true ? { panel: true } : {}) };
+    return { id, title, role, goal: taskGoal, dependsOn: dependsOn as string[], deliverables: deliverables as string[], ...(agent ? { agent } : {}), ...(why ? { why } : {}), ...(model ? { model } : {}), ...(knownProduct ? { product: knownProduct } : {}), ...(handoff ? { handoff } : {}), ...(t.panel === true ? { panel: true } : {}), ...sharedFields(t) };
   });
   const ids = new Set(tasks.map((t) => t.id));
   if (ids.size !== tasks.length) throw new Error("Two tasks have the same id.");

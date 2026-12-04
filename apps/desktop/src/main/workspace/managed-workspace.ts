@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { RemoteWorkspaceError, type RemoteFile, type WorkspaceBackend } from "./remote-workspace";
+import { parseChanges, RemoteWorkspaceError, type ChangesPage, type RemoteFile, type SyncBackend } from "./remote-workspace";
 
 // A managed workspace (0rqestra Cloud) in this Supabase project's Storage (migration
 // …_project_workspaces.sql). Every call uses the member's own session; row-level security and the storage
@@ -27,7 +27,9 @@ export interface ManagedUsage {
 const sha = (data: Buffer) => crypto.createHash("sha256").update(data).digest("hex");
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 
-export class ManagedWorkspaceClient implements WorkspaceBackend {
+export class ManagedWorkspaceClient implements SyncBackend {
+  readonly kind = "managed" as const;
+
   constructor(private readonly projectId: string, private readonly calls: ManagedCalls) {}
 
   private name(hash: string): string {
@@ -107,6 +109,79 @@ export class ManagedWorkspaceClient implements WorkspaceBackend {
 
   async afterChanges(): Promise<void> {
     await this.cleanup();
+  }
+
+  // ---- phase 4 (migration …_workspace_sync.sql) ----
+
+  // File changes after a version. A member whose workspace access ended gets no file changes at all,
+  // which must never be taken for "nothing changed": it is refused here instead.
+  async changes(since: number, limit = 500): Promise<ChangesPage> {
+    const r = await this.calls.rpc<Record<string, unknown>>("workspace_changes", { p_project_id: this.projectId, p_since: Math.max(0, Math.floor(since)), p_limit: limit });
+    if (r.files === false) {
+      // Why: workspace_usage refuses with the reason (access revoked by the owner, or no longer a member).
+      let reason = "Your access to this workspace has ended.";
+      try {
+        await this.usage();
+      } catch (error) {
+        if (error instanceof Error && error.message) reason = error.message;
+      }
+      throw new RemoteWorkspaceError("forbidden", reason);
+    }
+    return parseChanges(r);
+  }
+
+  // Contents are stored by their hash, so a download is always the version asked for (or fails). A content
+  // that is gone was removed by the cleanup, which only removes versions a later change replaced: the
+  // sync engine then skips to that later change ("not_found").
+  async getVersion(_rel: string, hash: string): Promise<{ data: Buffer; sha256: string | null }> {
+    void _rel;
+    try {
+      return { data: await this.calls.download(this.name(hash)), sha256: hash };
+    } catch (error) {
+      const cause = (error as { cause?: { status?: unknown; message?: unknown } })?.cause;
+      if (Number(cause?.status) === 404 || /not found/i.test(`${String(cause?.message ?? "")} ${(error as Error)?.message ?? ""}`)) throw new RemoteWorkspaceError("not_found", "That version is no longer stored.");
+      throw error;
+    }
+  }
+
+  async storedVersion(rel: string, hash: string): Promise<Buffer> {
+    const got = await this.getVersion(rel, hash);
+    if (sha(got.data) !== hash) throw new RemoteWorkspaceError("unavailable", "That version arrived damaged; try again.");
+    return got.data;
+  }
+
+  async putOp(rel: string, data: Buffer, base: string | null, opId: string): Promise<{ sha256: string; seq: number | null }> {
+    const hash = sha(data);
+    for (let attempt = 0; ; attempt++) {
+      if ((await this.begin(hash, data.length)) === "upload") {
+        try {
+          await this.calls.upload(this.name(hash), data);
+        } catch (error) {
+          // The same content was stored by an earlier attempt whose answer was lost: that is fine.
+          if (!(error instanceof Error && /already exists|Duplicate|409/i.test(error.message))) throw error;
+        }
+      }
+      try {
+        const r = await this.calls.rpc<{ ok: boolean; seq?: number | null; current?: string | null }>("sync_put_file", { p_project_id: this.projectId, p_op_id: opId, p_path: rel, p_base: base, p_sha256: hash });
+        if (r.ok || r.current === hash) return { sha256: hash, seq: typeof r.seq === "number" ? r.seq : null };
+        throw new RemoteWorkspaceError("conflict", `${rel} was changed by someone else.`, r.current ?? null);
+      } catch (error) {
+        if (attempt === 0 && error instanceof Error && /workspace_blob_missing|uploaded content is missing/.test(error.message)) continue;
+        throw error;
+      }
+    }
+  }
+
+  async removeOp(rel: string, base: string, opId: string): Promise<{ seq: number | null }> {
+    const r = await this.calls.rpc<{ ok: boolean; seq?: number | null; current?: string | null }>("sync_delete_file", { p_project_id: this.projectId, p_op_id: opId, p_path: rel, p_base: base });
+    if (!r.ok) throw new RemoteWorkspaceError("conflict", `${rel} was changed by someone else.`, r.current ?? null);
+    return { seq: typeof r.seq === "number" ? r.seq : null };
+  }
+
+  async renameOp(from: string, to: string, base: string, opId: string): Promise<{ seq: number | null }> {
+    const r = await this.calls.rpc<{ ok: boolean; seq?: number | null; current?: string | null; reason?: string }>("sync_rename_file", { p_project_id: this.projectId, p_op_id: opId, p_from: from, p_to: to, p_base: base });
+    if (!r.ok) throw new RemoteWorkspaceError("conflict", r.reason === "target_exists" ? `${to} already exists.` : `${from} was changed by someone else.`, r.current ?? null);
+    return { seq: typeof r.seq === "number" ? r.seq : null };
   }
 }
 

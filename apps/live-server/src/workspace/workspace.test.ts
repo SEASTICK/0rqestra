@@ -182,3 +182,31 @@ describe("ticket check with Supabase", () => {
     await expect(checker.check("nothex", P1)).rejects.toMatchObject({ code: "unauthorized" });
   });
 });
+
+describe("version history on the workspace server (phase 6)", () => {
+  it("keeps replaced and removed versions by hash, serves them, and drops them after the retention", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "orq-wsver-"));
+    let clock = Date.parse("2026-12-04T10:00:00Z");
+    const store = new WorkspaceStore(root, () => clock);
+    const p = crypto.randomUUID();
+    await store.ensureProject(p, 1024 * 1024);
+    const h = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
+    await store.write(p, "a.md", Buffer.from("one"), null, "ann");
+    await store.write(p, "a.md", Buffer.from("two"), h("one"), "ann");
+    await store.remove(p, "a.md", h("two"), "ann");
+    expect(store.readVersion(p, h("one")).toString()).toBe("one");
+    expect(store.readVersion(p, h("two")).toString()).toBe("two");
+    expect(() => store.readVersion(p, "../index.json")).toThrow(/Refused/);
+    expect(() => store.readVersion(p, h("never"))).toThrow(/no longer kept/);
+    // Kept versions are outside the files folder: listing and quota count current files only.
+    expect(store.list(p)).toEqual([]);
+    expect(store.project(p).usedBytes).toBe(0);
+    // After the retention, the next change drops them.
+    clock += 31 * 24 * 3600_000;
+    await store.write(p, "b.md", Buffer.from("b1"), null, "ann");
+    await store.write(p, "b.md", Buffer.from("b2"), h("b1"), "ann");
+    expect(() => store.readVersion(p, h("one"))).toThrow(/no longer kept/);
+    expect(store.readVersion(p, h("b1")).toString()).toBe("b1");
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+});

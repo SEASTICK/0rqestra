@@ -144,7 +144,9 @@ describe("Managed workspaces (0rqestra Cloud in Supabase Storage), end to end", 
     fs.writeFileSync(path.join(bobFiles, "src", "app.js"), "bob\n");
     await ann.service.pushWorkspace(project.id);
     expect((await bob.service.pushWorkspace(project.id)).report.conflicts.map((c) => c.path)).toEqual(["src/app.js"]);
-    expect((await bob.service.pullWorkspace(project.id)).report.conflicts.map((c) => c.path)).toEqual(["src/app.js"]);
+    // Phase 4: the conflict is kept (both versions) until Bob chooses, not reported again on every pull.
+    await bob.service.pullWorkspace(project.id);
+    expect(bob.service.view().sync[project.id].conflicts.map((c) => c.path)).toEqual(["src/app.js"]);
     expect(read(path.join(bobFiles, "src", "app.js"))).toBe("bob\n");
 
     // 4. Persistence after reconnecting: offline, then Bob's app restarts and gets what is there.
@@ -153,9 +155,11 @@ describe("Managed workspaces (0rqestra Cloud in Supabase Storage), end to end", 
     supa.offline = false;
     const bobAgain = bob.restart();
     await bobAgain.refresh();
-    fs.rmSync(path.join(bobFiles, "README.md"));
+    // Phase 4: Ann changes it after Bob reconnects; his restarted app brings the change in.
+    fs.writeFileSync(path.join(annFiles, "README.md"), "# Report\n\nBob was here. Ann too.\n");
+    await ann.service.pushWorkspace(project.id);
     expect((await bobAgain.pullWorkspace(project.id)).report.downloaded).toContain("README.md");
-    expect(read(path.join(bobFiles, "README.md"))).toMatch(/Bob was here/);
+    expect(read(path.join(bobFiles, "README.md"))).toMatch(/Bob was here. Ann too/);
 
     // 5. Old versions are cleaned up after the retention (7 days), never the current files.
     const versionsBefore = supa.workspaceBlobs.filter((b) => b.project_id === project.id).length;
@@ -265,8 +269,12 @@ describe("Owner-run workspace server, end to end", () => {
     running = [];
     await expect(bob.service.pullWorkspace(project.id)).rejects.toThrow(/could not be reached/);
     await workspaceServer(supa, root, port);
-    fs.rmSync(path.join(join.workspace.path, "plan.md"));
+    // Phase 4: a file removed here is a change of Bob's (sent, not undone), so the check is a change Ann
+    // makes after the restart reaching Bob.
+    fs.writeFileSync(path.join(ann.dir, "workspaces", "remote", project.id, "files", "plan.md"), "plan v2\n");
+    await ann.service.pushWorkspace(project.id);
     expect((await bob.service.pullWorkspace(project.id)).report.downloaded).toEqual(["plan.md"]);
+    expect(read(path.join(join.workspace.path, "plan.md"))).toBe("plan v2\n");
 
     // Bob's ticket does not open another project's workspace on the same server.
     const bobTicket = [...supa.workspaceTickets.entries()].find(([, t]) => t.user_id === bobId)[0];

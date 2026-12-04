@@ -9,7 +9,7 @@ import { completeBrief, parseBrief, parseNeeds, type ContextNeed, type ReturnBri
 import { UsageLedger, type CallKind, type UsageEntry, type UsageTotals } from "./usage-ledger";
 import { outputProblems, unifiedDiff } from "./diff";
 import { applyAnswerEdits } from "./edits";
-import { listFiles, readFiles, writeFiles } from "./workspace";
+import { fileVersions, listFiles, readFiles, writeFiles } from "./workspace";
 import { isStuck, ProviderFailure, providerReason, TOOL_NAME, toolLabel, type ReservationConflict, type TaskReason } from "./recovery";
 import { checkpointPrompt, makeCheckpoint, type CheckpointStep, type RunState, type TaskCheckpoint } from "./checkpoint";
 import { codeFiles, fileReader, graphExcerpts, graphInstructions, graphQuestion, isDiscovery, isGraphSkill, relatedTests, wantsGraph, wantsTests, type GraphProvider, type GraphStatus } from "./graph";
@@ -98,7 +98,8 @@ export interface RunOptions {
   limits?: Partial<Limits>;
   // Coordinated runs (Teams phase 5): every write is authorised against the run's reservation
   // first. A refusal stops the run's writing; nothing is written without it.
-  writeGuard?: { authorize(paths: string[]): Promise<void> };
+  // taskId: which task writes (its shared-task claim must still be held, phase 5).
+  writeGuard?: { authorize(paths: string[], taskId?: string): Promise<void> };
   // Keeps the files as they were before this run first writes them, for Undo (history.ts).
   snapshot?: { before(paths: string[]): void };
   // Reads a skill's full instructions (Capabilities); the app's skill store by default.
@@ -158,6 +159,10 @@ export class TeamRun {
   private readonly cause = new Map<string, "own" | "dependency" | "halted">();
   // A failed task's last findings and submitted files, so a retry fixes them instead of starting over.
   private readonly carry = new Map<string, { problems: string[]; files: { path: string; content: string }[] }>();
+  // Universal Workspace phase 5: the version of each file a task may write, as its agent first saw it
+  // (updated after the task's own writes). Publishing checks the files still have these versions, so an
+  // answer never replaces a newer change made meanwhile by another agent, a teammate's sync or an editor.
+  private readonly seen = new Map<string, Map<string, string | null>>();
   private callLimit: number;
   private active_ = false;
   private readonly o: RunOptions;
@@ -347,6 +352,8 @@ export class TeamRun {
     const tried = new Set<string>();
     const primary = workers[0]!;
     const maxAttempts = task.panel ? Math.max(this.limits.maxAttempts, PANEL_ROUNDS) : this.limits.maxAttempts;
+    // What the agent sees now is the version its answer is based on.
+    if (!this.seen.has(task.id)) this.seen.set(task.id, fileVersions(workspace, task.open ? existing : [...task.deliverables, ...(task.extra ?? [])]));
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       // A retry goes to the next agent with the same role, if there is one (escalation by priority).
       const worker = pinned ?? workers[(attempt - 1) % workers.length]!;
@@ -442,7 +449,7 @@ export class TeamRun {
       const previous = new Map(readFiles(workspace, outgoing.map((f) => f.path), Number.MAX_SAFE_INTEGER).map((f) => [f.path.toLowerCase(), f.content]));
       if (this.o.writeGuard) {
         try {
-          await this.o.writeGuard.authorize(outgoing.map((f) => f.path));
+          await this.o.writeGuard.authorize(outgoing.map((f) => f.path), task.id);
         } catch (error) {
           if (error instanceof Stopped) throw error;
           // A teammate's reservation (or lost coordination): nothing is written; the answer is kept for a retry.
@@ -457,8 +464,21 @@ export class TeamRun {
         }
         if (this.stopped) throw new Stopped();
       }
+      // Right before publishing: every file must still be the version the agent saw. A file that changed
+      // meanwhile is not overwritten; the task stops so it can be redone on the newer version.
+      const seen = this.seen.get(task.id)!;
+      const now = fileVersions(workspace, outgoing.map((f) => f.path));
+      const changed = outgoing.map((f) => f.path).filter((p) => seen.has(p.toLowerCase()) && seen.get(p.toLowerCase()) !== now.get(p.toLowerCase()));
+      if (changed.length) {
+        this.seen.delete(task.id);
+        const message = `${changed.join(", ")} changed after ${worker.name} read ${changed.length === 1 ? "it" : "them"} (another agent, a teammate's sync or an editor), so this answer was not written over the newer version. Retry to redo the task on the current files.`;
+        this.notices.push(`${task.title}: ${message}`);
+        this.set(task, "blocked", worker.id, attempt, message, { kind: "stale_version", title: `${changed.join(", ")} changed while the agent worked, so nothing was written.`, detail: message, agentId: worker.id, agentName: worker.name });
+        return;
+      }
       this.o.snapshot?.before(outgoing.map((f) => f.path));
       const saved = writeFiles(workspace, outgoing);
+      for (const [p, v] of fileVersions(workspace, outgoing.map((f) => f.path))) seen.set(p, v);
       current = outgoing;
       const changes = outgoing.map((f) => {
         const before = previous.get(f.path.toLowerCase());

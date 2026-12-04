@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { builtinExclusion, skipDir } from "./sync-policy";
 
 // The desktop side of remote and managed workspaces (Universal Workspace phase 3).
 //
@@ -12,7 +13,8 @@ import path from "node:path";
 // project's Manager and agents work in like a checkout. Pull brings in what changed on the server and
 // Push sends what changed here; both compare with the version last seen (base), so a change made on
 // both sides is never overwritten: it is reported as a conflict and the local file stays as it is.
-// Automatic, incremental sync is phase 4; here pull and push are whole files, on request.
+// Phase 4 adds the ordered change feed and operations with ids (SyncBackend, used by workspace-sync.ts,
+// which keeps the copy in step automatically); pull and push here remain for the first copy.
 
 export interface RemoteFile { path: string; size: number; sha256: string; updatedAt: string; updatedBy: string | null }
 export interface WorkspaceInfo { projectId: string; quotaBytes: number; usedBytes: number; files: number; role?: "owner" | "member" | "viewer" }
@@ -34,8 +36,56 @@ export interface WorkspaceBackend {
   afterChanges?(): Promise<void>;
 }
 
+// Phase 4: one change in the workspace's ordered log (its seq is the workspace version it leads to).
+export interface SyncChange { seq: number; opId: string | null; kind: "put" | "delete" | "rename"; path: string; from: string | null; sha256: string | null; base: string | null; size: number | null; actor: string | null }
+// last: the highest seq in the page, file change or not (work entries share the log in managed workspaces).
+export interface ChangesPage { head: number; oldest: number; resync: boolean; events: SyncChange[]; last: number }
+
+// What automatic sync needs on top of WorkspaceBackend: the change feed after a version, downloads that
+// say which version they are, and changes under the client's operation id (a retry returns what the first
+// attempt did, so nothing is applied twice). A refused change throws RemoteWorkspaceError "conflict" with
+// the server's current version.
+export interface SyncBackend extends WorkspaceBackend {
+  readonly kind: "managed" | "remote";
+  changes(since: number, limit?: number): Promise<ChangesPage>;
+  getVersion(rel: string, sha256: string): Promise<{ data: Buffer; sha256: string | null }>;
+  putOp(rel: string, data: Buffer, base: string | null, opId: string): Promise<{ sha256: string; seq: number | null }>;
+  removeOp(rel: string, base: string, opId: string): Promise<{ seq: number | null }>;
+  renameOp(from: string, to: string, base: string, opId: string): Promise<{ seq: number | null }>;
+  // Phase 6: an earlier version by its hash, for history and restore. Throws "not_found" when it is no
+  // longer kept (the retention passed).
+  storedVersion(rel: string, sha256: string): Promise<Buffer>;
+}
+
+const KINDS: Record<string, SyncChange["kind"]> = { put: "put", delete: "delete", rename: "rename", "file.put": "put", "file.delete": "delete", "file.rename": "rename" };
+const SHA = /^[0-9a-f]{64}$/;
+const str = (v: unknown) => (typeof v === "string" ? v : null);
+
+// Reads a change page from either backend's JSON (the workspace server's journal or workspace_changes),
+// keeping only well-formed file changes.
+export function parseChanges(raw: unknown): ChangesPage {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const events: SyncChange[] = [];
+  let last = 0;
+  for (const e of Array.isArray(r.events) ? (r.events as Record<string, unknown>[]) : []) {
+    const kind = KINDS[String(e.kind)];
+    const seq = Number(e.seq);
+    if (Number.isSafeInteger(seq)) last = Math.max(last, seq);
+    const p = str(e.path);
+    if (!kind || !Number.isSafeInteger(seq) || !p) continue;
+    const sha = str(e.sha256);
+    const base = str(e.base);
+    events.push({
+      seq, kind, path: p, opId: str(e.opId) ?? str(e.op_id), from: str(e.from), sha256: sha && SHA.test(sha) ? sha : null, base: base && SHA.test(base) ? base : null,
+      size: Number.isFinite(Number(e.size)) && e.size !== null ? Number(e.size) : null, actor: str(e.by) ?? str(e.actor),
+    });
+  }
+  events.sort((a, b) => a.seq - b.seq);
+  return { head: Number(r.head) || 0, oldest: Number(r.oldest) || 1, resync: r.resync === true, events, last };
+}
+
 export type TicketSource = (refresh: boolean) => Promise<{ ticket: string; endpoint: string }>;
-type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: Uint8Array | string; signal?: AbortSignal }) => Promise<{ status: number; arrayBuffer(): Promise<ArrayBuffer>; text(): Promise<string> }>;
+type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: Uint8Array | string; signal?: AbortSignal }) => Promise<{ status: number; arrayBuffer(): Promise<ArrayBuffer>; text(): Promise<string>; headers?: { get(name: string): string | null } }>;
 
 export function checkEndpoint(raw: string): string {
   const e = raw.replace(/\/+$/, "");
@@ -46,7 +96,8 @@ export function checkEndpoint(raw: string): string {
 const sha = (data: Buffer) => crypto.createHash("sha256").update(data).digest("hex");
 const encodePath = (rel: string) => rel.split("/").map(encodeURIComponent).join("%2F");
 
-export class RemoteWorkspaceClient implements WorkspaceBackend {
+export class RemoteWorkspaceClient implements SyncBackend {
+  readonly kind = "remote" as const;
   private readonly fetch: Fetch;
   private readonly sleep: (ms: number) => Promise<void>;
 
@@ -58,7 +109,7 @@ export class RemoteWorkspaceClient implements WorkspaceBackend {
 
   private readonly attempts: number;
 
-  private async request(method: string, sub: string, body?: Buffer | string, headers: Record<string, string> = {}, idempotent = method === "GET"): Promise<{ status: number; data: Buffer; json: Record<string, unknown> }> {
+  private async request(method: string, sub: string, body?: Buffer | string, headers: Record<string, string> = {}, idempotent = method === "GET"): Promise<{ status: number; data: Buffer; json: Record<string, unknown>; etag: string | null; version: number | null }> {
     let refreshed = false;
     for (let i = 0; ; i++) {
       const t = await this.ticket(refreshed);
@@ -94,7 +145,9 @@ export class RemoteWorkspaceClient implements WorkspaceBackend {
         await this.sleep(Math.min(8_000, 500 * 2 ** i));
         continue;
       }
-      if (r.status < 400) return { status: r.status, data, json };
+      const etag = r.headers?.get("etag") ?? null;
+      const v = Number(r.headers?.get("x-workspace-version") ?? NaN);
+      if (r.status < 400) return { status: r.status, data, json, etag: etag ? etag.replace(/"/g, "") : null, version: Number.isSafeInteger(v) ? v : null };
       const message = typeof json.message === "string" ? json.message : `The workspace server answered ${r.status}.`;
       const code = r.status === 401 ? "unauthorized" : r.status === 403 ? "forbidden" : r.status === 409 ? "conflict" : r.status === 507 || r.status === 413 ? "quota" : r.status === 404 ? "not_found" : r.status >= 500 ? "unavailable" : "bad_request";
       throw new RemoteWorkspaceError(code, message, typeof json.current === "string" ? json.current : null);
@@ -142,10 +195,56 @@ export class RemoteWorkspaceClient implements WorkspaceBackend {
       throw error;
     }
   }
+
+  // ---- phase 4 ----
+
+  async changes(since: number, limit = 500): Promise<ChangesPage> {
+    return parseChanges((await this.request("GET", `/events?since=${Math.max(0, Math.floor(since))}&limit=${limit}`)).json);
+  }
+
+  // The file as the server has it now, with the version the server says it is (its ETag).
+  async getVersion(rel: string, _sha256: string): Promise<{ data: Buffer; sha256: string | null }> {
+    void _sha256;
+    const r = await this.request("GET", `/files/${encodePath(rel)}`);
+    return { data: r.data, sha256: r.etag && SHA.test(r.etag) ? r.etag : null };
+  }
+
+  async storedVersion(_rel: string, hash: string): Promise<Buffer> {
+    void _rel;
+    if (!SHA.test(hash)) throw new RemoteWorkspaceError("bad_request", "Unknown version.");
+    const data = (await this.request("GET", `/versions/${hash}`)).data;
+    if (sha(data) !== hash) throw new RemoteWorkspaceError("unavailable", "That version arrived damaged; try again.");
+    return data;
+  }
+
+  async putOp(rel: string, data: Buffer, base: string | null, opId: string): Promise<{ sha256: string; seq: number | null }> {
+    const mine = sha(data);
+    try {
+      const r = await this.request("PUT", `/files/${encodePath(rel)}`, data, { ...(base ? { "If-Match": `"${base}"` } : { "If-None-Match": "*" }), "X-Op-Id": opId }, true);
+      return { sha256: mine, seq: Number.isSafeInteger(r.json.seq) ? (r.json.seq as number) : null };
+    } catch (error) {
+      if (error instanceof RemoteWorkspaceError && error.code === "conflict" && error.current === mine) return { sha256: mine, seq: null };
+      throw error;
+    }
+  }
+
+  async removeOp(rel: string, base: string, opId: string): Promise<{ seq: number | null }> {
+    try {
+      return { seq: (await this.request("DELETE", `/files/${encodePath(rel)}`, undefined, { "If-Match": `"${base}"`, "X-Op-Id": opId }, true)).version };
+    } catch (error) {
+      if (error instanceof RemoteWorkspaceError && error.code === "not_found") return { seq: null };
+      throw error;
+    }
+  }
+
+  async renameOp(from: string, to: string, base: string, opId: string): Promise<{ seq: number | null }> {
+    const r = await this.request("POST", "/rename", JSON.stringify({ from, to, base, opId }), { "Content-Type": "application/json" }, true);
+    return { seq: Number.isSafeInteger(r.json.seq) ? (r.json.seq as number) : null };
+  }
 }
 
 // full: set when uploading stopped because the workspace has no room left (the reason, for the person).
-export interface SyncReport { downloaded: string[]; uploaded: string[]; removed: string[]; conflicts: { path: string; reason: string }[]; unchanged: number; full?: string | null }
+export interface SyncReport { downloaded: string[]; uploaded: string[]; removed: string[]; conflicts: { path: string; reason: string }[]; unchanged: number; full?: string | null; renamed?: { from: string; to: string }[]; version?: number | null }
 
 const SKIP_DIRS = new Set([".git", "node_modules", ".orqestra-tmp"]);
 const MAX_LOCAL_FILE = 25 * 1024 * 1024;
@@ -172,8 +271,16 @@ export class RemoteMirror {
 
   private save(base: Record<string, string>): void {
     fs.mkdirSync(this.dir, { recursive: true });
-    const tmp = `${this.stateFile}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, base }, null, 1));
+    // Automatic sync (workspace-sync.ts) keeps more in the same file: keep it, but its version (cursor)
+    // no longer describes this copy after a whole-file pull or push, so it compares everything next time.
+    let kept: Record<string, unknown> = {};
+    try {
+      kept = JSON.parse(fs.readFileSync(this.stateFile, "utf8")) as Record<string, unknown>;
+    } catch {
+      /* first save */
+    }
+    const tmp = `${this.stateFile}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ ...kept, version: kept.version ?? 1, base, cursor: null }, null, 1));
     fs.renameSync(tmp, this.stateFile);
   }
 
@@ -332,8 +439,8 @@ export class RemoteMirror {
         if (e.isSymbolicLink()) continue;
         const rel = prefix ? `${prefix}/${e.name}` : e.name;
         if (e.isDirectory()) {
-          if (!SKIP_DIRS.has(e.name) && e.name !== "graphify-out") walk(path.join(dir, e.name), rel);
-        } else if (e.isFile() && fs.statSync(path.join(dir, e.name)).size <= MAX_LOCAL_FILE) {
+          if (!SKIP_DIRS.has(e.name) && !skipDir(e.name)) walk(path.join(dir, e.name), rel);
+        } else if (e.isFile() && !builtinExclusion(rel) && fs.statSync(path.join(dir, e.name)).size <= MAX_LOCAL_FILE) {
           const target = this.full(rel);
           if (fs.existsSync(target)) continue;
           fs.mkdirSync(path.dirname(target), { recursive: true });

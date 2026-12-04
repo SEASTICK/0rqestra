@@ -33,7 +33,8 @@ export type Gate =
 
 export interface WriteGuard {
   // Resolves when the paths may be written now; throws (with a readable message) when they may not.
-  authorize(paths: string[]): Promise<void>;
+  // taskId: the task that writes (phase 5 checks its shared-task claim too); the path lease ignores it.
+  authorize(paths: string[], taskId?: string): Promise<void>;
   release(): Promise<void>;
 }
 

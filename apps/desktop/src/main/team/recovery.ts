@@ -9,6 +9,7 @@ export type ReasonKind =
   | "agent_missing" // no agent in the tree has the task's role
   | "model_unavailable" // the tool refused the agent's model
   | "reservation" // a teammate's reservation covers a file this task writes
+  | "stale_version" // a file this task writes changed after its agent saw it (a teammate, a sync, an editor)
   | "review_rejected" // the reviewer (or the app's own checks) did not approve the last attempt
   | "needs_context" // the task needs something from the Manager or the user
   | "limit" // the run's request limit was reached

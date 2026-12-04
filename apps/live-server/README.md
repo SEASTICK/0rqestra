@@ -85,13 +85,22 @@ Cloud, the managed workspaces, needs no server at all: it lives in the Supabase 
   `If-None-Match: *`; atomic writes; links never followed. Viewers read only. Behind a TLS proxy only
   HTTPS requests are taken. Provisioning a project (`POST /v1/workspaces/<id>/provision`, owner only) is
   idempotent.
+- **Automatic sync (phase 4):** every change gets the project's next version and is kept in a journal
+  (the last 2000 changes) that clients read with `GET /v1/workspaces/<id>/events?since=<version>`;
+  a client further back is told to resync. `PUT` and `DELETE` take an `X-Op-Id` header, and
+  `POST /v1/workspaces/<id>/rename` (`{from, to, base, opId}`) moves a file at the version the client saw.
+  A retried operation id is applied once. Phase 6: replaced and removed versions are kept for 30 days (at
+  most the project's quota, not counted in it) and served by `GET /v1/workspaces/<id>/versions/<sha256>`;
+  an authorized workspace admin may provision like the owner. The server refuses `.env` files, private keys, credential
+  files, dependencies and caches whatever the client sends (`src/workspace/sync-policy.ts`).
 - **Run it:** the image of this package with `node dist/workspace-main.js`, a volume for
   `WORKSPACE_ROOT`, and a TLS proxy (for example Caddy) in front. Environment: see
   `src/workspace-main.ts`; API: see the top of `src/workspace/server.ts`.
 - **Tests:** `src/workspace/workspace.test.ts` (store, HTTP API, tickets) and
   `src/workspace/workspace-join.e2e.test.mjs` (two desktop accounts and an outsider: managed workspaces
   against the stand-in Supabase's Storage, and this server over HTTP). The database rules are checked on a
-  local PostgreSQL by `supabase/tests/local/project-workspaces.local.mjs`.
+  local PostgreSQL by `supabase/tests/local/project-workspaces.local.mjs`. Phase 4:
+  `src/workspace/workspace-sync.e2e.test.mjs` and `supabase/tests/local/workspace-sync.local.mjs`.
 
 ## Why no Redis (yet)
 

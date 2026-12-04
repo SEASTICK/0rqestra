@@ -487,7 +487,161 @@ A shared project can keep its files in a shared workspace instead of (or before)
   recorded in the Workspace Registry (`cloud` or `remote` https location), so the resolver gives it to the
   Manager and agents. Get latest and Upload my changes move whole files and never overwrite a change made
   on both sides; losing access never deletes the local copy. Accept & Join Project fetches the copy without
-  an address or folder. GitHub can still be linked later. Automatic incremental sync is phase 4.
+  an address or folder. GitHub can still be linked later. Automatic incremental sync is phase 4 (below).
+
+### Automatic workspace sync and the team's work log (phase 4, 2026-12-03)
+
+Two members' copies of a shared workspace stay in step by themselves, without GitHub, Git pushes or
+pulls, and without any model call: synchronization is plain rules in the app, the database and the
+workspace server, so the same inputs always give the same result.
+
+- **One ordered log per project.** Every change gets the project's next number, the workspace version:
+  `workspace_events` / `workspace_heads` in Supabase (migration `20261203220000_workspace_sync.sql`), and
+  the journal in the workspace server's `index.json` (`GET /v1/workspaces/<id>/events?since=`). An entry
+  is compact: kind, path (and old path for a rename), SHA-256, the version it replaced, size, who, when,
+  and the client's operation id. No file contents, prompts or local paths. Each change is announced as
+  `workspace_changed` (version only) on the project's existing private Realtime topic
+  `teams:<project>:briefs`, the one presence, work briefs and catch-up already use.
+- **Operations, not uploads.** `sync_put_file`, `sync_delete_file` and `sync_rename_file` (and the server's
+  `PUT` / `DELETE` with `X-Op-Id`, `POST /rename`) apply only when the writer's base version is still
+  current, and are idempotent per operation id: a retry after a lost answer returns the original
+  version, and an id reused for something else is refused. The Phase 3 calls still work and are logged.
+- **The engine** (`apps/desktop/src/main/workspace/workspace-sync.ts`): a cycle pulls (from its cursor,
+  or by comparing the whole file list on first sync or when the cursor is older than the log reaches),
+  then pushes. Before sending, the planned operations and their ids are written to `state.json`, so a
+  crash or a cut connection resends the same ids. Files are written to a temporary file, checked against
+  their SHA-256, then renamed into place, so a cut download leaves the old version untouched. Leftover
+  temporary files are cleaned up on the next cycle. Events are applied by content hash, so a duplicate or
+  replayed event changes nothing. A file that is still being written is sent once it has stayed unchanged
+  for a second.
+- **Conflicts keep both versions.** When a file changed on both sides, or was edited on one side and
+  deleted on the other, nothing is overwritten. The local version stays in place and the teammate's is
+  kept under `conflicts/`. The workspace panel lists it with **Keep mine**, **Use theirs** or **Keep both**
+  (the teammate's version as "<name> (teammate's copy).<ext>").
+- **What never syncs.** `.env` files (except `.env.example` and similar), private keys and certificates,
+  credential files (`.npmrc`, `.netrc`, `credentials.json`, …), `.ssh`/`.aws`/`.gnupg`, dependencies
+  (`node_modules`, virtual environments), caches and build caches, `.git` and app folders, and paths in
+  `.gitignore` / `.orqestraignore`. The built-in rules are enforced three times: by the app when sending
+  and receiving (`workspace/sync-policy.ts`), by the workspace server (`live-server/src/workspace/sync-policy.ts`,
+  kept identical by a test), and by the database (`private.is_syncable_path`). Paths that escape the
+  workspace, use reserved Windows names or contain control characters are refused, and links are never
+  followed.
+- **Access.** Membership and the editor role are checked on every operation (database or ticket).
+  Viewers receive but never send. When workspace access is revoked, sync stops and the local copy is
+  kept. The log returns file entries only to members with workspace access.
+- **Status.** Each copy shows one line: up to date (with its version), syncing, offline, **the owner's
+  workspace server can't be reached** (remote workspaces, retried with growing pauses up to a minute),
+  access ended, or an error. Pending changes and conflicts are counted.
+- **Work log.** The same log carries `agent.activity`, `task.progress`, `review.status` and
+  `workspace.version` entries (`append_work_event`, strictly validated: short ids, one-line titles, no
+  prompts or paths), published by the app from its runs with stable ids, so a reconnect never duplicates
+  them (`main/teams/work-log.ts`). A teammate who was away catches up when the briefs channel is joined
+  again or on the next `workspace_changed`, and sees what agents did, task progress, reviews and which
+  version each member has reached. The log keeps the last 5000 entries and at most 30 days.
+- **Not in phase 4:** Manager task ownership and coordination across members (phase 5, below).
+
+Tests: `apps/desktop/src/main/workspace/workspace-sync.test.ts` (engine, policy, controller) and
+`apps/live-server/src/workspace/workspace-sync.e2e.test.mjs` cover two independent desktop clients
+against the stand-in Supabase and a real workspace server over HTTP: concurrent edits, offline changes,
+lost answers and cut transfers, duplicate events, denied access, an unavailable owner server, and
+work-log catch-up. `supabase/tests/local/workspace-sync.local.mjs` runs the migration's rules on a local
+PostgreSQL.
+
+### Managers coordinating one project (phase 5, 2026-12-04)
+
+Each person keeps their own Manager and agent tree. What their Managers share is a list of tasks per
+shared project, on top of the Team Bridge, the work briefs and the existing path leases. Every rule is
+deterministic backend code; no model call decides who may do what.
+
+- **Shared tasks** (migration `20261204090000_shared_tasks.sql`, table `shared_tasks`): a stable key, a
+  title, repository-relative paths, the keys it depends on, a status (open, claimed, done, cancelled), who
+  holds it and until when. Members read it (never the claim token); nobody writes it directly.
+  `publish_shared_tasks` refuses unknown dependencies and cycles.
+- **Claims** (`claim_shared_task`) are atomic: the project row is locked, as `acquire_reservation` does,
+  so of two Managers claiming one task at the same moment exactly one gets it. A claim is granted only
+  when the task is free (or its holder's claim has run out) and every dependency is done, or held by the
+  same run. The answer otherwise says who holds the task, or which dependencies block it and who holds
+  those. A claim is a lease: renewed every 30 seconds (`renew_task_claim`, two-minute lease). After a lost
+  connection `resume_task_claim` gives an expired claim back under a new token only if nobody claimed the
+  task meanwhile. Once taken over the claim is lost for good, and the old token can neither renew nor
+  finish anything. `finish_task_claim` marks a task done, which unblocks dependent tasks, or releases it.
+- **Starting a run** in a linked project (`teams/shared-tasks.ts`, wired in `teams-ipc.ts`): first the
+  path lease (`reservations.ts`, unchanged), then the plan's tasks are published and claimed in
+  dependency order, all or none. A plan task may take a teammate's task (`"shared": "<key>"`) or wait for
+  one (`"needs": ["<key>"]`); every other task becomes a new shared task `<run>.<task>`, and a retry keeps
+  the run's keys. If anything cannot be claimed, the start is refused with who holds what, the claims made
+  are released and the tasks just published are withdrawn (`withdraw_shared_tasks`). A task that finishes
+  completes its claim at once; when the run ends, whatever is left is released.
+- **Publishing writes.** Every write is checked against the task's claim and the path lease before it is
+  published, and both are enforced again in the database. Agents' answers are drafted apart from the
+  project folder. Right before publishing, the runner (`team/runner.ts`) also checks that every file still
+  has the version (SHA-256) its agent saw; that version is updated after the task's own writes. If another
+  agent, a teammate's sync or an editor changed the file meanwhile, nothing is written and the task stops
+  as `stale_version`; Retry redoes it on the current file.
+- **External editors** in a shared workspace copy go through the Phase 4 checks, and Phase 5 adds one
+  more. When a teammate's version replaced a file that was unchanged here, the engine keeps the version
+  before it and theirs for a day. A later local save that drops their change is not sent: it misses lines
+  they added, or brings back lines they removed (both, if their change did both). Such a save is
+  typically an editor that still had the old file open. Editing one of their new lines does not count.
+  The engine keeps both versions and shows a `stale_edit` conflict (Keep mine / Use theirs / Keep both),
+  so a stale write never silently replaces newer work.
+- **Each Manager's view** (`shared_task_view`): open, held and recently finished tasks, who holds each
+  one, what blocks it, and the files reserved right now. It is added to the Manager's "Team right now"
+  note as a few marked-as-data lines, and to the Team Bridge under **Shared tasks**. Changes are announced
+  as `tasks_changed` on the project's briefs topic.
+
+Tests: `apps/desktop/src/main/teams/shared-tasks.pg.test.ts` runs two Managers on separate accounts
+against a real PostgreSQL. It covers simultaneous claims, dependencies across Managers, all-or-nothing
+starts, overlapping writes, lease and claim expiry with reconnect (resumed, or lost to a teammate), and
+access. Also: `shared-tasks.test.ts` (rules and the claim lease without a database),
+`team/team.test.ts` (publish refused over a newer file version), and
+`workspace/workspace-sync.test.ts` (an external editor's stale save held back as a conflict).
+
+### Choosing the workspace, admins, history and recovery (phase 6, 2026-12-04)
+
+- **New project asks where the files live**: Start from scratch (0rqestra's own folder), Local folder,
+  GitHub repository, Remote server, 0rqestra Cloud or Network storage (`workspaceProviders` in
+  `ui/workspace-ui.mjs`). A provider that cannot be used now is disabled with the reason: GitHub needs the
+  GitHub CLI signed in; Remote server and 0rqestra Cloud need a signed-in 0rqestra account. Remote server and
+  Cloud create the project with its own team (you are the owner) and a shared project without a
+  repository, then set up the workspace as in phase 3 (`createWorkspaceProject`). Network storage records
+  the share and its mounted folder as the primary location. Existing projects, folders and GitHub links are
+  not changed.
+- **Who configures**: the team owner, and editors the owner authorizes as workspace admins (migration
+  `20261204120000_workspace_admins.sql`, `set_workspace_admin`). The right is checked on every call
+  (`private.can_configure_workspace`). It ends at once when an admin becomes a viewer, leaves the team or
+  loses workspace access. Granting admins and revoking access stay with the owner. The workspace server
+  learns the right from `check_workspace_ticket` (`can_configure`), so an admin can provision a remote
+  workspace. Invitees inherit the configured workspace when they join.
+- **Shared version history**: every change is in the workspace's log. 0rqestra Cloud keeps old contents
+  for the retention period; the workspace server now does too (`<project>/versions/<sha256>`, 30 days, at
+  most the quota, outside the quota and the file list, `GET /versions/<sha256>`). The workspace panel
+  shows a file's (or every file's) history:
+  - **Restore this version** brings one file back.
+  - **Restore workspace to here** undoes every later change, newest first, using the version each change
+    replaced.
+  - Restores are written locally and then sent like any change, so a teammate's newer work becomes a
+    conflict rather than being overwritten. A history that no longer reaches back is refused, never
+    guessed.
+- **Backups**: a copy of this computer's workspace files is made before every restore and before a full
+  compare removes files. **Back up now** makes one on demand. The newest 5 are kept in
+  `<workspace>/backups`, and any of them can be restored (the current copy is backed up first).
+- **Offline recovery**: a workspace whose version went back (a reinstalled or restored owner server)
+  never makes a copy delete files. The copy keeps everything, backs it up, and sends its files again.
+- **Security** is checked again across remote storage and sync:
+  - Project isolation: tickets and RLS are per project, and storage paths come only from the project's
+    UUID.
+  - Credentials: the session is encrypted with the OS key store. Tickets are kept in memory only. Network
+    shares and servers keep no passwords, and `.env` files and keys never sync.
+  - Revocation in an active session: the next request is refused by the server; the local copy is kept.
+  - Path traversal, links and Windows junctions: paths are checked on every side, and the folder a sync
+    writes into must resolve inside the copy (`fs.realpathSync`), so a junction made inside it cannot
+    redirect a write.
+
+Tests: `apps/live-server/src/workspace/workspace-phase6.e2e.test.mjs` runs the full flow with two
+independent clients on both backends. `workspace/workspace-sync.test.ts` covers history, restore, backups,
+reset recovery and the junction guard. `supabase/tests/local/workspace-admins.local.mjs` checks the admin
+rules on PostgreSQL, and `live-server/src/workspace/workspace.test.ts` checks version retention.
 
 ## 9. Open questions
 

@@ -166,6 +166,18 @@ contextBridge.exposeInMainWorld("orqestra", {
       ipcRenderer.invoke("teams:workspace-setup", { sharedProjectId: String(input?.sharedProjectId ?? ""), kind: input?.kind === "remote" ? "remote" : "managed", endpoint: String(input?.endpoint ?? ""), ...(input?.quotaBytes ? { quotaBytes: Number(input.quotaBytes) } : {}), ...(input?.retentionDays ? { retentionDays: Number(input.retentionDays) } : {}), ...(input?.localProjectId ? { localProjectId: String(input.localProjectId) } : {}) }),
     pullWorkspace: (sharedProjectId: string) => ipcRenderer.invoke("teams:workspace-pull", String(sharedProjectId)),
     pushWorkspace: (sharedProjectId: string) => ipcRenderer.invoke("teams:workspace-push", String(sharedProjectId)),
+    // Phase 4: automatic sync (its state comes with the Teams view), Sync now, conflicts, the work log.
+    syncWorkspace: (sharedProjectId: string) => ipcRenderer.invoke("teams:workspace-sync", String(sharedProjectId)),
+    resolveWorkspaceConflict: (sharedProjectId: string, conflictId: string, choice: "mine" | "theirs" | "both") => ipcRenderer.invoke("teams:workspace-resolve", String(sharedProjectId), String(conflictId), choice === "theirs" || choice === "both" ? choice : "mine"),
+    createWorkspaceProject: (input: { localProjectId: string; name: string; kind: "managed" | "remote"; endpoint?: string }) => ipcRenderer.invoke("teams:create-workspace-project", { localProjectId: String(input?.localProjectId ?? ""), name: String(input?.name ?? ""), kind: input?.kind === "remote" ? "remote" : "managed", endpoint: typeof input?.endpoint === "string" ? input.endpoint : undefined }),
+    setWorkspaceAdmin: (sharedProjectId: string, userId: string, allowed: boolean) => ipcRenderer.invoke("teams:workspace-admin", String(sharedProjectId), String(userId), allowed === true),
+    workspaceHistory: (sharedProjectId: string, rel?: string) => ipcRenderer.invoke("teams:workspace-history", String(sharedProjectId), typeof rel === "string" ? rel : null),
+    restoreWorkspaceFile: (sharedProjectId: string, rel: string, version: string | null) => ipcRenderer.invoke("teams:workspace-restore-file", String(sharedProjectId), String(rel), typeof version === "string" ? version : null),
+    restoreWorkspaceVersion: (sharedProjectId: string, version: number) => ipcRenderer.invoke("teams:workspace-restore-version", String(sharedProjectId), Number(version)),
+    workspaceBackups: (sharedProjectId: string) => ipcRenderer.invoke("teams:workspace-backups", String(sharedProjectId)),
+    backupWorkspace: (sharedProjectId: string) => ipcRenderer.invoke("teams:workspace-backup", String(sharedProjectId)),
+    restoreWorkspaceBackup: (sharedProjectId: string, backupId: string) => ipcRenderer.invoke("teams:workspace-restore-backup", String(sharedProjectId), String(backupId)),
+    workLog: (sharedProjectId: string) => ipcRenderer.invoke("teams:work-log", String(sharedProjectId)),
     setWorkspaceAccess: (sharedProjectId: string, userId: string, allowed: boolean) => ipcRenderer.invoke("teams:workspace-access", String(sharedProjectId), String(userId), allowed === true),
     revokeProjectInvite: (inviteId: string) => ipcRenderer.invoke("teams:revoke-project-invite", String(inviteId)),
     // Opening a shared project: clones (or reuses) its repository, no folder picker; and the shared tree.

@@ -7,7 +7,7 @@ import type { FetchLike } from "../supabase-auth.js";
 // while that member still has access. An answer may be reused for a few seconds (TTL), so removing a
 // member or revoking their access takes effect within that time.
 
-export interface TicketAccess { userId: string; role: Role; expiresAt: number }
+export interface TicketAccess { userId: string; role: Role; expiresAt: number; canConfigure?: boolean }
 
 export class TicketError extends Error {
   constructor(readonly code: "unauthorized" | "unavailable", message: string) {
@@ -56,7 +56,7 @@ export function supabaseTickets(opts: { url: string; publishableKey: string; aud
       const row = Array.isArray(rows) ? (rows[0] as Record<string, unknown> | undefined) : undefined;
       const role = row?.role;
       const expiresAt = typeof row?.expires_at === "string" ? Date.parse(row.expires_at) : NaN;
-      const access = row && isUuid(row.user_id) && (role === "owner" || role === "member" || role === "viewer") && Number.isFinite(expiresAt) ? { userId: row.user_id as string, role: role as Role, expiresAt } : null;
+      const access = row && isUuid(row.user_id) && (role === "owner" || role === "member" || role === "viewer") && Number.isFinite(expiresAt) ? { userId: row.user_id as string, role: role as Role, expiresAt, canConfigure: role === "owner" || row.can_configure === true } : null;
       if (cache.size > 5_000) cache.clear();
       cache.set(key, { at: now(), access });
       if (!access || access.expiresAt <= now()) throw new TicketError("unauthorized", "The workspace ticket is not valid (any more).");

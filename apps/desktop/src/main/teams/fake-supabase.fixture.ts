@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { FetchLike } from "./supabase-api";
+import { builtinExclusion } from "../workspace/sync-policy";
 
 // A small stand-in for Supabase that applies the same rules as the migrations' functions, for the Teams
 // tests and for trying the app locally against it (never the live project). supabase/tests and the local
@@ -10,7 +11,7 @@ export class FakeSupabase {
   refreshTokens = new Map<string, string>(); // refresh token -> user id
   codes = new Map<string, string>(); // email -> code
   teams: { id: string; name: string; owner_id: string; created_at: number }[] = [];
-  members: { team_id: string; user_id: string; email: string; role: "owner" | "member" }[] = [];
+  members: { team_id: string; user_id: string; email: string; role: "owner" | "member" | "viewer" }[] = [];
   invites: { id: string; team_id: string; email: string; code: string; expires_at: number; redeemed_at: string | null; revoked_at: string | null; created_at: number }[] = [];
   avatars = new Map<string, string>();
   projects: { id: string; team_id: string; name: string; repo_owner: string | null; repo_name: string | null; repo_key: string | null }[] = [];
@@ -41,8 +42,14 @@ export class FakeSupabase {
   workspaceBlobs: { project_id: string; sha256: string; size: number; state: "pending" | "stored" | "trash"; uploaded_by: string | null; created_at: number; released_at: number | null }[] = [];
   workspaceLimits = { total_bytes: 21474836480, max_file_bytes: 26214400 };
   workspaceRevocations: { project_id: string; user_id: string }[] = [];
+  workspaceAdmins: { project_id: string; user_id: string }[] = [];
   workspaceTickets = new Map<string, { project_id: string; user_id: string; audience: string; expires_at: number }>();
   workspacesMissing = false;
+  // Phase 4 (migration …_workspace_sync.sql): the ordered log per project and its head.
+  workspaceEvents: { project_id: string; seq: number; op_id: string; kind: string; path: string | null; from_path: string | null; sha256: string | null; base: string | null; size: number | null; info: unknown; actor: string; created_at: string }[] = [];
+  workspaceHeads = new Map<string, { seq: number; oldest: number }>();
+  // "workspace_changed" announcements, as realtime.send would make them.
+  broadcasts: { topic: string; event: string; payload: unknown }[] = [];
   // A server without the …_profile_avatars migration.
   avatarsMissing = false;
   // Notes and last active (migration …_friends_notes_last_active.sql); notesMissing: an older server.
@@ -122,7 +129,8 @@ export class FakeSupabase {
       const ws = t ? this.workspaces.get(t.project_id) : undefined;
       const ok = t && member && ws && ws.status !== "disabled" && ws.endpoint === t.audience && t.audience === String(body.p_audience).replace(/\/+$/, "") && t.project_id === body.p_project_id && t.expires_at > Date.now()
         && !this.workspaceRevocations.some((r) => r.project_id === t.project_id && r.user_id === t.user_id);
-      return reply(200, ok ? [{ user_id: t.user_id, role: member.role, expires_at: new Date(t.expires_at).toISOString() }] : []);
+      const admin = ok && member.role === "member" && this.workspaceAdmins.some((a) => a.project_id === t.project_id && a.user_id === t.user_id);
+      return reply(200, ok ? [{ user_id: t.user_id, role: member.role, expires_at: new Date(t.expires_at).toISOString(), can_configure: member.role === "owner" || admin }] : []);
     }
     const auth = this.tokens.get((init.headers.Authorization ?? "").replace(/^Bearer /, ""));
     if (!auth) return reply(401, { code: "PGRST301", message: "JWT invalid" });
@@ -215,15 +223,34 @@ export class FakeSupabase {
       return reply(200, [...this.trees].filter(([id]) => ids.includes(id) && this.projects.some((p) => p.id === id && isMember(p.team_id))).map(([project_id, t]) => ({ project_id, ...t })));
     }
     if (u.pathname === "/rest/v1/rpc/save_project_tree") return pgError(403, "42501", "project_tree_read_only");
-    if (u.pathname === "/rest/v1/project_workspaces" || u.pathname === "/rest/v1/project_workspace_revocations" || u.pathname === "/rest/v1/workspace_files" || /workspace/.test(u.pathname) && u.pathname.startsWith("/rest/v1/rpc/")) {
+    if (u.pathname === "/rest/v1/project_workspaces" || u.pathname === "/rest/v1/project_workspace_revocations" || u.pathname === "/rest/v1/project_workspace_admins" || u.pathname === "/rest/v1/workspace_files" || (/workspace|^\/rest\/v1\/rpc\/(sync_(put|delete|rename)_file|append_work_event)$/.test(u.pathname) && u.pathname.startsWith("/rest/v1/rpc/"))) {
       if (this.workspacesMissing) return pgError(404, "PGRST205", "Could not find the table 'public.project_workspaces' in the schema cache");
       const projectOf = (id: unknown) => this.projects.find((x) => x.id === id);
       const memberOf = (id: unknown) => { const pr = projectOf(id); return pr ? isMember(pr.team_id) : false; };
       const ownerOf = (id: unknown) => { const pr = projectOf(id); return pr ? isOwner(pr.team_id) : false; };
+      // Phase 6: the owner, or an editor the owner authorized as workspace admin (not revoked).
+      const configures = (id: unknown) => {
+        const pr = projectOf(id);
+        if (!pr) return false;
+        if (isOwner(pr.team_id)) return true;
+        return this.workspaceAdmins.some((a) => a.project_id === pr.id && a.user_id === me)
+          && this.members.some((m) => m.team_id === pr.team_id && m.user_id === me && m.role === "member")
+          && !this.workspaceRevocations.some((r) => r.project_id === pr.id && r.user_id === me);
+      };
+      if (u.pathname === "/rest/v1/rpc/set_workspace_admin") {
+        const pr = projectOf(body.p_project_id);
+        if (!pr || !isOwner(pr.team_id)) return pgError(403, "42501", "not_team_owner");
+        if (body.p_allowed === true) {
+          if (!this.members.some((m) => m.team_id === pr.team_id && m.user_id === body.p_user_id && m.role === "member")) return pgError(400, "22023", "not_an_editor");
+          if (!this.workspaceAdmins.some((a) => a.project_id === pr.id && a.user_id === body.p_user_id)) this.workspaceAdmins.push({ project_id: pr.id, user_id: String(body.p_user_id) });
+        } else this.workspaceAdmins = this.workspaceAdmins.filter((a) => !(a.project_id === pr.id && a.user_id === body.p_user_id));
+        return reply(200, true);
+      }
       if (init.method === "GET" && u.pathname === "/rest/v1/project_workspaces") return reply(200, [...this.workspaces.values()].filter((w) => memberOf(w.project_id)));
+      if (init.method === "GET" && u.pathname === "/rest/v1/project_workspace_admins") return reply(200, this.workspaceAdmins.filter((a) => memberOf(a.project_id)));
       if (init.method === "GET" && u.pathname === "/rest/v1/project_workspace_revocations") return reply(200, this.workspaceRevocations.filter((r) => memberOf(r.project_id)));
       if (u.pathname === "/rest/v1/rpc/set_project_workspace") {
-        if (!ownerOf(body.p_project_id)) return pgError(403, "42501", "not_team_owner");
+        if (!configures(body.p_project_id)) return pgError(403, "42501", "not_team_owner");
         const managed = body.p_kind === "managed";
         const endpoint = managed ? null : String(body.p_endpoint ?? "").replace(/\/+$/, "");
         if (!managed && !/^https:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?$/.test(endpoint!) && !/^http:\/\/(localhost|127\.0\.0\.1)(:[0-9]{1,5})?$/.test(endpoint!)) return pgError(400, "23514", "new row violates check constraint");
@@ -240,7 +267,7 @@ export class FakeSupabase {
         return reply(200, row);
       }
       if (u.pathname === "/rest/v1/rpc/set_project_workspace_status") {
-        if (!ownerOf(body.p_project_id)) return pgError(403, "42501", "not_team_owner");
+        if (!configures(body.p_project_id)) return pgError(403, "42501", "not_team_owner");
         const w = this.workspaces.get(String(body.p_project_id));
         if (w) { w.status = String(body.p_status); w.last_error = (body.p_error as string | null) ?? null; }
         return reply(200, Boolean(w));
@@ -296,15 +323,24 @@ export class FakeSupabase {
         else this.workspaceBlobs.push({ project_id: String(body.p_project_id), sha256: String(body.p_sha256), size, state: "pending", uploaded_by: me, created_at: Date.now(), released_at: null });
         return reply(200, { status: "upload" });
       }
-      if (u.pathname === "/rest/v1/rpc/commit_workspace_file") {
-        if (!wsWriter(body.p_project_id)) return pgError(403, "42501", "not_workspace_writer");
-        const pid = String(body.p_project_id);
-        const p = String(body.p_path);
-        if (!p || p.length > 400 || [...p].some((c) => c.charCodeAt(0) < 32 || c === "\\" || c === ":") || /(^|\/)\.{1,2}(\/|$)/.test(p) || /(^\/|\/$|\/\/)/.test(p) || p.split("/")[0]!.toLowerCase() === ".orqestra") return pgError(400, "22023", "bad_workspace_path");
-        const b = this.workspaceBlobs.find((x) => x.project_id === pid && x.sha256 === body.p_sha256);
-        if (!b || b.state === "trash" || !this.storageObjects.has(`${pid}/blobs/${String(body.p_sha256)}`)) return pgError(404, "P0002", "workspace_blob_missing");
+      const appendEvent = (pid: string, opId: string, kind: string, f: { path?: string | null; from?: string | null; sha256?: string | null; base?: string | null; size?: number | null; info?: unknown }) => {
+        const head = this.workspaceHeads.get(pid) ?? { seq: 0, oldest: 1 };
+        head.seq++;
+        this.workspaceHeads.set(pid, head);
+        this.workspaceEvents.push({ project_id: pid, seq: head.seq, op_id: opId, kind, path: f.path ?? null, from_path: f.from ?? null, sha256: f.sha256 ?? null, base: f.base ?? null, size: f.size ?? null, info: f.info ?? null, actor: me, created_at: new Date().toISOString() });
+        this.broadcasts.push({ topic: `teams:${pid}:briefs`, event: "workspace_changed", payload: { seq: head.seq } });
+        return head.seq;
+      };
+      const opDone = (pid: string, opId: unknown) => this.workspaceEvents.find((e) => e.project_id === pid && e.op_id === opId);
+      const badPath = (p: string) => !p || p.length > 400 || [...p].some((c) => c.charCodeAt(0) < 32 || c === "\\" || c === ":") || /(^|\/)\.{1,2}(\/|$)/.test(p) || /(^\/|\/$|\/\/)/.test(p) || p.split("/")[0]!.toLowerCase() === ".orqestra";
+      const commitFile = (pid: string, opId: string, p: string, base: unknown, hash: unknown) => {
+        if (!wsWriter(pid)) return pgError(403, "42501", "not_workspace_writer");
+        if (badPath(p)) return pgError(400, "22023", "bad_workspace_path");
+        if (builtinExclusion(p)) return pgError(400, "22023", "workspace_path_not_syncable");
+        const b = this.workspaceBlobs.find((x) => x.project_id === pid && x.sha256 === hash);
+        if (!b || b.state === "trash" || !this.storageObjects.has(`${pid}/blobs/${String(hash)}`)) return pgError(404, "P0002", "workspace_blob_missing");
         const current = this.workspaceFiles.find((f) => f.project_id === pid && f.path === p);
-        if ((body.p_base === null && current) || (body.p_base !== null && current?.sha256 !== body.p_base)) return reply(200, { ok: false, current: current?.sha256 ?? null });
+        if ((base === null && current) || (base !== null && current?.sha256 !== base)) return reply(200, { ok: false, current: current?.sha256 ?? null });
         if (this.workspaceFiles.some((f) => f.project_id === pid && (f.path.startsWith(`${p}/`) || p.startsWith(`${f.path}/`)))) return pgError(400, "22023", "workspace_path_clash");
         const before = current?.sha256 ?? null;
         if (current) Object.assign(current, { sha256: b.sha256, size: b.size, updated_by: me, updated_at: new Date().toISOString() });
@@ -312,16 +348,66 @@ export class FakeSupabase {
         b.state = "stored";
         b.released_at = null;
         if (before && before !== b.sha256) release(pid, before);
-        return reply(200, { ok: true });
-      }
-      if (u.pathname === "/rest/v1/rpc/delete_workspace_file") {
-        if (!wsWriter(body.p_project_id)) return pgError(403, "42501", "not_workspace_writer");
-        const current = this.workspaceFiles.find((f) => f.project_id === body.p_project_id && f.path === body.p_path);
-        if (!current) return reply(200, { ok: true });
-        if (current.sha256 !== body.p_base) return reply(200, { ok: false, current: current.sha256 });
+        return reply(200, { ok: true, seq: appendEvent(pid, opId, "file.put", { path: p, sha256: b.sha256, base: before, size: b.size }) });
+      };
+      const deleteFile = (pid: string, opId: string, p: string, base: unknown) => {
+        if (!wsWriter(pid)) return pgError(403, "42501", "not_workspace_writer");
+        const current = this.workspaceFiles.find((f) => f.project_id === pid && f.path === p);
+        if (!current) return reply(200, { ok: true, seq: null });
+        if (current.sha256 !== base) return reply(200, { ok: false, current: current.sha256 });
         this.workspaceFiles = this.workspaceFiles.filter((f) => f !== current);
-        release(body.p_project_id, current.sha256);
-        return reply(200, { ok: true });
+        release(pid, current.sha256);
+        return reply(200, { ok: true, seq: appendEvent(pid, opId, "file.delete", { path: p, base: current.sha256 }) });
+      };
+      if (u.pathname === "/rest/v1/rpc/commit_workspace_file") return commitFile(String(body.p_project_id), crypto.randomUUID(), String(body.p_path), body.p_base, body.p_sha256);
+      if (u.pathname === "/rest/v1/rpc/delete_workspace_file") return deleteFile(String(body.p_project_id), crypto.randomUUID(), String(body.p_path), body.p_base);
+      if (u.pathname === "/rest/v1/rpc/sync_put_file" || u.pathname === "/rest/v1/rpc/sync_delete_file" || u.pathname === "/rest/v1/rpc/sync_rename_file") {
+        const pid = String(body.p_project_id);
+        if (!wsWriter(pid)) return pgError(403, "42501", "not_workspace_writer");
+        const done = opDone(pid, body.p_op_id);
+        if (u.pathname.endsWith("sync_put_file")) {
+          if (done) return done.kind === "file.put" && done.path === body.p_path && done.sha256 === body.p_sha256 ? reply(200, { ok: true, seq: done.seq, replayed: true }) : pgError(400, "22023", "workspace_op_reused");
+          return commitFile(pid, String(body.p_op_id), String(body.p_path), body.p_base, body.p_sha256);
+        }
+        if (u.pathname.endsWith("sync_delete_file")) {
+          if (done) return done.kind === "file.delete" && done.path === body.p_path ? reply(200, { ok: true, seq: done.seq, replayed: true }) : pgError(400, "22023", "workspace_op_reused");
+          return deleteFile(pid, String(body.p_op_id), String(body.p_path), body.p_base);
+        }
+        const from = String(body.p_from);
+        const to = String(body.p_to);
+        if (badPath(from) || badPath(to) || builtinExclusion(from) || builtinExclusion(to) || from === to) return pgError(400, "22023", "workspace_path_not_syncable");
+        if (done) return done.kind === "file.rename" && done.path === to && done.from_path === from ? reply(200, { ok: true, seq: done.seq, replayed: true }) : pgError(400, "22023", "workspace_op_reused");
+        const current = this.workspaceFiles.find((f) => f.project_id === pid && f.path === from);
+        if (!current || current.sha256 !== body.p_base) return reply(200, { ok: false, current: current?.sha256 ?? null, reason: "source_changed" });
+        const target = this.workspaceFiles.find((f) => f.project_id === pid && f.path === to);
+        if (target) return reply(200, { ok: false, current: target.sha256, reason: "target_exists" });
+        if (this.workspaceFiles.some((f) => f.project_id === pid && f !== current && (f.path.startsWith(`${to}/`) || to.startsWith(`${f.path}/`)))) return pgError(400, "22023", "workspace_path_clash");
+        Object.assign(current, { path: to, updated_by: me, updated_at: new Date().toISOString() });
+        return reply(200, { ok: true, seq: appendEvent(pid, String(body.p_op_id), "file.rename", { path: to, from, sha256: current.sha256, base: current.sha256, size: current.size }) });
+      }
+      if (u.pathname === "/rest/v1/rpc/append_work_event") {
+        const pid = String(body.p_project_id);
+        const pr = projectOf(pid);
+        const m = pr ? this.members.find((x) => x.team_id === pr.team_id && x.user_id === me) : undefined;
+        if (!m) return pgError(403, "42501", "not_project_member");
+        if (m.role === "viewer") return pgError(403, "42501", "project_read_only");
+        const info = body.p_info as Record<string, unknown> | null;
+        if (!["agent.activity", "task.progress", "review.status", "workspace.version"].includes(String(body.p_kind)) || !info || typeof info !== "object" || JSON.stringify(info).length > 1024) return pgError(400, "22023", "bad_work_event");
+        const done = opDone(pid, body.p_op_id);
+        if (done) return reply(200, { ok: true, seq: done.seq, replayed: true });
+        return reply(200, { ok: true, seq: appendEvent(pid, String(body.p_op_id), String(body.p_kind), { info }) });
+      }
+      if (u.pathname === "/rest/v1/rpc/workspace_changes") {
+        const pid = String(body.p_project_id);
+        if (!memberOf(pid)) return pgError(403, "42501", "not_project_member");
+        const files = wsRole(pid) !== null;
+        const head = this.workspaceHeads.get(pid) ?? { seq: 0, oldest: 1 };
+        const since = Number(body.p_since);
+        if (!(since >= 0) || since > head.seq || (since < head.seq && since + 1 < head.oldest)) return reply(200, { head: head.seq, oldest: head.oldest, resync: true, files, events: [] });
+        const limit = Math.max(1, Math.min(Number(body.p_limit ?? 500), 1000));
+        const events = this.workspaceEvents.filter((e) => e.project_id === pid && e.seq > since && (files || !e.kind.startsWith("file."))).sort((a, b) => a.seq - b.seq).slice(0, limit)
+          .map((e) => ({ seq: e.seq, op_id: e.op_id, kind: e.kind, path: e.path, from: e.from_path, sha256: e.sha256, base: e.base, size: e.size, info: e.info, actor: e.actor, at: e.created_at }));
+        return reply(200, { head: head.seq, oldest: head.oldest, resync: false, files, events });
       }
       if (u.pathname === "/rest/v1/rpc/claim_workspace_cleanup") {
         if (!wsWriter(body.p_project_id)) return pgError(403, "42501", "not_workspace_writer");
@@ -476,9 +562,11 @@ export class FakeSupabase {
     if (init.method === "POST" && u.pathname === "/rest/v1/shared_projects") {
       const teamId = String(body.team_id);
       if (!isOwner(teamId)) return pgError(403, "42501", 'new row violates row-level security policy for table "shared_projects"');
-      const repo_key = `github.com/${body.repo_owner}/${body.repo_name}`.toLowerCase();
-      if (this.projects.some((p) => p.team_id === teamId && p.repo_key === repo_key)) return pgError(409, "23505", "duplicate key value violates unique constraint");
-      const row = { id: crypto.randomUUID(), team_id: teamId, name: String(body.name), repo_owner: String(body.repo_owner), repo_name: String(body.repo_name), repo_key };
+      // A project without a repository (phase 6: files in 0rqestra Cloud or on a workspace server).
+      const noRepo = body.repo_owner == null && body.repo_name == null;
+      const repo_key = noRepo ? null : `github.com/${body.repo_owner}/${body.repo_name}`.toLowerCase();
+      if (repo_key && this.projects.some((p) => p.team_id === teamId && p.repo_key === repo_key)) return pgError(409, "23505", "duplicate key value violates unique constraint");
+      const row = { id: crypto.randomUUID(), team_id: teamId, name: String(body.name), repo_owner: noRepo ? null : String(body.repo_owner), repo_name: noRepo ? null : String(body.repo_name), repo_key };
       this.projects.push(row);
       return reply(201, [{ id: row.id, repo_key }]);
     }

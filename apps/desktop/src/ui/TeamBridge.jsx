@@ -7,7 +7,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pic } from './Avatars.jsx';
 import { LiveTestSection } from './LiveTest.jsx';
 import { LiveAgentBadge, LiveWorkSection } from './LiveWork.jsx';
-import { BRIEF_STATUS_TEXT, REGISTRY_STATUS_TEXT, NODE_H, NODE_W, STATUS_TEXT, ago, briefsNotice, unsyncedBriefs, bridgeSummary, displayName, memberLabel, memberStatus, personBoxes, repoName, bridgeBackend, checklistProgress, teamCanvasLayout } from './teams-ui.mjs';
+import { BRIEF_STATUS_TEXT, REGISTRY_STATUS_TEXT, sharedTaskStatus, NODE_H, NODE_W, STATUS_TEXT, ago, briefsNotice, unsyncedBriefs, bridgeSummary, displayName, memberLabel, memberStatus, personBoxes, repoName, bridgeBackend, checklistProgress, teamCanvasLayout } from './teams-ui.mjs';
 
 // The teammates whose trees are drawn: everyone in the project but me, with their tree from the server (null
 // until they have one), plus the earlier shared tree when it is shown as a reference.
@@ -240,6 +240,20 @@ export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onChe
             : <p className="team-muted">No files reserved.</p>}
           
         </section>
+        {/* Universal Workspace phase 5: shared tasks, who holds each one, and what blocks it. */}
+        {project.sharedTasks?.tasks?.length > 0 && (
+          <section>
+            <h3>Shared tasks</h3>
+            <ul className="team-briefs">{project.sharedTasks.tasks.map((t) => (
+              <li key={t.key}>
+                <div className="team-brief-head"><strong>{t.title || t.key}</strong><span className={`team-brief-status team-shared-${t.status}`}>{sharedTaskStatus(t)}</span></div>
+                {t.blockedBy.length > 0 && <small className="team-muted">Waiting for {t.blockedBy.map((b) => `${b.title || b.key}${b.owner ? ` (${b.owner})` : b.status === 'open' ? ' (not claimed yet)' : ''}`).join(', ')}</small>}
+                {t.paths.length > 0 && <small className="team-brief-paths" title={t.paths.join('\n')}>{t.paths.slice(0, 4).join(', ')}{t.paths.length > 4 ? ` and ${t.paths.length - 4} more` : ''}</small>}
+              </li>
+            ))}</ul>
+            <p className="team-muted">A run claims its tasks before it starts. A task held by someone else, or waiting for an unfinished task, cannot start.</p>
+          </section>
+        )}
         {/* Live Sync phase 3: every Manager's planned, waiting and active tasks in this project. */}
         <section>
           <h3>Task register</h3>

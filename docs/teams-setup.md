@@ -85,6 +85,21 @@ to a project without a repository fails on the server.
 `set_my_avatar` and read with `get_avatars`, which only returns the pictures of the caller, the caller's
 friends and people in a team with the caller. Until it is applied, friends see initials.
 
+`…_workspace_sync.sql` (2026-12-03) adds automatic workspace sync and the team's work log (see
+`docs/architecture.md`, "Automatic workspace sync"). It needs `…_project_workspaces.sql` first. Until it
+is applied, syncing a managed workspace fails on the server and the app shows an error, so apply it
+before people use this app version with managed workspaces. Owner-run workspace servers need the
+updated `apps/live-server` build instead.
+
+`…_shared_tasks.sql` (2026-12-04) adds shared tasks and claims for Managers working in the same project
+(see `docs/architecture.md`, "Managers coordinating one project"). Until it is applied, team runs in
+linked projects do not start: the app reports that coordination with the team is unavailable.
+
+`…_workspace_admins.sql` (2026-12-04) lets the owner authorize editors as workspace admins and tells the
+workspace server who may configure it. It replaces `check_workspace_ticket`, so owner-run workspace servers
+need the updated `apps/live-server` build after it is applied. Until it is applied, only owners configure
+workspaces, as before.
+
 The database tests in `supabase/tests/` run against a local stack
 (`supabase start`, then `supabase test db`; this needs Docker).
 

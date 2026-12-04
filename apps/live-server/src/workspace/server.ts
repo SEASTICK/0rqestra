@@ -1,7 +1,7 @@
 import http from "node:http";
 import { isUuid, type Role } from "../protocol.js";
 import { provisionProject, ProvisionError, type StorageProvisioner } from "./provision.js";
-import { MAX_FILE_BYTES, StoreError, type WorkspaceStore } from "./store.js";
+import { isOpId, MAX_FILE_BYTES, StoreError, type WorkspaceStore } from "./store.js";
 import { TicketError, type TicketChecker } from "./tickets.js";
 
 // The workspace server's HTTP API (one per managed deployment, or run by a project's owner).
@@ -13,6 +13,12 @@ import { TicketError, type TicketChecker } from "./tickets.js";
 //   GET    /v1/workspaces/<project>/files/<path>   any member  the file (ETag: its SHA-256)
 //   PUT    /v1/workspaces/<project>/files/<path>   owner/member  If-Match: <sha> | If-None-Match: *
 //   DELETE /v1/workspaces/<project>/files/<path>   owner/member  If-Match: <sha>
+//   GET    /v1/workspaces/<project>/events?since=n any member  the journal after version n (phase 4)
+//   POST   /v1/workspaces/<project>/rename         owner/member  {"from", "to", "base", "opId"} (phase 4)
+//   GET    /v1/workspaces/<project>/versions/<sha> any member  an earlier version by its SHA-256 (phase 6)
+//
+// PUT and DELETE may carry "X-Op-Id: <uuid>", the client's id for the operation: retrying it returns
+// what the first attempt did (phase 4). Paths the built-in sync rules refuse are never stored.
 //
 // Every request carries "Authorization: Workspace <ticket>": the member's own ticket for this project
 // and this server (tickets.ts). Viewers read only. Behind the TLS proxy only HTTPS requests are taken
@@ -80,7 +86,8 @@ export function createWorkspaceServer(o: WorkspaceServerOptions): http.Server {
       if (error instanceof TicketError && error.code === "unavailable") throw new HttpError(503, "auth_unavailable", "Access cannot be checked right now. Try again shortly.");
       throw new HttpError(401, "unauthorized", "Your access to this workspace has ended or the ticket is not valid.");
     }
-    if (need === "owner" && a.role !== "owner") throw new HttpError(403, "forbidden", "Only the project's owner can do that.");
+    // "owner": configuring the workspace, for the owner or an admin the owner authorized (phase 6).
+    if (need === "owner" && a.role !== "owner" && !a.canConfigure) throw new HttpError(403, "forbidden", "Only the project's owner or a workspace admin can do that.");
     if (need === "write" && !WRITE.includes(a.role)) throw new HttpError(403, "forbidden", "Viewers can read the workspace but not change it.");
     return a;
   };
@@ -89,7 +96,7 @@ export function createWorkspaceServer(o: WorkspaceServerOptions): http.Server {
     const url = new URL(req.url ?? "/", "http://workspace.local");
     if (url.pathname === "/healthz") return send(res, 200, { ok: true });
     if (!o.allowInsecure && req.headers["x-forwarded-proto"] !== "https") throw new HttpError(400, "https_required", "Connect over HTTPS.");
-    const m = /^\/v1\/workspaces\/([^/]+)(\/provision|\/files(?:\/(.*))?)?$/.exec(url.pathname);
+    const m = /^\/v1\/workspaces\/([^/]+)(\/provision|\/events|\/rename|\/versions\/[0-9a-f]{64}|\/files(?:\/(.*))?)?$/.exec(url.pathname);
     if (!m || !isUuid(m[1])) throw new HttpError(404, "not_found", "Not found.");
     const projectId = m[1]!.toLowerCase();
     const sub = m[2] ?? "";
@@ -111,6 +118,32 @@ export function createWorkspaceServer(o: WorkspaceServerOptions): http.Server {
     if (sub === "" && req.method === "GET") {
       const who = await access(req, projectId, "read");
       return send(res, 200, { ...o.store.project(projectId), role: who.role });
+    }
+    if (sub === "/events" && req.method === "GET") {
+      await access(req, projectId, "read");
+      const since = Number(url.searchParams.get("since") ?? "0");
+      const limit = Number(url.searchParams.get("limit") ?? "500");
+      if (!Number.isSafeInteger(since) || since < 0 || !Number.isSafeInteger(limit) || limit < 1) throw new HttpError(400, "bad_request", "since and limit must be whole numbers.");
+      return send(res, 200, o.store.changes(projectId, since, limit));
+    }
+    if (sub === "/rename" && req.method === "POST") {
+      const who = await access(req, projectId, "write");
+      let body: Record<string, unknown>;
+      try {
+        body = JSON.parse((await readBody(req, 4096)).toString("utf8") || "{}") as Record<string, unknown>;
+      } catch {
+        throw new HttpError(400, "bad_request", "Send JSON.");
+      }
+      const base = typeof body.base === "string" && /^[0-9a-f]{64}$/.test(body.base) ? body.base : null;
+      if (!base) throw new HttpError(428, "precondition_required", "Send base, the version you are moving.");
+      const entry = await o.store.rename(projectId, body.from, body.to, base, who.userId, isOpId(body.opId) ? body.opId : null);
+      return send(res, 200, entry, { ETag: `"${entry.sha256}"` });
+    }
+    if (sub.startsWith("/versions/") && req.method === "GET") {
+      await access(req, projectId, "read");
+      const data = o.store.readVersion(projectId, sub.slice("/versions/".length));
+      res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": String(data.length), ETag: `"${sub.slice("/versions/".length)}"`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+      return res.end(data);
     }
     if (sub === "/files" && req.method === "GET") {
       await access(req, projectId, "read");
@@ -135,15 +168,17 @@ export function createWorkspaceServer(o: WorkspaceServerOptions): http.Server {
         const fresh = req.headers["if-none-match"] === "*";
         if (!ifMatch && !fresh) throw new HttpError(428, "precondition_required", "Send If-Match with the version you changed, or If-None-Match: * for a new file.");
         const data = await readBody(req, MAX_FILE_BYTES);
-        const entry = await o.store.write(projectId, rel, data, fresh ? null : ifMatch, who.userId);
+        const opId = isOpId(req.headers["x-op-id"]) ? (req.headers["x-op-id"] as string) : null;
+        const entry = await o.store.write(projectId, rel, data, fresh ? null : ifMatch, who.userId, opId);
         return send(res, 200, entry, { ETag: `"${entry.sha256}"` });
       }
       if (req.method === "DELETE") {
         const who = await access(req, projectId, "write");
         const ifMatch = tag(req.headers["if-match"]);
         if (!ifMatch) throw new HttpError(428, "precondition_required", "Send If-Match with the version you are removing.");
-        await o.store.remove(projectId, rel, ifMatch, who.userId);
-        res.writeHead(204, { "Cache-Control": "no-store" });
+        const opId = isOpId(req.headers["x-op-id"]) ? (req.headers["x-op-id"] as string) : null;
+        const r = await o.store.remove(projectId, rel, ifMatch, who.userId, opId);
+        res.writeHead(204, { "Cache-Control": "no-store", "X-Workspace-Version": String(r.seq) });
         return res.end();
       }
     }

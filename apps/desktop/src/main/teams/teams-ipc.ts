@@ -12,12 +12,14 @@ import { BriefPublisher, fileOutbox } from "./briefs";
 import { CatchUpLog, parseKept } from "./catch-up-log";
 import { ReservationCoordinator, type Gate, type StartNotice } from "./reservations";
 import { TaskRegistryClient } from "./task-registry";
+import { SharedTaskCoordinator } from "./shared-tasks";
 import { gitRunner } from "./git-checkout";
 import { PresenceHub, type PresenceTarget, type SocketLike } from "./presence";
 import { LinkStore, SessionStore } from "./local-store";
 import { loadLiveUrl } from "./live-config";
 import { LiveSyncClient, type LiveSocket } from "./live-sync";
 import { LiveWorkPublisher, LiveWorkStore } from "./live-work";
+import { WorkLogPublisher } from "./work-log";
 import type { FetchLike } from "./supabase-api";
 import { loadTeamsConfig } from "./teams-config";
 import { TeamsService } from "./teams-service";
@@ -96,7 +98,10 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       onChange: (snapshot) => {
         service.setPresence(snapshot);
         // Connected again: send any brief that is still waiting.
-        if (Object.values(snapshot).some((p) => p.connection === "live")) void publisher.flush();
+        if (Object.values(snapshot).some((p) => p.connection === "live")) {
+          void publisher.flush();
+          void workLog.flush();
+        }
       },
       onBriefs: (projectId) => void service.refreshBriefs(projectId),
       onTeamChanged: () => void service.refresh(),
@@ -104,6 +109,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       onChat: (projectId) => void service.refreshChat(projectId),
       onChecklist: (projectId) => void service.refreshChecklist(projectId),
       onTree: (projectId) => void service.refreshTrees(projectId),
+      onWorkspace: (projectId) => service.workspaceChanged(projectId),
       onFriends: (presence) => service.setFriendsPresence(presence),
     });
     hub.setActive(activity.isActive());
@@ -208,6 +214,13 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     publish: (projectId, kind, payload, id) => (live ? live.publish(projectId, kind, payload, id) : Promise.reject(new Error("not_configured"))),
     onLocal: (_projectId, event) => workStore.apply(event),
   });
+  // Universal Workspace phase 4: the same work, durably and in order, for teammates who were offline
+  // (catch-up), plus the workspace version this computer's copy reached. No AI calls (work-log.ts).
+  const workLog = new WorkLogPublisher({
+    linkFor: (localProjectId) => service.sharedLinkFor(localProjectId),
+    append: (projectId, opId, kind, info) => service.appendWorkEvent(projectId, opId, kind, info),
+    permanent: (error) => /not_project_member|project_read_only|bad_work_event|PGRST202/.test(`${(error as { code?: string })?.code ?? ""} ${(error as Error)?.message ?? ""}`),
+  });
   // The user's own checklist change: publish each item whose version changed, so teammates re-read it.
   const checklistVersions = () => {
     const out = new Map<string, { projectId: string; version: number }>();
@@ -233,6 +246,12 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     rpc: (fn, args) => service.reservationRpc(fn, args),
     linkFor: (localProjectId) => service.linkFor(localProjectId),
     branchOf: (folder) => service.branchOf(folder),
+    onChange: () => void service.refreshBriefs(),
+  });
+  // Universal Workspace phase 5: shared tasks, claimed by each run before it starts (shared-tasks.ts).
+  const sharedTasks = new SharedTaskCoordinator({
+    rpc: (fn, args) => service.reservationRpc(fn, args),
+    linkFor: (localProjectId) => service.linkFor(localProjectId),
     onChange: () => void service.refreshBriefs(),
   });
   // Live Sync phase 3: the shared task register (planned and active tasks, overlap check before assignment).
@@ -277,6 +296,8 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     // Remote and managed workspaces (phase 3): each project's copy in the app's own data.
     workspaceDir: (sharedProjectId) => path.join(app.getPath("userData"), "workspaces", "remote", sharedProjectId),
     seedFolder: (localProjectId) => seedFolder(localProjectId),
+    workLogFile: path.join(dir(), "work-log.json"),
+    onWorkspaceVersion: (sharedProjectId, userId, version, files) => workLog.versionReached(sharedProjectId, userId, version, files),
     emit: (view) => {
       const window = getWindow();
       if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("teams:event", { view });
@@ -471,6 +492,53 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   ipcMain.handle("teams:workspace-push", (event, sharedProjectId: unknown) => {
     guard(event);
     return service.pushWorkspace(sharedProjectId);
+  });
+  // Phase 4: Sync now, choosing which version of a conflicting file stays, and the team's work log.
+  ipcMain.handle("teams:workspace-sync", (event, sharedProjectId: unknown) => {
+    guard(event);
+    return service.syncWorkspace(sharedProjectId);
+  });
+  ipcMain.handle("teams:workspace-resolve", (event, sharedProjectId: unknown, conflictId: unknown, choice: unknown) => {
+    guard(event);
+    return service.resolveWorkspaceConflict(sharedProjectId, conflictId, choice);
+  });
+  // Phase 6: projects created in 0rqestra Cloud or on a workspace server, workspace admins, shared
+  // version history, restore and backups.
+  ipcMain.handle("teams:create-workspace-project", (event, input: unknown) => {
+    guard(event);
+    return service.createWorkspaceProject(input);
+  });
+  ipcMain.handle("teams:workspace-admin", (event, sharedProjectId: unknown, userId: unknown, allowed: unknown) => {
+    guard(event);
+    return service.setWorkspaceAdmin(sharedProjectId, userId, allowed);
+  });
+  ipcMain.handle("teams:workspace-history", (event, sharedProjectId: unknown, rel: unknown) => {
+    guard(event);
+    return service.workspaceHistory(sharedProjectId, rel);
+  });
+  ipcMain.handle("teams:workspace-restore-file", (event, sharedProjectId: unknown, rel: unknown, version: unknown) => {
+    guard(event);
+    return service.restoreWorkspaceFile(sharedProjectId, rel, version);
+  });
+  ipcMain.handle("teams:workspace-restore-version", (event, sharedProjectId: unknown, version: unknown) => {
+    guard(event);
+    return service.restoreWorkspaceVersion(sharedProjectId, version);
+  });
+  ipcMain.handle("teams:workspace-backups", (event, sharedProjectId: unknown) => {
+    guard(event);
+    return service.workspaceBackups(sharedProjectId);
+  });
+  ipcMain.handle("teams:workspace-backup", (event, sharedProjectId: unknown) => {
+    guard(event);
+    return service.backupWorkspace(sharedProjectId);
+  });
+  ipcMain.handle("teams:workspace-restore-backup", (event, sharedProjectId: unknown, backupId: unknown) => {
+    guard(event);
+    return service.restoreWorkspaceBackup(sharedProjectId, backupId);
+  });
+  ipcMain.handle("teams:work-log", (event, sharedProjectId: unknown) => {
+    guard(event);
+    return service.catchUpWorkLog(sharedProjectId);
   });
   ipcMain.handle("teams:workspace-access", (event, sharedProjectId: unknown, userId: unknown, allowed: unknown) => {
     guard(event);
@@ -719,13 +787,27 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     live?.stop();
     // Release what this app holds; anything not released in time expires by itself.
     void coordinator.releaseAll();
+    void sharedTasks.releaseAll();
   });
   return {
     service,
     beforeStart: async (info, notify) => {
       // Shared projects start from the newest origin/<branch> when that overwrites nothing.
       await service.syncBeforeRun(info.localProjectId);
-      const gate = await coordinator.beforeStart(info, notify);
+      let gate = await coordinator.beforeStart(info, notify);
+      // Phase 5: the run's shared tasks are claimed (in dependency order, all or none) once its files are
+      // reserved. Every write then needs both: the task's claim and the path lease.
+      if (gate.kind === "granted") {
+        const lease = gate.guard;
+        const claimed = await sharedTasks.claimRun(info);
+        if (claimed.kind === "claimed") {
+          const claims = claimed.claims.withLease(lease);
+          gate = { kind: "granted", guard: { authorize: (paths: string[], taskId?: string) => claims.authorize(paths, taskId), release: async () => { await claims.release(); await lease.release(); } } };
+        } else if (claimed.kind !== "solo") {
+          await lease.release();
+          gate = claimed.kind === "refused" ? { kind: "conflict", conflicts: claimed.conflicts, message: claimed.message } : { kind: "unavailable", message: claimed.message };
+        }
+      }
       if (gate.kind === "granted") registry.markStarted(info.runId);
       if (gate.kind === "conflict" || gate.kind === "unavailable") {
         // The blocked Manager's tasks show as waiting in the register, and the start shows in the
@@ -746,10 +828,14 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       if (event.type === "run-finished") {
         const outcome = event.status === "done" ? "done" : event.status === "stopped" ? "stopped" : "failed";
         void registry.setStatusFor(info.localProjectId, info.runId, outcome).finally(() => coordinator.onRunFinished(info.runId));
+        void sharedTasks.onRunFinished(info.runId);
       }
+      // A task done finishes its shared-task claim at once, so teammates' tasks that need it may start.
+      if (event.type === "task") void sharedTasks.onTask(info.runId, event.taskId, event.status);
       // Live Sync phase 2: agent status and activity for teammates (never output: see team-service.ts).
       try {
         workPublisher.onRunEvent(info, event);
+        workLog.onRunEvent(info, event);
       } catch {
         /* live status never affects the run */
       }

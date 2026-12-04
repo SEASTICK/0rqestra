@@ -1,4 +1,5 @@
 import { readableFile } from "../pdf/pdf-text";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { safeRelativePath } from "./plan";
@@ -54,6 +55,22 @@ export function writeFiles(root: string, files: { path: string; content: string 
     fs.renameSync(temp, f.full);
   }
   return prepared.map((f) => ({ path: f.path, bytes: f.bytes }));
+}
+
+// The version (SHA-256 of the bytes) of each path as it is now, or null where there is no file. Used to
+// check, right before publishing an agent's answer, that nobody changed a file since the agent saw it.
+export function fileVersions(root: string, paths: string[]): Map<string, string | null> {
+  const out = new Map<string, string | null>();
+  for (const rel of paths) {
+    let version: string | null;
+    try {
+      version = crypto.createHash("sha256").update(fs.readFileSync(inside(root, rel))).digest("hex");
+    } catch {
+      version = null;
+    }
+    out.set(rel.toLowerCase(), version);
+  }
+  return out;
 }
 
 export function readFiles(root: string, paths: string[], maxChars: number): { path: string; content: string }[] {

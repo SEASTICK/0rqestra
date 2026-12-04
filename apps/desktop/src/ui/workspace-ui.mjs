@@ -101,3 +101,61 @@ export function usageWarning(usage) {
 }
 
 export const RETENTION_CHOICES = [7, 30, 90];
+
+// ---- Automatic sync (phase 4): its state in one line, conflicts, and the team's work log ----
+
+// { level: 'ok' | 'busy' | 'warn' | 'off', text } for a shared workspace's sync status.
+export function syncLine(status, ws) {
+  if (!status) return { level: 'busy', text: 'Getting the workspace ready…' };
+  const version = status.version != null ? ` · version ${status.version}` : '';
+  const waiting = status.pending ? ` · ${status.pending} change${status.pending === 1 ? '' : 's'} waiting to be sent` : '';
+  switch (status.phase) {
+    case 'syncing': return { level: 'busy', text: `Syncing…${version}` };
+    case 'host_unavailable': return { level: 'warn', text: `${ws?.kind === 'remote' ? "The owner's workspace server is unavailable." : 'The workspace is unavailable.'} Your changes stay on this computer and are sent when it is back${waiting}.` };
+    case 'offline': return { level: 'warn', text: `Offline. Your changes stay on this computer and are sent when the connection is back${waiting}.` };
+    case 'denied': return { level: 'off', text: status.message || 'Your access to this workspace has ended. Your copy on this computer is kept.' };
+    case 'error': return { level: 'warn', text: `Sync stopped: ${status.message || 'unknown problem'}. It is tried again automatically.` };
+    default: {
+      const conflicts = status.conflicts?.length ? ` · ${status.conflicts.length} file${status.conflicts.length === 1 ? '' : 's'} need${status.conflicts.length === 1 ? 's' : ''} your choice` : '';
+      return { level: status.conflicts?.length ? 'warn' : 'ok', text: `${status.readOnly ? 'Receiving changes (read only)' : 'In sync'}${version}${conflicts}${waiting}` };
+    }
+  }
+}
+
+export function conflictText(c, nameOf = (id) => id || 'a teammate') {
+  const who = nameOf(c.by);
+  if (c.kind === 'deleted_there') return `${who} removed it, and it changed here. Your version is kept.`;
+  if (c.kind === 'deleted_here') return `You removed it, and ${who} changed it. Their version is kept aside.`;
+  if (c.kind === 'stale_edit') return `Saved here over a newer version from a teammate (an editor still had the old file open), so it was not sent. Both versions are kept.`;
+  return `Changed here and by ${who}. Both versions are kept.`;
+}
+
+const ACTION_TEXT = { run_started: 'started', task_started: 'started', task_done: 'finished', task_failed: 'failed', task_blocked: 'is blocked on', task_stopped: 'stopped', run_done: 'finished', run_failed: 'failed', run_stopped: 'stopped' };
+const REVIEW_TEXT = { requested: 'review requested for', in_review: 'reviewing', approved: 'approved', changes_requested: 'asked for changes to', unverified: 'could not verify' };
+
+// One line of the team's work log, or null for entries not shown as lines (versions).
+export function workLine(entry, nameOf = (id) => id || 'A teammate') {
+  const i = entry?.info || {};
+  const who = nameOf(entry?.actor);
+  if (entry?.kind === 'agent.activity') return `${who}${i.agentName ? ` (${i.agentName})` : ''} ${ACTION_TEXT[i.action] || i.action} ${i.title}`;
+  if (entry?.kind === 'task.progress') return `${who}: ${i.title}, ${String(i.status).replace('_', ' ')} (${i.done} of ${i.total} done)`;
+  if (entry?.kind === 'review.status') return `${i.reviewer || who} ${REVIEW_TEXT[i.status] || i.status} ${i.title}`;
+  return null;
+}
+
+// Phase 6: the places a new project's files can live, for the workspace selector in New project.
+// A provider that cannot be used now is shown disabled with the reason. Deterministic for the same input.
+//   teams:  the Teams view status (signed_in, signed_out, unconfigured, …) or null when Teams is absent
+//   github: GitHub CLI status ({ installed, signedIn }) or null while it is being checked
+export function workspaceProviders({ teams = null, github = null } = {}) {
+  const account = teams === 'signed_in' ? null : teams === 'unconfigured' || teams === null ? 'This copy of 0rqestra is not connected to a 0rqestra server.' : 'Sign in to your 0rqestra account first.';
+  const gh = github === null ? null : !github.installed ? 'Install the GitHub CLI (gh) first.' : !github.signedIn ? 'Sign in to GitHub first.' : null;
+  return [
+    { id: 'new', label: 'Start from scratch', detail: 'Files stay in 0rqestra on this computer.', icon: 'spark', available: true, reason: null },
+    { id: 'folder', label: 'Local folder', detail: 'A folder on this computer.', icon: 'folder', available: true, reason: null },
+    { id: 'github', label: 'GitHub repository', detail: 'Clone one of your repositories.', icon: 'code', available: gh === null, reason: gh },
+    { id: 'remote', label: 'Remote server', detail: 'A workspace server you run (https). Invited friends get the files automatically.', icon: 'tree', available: account === null, reason: account },
+    { id: 'cloud', label: '0rqestra Cloud', detail: 'Stored for your team in 0rqestra Cloud. Invited friends get the files automatically.', icon: 'upload', available: account === null, reason: account },
+    { id: 'network', label: 'Network storage', detail: 'A mounted network share (SMB, NFS or WebDAV).', icon: 'folder', available: true, reason: null },
+  ];
+}
