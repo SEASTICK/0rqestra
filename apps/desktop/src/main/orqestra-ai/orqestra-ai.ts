@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import type { Attachment } from "../attachments";
 import { cleanError, MODEL_ID, promptFor, usageOf, type FetchLike } from "../connections/openai-compatible";
+import { openAIClient } from "../tool-engine/clients";
+import { directWork } from "../tool-engine/direct";
+import { approve } from "../tool-engine/approvals";
 import { EventQueue, type ChatEvent, type ChatHandle, type ChatRequest, type ConnectionAdapters, type ConnectionId, type FailureReason, type ProviderAdapter, type ProviderStatus, type Usage } from "../providers/types";
 
 // Orqestra AI in the customer app: AI paid from the person's Orqestra credits, through Orqestra's gateway (the Edge
@@ -159,6 +162,7 @@ export function messageContent(prompt: string, attachments: Attachment[], read: 
 export class OrqestraAI {
   private models: string[] = [];
   private abilities = new Map<string, ModelAbilities>();
+  private prices = new Map<string, number>();
   private state: AIState = "checking";
   private checkedAt = 0;
   private checking: Promise<void> | null = null;
@@ -182,10 +186,11 @@ export class OrqestraAI {
   }
 
   private async check(): Promise<void> {
-    const set = (state: AIState, models: string[] = [], abilities = new Map<string, ModelAbilities>()) => {
+    const set = (state: AIState, models: string[] = [], abilities = new Map<string, ModelAbilities>(), prices = new Map<string, number>()) => {
       this.state = state;
       this.models = models;
       this.abilities = abilities;
+      this.prices = prices;
       this.checkedAt = this.now();
     };
     const backend = this.deps.backend();
@@ -202,9 +207,15 @@ export class OrqestraAI {
       if (!res.ok) return set(res.status >= 500 && res.status !== 503 ? "unreachable" : "not_enabled");
       const list = (JSON.parse(text) as { data?: { id?: unknown; orqestra?: unknown }[] }).data ?? [];
       const abilities = new Map<string, ModelAbilities>();
-      for (const m of list) if (typeof m?.id === "string" && MODEL_ID.test(m.id) && abilities.size < 100) abilities.set(m.id, abilitiesOf(m.orqestra));
+      const prices = new Map<string, number>();
+      for (const m of list) {
+        if (typeof m?.id !== "string" || !MODEL_ID.test(m.id) || abilities.size >= 100) continue;
+        abilities.set(m.id, abilitiesOf(m.orqestra));
+        const price = (m.orqestra as { output_per_million?: unknown } | undefined)?.output_per_million;
+        if (typeof price === "number" && Number.isFinite(price) && price >= 0) prices.set(m.id, price);
+      }
       const ids = [...abilities.keys()];
-      set(ids.length ? "ready" : "not_enabled", ids, abilities);
+      set(ids.length ? "ready" : "not_enabled", ids, abilities, prices);
     } catch {
       set("unreachable");
     } finally {
@@ -227,8 +238,8 @@ export class OrqestraAI {
   }
 
   // The models offered with what each can do, for the router.
-  offered(): { id: string; abilities: ModelAbilities }[] {
-    return this.models.map((id) => ({ id, abilities: this.abilitiesFor(id) }));
+  offered(): { id: string; abilities: ModelAbilities; outputPrice: number | null }[] {
+    return this.models.map((id) => ({ id, abilities: this.abilitiesFor(id), outputPrice: this.prices.get(id) ?? null }));
   }
 
   status(): ProviderStatus {
@@ -263,6 +274,7 @@ export class OrqestraAI {
   }
 
   chat(request: ChatRequest): ChatHandle {
+    if (request.workFolder) return this.direct(request);
     const queue = new EventQueue<ChatEvent>();
     const abort = new AbortController();
     const control = { stopped: false };
@@ -274,6 +286,35 @@ export class OrqestraAI {
         abort.abort();
       },
     };
+  }
+
+  // Work directly in the project folder with the Tool Engine, through the gateway: every model turn is paid from the
+  // person's credits, recorded per agent and task, and the run stops at its own budget (DEFAULT_LIMITS).
+  private direct(request: ChatRequest): ChatHandle {
+    const queue = new EventQueue<ChatEvent>();
+    let inner: ChatHandle | null = null;
+    let stopped = false;
+    void (async () => {
+      const fail = (reason: FailureReason, message: string) => { queue.push({ type: "failed", reason, message, text: "" }); queue.end(); };
+      await this.refresh();
+      const backend = this.deps.backend();
+      if (!backend) return fail("not_installed", PROBLEMS.no_backend);
+      if (this.state !== "ready") return fail(this.state === "signed_out" ? "not_signed_in" : "provider_error", PROBLEMS[this.state]);
+      const models = this.offered().filter((m) => m.abilities.tools);
+      if (!models.length) return fail("provider_error", "None of Orqestra AI's models can use tools yet, so it cannot work directly in files.");
+      const client = openAIClient({
+        name: ORQESTRA_AI_NAME, url: `${gatewayUrl(backend)}/chat/completions`, fetch: this.fetchImpl, metadata: true,
+        headers: async () => {
+          const token = await this.deps.token();
+          return token ? { authorization: `Bearer ${token}`, apikey: backend.publishableKey } : { apikey: backend.publishableKey };
+        },
+      });
+      if (stopped) { queue.push({ type: "cancelled", text: "" }); queue.end(); return; }
+      inner = directWork(request, { client, models, approve });
+      for await (const event of inner.events) queue.push(event);
+      queue.end();
+    })();
+    return { events: queue, stop: () => { stopped = true; inner?.stop(); } };
   }
 
   private async run(request: ChatRequest, queue: EventQueue<ChatEvent>, abort: AbortController, control: { stopped: boolean }): Promise<void> {

@@ -57,6 +57,8 @@ Orqestra AI is part of the customer app only (flavor `commercial`); Orqestra Dev
   model choice and team routing use it like any AI. Its models are the ones the gateway lists (`GET …/models`).
 - Every request uses the person's Orqestra sign-in, fetched fresh; nothing extra is stored. The answer streams in.
   Stop aborts the request, and the gateway charges only what was written.
+- **Work directly** works with Orqestra AI too: the Tool Engine (docs/tool-engine.md) lets its models read, write and
+  test in the project folder with several agents, each turn paid from the credits and recorded per agent and task.
 - The chat's **Auto** uses it when no subscription tool is connected. **Set up the team** gives it to the agents
   (per-use API keys are still never given to agents automatically).
 - **AI & Billing** shows its state (Sign in, Not on yet, Offline, On) and, when on, the credits left this month,

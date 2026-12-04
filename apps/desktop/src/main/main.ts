@@ -1,6 +1,6 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, ipcMain, Menu, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, nextZoom, ZOOM_MAX, ZOOM_MIN, zoomShortcut, type SenderInfo } from "./security";
 import { runSmoke } from "./smoke";
 import { registerNotificationIpc } from "./notifications-ipc";
@@ -14,6 +14,8 @@ import { registerAccountsIpc } from "./accounts/accounts-ipc";
 import { registerTeamsIpc, setCheckoutGrant, setProjectFolders, setSeedFolder, type TeamsWiring } from "./teams/teams-ipc";
 import { OrqestraAI, withOrqestraAI } from "./orqestra-ai/orqestra-ai";
 import { registerOrqestraAIIpc } from "./orqestra-ai/orqestra-ai-ipc";
+import { setApprover } from "./tool-engine/approvals";
+import type { ApprovalRequest } from "./tool-engine/permissions";
 import { DEV_BACKEND_HOSTS } from "./teams/teams-config";
 import { registerCanvasIpc } from "./canvas/canvas-ipc";
 import { Workspaces, useWorkspaces } from "./workspace";
@@ -158,6 +160,23 @@ registerAccountsIpc(isFromMainWindow, () => mainWindow, providerAdapters, () => 
 const teams = registerTeamsIpc(isFromMainWindow, () => mainWindow, { refuseHosts: FLAVOR.flavor === "commercial" ? DEV_BACKEND_HOSTS : [] });
 teamsWiring = teams;
 registerOrqestraAIIpc(isFromMainWindow, orqestraAI, () => chatService.invalidate());
+
+// The Tool Engine's questions (install packages, push, read a page on another site, delete a file): one at a time, in
+// a dialog where the default is no. Without a window the answer is no.
+let approvals: Promise<unknown> = Promise.resolve();
+setApprover((request: ApprovalRequest) => {
+  const ask = approvals.then(async () => {
+    const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+    if (!window) return false;
+    const r = await dialog.showMessageBox(window, {
+      type: "question", buttons: ["Allow", "Don't allow"], defaultId: 1, cancelId: 1, noLink: true, title: "Orqestra",
+      message: request.title, detail: `${request.detail.slice(0, 1500)}\n\nThe agent waits for your answer. Allow it only if you expected it.`,
+    });
+    return r.response === 0;
+  });
+  approvals = ask.catch(() => false);
+  return ask.catch(() => false);
+});
 registerSandboxIpc(isFromMainWindow, () => mainWindow);
 // What teammates do now, and the code this project works on (Computer access), for the Manager and the Planner.
 teamNow = (projectId) => [teams.service.teamNow(projectId), accessService()?.overview(projectId) ?? null].filter(Boolean).join("\n\n") || null;

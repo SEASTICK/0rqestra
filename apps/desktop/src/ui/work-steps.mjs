@@ -2,7 +2,7 @@
 // The chat shows them like Claude Code does: the prose as text, and each run of steps folded into one
 // line ("Ran 3 commands, edited 2 files ›") that opens to the list. Pure, so it is unit-tested.
 
-const VERBS = ['Ran', 'Read', 'Edited', 'Wrote', 'Looked for', 'Searched for', 'Opened', 'Browsed'];
+const VERBS = ['Ran', 'Read', 'Edited', 'Wrote', 'Deleted', 'Looked for', 'Searched for', 'Opened', 'Browsed'];
 const STEP = new RegExp(`^› (${VERBS.join('|')})(?: (.*))?$`);
 // Older replies put several steps on one line: "› Ran a › Read b".
 const INLINE = new RegExp(`\\s*› (?=(?:${VERBS.join('|')})\\b)`, 'g');
@@ -34,7 +34,8 @@ export function splitSteps(text) {
     const m = STEP.exec(line.trim());
     if (m) {
       flushProse();
-      steps.push({ verb: m[1], detail: (m[2] || '').replace(/^`|`$/g, '').replace(/`, `/g, ', ') });
+      // "› Wrote `a.ts` · Builder 1": a step by one agent of several (the Tool Engine).
+      steps.push({ verb: m[1], detail: (m[2] || '').replace(/^`|`$/g, '').replace(/`, `/g, ', ').replace(/` · /g, ' · ') });
     } else if (!line.trim() && steps.length) {
       // a blank line between steps keeps them in one group
     } else {
@@ -47,7 +48,7 @@ export function splitSteps(text) {
   return segments;
 }
 
-const KIND = { Ran: 'command', Read: 'read', 'Looked for': 'search', 'Searched for': 'search', Edited: 'edit', Wrote: 'edit', Opened: 'browse', Browsed: 'browse' };
+const KIND = { Ran: 'command', Read: 'read', 'Looked for': 'search', 'Searched for': 'search', Edited: 'edit', Wrote: 'edit', Deleted: 'edit', Opened: 'browse', Browsed: 'browse' };
 
 // "Ran 3 commands, read 2 files, edited 1 file"
 export function stepsLabel(steps) {

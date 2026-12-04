@@ -208,7 +208,7 @@ describe("Orqestra AI chat", () => {
       { type: "image_url", image_url: { url: `data:image/png;base64,${Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64")}` } },
       { type: "file", file: { filename: "b.pdf", file_data: `data:application/pdf;base64,${Buffer.from("%PDF-1.4 test").toString("base64")}` } },
     ]);
-    expect(ai.offered()).toEqual([{ id: "claude-x", abilities: { tools: true, vision: true, pdf: true, reasoning: false } }, { id: "gpt-x", abilities: { tools: false, vision: false, pdf: false, reasoning: false } }]);
+    expect(ai.offered()).toEqual([{ id: "claude-x", abilities: { tools: true, vision: true, pdf: true, reasoning: false }, outputPrice: null }, { id: "gpt-x", abilities: { tools: false, vision: false, pdf: false, reasoning: false }, outputPrice: null }]);
     fs.rmSync(dir, { recursive: true, force: true });
   });
   it("turns a shared project's used-up budget into plain words", () => {

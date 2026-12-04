@@ -2,6 +2,9 @@ import { buildPrompt } from "../providers/history";
 import { withTextFiles } from "../attachments";
 import { EventQueue, type ChatEvent, type ChatHandle, type ChatRequest, type FailureReason, type ProviderAdapter, type ProviderStatus, type ToolId, type Usage } from "../providers/types";
 import type { Wire } from "./catalog";
+import { anthropicClient, openAIClient } from "../tool-engine/clients";
+import { directWork } from "../tool-engine/direct";
+import { approve } from "../tool-engine/approvals";
 
 // One adapter for every provider that speaks the OpenAI API (Chat Completions, or Responses for Perplexity):
 // API providers and the user's own LLM. It sends one text request, the same prompt the CLI tools get, and
@@ -187,6 +190,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
   }
 
   chat(request: ChatRequest): ChatHandle {
+    if (request.workFolder) return this.direct(request);
     const queue = new EventQueue<ChatEvent>();
     const abort = new AbortController();
     const control = { stopped: false };
@@ -198,6 +202,30 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         abort.abort();
       },
     };
+  }
+
+  // Work directly in the project folder with the Tool Engine (tool-engine/), with this connection's own key. Only the
+  // Chat Completions wire takes tools; Anthropic's own API is spoken natively.
+  private direct(request: ChatRequest): ChatHandle {
+    const status = this.options.status();
+    const endpoint = this.options.endpoint();
+    const failed = (message: string, reason: FailureReason = "provider_error"): ChatHandle => {
+      const queue = new EventQueue<ChatEvent>();
+      queue.push({ type: "failed", reason, message, text: "" });
+      queue.end();
+      return { events: queue, stop: () => {} };
+    };
+    if (!status.signedIn) return failed(status.problem ?? "This connection needs a key. Add it under Add AI.", "not_signed_in");
+    if (endpoint.wire !== "chat") return failed(`${status.name} cannot use tools here, so it cannot work directly in files. Turn off Work directly, or choose another AI.`);
+    const models = status.models.filter((m) => MODEL_ID.test(m.id)).map((m) => ({ id: m.id, abilities: { tools: true, vision: false, pdf: false, reasoning: m.efforts.length > 0 }, outputPrice: null }));
+    if (!models.length) return failed("This connection has no model. Choose one under Add AI.");
+    const fetchImpl = this.options.fetch ?? (fetch as unknown as FetchLike);
+    const anthropic = (() => { try { return new URL(endpoint.baseUrl).hostname === "api.anthropic.com"; } catch { return false; } })();
+    const client = anthropic && endpoint.key
+      ? anthropicClient({ key: async () => endpoint.key!, fetch: fetchImpl, url: `${endpoint.baseUrl.replace(/\/v1$/, "")}/v1/messages` })
+      : openAIClient({ name: status.name, url: `${endpoint.baseUrl}/chat/completions`, headers: async () => (endpoint.key ? { authorization: `Bearer ${endpoint.key}` } : {}), fetch: fetchImpl });
+    const fallback = status.models.find((m) => m.isDefault)?.id ?? models[0]!.id;
+    return directWork({ ...request, model: request.model && request.model !== "auto" && request.model !== "default" ? request.model : fallback }, { client, models, approve, limits: { maxMicros: null } });
   }
 
   private async run(request: ChatRequest, queue: EventQueue<ChatEvent>, abort: AbortController, control: { stopped: boolean }): Promise<void> {

@@ -337,6 +337,32 @@ describe("Auto picks the tool", () => {
     expect(events[0]).toEqual({ type: "routed", provider: "conn_orqestraai", model: "claude-haiku-x", reason: "Orqestra AI answers." });
     expect(used).toEqual(["orqestra:claude-haiku-x"]);
   });
+
+  it("Work directly with Auto and no subscription tool: Orqestra AI works in the folder with the Tool Engine", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { execFileSync } = await import("node:child_process");
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "orq-engine-direct-"));
+    execFileSync("git", ["init", "-q", repo]);
+    const seen: { workFolder?: string; workCommands?: boolean; model: string | null }[] = [];
+    const off = (id: "claude" | "codex") => ({ id, status: async () => ({ provider: id, name: id, installed: false, version: null, signedIn: false, plan: null, subscription: false, models: [], limits: [], problem: "not offered" }), chat: () => { throw new Error("must not start"); } });
+    const builtIn = { id: "conn_orqestraai", status: async () => ({ provider: "conn_orqestraai", name: "Orqestra AI", installed: true, version: null, signedIn: true, plan: null, subscription: true, billing: "orqestra", models: [{ id: "claude-sonnet-x", isDefault: true }], limits: [], problem: null }), chat: (r: { workFolder?: string; workCommands?: boolean; model: string | null }) => {
+      seen.push(r);
+      fs.writeFileSync(path.join(repo, "app.js"), "ok");
+      return { events: (async function* () { yield { type: "delta", text: "› Wrote `app.js`\n" }; yield { type: "completed", text: "Built it.", usage: null, limits: [] }; })(), stop() {} };
+    } };
+    const connections = { adapter: (id: string) => (id === "conn_orqestraai" ? builtIn : null), statuses: async () => [await builtIn.status()] };
+    const { ChatService } = await import("./chat-service.js");
+    const service = new ChatService({ claude: off("claude"), codex: off("codex"), connections } as never, () => "/tmp", Date.now, () => null, () => null, (id) => (id === valid.projectId ? repo : null));
+    await service.providers(true);
+    const events: { type: string; text?: string; provider?: string; reason?: string }[] = [];
+    await new Promise<void>((resolve) => service.start({ ...valid, provider: "auto", model: "auto", text: "Bygg en app", direct: true, directCommands: true }, (_id, e) => { events.push(e as never); if (e.type === "completed") resolve(); }));
+    expect(events[0]).toMatchObject({ type: "routed", provider: "conn_orqestraai", reason: expect.stringContaining("with Orqestra's tools and runs commands there") });
+    expect(seen).toEqual([expect.objectContaining({ workFolder: repo, workCommands: true, model: null })]);
+    expect(events.at(-1)!.text).toMatch(/Built it\.\n\nChanged in .+ \(not committed\):\n- app\.js \(new\)/);
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
 });
 
 

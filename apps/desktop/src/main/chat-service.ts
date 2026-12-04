@@ -245,6 +245,9 @@ export class ChatService {
         ? directTool(ready, Boolean(this.statusCache), left, Boolean(payload.directCommands) && !payload.directBrowser)
         : payload.provider === "claude" ? { provider: "claude" } : payload.provider === "codex" && payload.directCommands ? { provider: "codex" } : null;
       if (directChoice) return this.startDirect(payload, attachments, ready, emit);
+      // An API model works directly with the Tool Engine: the connection the person picked, or with Auto, Orqestra AI.
+      const engineTool = isConnectionId(payload.provider) ? payload.provider : payload.provider === AUTO ? builtIn : null;
+      if (engineTool) return this.startEngine(payload, attachments, engineTool, emit);
       // Fall back to the chat without granting command or browser permissions or changing the person's AI.
       chatFallback = payload.provider === "codex" ? "Answering in chat: enable Run commands in Environment for Codex to change files." : "Answering in chat: no available AI can work directly with the current permissions.";
       payload.direct = false;
@@ -303,6 +306,44 @@ export class ChatService {
       } finally {
         this.running.delete(payload.requestId);
         // Limits and sign-in can change with every reply; read them fresh next time.
+        this.statusCache = null;
+      }
+    })();
+    return payload.requestId;
+  }
+
+  // Work directly with the Tool Engine (tool-engine/): an API model, with Orqestra's own tools, in the project's folder.
+  // Commands run only with Run commands on; installing, pushing and the network are asked one at a time.
+  private startEngine(payload: SendPayload, attachments: Attachment[], tool: ToolId, emit: Emit): string {
+    let folder: string | null;
+    try {
+      folder = this.workFolderFor(payload.projectId);
+    } catch {
+      folder = null;
+    }
+    if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Manage and allow changes for the project's folder.");
+    const model = payload.provider === tool && payload.model !== AUTO ? payload.model : null;
+    emit(payload.requestId, { type: "routed", provider: tool, model, reason: `works directly in ${path.basename(folder)} with Orqestra's tools${payload.directCommands ? " and runs commands there" : ""}` });
+    const handle = adapterOf(this.adapters, tool).chat({
+      provider: tool, model, effort: null, history: payload.history, text: payload.text, cwd: this.cwd(), workFolder: folder,
+      ...(payload.directCommands ? { workCommands: true } : {}), ...(payload.directBrowser ? { workBrowser: true } : {}),
+      ...(attachments.length ? { attachments } : {}), ...(payload.memory?.length ? { memory: payload.memory } : {}),
+    });
+    this.running.set(payload.requestId, { projectId: payload.projectId, handle });
+    const root = folder;
+    void (async () => {
+      try {
+        for await (const event of handle.events) {
+          if (event.type === "completed" || event.type === "cancelled" || event.type === "failed") {
+            const changed = await changedFiles(root);
+            if (changed) emit(payload.requestId, { type: "delta", text: `\n\n${changed}` });
+            emit(payload.requestId, { ...event, text: `${event.text}${changed ? `\n\n${changed}` : ""}` });
+          } else emit(payload.requestId, event);
+        }
+      } catch (error) {
+        emit(payload.requestId, { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" });
+      } finally {
+        this.running.delete(payload.requestId);
         this.statusCache = null;
       }
     })();
