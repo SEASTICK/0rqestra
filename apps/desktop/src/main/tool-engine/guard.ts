@@ -20,22 +20,6 @@ export function isSecretPath(rel: string): boolean {
   return SECRET_NAME.test(name) && !SAFE_ENV.test(name);
 }
 
-// An absolute path with its nearest existing parent replaced by that parent's real path.
-function realParent(full: string): string {
-  let dir = full;
-  const rest: string[] = [];
-  for (;;) {
-    try {
-      return path.join(fs.realpathSync.native(dir), ...rest.reverse());
-    } catch {
-      const up = path.dirname(dir);
-      if (up === dir) return full;
-      rest.push(path.basename(dir));
-      dir = up;
-    }
-  }
-}
-
 export class GuardError extends Error {}
 
 export class WorkspaceGuard {
@@ -57,15 +41,13 @@ export class WorkspaceGuard {
   relative(input: unknown): string {
     if (typeof input !== "string" || input.length > 500 || input.includes("\0")) throw new GuardError("A path must be a short text.");
     const raw = input.trim().replace(/\\/g, "/");
-    const absolute = path.isAbsolute(raw) || /^[A-Za-z]:\//.test(raw);
-    let full = absolute ? path.resolve(raw) : path.resolve(this.root, raw || ".");
-    const outside = (r: string) => r === ".." || r.startsWith(`..${path.sep}`) || path.isAbsolute(r);
-    // Another spelling of the folder (macOS /var for /private/var, a Windows short name like RUNNER~1): compare the
-    // real path of the nearest existing parent instead. Links inside the folder are checked afterwards as usual.
-    if (absolute && outside(path.relative(this.root, full))) full = realParent(full);
+    let full = path.isAbsolute(raw) || /^[A-Za-z]:\//.test(raw) ? path.resolve(raw) : path.resolve(this.root, raw || ".");
+    // macOS /var -> /private/var and Windows short paths (RUNNER~1) can name the same folder
+    // with a different spelling. Canonicalize existing targets before comparing to the real root.
+    try { full = fs.realpathSync.native(full); } catch { /* a new file can still be resolved lexically */ }
     const rel = path.relative(this.root, full);
     if (rel === "") return "";
-    if (outside(rel)) throw new GuardError(`${input} is outside the project folder.`);
+    if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new GuardError(`${input} is outside the project folder.`);
     return rel.split(path.sep).join("/");
   }
 

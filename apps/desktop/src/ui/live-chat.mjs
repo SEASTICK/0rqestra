@@ -38,8 +38,7 @@ export function saveTarget(storage, target) {
 
 // What will actually answer: the chosen tool if it is ready, with the chosen model if it still
 // exists (otherwise the tool's default), and the chosen effort only if that model supports it.
-// conn_orqestraai: Orqestra AI in the customer app (main/orqestra-ai), a built-in connection with a fixed id.
-export const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', kimi: 'Kimi', conn_orqestraai: 'Orqestra AI' };
+export const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', kimi: 'Kimi' };
 
 export function effectiveTarget(target, statuses) {
   const ready = readyProviders(statuses);
@@ -152,8 +151,8 @@ export function usageLine(message) {
 }
 
 export const FAILURE_HELP = {
-  not_installed: 'Install the tool and sign in. AI & Billing shows how.',
-  not_signed_in: 'Sign in to the tool in a terminal, then try again. AI & Billing shows how.',
+  not_installed: 'Install the tool and sign in. AI accounts shows how.',
+  not_signed_in: 'Sign in to the tool in a terminal, then try again. AI accounts shows how.',
   not_subscription: 'The tool is signed in with an API key. 0rqestra only uses subscriptions, so nothing was sent.',
   usage_limit: "Your plan's usage limit is reached. It resets after a while, or choose another tool below.",
   timeout: 'No answer in time. Try again.',
@@ -193,7 +192,7 @@ export function runProblem(run, statuses, savedName = '') {
     return null;
   }
   if (!status) return null; // Still checking the subscription tools.
-  if (!status.installed || !status.subscription) return `${name} is not connected right now. Sign in under AI & Billing, or choose another AI for this agent.`;
+  if (!status.installed || !status.subscription) return `${name} is not connected right now. Sign in under AI accounts, or choose another AI for this agent.`;
   return null;
 }
 
@@ -530,9 +529,7 @@ export function teamTools(statuses) {
 }
 
 export function autoTeam(graph, statuses) {
-  // Tools not in TOOL_ORDER (Orqestra AI) come after the subscription tools, not before them (indexOf is -1).
-  const rank = (s) => (TOOL_ORDER.includes(s.provider) ? TOOL_ORDER.indexOf(s.provider) : TOOL_ORDER.length);
-  const ready = teamTools(statuses).sort((a, b) => rank(a) - rank(b));
+  const ready = teamTools(statuses).sort((a, b) => TOOL_ORDER.indexOf(a.provider) - TOOL_ORDER.indexOf(b.provider));
   if (!ready.length) return { graph, changed: [] };
   const changed = [];
   const seen = {};
@@ -556,9 +553,7 @@ export function usesOneTool(graph, statuses) {
 }
 
 export function mixTeam(graph, statuses) {
-  // Tools not in TOOL_ORDER (Orqestra AI) come after the subscription tools, not before them (indexOf is -1).
-  const rank = (s) => (TOOL_ORDER.includes(s.provider) ? TOOL_ORDER.indexOf(s.provider) : TOOL_ORDER.length);
-  const ready = teamTools(statuses).sort((a, b) => rank(a) - rank(b));
+  const ready = teamTools(statuses).sort((a, b) => TOOL_ORDER.indexOf(a.provider) - TOOL_ORDER.indexOf(b.provider));
   if (ready.length < 2) return { graph, changed: [] };
   const changed = [];
   const seen = {};
