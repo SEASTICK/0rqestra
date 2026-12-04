@@ -170,23 +170,24 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
 // A written report as a page, like a Word document on screen, filling in while the team writes it.
 function DocumentPreview({ product, doc, nameOf, Icon, onTree, onClose, onOpenFolder, onReload }) {
   const [saved, setSaved] = useState(null);
+  const original = /\.(pdf|docx)$/i.test(product.entry);
   const words = doc?.text ? doc.text.replace(/[#*_`>|-]/g, ' ').split(/\s+/).filter(Boolean).length : 0;
   return <section className="tree-panel preview-panel doc-preview" aria-label={`Document ${product.name}`}>
     <div className="panel-header">
       <div className="tree-panel-title"><Icon name="edit" size={17} /><strong>{product.name}</strong><span className={`count-label ${product.building ? 'preview-live' : ''}`}>{product.building ? 'Writing · live' : doc?.text ? `${words} words` : 'Not written yet'}</span></div>
       <div className="inline-actions">
-        {doc?.text && <OpenAs source={{ projectId: product.projectId, document: product.entry }} notify={setSaved} />}
+        {original ? <button type="button" className="button" onClick={() => window.orqestra?.team?.openDocument?.(product.projectId, product.entry).catch(e => setSaved(String(e?.message || e)))}>Open original {product.entry.toLowerCase().endsWith('.pdf') ? 'PDF' : 'Word file'}</button> : doc?.text && <OpenAs source={{ projectId: product.projectId, document: product.entry }} notify={setSaved} />}
         <button className="icon-button" title="Reload" aria-label="Reload the document" onClick={onReload}><Icon name="refresh" size={15} /></button>
         <button className="icon-button" title="Open project folder" aria-label="Open project folder" onClick={onOpenFolder}><Icon name="folder" size={15} /></button>
         <button className="icon-button" title="Back to the team tree" aria-label="Back to the team tree" onClick={onTree}><Icon name="tree" size={15} /></button>
         <button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button>
       </div>
     </div>
-    <div className="doc-stage">
+    <div className="doc-stage" data-gallery-scope>{original && <p className="settings-note">Text preview · Open the original file for its layout, figures and equations.</p>}
       {doc?.text ? <article className="doc-page"><MarkdownImages.Provider value={{ projectId: product.projectId, base: product.entry.includes('/') ? product.entry.slice(0, product.entry.lastIndexOf('/')) : '' }}><Markdown text={doc.text} /></MarkdownImages.Provider>{product.building && <span className="live-caret" aria-hidden="true" />}</article>
         : <div className="preview-empty"><Icon name="edit" size={22} /><strong>{product.building ? 'The team is writing this.' : 'Nothing written yet.'}</strong></div>}
     </div>
     {saved && <div className="doc-saved" role="status">{saved}</div>}
-    <div className="tree-footer"><span><span className="status-dot" />{product.agents?.length ? `Written by ${product.agents.map(nameOf).join(', ')}` : product.entry}</span><span>Open in Word, PDF or Google Docs</span></div>
+    <div className="tree-footer"><span><span className="status-dot" />{product.agents?.length ? `Written by ${product.agents.map(nameOf).join(', ')}` : product.entry}</span><span>{original ? product.entry : 'Open in Word, PDF or Google Docs'}</span></div>
   </section>;
 }

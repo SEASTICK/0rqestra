@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { app, dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { readableFile } from "../pdf/pdf-text";
 import { markdownToDocx } from "../docs/docx";
 import type { AdapterSet } from "../providers/types";
 import type { Plan } from "./plan";
@@ -138,13 +139,19 @@ export function registerTeamIpc(
   const documentFile = (projectId: unknown, rel: unknown) => {
     if (typeof projectId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(projectId)) throw new Error("Unknown project.");
     const file = safeRelativePath(rel);
-    if (!file || !/\.md$/i.test(file)) throw new Error("Not a document in the project.");
+    if (!file || !/\.(md|pdf|docx)$/i.test(file)) throw new Error("Not a document in the project.");
     const root = workspaceDir(base(), projectId, "preview");
     const full = inside(root, file);
     const st = fs.statSync(full);
-    if (st.size > 3_000_000) throw new Error("The document is too large to show.");
-    return { file, full, text: fs.readFileSync(full, "utf8"), updatedAt: Math.round(st.mtimeMs) };
+    if (st.size > (/\.md$/i.test(file) ? 3_000_000 : 20_000_000)) throw new Error("The document is too large to show.");
+    return { file, full, text: /\.md$/i.test(file) ? fs.readFileSync(full, "utf8") : readableFile(fs.readFileSync(full), file), updatedAt: Math.round(st.mtimeMs) };
   };
+  ipcMain.handle("team:open-document", async (event, projectId: unknown, rel: unknown) => {
+    guard(event);
+    const d = documentFile(projectId, rel);
+    const error = await shell.openPath(d.full);
+    if (error) throw new Error(error);
+  });
   ipcMain.handle("team:read-document", (event, projectId: unknown, rel: unknown) => {
     guard(event);
     try {

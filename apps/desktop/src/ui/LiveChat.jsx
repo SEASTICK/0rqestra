@@ -1,12 +1,13 @@
 // The parts of the real chat that are shown: the choice of tool, model and effort under the
 // message box, and a reply from a real model while it is written and after.
 import React, { useEffect, useRef, useState } from 'react';
+import { GalleryImage } from './ImageGallery.jsx';
 import { Working } from './Activity.jsx';
 import { Markdown, MarkdownImages } from './Markdown.jsx';
 import { OpenAs, looksLikeDocument } from './OpenAs.jsx';
 import { stripNotes } from './markdown.mjs';
 import { changesLabel, liveLabel, splitSteps, stepImages, stepsLabel } from './work-steps.mjs';
-import { parseRemember } from './live-chat.mjs';
+import { parseRemember, quotaNotice, withoutQuotaError } from './live-chat.mjs';
 import { answersFor, parsePlan, parsePlanRequest, parseQuestion, readyProviders, usageLine, visibleText } from './live-chat.mjs';
 
 // Who answers, as a menu like the model menus of Claude and ChatGPT: Auto or one tool, then the level
@@ -74,7 +75,7 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts }) {
 }
 
 // A picture from the project folder (a screenshot the tool took or looked at): small in the chat, big on click.
-function WorkImage({ projectId, path, onOpen }) {
+function WorkImage({ projectId, path }) {
   const [src, setSrc] = useState(null);
   useEffect(() => {
     let live = true;
@@ -82,31 +83,12 @@ function WorkImage({ projectId, path, onOpen }) {
     return () => { live = false; };
   }, [projectId, path]);
   if (!src) return null;
-  return <button type="button" className="work-thumb" title={path} aria-label={`Show ${path}`} onClick={(e) => { e.preventDefault(); onOpen(path); }}><img src={src} alt="" /></button>;
-}
-
-function WorkLightbox({ projectId, path, onClose }) {
-  const [src, setSrc] = useState(null);
-  useEffect(() => {
-    let live = true;
-    window.orqestra?.chat?.workImage?.(projectId, path, true).then((url) => { if (live) setSrc(url || null); }).catch(() => {});
-    const key = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', key);
-    return () => { live = false; window.removeEventListener('keydown', key); };
-  }, [projectId, path]);
-  return <div className="lightbox" role="dialog" aria-label={path} onClick={onClose}>
-    {src ? <img src={src} alt={path} onClick={(e) => e.stopPropagation()} /> : <p>Loading…</p>}
-    <div className="lightbox-bar"><span>{path}</span><button type="button" aria-label="Close the picture" onClick={onClose}>×</button></div>
-  </div>;
+  return <GalleryImage className="work-thumb" item={{ kind: 'work', projectId, path, name: path }} src={src}/>;
 }
 
 function Thumbs({ projectId, paths }) {
-  const [open, setOpen] = useState(null);
   if (!projectId || !paths.length) return null;
-  return <>
-    <span className="work-thumbs">{paths.map((p) => <WorkImage key={p} projectId={projectId} path={p} onOpen={setOpen} />)}</span>
-    {open && <WorkLightbox projectId={projectId} path={open} onClose={() => setOpen(null)} />}
-  </>;
+  return <span className="work-thumbs">{paths.map(p => <WorkImage key={p} projectId={projectId} path={p}/>)}</span>;
 }
 
 // One run of steps: a quiet line that opens to the list of what it ran, read and changed, with its pictures.
@@ -140,7 +122,35 @@ function WorkChanges({ changes, projectId }) {
   );
 }
 
-export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, onShare, onContinueTeam, projectId, notify, who: whoGiven = 'Manager' }) {
+function QuotaCard({ notice, Icon, onRetry, onUsage, busy }) {
+  const [resume, setResume] = useState(false);
+  const retry = useRef(onRetry);
+  retry.current = onRetry;
+  const canRetry = Boolean(onRetry) && !busy;
+  useEffect(() => {
+    if (!resume || !notice.resetsAt || !canRetry) return undefined;
+    let timer;
+    const check = () => {
+      const left = notice.resetsAt - Date.now();
+      if (left <= 0) { setResume(false); retry.current?.(); }
+      else timer = setTimeout(check, Math.min(left, 60_000));
+    };
+    check();
+    return () => clearTimeout(timer);
+  }, [resume, notice.resetsAt, canRetry]);
+  return <section className="quota-card" aria-label={notice.title}>
+    <div className="quota-card-heading" role="status"><span className="quota-card-icon"><Icon name="clock" size={20}/></span><strong>{notice.title}</strong></div>
+    <p>{resume ? `Auto-continuing · ${notice.detail}` : notice.detail}</p>
+    {notice.resetsAt && onRetry && <label className="quota-auto"><input type="checkbox" checked={resume} disabled={!canRetry} onChange={e => setResume(e.target.checked)}/><span>Auto-continue when limits reset</span></label>}
+    {resume && <p className="quota-auto-hint">Keep this chat open to continue automatically.</p>}
+    <div className="quota-card-actions">
+      {onRetry && <button type="button" className="quota-button" disabled={!canRetry} onClick={() => { setResume(false); onRetry(); }}>Try again</button>}
+      {onUsage && <button type="button" className="quota-button quota-button-primary" onClick={onUsage}><Icon name="clock" size={16}/>Open usage settings</button>}
+    </div>
+  </section>;
+}
+
+export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, onShare, onContinueTeam, projectId, notify, who: whoGiven = 'Manager' }) {
   // Work directly: Claude Code (or Codex) worked in the folder itself, not the Manager.
   const direct = /works directly/.test(m.routedReason || '');
   const who = direct ? 'Work directly' : whoGiven;
@@ -158,7 +168,9 @@ export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPl
   const asked = m.status === 'done' ? parseQuestion(source) : { body: visibleText(source), question: null, questions: [] };
   const planned = m.status === 'done' && !asked.question ? parsePlan(source) : { body: asked.body, plan: null };
   const requested = m.status === 'done' && !asked.question && !planned.plan ? parsePlanRequest(source) : { body: planned.body, brief: null };
-  const body = requested.brief ? requested.body : planned.plan ? planned.body : asked.body;
+  const quota = quotaNotice(m);
+  const rawBody = requested.brief ? requested.body : planned.plan ? planned.body : asked.body;
+  const body = quota ? withoutQuotaError(rawBody, m.error) : rawBody;
   // Teams answers (m.readOnly) are informational: no plan, plan request or question in them is offered.
   const question = m.readOnly ? null : asked.question;
   const questions = question ? asked.questions : [];
@@ -167,7 +179,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPl
   return (
     <MarkdownImages.Provider value={projectId ? { projectId, base: '' } : null}>
     <div className={`message message-manager message-live message-${m.status}`}>
-      <div className="message-body md-body">
+      <div className="message-body md-body">{(/^(Answering in chat:|The previous AI reached)/.test(m.routedReason || '')) && <p className="live-note" role="status">{m.routedReason}</p>}
         {(() => {
           // Work directly: steps fold into one line each, like Claude Code ("Ran 3 commands ›").
           const segments = splitSteps(body);
@@ -178,10 +190,11 @@ export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPl
       </div>
       {m.status === 'streaming' && <Working label={(() => { const last = splitSteps(body).at(-1); return last?.kind === 'steps' ? liveLabel(last.steps.at(-1)) : m.text ? 'Writing' : 'Thinking'; })()} since={m.startedAt} className="reply-working" />}
       {m.status === 'stopped' && <div className="live-note">Stopped.</div>}
-      {m.status === 'failed' && (
+      {quota && <QuotaCard notice={quota} Icon={Icon} onRetry={onRetry} onUsage={onUsage || onAccounts} busy={busy}/>}
+      {m.status === 'failed' && !quota && (
         <div className="live-note live-error" role="alert">
           <strong>{m.error || 'The reply failed.'}</strong>
-          {['not_installed', 'not_signed_in', 'not_subscription'].includes(m.reason) && <button type="button" className="chat-connect" onClick={onAccounts}>Open AI accounts</button>}
+          {['not_installed', 'not_signed_in', 'not_subscription'].includes(m.reason) && <button type="button" className="chat-connect" onClick={onAccounts}>Open AI &amp; Billing</button>}
         </div>
       )}
       {m.status === 'failed' && m.fallback && <div className="message-body team-fallback">{m.fallback}</div>}
@@ -191,7 +204,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onAnswer, busy, renderPl
       {question && m.answered && <div className="question-answered-list">{(m.answered.items || [{ question: question.question, answer: m.answered.kind === 'skip' ? 'Skipped — the Manager decides' : m.answered.label }]).map((item, i) => <div key={i} className="question-answered"><span>{item.question}</span><strong>{item.answer}</strong></div>)}</div>}
       {remembered.facts.length > 0 && <div className="memory-saved" title={remembered.facts.join('\n')}><Icon name="spark" size={13}/> Remembered</div>}
       {direct && m.status === 'done' && onContinueTeam && <button type="button" className="continue-team" onClick={onContinueTeam} title="The team writes the result from the files in the project folder, and every connected AI reviews it until all approve">Continue with the team</button>}
-      {m.status !== 'streaming' && <MessageActions text={body} usage={[who, label, usage].filter(Boolean).join(' · ')} label={m.providerName || ''} onRetry={onRetry} onShare={onShare} Icon={Icon} notify={notify} document={projectId && m.status === 'done' && looksLikeDocument(body) ? { projectId, text: body } : null} />}
+      {m.status !== 'streaming' && <MessageActions text={body} usage={[who, label, usage].filter(Boolean).join(' · ')} label={m.providerName || ''} onRetry={quota ? null : onRetry} onShare={onShare} Icon={Icon} notify={notify} document={projectId && m.status === 'done' && looksLikeDocument(body) ? { projectId, text: body } : null} />}
     </div>
     </MarkdownImages.Provider>
   );

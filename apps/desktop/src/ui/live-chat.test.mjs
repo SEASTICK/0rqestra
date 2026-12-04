@@ -228,6 +228,18 @@ describe('setting up the team', () => {
     expect(graph.nodes.every((n) => n.agent.tool === 'codex')).toBe(true);
   });
 
+  it('gives the team Orqestra AI in the customer app, but never a per-use API connection on its own', () => {
+    const builtIn = { provider: 'conn_orqestraai', name: 'Orqestra AI', installed: true, subscription: true, signedIn: true, billing: 'orqestra', models: [{ id: 'claude-x', label: 'claude-x', efforts: [], isDefault: true }], connection: { id: 'conn_orqestraai', vendor: 'orqestra', method: 'orqestra-ai', roles: ['chat'] } };
+    const own = { provider: 'conn_abcdefghij', name: 'My OpenAI', installed: true, subscription: true, signedIn: true, billing: 'api', models: [{ id: 'gpt-x', label: 'gpt-x', efforts: [], isDefault: true }] };
+    const { graph } = autoTeam(demoGraph, [own, builtIn]);
+    expect(graph.nodes.every((n) => n.agent.tool === 'conn_orqestraai' && n.agent.model === 'claude-x')).toBe(true);
+    expect(autoTeam(demoGraph, [own]).changed).toEqual([]);
+    // Subscription tools still come first where they exist (Orqestra Dev).
+    expect(autoTeam(demoGraph, [builtIn, codex]).graph.nodes.find((n) => n.id === 'b').agent.tool).toBe('codex');
+    // ...also when Orqestra AI is listed first: it is never ranked ahead of a subscription tool.
+    expect(autoTeam(demoGraph, [builtIn, claude]).graph.nodes.find((n) => n.id === 'b').agent.tool).toBe('claude');
+  });
+
   it('keeps agents the user already set, and does nothing without a connected tool', () => {
     const custom = { ...demoGraph, nodes: demoGraph.nodes.map((n) => (n.id === 'b' ? { ...n, provider: 'Claude Code', model: 'Opus', agent: { tool: 'claude', model: 'opus', effort: null } } : n)) };
     const { graph, changed } = autoTeam(custom, [claude, codex]);
@@ -994,4 +1006,49 @@ describe('wantsTeam', () => {
     expect(wantsTeam('teamets färg ska vara lila')).toBe(false);
     expect(wantsTeam('kör testerna')).toBe(false);
   });
+});
+
+import { teamChangeText } from './live-chat.mjs';
+describe('the chat says how the team changed for this work, and why', () => {
+  it('lists who joined with the reason and the AI, and who left', () => {
+    const before = { nodes: [{ id: 'm', role: 'Manager', name: 'Manager' }, { id: 'p', role: 'Planner', name: 'The architect' }, { id: 'b', role: 'Builder', name: 'Code builder', agent: { tool: 'codex' } }] };
+    const after = { nodes: [before.nodes[0], before.nodes[2], { id: 't', role: 'Tester', name: 'Testaren', agent: { tool: 'claude' } }] };
+    const plan = { team: [{ role: 'Tester', name: 'Testaren', why: 'Appen räknar poäng' }] };
+    expect(teamChangeText(before, after, plan)).toBe('The team for this work:\n+ Testaren (Tester, Claude Code): Appen räknar poäng\n− The architect (Planner): not needed for this work');
+    expect(teamChangeText(before, before, plan)).toBeNull();
+  });
+
+  it('keeps the reason for each agent in the plan team, and up to 8 agents', () => {
+    const team = planTeam(Array.from({ length: 10 }, (_, i) => ({ role: 'Builder', name: `Byggare ${i + 1}`, why: `Del ${i + 1}` })));
+    expect(team).toHaveLength(8);
+    expect(team[0]).toEqual({ role: 'Builder', name: 'Byggare 1', why: 'Del 1' });
+  });
+});
+
+import { nodeActivity } from './live-chat.mjs';
+describe('each agent in the tree shows what it is doing', () => {
+  it('gives the task and the latest line per working agent, and "Writing <file>" inside a file', () => {
+    const run = { status: 'running', tasks: [
+      { id: 't1', title: 'Sidan', status: 'working', agentId: 'b1' },
+      { id: 't2', title: 'Logiken', status: 'reviewing', agentId: 'b2' },
+      { id: 't3', title: 'Klar', status: 'done', agentId: 'b3' },
+      { id: 't4', title: 'Väntar', status: 'waiting', agentId: null }],
+    outputs: [
+      { taskId: 't1', agentId: 'b1', kind: 'work', text: 'Jag bygger sidan.\n<orqestra-file path="index.html">\n<h1>', done: false, at: 2 },
+      { taskId: 't2', agentId: 'r1', kind: 'review', text: '**Kollar** formuläret\n- saknar etikett', done: false, at: 3 },
+      { taskId: 't3', agentId: 'b3', kind: 'work', text: 'klart', done: true, at: 1 }] };
+    expect(nodeActivity(run)).toEqual({
+      b1: { task: 'Sidan', kind: 'work', line: 'Writing index.html', at: 2 },
+      b2: { task: 'Logiken', kind: 'in-review', line: '' },
+      r1: { task: 'Logiken', kind: 'review', line: 'saknar etikett', at: 3 },
+    });
+    expect(nodeActivity({ ...run, status: 'done' })).toEqual({});
+  });
+});
+
+
+it('rensar kvotfelet när Auto fortsätter på en annan AI', () => {
+  const result = applyChatEvent({ text: 'Claude quota', status: 'failed', error: 'limit' }, { type: 'routed', provider: 'codex', model: 'gpt', reason: 'available', restart: true });
+  expect(result).toMatchObject({ provider: 'codex', text: '', status: 'streaming', error: null });
+  expect(applyChatEvent({ model: 'opus', text: 'quota' }, { type: 'routed', provider: 'codex', model: null, restart: true }).model).toBeNull();
 });

@@ -50,6 +50,8 @@ export interface ChatRequest {
   // With workFolder: it may also use the person's own Chrome through the Claude in Chrome extension
   // (their sign-ins, like Canvas): open pages, read them, click and download.
   workBrowser?: boolean;
+  // A shared (Teams) project's id: Orqestra AI records the use against its shared budget.
+  sharedProjectId?: string;
   // The Manager's own skills (Capabilities), read from the skill store for this message: names and
   // short descriptions, plus the full instructions of a skill the user invoked by name (/id).
   manager?: ManagerSkills;
@@ -86,6 +88,8 @@ export interface Usage {
   inputTokens: number | null;
   outputTokens: number | null;
   cachedInputTokens?: number | null;
+  // What Orqestra AI charged for it, in micro-dollars (0.000001 USD). Only Orqestra AI reports it.
+  chargedMicros?: number | null;
 }
 
 export interface RateLimit {
@@ -108,7 +112,7 @@ export type FailureReason =
 export type ChatEvent =
   | { type: "started"; model: string | null }
   // "Auto" chose the tool and model for this message (sent once, before the reply).
-  | { type: "routed"; provider: ToolId; model: string | null; reason: string }
+  | { type: "routed"; provider: ToolId; model: string | null; reason: string; restart?: boolean }
   | { type: "delta"; text: string }
   | { type: "completed"; text: string; usage: Usage | null; limits: RateLimit[] }
   | { type: "cancelled"; text: string }
@@ -148,7 +152,8 @@ export interface ProviderStatus {
   checkFailed?: boolean;
   // How using it is paid: the user's subscription, an API key billed per use by the provider, or a local model.
   // For a connection, `subscription` above means "the user set it up and accepted how it is billed".
-  billing?: "subscription" | "api" | "local";
+  // "orqestra": Orqestra AI, paid from the person's Orqestra credits (main/orqestra-ai).
+  billing?: "subscription" | "api" | "local" | "orqestra";
   // Set for connections added under Add AI.
   connection?: ConnectionSummary;
 }

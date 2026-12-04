@@ -8,6 +8,7 @@ import { parseTeamMembers } from "./team/team-service";
 import { instructionsFor, loadSkill, parseSkillRefs, profileStore, skillsFor } from "./capabilities/registry";
 import { adapterOf, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type TeamMember, type ToolId, type Usage } from "./providers/types";
 import { MODEL_ID } from "./connections/openai-compatible";
+import { modelTier } from "./team/routing";
 
 // The chat between the window and the provider tools, free of Electron so it is unit-tested.
 // Everything that arrives from the window is validated here before any tool is started.
@@ -16,6 +17,8 @@ export const MAX_HISTORY_ITEMS = 200;
 export const MAX_RUNNING = 3;
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const PROJECT_ID = /^[A-Za-z0-9_-]{1,100}$/;
+
+const SHARED_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface SendPayload {
   requestId: string;
@@ -37,6 +40,8 @@ export interface SendPayload {
   directCommands?: boolean;
   // With direct: it may also use the person's Chrome through the Claude in Chrome extension.
   directBrowser?: boolean;
+  // A shared (Teams) project: its id, so Orqestra AI counts the use against the project's shared budget.
+  sharedProjectId?: string;
 }
 
 export function parseSend(value: unknown): SendPayload {
@@ -68,7 +73,7 @@ export function parseSend(value: unknown): SendPayload {
   if (!Array.isArray(attachments) || attachments.length > MAX_PER_MESSAGE || !attachments.every((a) => typeof a === "string")) throw new Error("Invalid attachments.");
   const memory = v.memory ?? [];
   if (!Array.isArray(memory) || memory.length > MAX_MEMORY || !memory.every((m) => typeof m === "string" && m.trim() && m.length <= 300)) throw new Error("Invalid project memory.");
-  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}) };
+  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}) };
 }
 
 // What the Manager may use, read from the skill store now (so a skill added, turned off or removed
@@ -109,7 +114,8 @@ export function autoModel(provider: ToolId,payload: { text: string; history: Cha
     if (!quick) return null;
     return offered.find((m) => /flash/i.test(m.id) || /flash/i.test(m.label))?.id ?? null;
   }
-  const light = offered.find((m) => /mini|nano|fast|lite/i.test(m.id));
+  // A light model by its name (whole words: "gemini" is not "mini"), as team routing reads it.
+  const light = offered.find((m) => modelTier(m.id) === "light");
   if (quick && light) return light.id;
   return offered.find((m) => m.isDefault)?.id ?? null;
 }
@@ -157,14 +163,14 @@ export function usageLeft(statuses: ProviderStatus[], nowMs: number): Partial<Re
 // work to a tool with clearly more left. Nothing with pictures or PDFs is moved. With no usage
 // information the task decides alone.
 export function pickTool(text: string, attachments: { kind: string }[], ready: ProviderId[], inProject = false, history: ChatTurn[] = [], left: Partial<Record<ProviderId, number>> = {}): { provider: ProviderId; reason: string } {
-  const base = pickByTask(text, attachments, ready, inProject, history);
-  const pinned = attachments.some((a) => a.kind !== "text") || ready.length < 2;
-  if (pinned) return base;
-  const name = (p: ProviderId) => (p === "claude" ? "Claude" : p === "codex" ? "Codex" : "Gemini");
-  const eligible = ready.filter((p) => !TEXT_ONLY_TOOLS.has(p) || !inProject);
-  const usable = eligible.filter((p) => (left[p] ?? 100) > EXHAUSTED_PERCENT);
+  const compatible = ready.filter(p => !attachments.some(a => a.kind !== "text") || p === "claude" || p === "codex");
+  const preferred = inProject ? compatible.filter(p => !TEXT_ONLY_TOOLS.has(p)) : compatible;
+  const primary = preferred.filter(p => (left[p] ?? 100) > EXHAUSTED_PERCENT);
+  const usable = primary.length ? primary : compatible.filter(p => (left[p] ?? 100) > EXHAUSTED_PERCENT);
+  if (!usable.length) throw new Error("No connected AI has usage available for this request. Choose another AI or wait for its limit to reset.");
+  const base = pickByTask(text, attachments, compatible, inProject, history);
+  const name = (p: ProviderId) => p === "claude" ? "Claude" : p === "codex" ? "Codex" : p;
   const have = (p: ProviderId) => left[p] ?? null;
-  if (!usable.length) return base;
   let pick = base.provider;
   let why = base.reason;
   if (!usable.includes(pick)) {
@@ -173,7 +179,7 @@ export function pickTool(text: string, attachments: { kind: string }[], ready: P
     why = `${name(base.provider)} has used up its limit; ${base.reason}`;
   }
   const mine = have(pick);
-  if (mine !== null && mine < TIGHT_PERCENT) {
+  if (mine !== null && mine < TIGHT_PERCENT && attachments.every(a => a.kind === "text")) {
     const better = usable.filter((p) => p !== pick).map((p) => ({ p, v: have(p) })).filter((x) => x.v !== null && x.v >= mine + 30).sort((a, b) => b.v! - a.v!)[0];
     if (better) {
       pick = better.p;
@@ -231,43 +237,119 @@ export class ChatService {
       return found;
     });
     // "Auto" as the tool: the message decides which connected tool answers (pickTool), and then its model.
-    // Auto chooses among the subscription tools only; a connection is used when the user picks it.
+    // Auto chooses among the subscription tools only; a connection is used when the user picks it. The exception is
+    // Orqestra AI in the customer app (paid from the person's Orqestra credits): Auto uses it when no subscription
+    // tool is connected.
     const ready = (this.statusCache?.value ?? []).filter((s) => s.installed && s.subscription).map((s) => s.provider).filter(isProviderId);
-    if (payload.direct) return this.startDirect(payload, attachments, ready, emit);
-    const routed = payload.provider === AUTO ? pickTool(payload.text, attachments, ready, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()) }) : null;
+    const builtIn = (this.statusCache?.value ?? []).find((s) => s.billing === "orqestra" && s.installed && s.subscription)?.provider ?? null;
+    let chatFallback: string | null = null;
+    if (payload.direct) {
+      const left = { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) };
+      const directChoice = payload.provider === AUTO
+        ? directTool(ready, Boolean(this.statusCache), left, Boolean(payload.directCommands) && !payload.directBrowser)
+        : payload.provider === "claude" ? { provider: "claude" } : payload.provider === "codex" && payload.directCommands ? { provider: "codex" } : null;
+      if (directChoice) return this.startDirect(payload, attachments, ready, emit);
+      // An API model works directly with the Tool Engine: the connection the person picked, or with Auto, Orqestra AI.
+      const engineTool = isConnectionId(payload.provider) ? payload.provider : payload.provider === AUTO ? builtIn : null;
+      if (engineTool) return this.startEngine(payload, attachments, engineTool, emit);
+      // Fall back to the chat without granting command or browser permissions or changing the person's AI.
+      chatFallback = payload.provider === "codex" ? "Answering in chat: enable Run commands in Environment for Codex to change files." : "Answering in chat: no available AI can work directly with the current permissions.";
+      payload.direct = false;
+    }
+    const routed: { provider: ToolId; reason: string } | null = payload.provider === AUTO && !ready.length && builtIn ? { provider: builtIn, reason: "Orqestra AI answers." } : payload.provider === AUTO ? pickTool(payload.text, attachments, ready, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }) : null;
     const provider: ToolId = routed ? routed.provider : (payload.provider as ToolId);
     // "Auto" as the model: a quick question gets a light, fast model; work, files and longer questions a stronger one.
     const model = payload.model === AUTO || routed ? autoModel(provider, payload, attachments.length > 0, this.statusCache?.value ?? []) : payload.model;
-    if (routed) emit(payload.requestId, { type: "routed", provider, model, reason: routed.reason });
+    if (routed || chatFallback) emit(payload.requestId, { type: "routed", provider, model, reason: [chatFallback, routed?.reason].filter(Boolean).join(" ") });
     const request = {
       provider, model, effort: routed ? null : payload.effort, history: payload.history, text: payload.text, cwd: this.cwd(), ...(payload.team ? { team: payload.team } : {}),
       teamNow: this.teamNowFor(payload.projectId),
       ...(attachments.length ? { attachments } : {}),
       ...(payload.memory?.length ? { memory: payload.memory } : {}),
       ...(payload.manager ? { manager: payload.manager } : {}),
+      ...(payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}),
     };
-    const first = adapterOf(this.adapters, provider).chat(request);
-    // stop() reaches whichever request is current (the second one, when the Manager asks to plan).
-    const current = { handle: first };
-    const handle: ChatHandle = { events: first.events, stop: () => current.handle.stop() };
+    let stopped = false;
+    const current: { handle: ChatHandle | null } = { handle: null };
+    const handle: ChatHandle = { events: (async function* () { yield* []; })(), stop: () => { stopped = true; current.handle?.stop(); } };
     this.running.set(payload.requestId, { projectId: payload.projectId, handle });
     void (async () => {
+      const tried = new Set<ProviderId>();
+      let tool = provider;
+      let selectedModel = model;
       try {
-        const answer = await relayUntilPlanNeeded(first, (event) => emit(payload.requestId, event));
-        if (answer) {
-          // The light prompt was not enough: ask again with the planning instructions. The window
-          // never sees the marker; it gets the second reply, with both calls' usage added up.
-          // Planning needs the stronger model when "Auto" chose a light one for what looked like a quick question.
-          const planModel = payload.model === AUTO || routed ? autoModel(provider, { text: payload.text, history: payload.history }, true, this.statusCache?.value ?? []) : request.model;
-          const second = adapterOf(this.adapters, provider).chat({ ...request, model: planModel, planMode: true });
-          current.handle = second;
-          for await (const event of second.events) emit(payload.requestId, event.type === "completed" ? { ...event, usage: addUsage(answer.usage, event.usage) } : event);
+        while (true) {
+          if (isProviderId(tool)) tried.add(tool);
+          let limitFailure: Extract<ChatEvent, { type: "failed" }> | null = null;
+          const relay = (event: ChatEvent) => {
+            if (payload.provider === AUTO && event.type === "failed" && event.reason === "usage_limit") limitFailure = event;
+            else emit(payload.requestId, event);
+          };
+          const first = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: selectedModel });
+          current.handle = first;
+          const answer = await relayUntilPlanNeeded(first, relay);
+          if (answer) {
+            const planModel = payload.model === AUTO || routed ? autoModel(tool, { text: payload.text, history: payload.history }, true, this.statusCache?.value ?? []) : selectedModel;
+            const second = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: planModel, planMode: true });
+            current.handle = second;
+            for await (const event of second.events) relay(event.type === "completed" ? { ...event, usage: addUsage(answer.usage, event.usage) } : event);
+          }
+          if (!limitFailure) break;
+          const failure = limitFailure as Extract<ChatEvent, { type: "failed" }>;
+          if (isProviderId(tool)) sharedLimits.exhausted(tool, failure.resetsAt);
+          if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); break; }
+          const remaining = ready.filter(p => !tried.has(p));
+          let next: ReturnType<typeof pickTool>;
+          try { next = pickTool(payload.text, attachments, remaining, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }); }
+          catch { emit(payload.requestId, failure); break; }
+          tool = next.provider;
+          selectedModel = autoModel(tool, payload, attachments.length > 0, this.statusCache?.value ?? []);
+          emit(payload.requestId, { type: "routed", provider: tool, model: selectedModel, reason: "The previous AI reached its usage limit; switching to an available AI.", restart: true });
         }
       } catch (error) {
         emit(payload.requestId, { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" });
       } finally {
         this.running.delete(payload.requestId);
         // Limits and sign-in can change with every reply; read them fresh next time.
+        this.statusCache = null;
+      }
+    })();
+    return payload.requestId;
+  }
+
+  // Work directly with the Tool Engine (tool-engine/): an API model, with Orqestra's own tools, in the project's folder.
+  // Commands run only with Run commands on; installing, pushing and the network are asked one at a time.
+  private startEngine(payload: SendPayload, attachments: Attachment[], tool: ToolId, emit: Emit): string {
+    let folder: string | null;
+    try {
+      folder = this.workFolderFor(payload.projectId);
+    } catch {
+      folder = null;
+    }
+    if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Manage and allow changes for the project's folder.");
+    const model = payload.provider === tool && payload.model !== AUTO ? payload.model : null;
+    emit(payload.requestId, { type: "routed", provider: tool, model, reason: `works directly in ${path.basename(folder)} with Orqestra's tools${payload.directCommands ? " and runs commands there" : ""}` });
+    const handle = adapterOf(this.adapters, tool).chat({
+      provider: tool, model, effort: null, history: payload.history, text: payload.text, cwd: this.cwd(), workFolder: folder,
+      ...(payload.directCommands ? { workCommands: true } : {}), ...(payload.directBrowser ? { workBrowser: true } : {}),
+      ...(attachments.length ? { attachments } : {}), ...(payload.memory?.length ? { memory: payload.memory } : {}),
+      ...(payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}),
+    });
+    this.running.set(payload.requestId, { projectId: payload.projectId, handle });
+    const root = folder;
+    void (async () => {
+      try {
+        for await (const event of handle.events) {
+          if (event.type === "completed" || event.type === "cancelled" || event.type === "failed") {
+            const changed = await changedFiles(root);
+            if (changed) emit(payload.requestId, { type: "delta", text: `\n\n${changed}` });
+            emit(payload.requestId, { ...event, text: `${event.text}${changed ? `\n\n${changed}` : ""}` });
+          } else emit(payload.requestId, event);
+        }
+      } catch (error) {
+        emit(payload.requestId, { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" });
+      } finally {
+        this.running.delete(payload.requestId);
         this.statusCache = null;
       }
     })();
@@ -285,26 +367,48 @@ export class ChatService {
     }
     if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Manage and allow changes for the project's folder.");
     // Chrome goes through Claude Code's extension, so with it on, Claude does the work.
-    const pick = directTool(ready, Boolean(this.statusCache), { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()) }, Boolean(payload.directCommands) && !payload.directBrowser, payload.provider === "claude" || payload.provider === "codex" ? payload.provider : null);
-    if (!pick) throw new Error("Working directly uses Claude Code (or Codex, when Run commands is on). Connect one of them with your subscription in AI accounts.");
-    const tool = pick.provider;
+    if (payload.provider === "codex" && !payload.directCommands) throw new Error("Codex needs Run commands enabled to work directly. Enable it in Environment, or turn off Work directly to chat with Codex.");
+    if (payload.provider !== AUTO && payload.provider !== "claude" && payload.provider !== "codex") throw new Error("This AI cannot work directly in project files. Turn off Work directly to chat with the selected AI.");
+    const pick = directTool(ready, Boolean(this.statusCache), { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }, Boolean(payload.directCommands) && (!payload.directBrowser || payload.provider === "codex"), payload.provider === "claude" || payload.provider === "codex" ? payload.provider : null);
+    if (!pick) throw new Error("Working directly uses Claude Code (or Codex, when Run commands is on). Connect one of them with your subscription in AI & Billing.");
+    let tool = pick.provider;
     const model = payload.provider === tool && payload.model !== AUTO ? payload.model : null;
-    emit(payload.requestId, { type: "routed", provider: tool, model, reason: `${pick.why ? `${pick.why}; ` : ""}works directly in ${path.basename(folder)}${payload.directCommands ? " and runs commands there" : ""}${payload.directBrowser ? ", with your Chrome" : ""}` });
-    const handle = adapterOf(this.adapters, tool).chat({
-      provider: tool, model, effort: null, history: payload.history, text: payload.text, cwd: this.cwd(), workFolder: folder, ...(payload.directCommands ? { workCommands: true } : {}), ...(payload.directBrowser && tool === "claude" ? { workBrowser: true } : {}),
+    emit(payload.requestId, { type: "routed", provider: tool, model, reason: `${pick.why ? `${pick.why}; ` : ""}works directly in ${path.basename(folder)}${payload.directCommands ? " and runs commands there" : ""}${payload.directBrowser && tool === "claude" ? ", with your Chrome" : ""}` });
+    const request = {
+      provider: tool, model, effort: payload.provider === tool ? payload.effort : null, history: payload.history, text: payload.text, cwd: this.cwd(), workFolder: folder, ...(payload.directCommands ? { workCommands: true } : {}), ...(payload.directBrowser && tool === "claude" ? { workBrowser: true } : {}),
       ...(attachments.length ? { attachments } : {}), ...(payload.memory?.length ? { memory: payload.memory } : {}),
-    });
+    };
+    let current = adapterOf(this.adapters, tool).chat(request);
+    let stopped = false;
+    const handle: ChatHandle = { events: current.events, stop: () => { stopped = true; current.stop(); } };
     this.running.set(payload.requestId, { projectId: payload.projectId, handle });
     const root = folder;
     void (async () => {
       try {
-        for await (const event of handle.events) {
-          if (event.type === "completed" || event.type === "cancelled" || event.type === "failed") {
-            const changed = await changedFiles(root);
-            if (changed) emit(payload.requestId, { type: "delta", text: `\n\n${changed}` });
-            const extra = changed ? `\n\n${changed}` : "";
-            emit(payload.requestId, event.type === "completed" ? { ...event, text: `${event.text}${extra}` } : { ...event, text: `${event.text}${extra}` });
-          } else emit(payload.requestId, event);
+        const tried = new Set<ProviderId>();
+        while (true) {
+          tried.add(tool);
+          let retry: Extract<ChatEvent, { type: "failed" }> | null = null;
+          for await (const event of current.events) {
+            if (event.type === "failed" && event.reason === "usage_limit") {
+              sharedLimits.exhausted(tool, event.resetsAt);
+              if (payload.provider === AUTO) { retry = event; continue; }
+            }
+            if (event.type === "completed" || event.type === "cancelled" || event.type === "failed") {
+              const changed = await changedFiles(root);
+              if (changed) emit(payload.requestId, { type: "delta", text: `\n\n${changed}` });
+              const extra = changed ? `\n\n${changed}` : "";
+              emit(payload.requestId, event.type === "completed" ? { ...event, text: `${event.text}${extra}` } : { ...event, text: `${event.text}${extra}` });
+            } else emit(payload.requestId, event);
+          }
+          if (!retry) break;
+          if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); break; }
+          const next = directTool(ready.filter(p => !tried.has(p)), true, { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }, Boolean(payload.directCommands) && !payload.directBrowser);
+          if (!next) { emit(payload.requestId, retry); break; }
+          tool = next.provider;
+          emit(payload.requestId, { type: "routed", provider: tool, model: null, reason: "The previous AI reached its usage limit; switching to an available AI to continue in the same folder.", restart: true });
+          // Arbetet kan vara delvis gjort. Nästa AI fortsätter från de befintliga filerna.
+          current = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: null, effort: null, workBrowser: false, text: `${payload.text}\n\nThe previous AI reached its usage limit. Continue this request in the same folder. Inspect the current files first and preserve completed work; do not repeat actions that are already done.${retry.text ? `\nPrevious AI's partial output:\n${retry.text}` : ""}` });
         }
       } catch (error) {
         emit(payload.requestId, { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" });
@@ -397,11 +501,12 @@ export async function changedFiles(folder: string): Promise<string | null> {
 // (5% or less) and Codex has more left, but only with Run commands on, because Codex always works with
 // its shell (inside its sandbox, in the folder, without network). Null when neither can do it.
 export function directTool(ready: ProviderId[], known: boolean, left: Partial<Record<ProviderId, number>>, commands: boolean, chosen: ProviderId | null = null): { provider: ProviderId; why: string | null } | null {
-  const claudeOk = !known || ready.includes("claude");
-  const codexOk = commands && ready.includes("codex");
+  const claudeOk = (!known || ready.includes("claude")) && (chosen === "claude" || (left.claude ?? 100) > EXHAUSTED_PERCENT);
+  const codexOk = commands && ready.includes("codex") && (chosen === "codex" || (left.codex ?? 100) > EXHAUSTED_PERCENT);
   // The person picked a tool in the message box: that one, when it can work directly.
   if (chosen === "codex" && codexOk) return { provider: "codex", why: null };
   if (chosen === "claude" && claudeOk) return { provider: "claude", why: null };
+  if (chosen) return null;
   const claudeLeft = left.claude;
   const codexLeft = left.codex;
   // Spread the use: when both can, the one with clearly more left (20 points) takes it, so neither runs out.

@@ -84,23 +84,26 @@ export interface Plan {
   rules?: string[];
   products?: PlanProduct[];
   // The team this work needs, chosen by the Manager or the Planner; the window creates the missing agents.
-  team?: { role: string; name: string }[];
+  team?: { role: string; name: string; why?: string }[];
 }
 
 export const TEAM_ROLES = ["Builder", "Tester", "Debugger", "Code Reviewer", "Security Reviewer"];
 const TEAM_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ,.'&-]{0,47}$/u;
 
-export function parseTeam(value: unknown): { role: string; name: string }[] {
+export const MAX_TEAM = 8;
+
+export function parseTeam(value: unknown): { role: string; name: string; why?: string }[] {
   if (!Array.isArray(value)) return [];
-  const out: { role: string; name: string }[] = [];
-  for (const raw of value.slice(0, 8)) {
+  const out: { role: string; name: string; why?: string }[] = [];
+  for (const raw of value.slice(0, 12)) {
     const a = (raw ?? {}) as Record<string, unknown>;
     const role = typeof a.role === "string" ? a.role.trim() : "";
     const name = typeof a.name === "string" ? a.name.replace(/\s+/g, " ").trim().slice(0, 48) : "";
+    const why = typeof a.why === "string" ? a.why.replace(/\s+/g, " ").trim().slice(0, 120) : "";
     if (!TEAM_ROLES.includes(role) || !TEAM_NAME.test(name) || out.some((o) => o.name.toLowerCase() === name.toLowerCase())) continue;
-    out.push({ role, name });
+    out.push({ role, name, ...(why ? { why } : {}) });
   }
-  return out.slice(0, 6);
+  return out.slice(0, MAX_TEAM);
 }
 
 export const MAX_PRODUCTS = 6;

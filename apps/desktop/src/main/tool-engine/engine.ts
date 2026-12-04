@@ -1,0 +1,360 @@
+import { randomUUID } from "node:crypto";
+import { WorkAreas } from "./areas";
+import { DEFAULT_LIMITS, RunBudget, type RunLimits, type UsageLine } from "./budget";
+import { WorkspaceGuard } from "./guard";
+import { commandsAllowed, type Sandbox, type SandboxPolicy } from "./isolation";
+import { denyAll, runCommand, sandboxedRunner, type Approver, type CommandRunner, type Permissions } from "./permissions";
+import { chooseModel, type Need, type OfferedModel, type Reasoning } from "./router";
+import { ModelError, type EngineMessage, type ModelClient, type ModelErrorKind, type ModelTurn } from "./standard";
+import { runTool, toolsFor, type BrowseFetch, type TeamHooks, type ToolContext } from "./tools";
+
+// The Orqestra Tool Engine: agents that work in a project folder with tools, through any AI that can call tools
+// (Orqestra AI, or the person's own API connection). Plain code decides the order, the limits and who may write
+// where; the models decide what to do next.
+//
+// A run has one lead agent. It looks at the project, makes a plan, and either does the work itself or splits it into
+// subtasks for agents that work at the same time, each in its own area (areas.ts). It can ask a reviewer, on another
+// model where there is one, to read the work and run the tests, and it iterates until the work is done or a limit of
+// the run is reached (budget.ts). Every agent's turns, tokens and cost are counted per agent and per task.
+
+export interface EngineOptions {
+  folder: string;
+  // What the person asked, with the conversation so far.
+  goal: string;
+  client: ModelClient;
+  models: OfferedModel[];
+  // The model the person chose for the lead, when they chose one.
+  leadModel?: string | null;
+  commands: boolean;
+  // Where commands run (isolation.ts). "required" (the customer app): without a sandbox, commands are off.
+  // "preferred" (Orqestra Dev, the default): the sandbox when there is one, otherwise as the person.
+  sandbox?: Sandbox | null;
+  sandboxPolicy?: SandboxPolicy;
+  browse: boolean;
+  allowedHosts?: string[];
+  approve?: Approver;
+  limits?: Partial<RunLimits>;
+  projectId?: string | null;
+  memory?: string[];
+  run?: CommandRunner;
+  fetch?: BrowseFetch;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  onEvent?: (event: EngineEvent) => void;
+}
+
+export type AgentKind = "lead" | "worker" | "reviewer";
+
+export type EngineEvent =
+  | { type: "agent"; agentId: string; name: string; role: string; kind: AgentKind; model: string; status: "working" | "done" | "blocked" | "failed" | "stopped"; summary?: string }
+  | { type: "step"; agentId: string; name: string; text: string }
+  // The lead's own words, as they stream in.
+  | { type: "text"; text: string };
+
+export type RunStatus = "done" | "blocked" | "limit" | "stopped" | "failed";
+
+export interface EngineResult {
+  status: RunStatus;
+  summary: string;
+  files: { path: string; kind: "write" | "delete"; agent: string }[];
+  usage: UsageLine[];
+  totals: ReturnType<RunBudget["totals"]>;
+  // Why the run failed, when it did: the provider's own kind of error.
+  failure?: { kind: ModelErrorKind; message: string };
+}
+
+export const DEFAULT_HOSTS = ["developer.mozilla.org", "nodejs.org", "docs.python.org", "pypi.org", "www.npmjs.com", "registry.npmjs.org", "react.dev", "vitejs.dev", "vite.dev", "docs.github.com", "learn.microsoft.com", "en.wikipedia.org", "stackoverflow.com", "github.com", "raw.githubusercontent.com"];
+
+const TOOL_OUTPUT = 20_000;
+const CONTEXT_CHARS = 400_000;
+const AGENT_TURNS = 80;
+const MAX_TOKENS = 8000;
+
+interface Agent {
+  id: string;
+  name: string;
+  role: string;
+  kind: AgentKind;
+  taskId: string;
+  model: string;
+  reasoning: Reasoning | null;
+  parent: Agent | null;
+  instructions: string;
+  permissions: Permissions;
+  children: Map<string, Promise<AgentEnd>>;
+}
+
+interface AgentEnd {
+  status: "done" | "blocked" | "failed" | "stopped" | "limit";
+  summary: string;
+  approved?: boolean;
+  problems?: string[];
+  failure?: { kind: ModelErrorKind; message: string };
+}
+
+const RULES = `Rules:
+- Work only in the project folder, with the tools. Read a file before you change it. Keep changes small and focused.
+- Never read, write or ask for keys, passwords or tokens, and never put one in a file. Use placeholders and tell the person.
+- Check your work for real: run the tests or the program when you can. Never claim something works without having checked it.
+- In finish, say plainly what you did, what you checked and how, and what is not done or not checked.
+- If a tool refuses, read why and adapt; do not repeat the same call.`;
+
+function systemPrompt(agent: Agent, opts: EngineOptions, commandsOff: string | null): string {
+  const commands = agent.permissions.commands
+    ? opts.sandbox ? "run commands and tests (in a sandbox: they see only the project folder, and have no network unless the person approves the command)" : "run commands and tests"
+    : commandsOff ? `not run commands (${commandsOff})` : "not run commands (Run commands is off)";
+  const can = [agent.permissions.write ? "read and change files" : "read files", commands, agent.permissions.browse ? "read web pages" : null].filter(Boolean).join(", ");
+  const memory = opts.memory?.length ? `\n\nThe project's saved facts and decisions:\n${opts.memory.map((m) => `- ${m}`).join("\n")}` : "";
+  if (agent.kind === "lead") {
+    return `You are ${agent.name}, the lead engineer of Orqestra, working directly in the person's project folder. You can ${can}.
+Plan the work, then do it until it is done:
+1. Look at the project first (list_files, read_file, search_files).
+2. For a small change, do it yourself. For larger work (a new app, several parts), split it into subtasks with delegate: give each agent clear instructions and its own files or folders, so agents working at the same time never share a file. Start the independent subtasks together, then wait_for_agents.
+3. Put the parts together, run the tests (run_tests) and fix what fails.
+4. For anything more than a small change, ask for a review with request_review, fix what it finds, and review again if needed.
+5. End with finish.
+${RULES}${memory}`;
+  }
+  if (agent.kind === "reviewer") {
+    return `You are ${agent.name}, a reviewer in Orqestra. You can ${can}; you do not change files. Read the work, run the tests if you can, and look for real problems: wrong behaviour, missing parts, failing tests, security holes, secrets in files. End with finish: approved true or false, and the problems that must be fixed (concrete: file, what is wrong, what to do).
+${RULES}`;
+  }
+  return `You are ${agent.name}, a ${agent.role} in an Orqestra team, given one subtask by ${agent.parent?.name ?? "the lead"}. You can ${can}. You may change only your own area: ${agent.permissions.write ? "see the task" : "none"}. Other agents work at the same time in other areas; do not touch theirs. Do the subtask completely, check it, then end with finish.
+${RULES}`;
+}
+
+class Semaphore {
+  private waiting: (() => void)[] = [];
+  constructor(private free: number) {}
+  async take(): Promise<void> {
+    if (this.free > 0) { this.free -= 1; return; }
+    await new Promise<void>((r) => this.waiting.push(r));
+  }
+  give(): void {
+    const next = this.waiting.shift();
+    if (next) next();
+    else this.free += 1;
+  }
+}
+
+export class ToolEngine {
+  private readonly abort = new AbortController();
+  private readonly areas = new WorkAreas();
+  private readonly budget: RunBudget;
+  private readonly guard: WorkspaceGuard;
+  private readonly slots: Semaphore;
+  private readonly files = new Map<string, { kind: "write" | "delete"; agent: string }>();
+  private agents = 0;
+  // Why commands are off although the person turned them on (no sandbox where one is required), or null.
+  private readonly commandsOff: string | null;
+  // Sent with every Orqestra AI request of this run, so the gateway holds the run to its money limit too.
+  private readonly runId = randomUUID();
+
+  constructor(private readonly o: EngineOptions) {
+    this.guard = new WorkspaceGuard(o.folder);
+    const allowed = commandsAllowed(o.sandboxPolicy ?? "preferred", o.sandbox ?? null);
+    this.commandsOff = o.commands && !allowed.ok ? allowed.reason : null;
+    this.budget = new RunBudget({ ...DEFAULT_LIMITS, ...o.limits }, o.now);
+    // At least two: an agent waiting for a subtask or a review keeps its own place.
+    this.slots = new Semaphore(Math.max(2, this.budget.limits.maxParallel));
+  }
+
+  stop(): void {
+    this.abort.abort();
+  }
+
+  private emit(event: EngineEvent): void {
+    try { this.o.onEvent?.(event); } catch { /* the listener's problem */ }
+  }
+
+  async run(): Promise<EngineResult> {
+    const lead = chooseModel(this.o.models, "strong");
+    const model = this.o.leadModel && this.o.models.some((m) => m.id === this.o.leadModel && m.abilities.tools) ? this.o.leadModel : lead?.model;
+    const result = (status: RunStatus, summary: string, failure?: AgentEnd["failure"]): EngineResult => ({
+      status, summary, files: [...this.files.entries()].map(([path, f]) => ({ path, ...f })), usage: this.budget.usage(), totals: this.budget.totals(), ...(failure ? { failure } : {}),
+    });
+    if (!model) return result("failed", "None of the available models can use tools, so none can work in the folder. Choose another model or AI.", { kind: "refused", message: "No model with tools." });
+    const reasoning = model === lead?.model ? lead.reasoning : (this.o.models.find((m) => m.id === model)?.abilities.reasoning ? "high" : null);
+    const agent = this.makeAgent({ name: "Lead", role: "Lead", kind: "lead", taskId: "main", model, reasoning, parent: null, instructions: this.o.goal, write: true, delegate: true });
+    this.areas.claim(agent.id, agent.name, null, [""]);
+    await this.slots.take();
+    let end: AgentEnd;
+    try {
+      end = await this.loop(agent);
+    } finally {
+      this.slots.give();
+      this.areas.release(agent.id);
+    }
+    // Subtasks the lead did not wait for: finished first when the lead finished its work, stopped when it did not.
+    if (agent.children.size) {
+      if (end.status !== "done" && end.status !== "blocked") this.abort.abort();
+      await Promise.allSettled(agent.children.values());
+    }
+    const status: RunStatus = end.status === "limit" ? "limit" : end.status;
+    return result(status, end.summary, end.failure);
+  }
+
+  private makeAgent(a: { name: string; role: string; kind: AgentKind; taskId: string; model: string; reasoning: Reasoning | null; parent: Agent | null; instructions: string; write: boolean; delegate: boolean }): Agent {
+    this.agents += 1;
+    return {
+      id: `a${this.agents}`, name: a.name, role: a.role, kind: a.kind, taskId: a.taskId, model: a.model, reasoning: a.reasoning, parent: a.parent, instructions: a.instructions, children: new Map(),
+      permissions: { write: a.write, commands: this.o.commands && !this.commandsOff, browse: this.o.browse, allowedHosts: this.o.allowedHosts ?? DEFAULT_HOSTS, delegate: a.delegate },
+    };
+  }
+
+  private hooks(agent: Agent): TeamHooks {
+    return {
+      delegate: async (args) => {
+        if (this.agents >= this.budget.limits.maxAgents) return `No more agents: the run's limit of ${this.budget.limits.maxAgents} is reached. Do the rest yourself.`;
+        const choice = chooseModel(this.o.models, args.need as Need);
+        if (!choice) return "No model with tools is available for a subtask.";
+        const n = [...agent.children.keys()].length + 1;
+        const child = this.makeAgent({ name: `${args.role} ${n}`, role: args.role, kind: "worker", taskId: `${agent.taskId === "main" ? "" : `${agent.taskId}.`}t${n}`, model: choice.model, reasoning: choice.reasoning, parent: agent, instructions: `${args.title}\n\n${args.instructions}\n\nYour area (the only files you may change): ${args.areas.map((a) => a || "the whole project").join(", ")}`, write: true, delegate: false });
+        const problem = this.areas.claim(child.id, child.name, agent.id, args.areas);
+        if (problem) { this.agents -= 1; return `Not started: ${problem}`; }
+        const done = (async () => {
+          await this.slots.take();
+          try {
+            return await this.loop(child);
+          } finally {
+            this.slots.give();
+            this.areas.release(child.id);
+          }
+        })();
+        agent.children.set(child.id, done);
+        return `Started ${child.name} (id ${child.id}, model ${child.model}) on "${args.title}". Its area: ${args.areas.map((a) => a || "the whole project").join(", ")}. Collect its result with wait_for_agents.`;
+      },
+      wait: async (ids) => {
+        const chosen = ids.length ? ids.filter((id) => agent.children.has(id)) : [...agent.children.keys()];
+        if (!chosen.length) return "You have no such agents.";
+        const ends = await Promise.all(chosen.map(async (id) => [id, await agent.children.get(id)!] as const));
+        for (const [id] of ends) agent.children.delete(id);
+        return ends.map(([id, e]) => `${id}: ${e.status}\n${e.summary}`).join("\n\n");
+      },
+      review: async (args) => {
+        if (this.agents >= this.budget.limits.maxAgents) return "No more agents: the run's agent limit is reached. Check the work yourself.";
+        const choice = chooseModel(this.o.models, "strong", { avoid: agent.model });
+        if (!choice) return "No model with tools is available for a review.";
+        const reviewer = this.makeAgent({ name: "Reviewer", role: "Reviewer", kind: "reviewer", taskId: `${agent.taskId}.review`, model: choice.model, reasoning: choice.reasoning, parent: agent, instructions: `Review this work.\n\nWhat was done: ${args.summary}\n\nFiles: ${args.files.join(", ") || "(see the project)"}`, write: false, delegate: false });
+        await this.slots.take();
+        let end: AgentEnd;
+        try {
+          end = await this.loop(reviewer);
+        } finally {
+          this.slots.give();
+        }
+        if (end.status !== "done") return `The review did not finish (${end.status}): ${end.summary}`;
+        return `${end.approved === false ? "NOT APPROVED" : end.approved ? "APPROVED" : "REVIEWED"} by ${reviewer.name} (${reviewer.model}).\n${end.summary}${end.problems?.length ? `\nProblems:\n${end.problems.map((p) => `- ${p}`).join("\n")}` : ""}`;
+      },
+    };
+  }
+
+  // What a turn will send, in tokens, estimated on the high side (about three characters a token; code and JSON run
+  // denser than prose), so the reservation is not too small.
+  private inputEstimate(system: string, messages: EngineMessage[], tools: ReturnType<typeof toolsFor>): number {
+    return Math.ceil((system.length + JSON.stringify(messages).length + JSON.stringify(tools.map((t) => t.spec)).length) / 3) + 200;
+  }
+
+  private async turn(agent: Agent, system: string, messages: EngineMessage[], tools: ReturnType<typeof toolsFor>, maxTokens: number): Promise<ModelTurn> {
+    let tries = 0;
+    const cap = this.budget.limits.maxMicros;
+    for (;;) {
+      try {
+        return await this.o.client.turn({
+          model: agent.model, system, messages, tools: tools.map((t) => t.spec), reasoning: agent.reasoning, maxTokens,
+          metadata: { agent: agent.name, task: agent.taskId, ...(this.o.projectId ? { project_id: this.o.projectId } : {}), ...(cap !== null ? { run_id: this.runId, run_budget_micros: cap } : {}) }, signal: this.abort.signal,
+          ...(agent.kind === "lead" ? { onText: (text: string) => this.emit({ type: "text", text }) } : {}),
+        });
+      } catch (error) {
+        const e = error instanceof ModelError ? error : new ModelError(error instanceof Error ? error.message : String(error), "broken");
+        if (this.abort.signal.aborted) throw new ModelError("Stopped.", "cancelled");
+        // A broken answer or a busy provider is tried again, twice, after a pause.
+        if ((e.kind === "broken" || e.kind === "unreachable" || (e.kind === "limit" && e.status === 503)) && tries < 2) {
+          tries += 1;
+          await (this.o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(1000 * 3 ** tries);
+          continue;
+        }
+        throw e;
+      }
+    }
+  }
+
+  private async loop(agent: Agent): Promise<AgentEnd> {
+    const tools = toolsFor(agent.permissions);
+    const system = systemPrompt(agent, this.o, this.commandsOff);
+    const messages: EngineMessage[] = [{ role: "user", content: agent.instructions }];
+    const created = new Set<string>();
+    const ctx: ToolContext = {
+      agentId: agent.id, agentName: agent.name, guard: this.guard, areas: this.areas, permissions: agent.permissions, approve: this.o.approve ?? denyAll,
+      run: this.o.run ?? (this.o.sandbox ? sandboxedRunner(this.o.sandbox) : runCommand), fetch: this.o.fetch ?? (fetch as unknown as BrowseFetch), signal: this.abort.signal, created, commandSeconds: 300, ...(this.commandsOff ? { commandsOff: this.commandsOff } : {}),
+      step: (text) => this.emit({ type: "step", agentId: agent.id, name: agent.name, text }),
+      changed: (rel, kind) => this.files.set(rel, { kind, agent: agent.name }),
+      team: agent.permissions.delegate ? this.hooks(agent) : null,
+    };
+    this.emit({ type: "agent", agentId: agent.id, name: agent.name, role: agent.role, kind: agent.kind, model: agent.model, status: "working" });
+    const end = (e: AgentEnd): AgentEnd => {
+      this.emit({ type: "agent", agentId: agent.id, name: agent.name, role: agent.role, kind: agent.kind, model: agent.model, status: e.status === "limit" ? "stopped" : e.status, summary: e.summary.slice(0, 2000) });
+      return e;
+    };
+    let nudges = 0;
+    let lastText = "";
+    for (let step = 0; ; step++) {
+      if (this.abort.signal.aborted) return end({ status: "stopped", summary: "Stopped." });
+      const limit = this.budget.stopReason() ?? (step >= AGENT_TURNS ? `${agent.name} reached its limit of ${AGENT_TURNS} turns.` : null);
+      if (limit) return end({ status: "limit", summary: `${limit}${lastText ? `\n\nWhere ${agent.name} was: ${lastText.slice(0, 1500)}` : ""}` });
+      const price = this.o.models.find((m) => m.id === agent.model);
+      const held = this.budget.reserve({ inputTokens: this.inputEstimate(system, messages, tools), maxOutput: MAX_TOKENS, inputPrice: price?.inputPrice ?? null, outputPrice: price?.outputPrice ?? null });
+      if ("refused" in held) return end({ status: "limit", summary: `${held.refused}${lastText ? `\n\nWhere ${agent.name} was: ${lastText.slice(0, 1500)}` : ""}` });
+      let turn: ModelTurn;
+      try {
+        turn = await this.turn(agent, system, messages, tools, held.maxOutput);
+      } catch (error) {
+        const e = error as ModelError;
+        this.budget.release(held, null);
+        if (e.kind === "cancelled") return end({ status: "stopped", summary: "Stopped." });
+        this.budget.record(agent, agent.model, null);
+        // Orqestra AI refused the turn for the run's own limit: the run is at its limit, it did not fail.
+        if (e.code === "run_budget") return end({ status: "limit", summary: `${e.message}${lastText ? `\n\nWhere ${agent.name} was: ${lastText.slice(0, 1500)}` : ""}` });
+        return end({ status: "failed", summary: e.message, failure: { kind: e.kind, message: e.message } });
+      }
+      this.budget.release(held, turn.usage);
+      this.budget.record(agent, agent.model, turn.usage);
+      if (turn.text.trim()) lastText = turn.text.trim();
+      messages.push({ role: "assistant", content: turn.text, toolCalls: turn.toolCalls });
+      if (!turn.toolCalls.length) {
+        // An answer without tools: taken as the summary, unless it was cut off or empty.
+        if (turn.finish !== "length" && turn.text.trim() && (agent.kind !== "reviewer" || nudges >= 1)) return end({ status: "done", summary: turn.text.trim() });
+        if (nudges++ >= 3) return end({ status: "blocked", summary: lastText || `${agent.name} stopped without a result.` });
+        messages.push({ role: "user", content: turn.finish === "length" ? "Your answer was cut off. Continue, using the tools; write large files in parts." : "Continue with the tools, or call finish with your summary." });
+        continue;
+      }
+      let finished: AgentEnd | null = null;
+      for (const call of turn.toolCalls) {
+        if (finished) {
+          messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: "Not run: you already called finish." });
+          continue;
+        }
+        const out = await runTool(tools, call.name, call.arguments, ctx);
+        const content = out.content.length > TOOL_OUTPUT ? `${out.content.slice(0, TOOL_OUTPUT)}\n[... cut: ${out.content.length - TOOL_OUTPUT} more characters ...]` : out.content;
+        messages.push({ role: "tool", toolCallId: call.id, name: call.name, content });
+        if (out.finish) finished = { status: out.finish.status, summary: out.finish.summary, ...(out.finish.approved !== undefined ? { approved: out.finish.approved } : {}), ...(out.finish.problems ? { problems: out.finish.problems } : {}) };
+      }
+      if (finished) {
+        // Subtasks it started and did not wait for are waited for now, so nothing is left writing.
+        if (agent.children.size) await Promise.allSettled(agent.children.values());
+        return end(finished);
+      }
+      compact(messages);
+    }
+  }
+}
+
+// Keeps the conversation within reach of the model: old tool output is the first to go.
+export function compact(messages: EngineMessage[], limit = CONTEXT_CHARS): void {
+  const size = () => messages.reduce((n, m) => n + m.content.length + (m.role === "assistant" ? m.toolCalls.reduce((t, c) => t + c.arguments.length, 0) : 0), 0);
+  for (let i = 1; i < messages.length - 8 && size() > limit; i++) {
+    const m = messages[i]!;
+    if (m.role === "tool" && m.content.length > 200) messages[i] = { ...m, content: "[older output removed to save space; run the tool again if you need it]" };
+    else if (m.role === "assistant") messages[i] = { ...m, toolCalls: m.toolCalls.map((c) => (c.arguments.length > 2000 ? { ...c, arguments: JSON.stringify({ note: "large arguments removed to save space" }) } : c)) };
+  }
+}

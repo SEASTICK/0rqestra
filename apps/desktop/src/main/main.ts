@@ -1,8 +1,9 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, ipcMain, Menu, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, nextZoom, ZOOM_MAX, ZOOM_MIN, zoomShortcut, type SenderInfo } from "./security";
 import { runSmoke } from "./smoke";
+import { registerNotificationIpc } from "./notifications-ipc";
 import { registerUpdateIpc, startUpdater } from "./update";
 import { setWorkFolder, createAdapters, registerChatIpc } from "./chat-ipc";
 import { registerTeamIpc } from "./team/team-ipc";
@@ -10,7 +11,14 @@ import { registerDocsIpc } from "./docs/docs-ipc";
 import { registerCapabilitiesIpc } from "./capabilities/capabilities-ipc";
 import { createConnectionService, registerConnectionsIpc } from "./connections/connections-ipc";
 import { registerAccountsIpc } from "./accounts/accounts-ipc";
-import { registerTeamsIpc, setCheckoutGrant, setProjectFolders, setSeedFolder } from "./teams/teams-ipc";
+import { registerTeamsIpc, setCheckoutGrant, setProjectFolders, setSeedFolder, type TeamsWiring } from "./teams/teams-ipc";
+import { OrqestraAI, withOrqestraAI } from "./orqestra-ai/orqestra-ai";
+import { registerOrqestraAIIpc } from "./orqestra-ai/orqestra-ai-ipc";
+import { setApprover } from "./tool-engine/approvals";
+import { setCommandSandbox } from "./tool-engine/command-sandbox";
+import { findDocker } from "./sandbox/docker-cli";
+import type { ApprovalRequest } from "./tool-engine/permissions";
+import { DEV_BACKEND_HOSTS } from "./teams/teams-config";
 import { registerCanvasIpc } from "./canvas/canvas-ipc";
 import { Workspaces, useWorkspaces } from "./workspace";
 import { registerWorkspaceIpc } from "./workspace/workspace-ipc";
@@ -43,6 +51,8 @@ import { registerSandboxIpc } from "./sandbox/sandbox-ipc";
 import { registerAccessIpc } from "./access/access-ipc";
 import { registerFolderIpc } from "./folders/folders-ipc";
 import { accessService } from "./access/registry";
+import { readFlavor } from "./flavor";
+import { customerAdapters } from "./providers/customer";
 import { handlePreviewScheme, isPreviewUrl, registerPreviewScheme, watchPreviewProblems } from "./preview/preview-protocol";
 import {
   createSmokeOutcome,
@@ -116,6 +126,11 @@ app.on("web-contents-created", (_event, contents) => {
   });
 });
 
+// Orqestra Dev or the customer app Orqestra (flavor.ts).
+const FLAVOR = readFlavor(app.getAppPath());
+// Agents' commands (the Tool Engine) run in a sandbox; the customer app runs none without one (tool-engine/isolation.ts).
+setCommandSandbox({ policy: FLAVOR.flavor === "commercial" ? "required" : "preferred", docker: () => findDocker() });
+
 ipcMain.handle("app:get-info", (event) => {
   if (!isFromMainWindow(event)) {
     throw new Error("Rejected IPC from an untrusted sender.");
@@ -124,20 +139,48 @@ ipcMain.handle("app:get-info", (event) => {
     appVersion: app.getVersion(),
     electronVersion: process.versions.electron,
     platform: process.platform,
+    flavor: FLAVOR.flavor,
+    flavorName: FLAVOR.name,
   };
 });
 
+if (process.platform === "win32") app.setAppUserModelId(FLAVOR.appUserModelId);
+const replyNotifications = registerNotificationIpc(isFromMainWindow, () => mainWindow);
 registerUpdateIpc(isFromMainWindow);
 // Add AI: API providers and the user's own LLMs, beside the subscription tools.
 const connections = createConnectionService();
-const providerAdapters = { ...createAdapters(), connections };
+// The customer app starts no subscription tool that its AI company has not approved (providers/customer.ts), and
+// offers Orqestra AI (paid from the person's Orqestra credits) as one more connection. Orqestra Dev has neither change.
+// Orqestra AI reads the account through Teams, which is registered below.
+let teamsWiring: TeamsWiring | null = null;
+const orqestraAI = FLAVOR.flavor === "commercial" ? new OrqestraAI({ backend: () => teamsWiring?.backend() ?? null, token: async () => (await teamsWiring?.service.accessToken()) ?? null }) : null;
+const providerAdapters = { ...(orqestraAI ? customerAdapters(createAdapters()) : createAdapters()), connections: orqestraAI ? withOrqestraAI(connections, orqestraAI) : connections };
 registerCapabilitiesIpc(isFromMainWindow, () => mainWindow);
 // Teams is registered after chat; the Manager reads "Team right now" through this late binding.
 let teamNow: (projectId: string) => string | null = () => null;
-const chatService = registerChatIpc(isFromMainWindow, () => mainWindow, providerAdapters, (projectId) => teamNow(projectId));
+const chatService = registerChatIpc(isFromMainWindow, () => mainWindow, providerAdapters, (projectId) => teamNow(projectId), replyNotifications);
 registerConnectionsIpc(isFromMainWindow, connections, () => chatService.invalidate());
 registerAccountsIpc(isFromMainWindow, () => mainWindow, providerAdapters, () => chatService.invalidate());
-const teams = registerTeamsIpc(isFromMainWindow, () => mainWindow);
+const teams = registerTeamsIpc(isFromMainWindow, () => mainWindow, { refuseHosts: FLAVOR.flavor === "commercial" ? DEV_BACKEND_HOSTS : [] });
+teamsWiring = teams;
+registerOrqestraAIIpc(isFromMainWindow, orqestraAI, () => chatService.invalidate());
+
+// The Tool Engine's questions (install packages, push, read a page on another site, delete a file): one at a time, in
+// a dialog where the default is no. Without a window the answer is no.
+let approvals: Promise<unknown> = Promise.resolve();
+setApprover((request: ApprovalRequest) => {
+  const ask = approvals.then(async () => {
+    const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+    if (!window) return false;
+    const r = await dialog.showMessageBox(window, {
+      type: "question", buttons: ["Allow", "Don't allow"], defaultId: 1, cancelId: 1, noLink: true, title: "Orqestra",
+      message: request.title, detail: `${request.detail.slice(0, 1500)}\n\nThe agent waits for your answer. Allow it only if you expected it.`,
+    });
+    return r.response === 0;
+  });
+  approvals = ask.catch(() => false);
+  return ask.catch(() => false);
+});
 registerSandboxIpc(isFromMainWindow, () => mainWindow);
 // What teammates do now, and the code this project works on (Computer access), for the Manager and the Planner.
 teamNow = (projectId) => [teams.service.teamNow(projectId), accessService()?.overview(projectId) ?? null].filter(Boolean).join("\n\n") || null;

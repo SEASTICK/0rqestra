@@ -105,13 +105,34 @@ export function applyChatEvent(message, event) {
   switch (event && event.type) {
     case 'started': return { ...message, model: event.model || message.model };
     // Auto chose the chatbot and level for this message.
-    case 'routed': return { ...message, routed: true, provider: event.provider, providerName: TOOL_NAMES[event.provider] || event.provider, model: event.model || message.model, routedReason: event.reason || null };
+    case 'routed': return { ...message, ...(event.restart ? { text: '', status: 'streaming', error: null, reason: null } : {}), routed: true, provider: event.provider, providerName: TOOL_NAMES[event.provider] || event.provider, model: event.restart ? event.model || null : event.model || message.model, routedReason: event.reason || null };
     case 'delta': return { ...message, text: message.text + event.text };
     case 'completed': return { ...message, text: event.text || message.text, status: 'done', usage: event.usage || null, limits: event.limits || [] };
     case 'cancelled': return { ...message, text: event.text || message.text, status: 'stopped' };
-    case 'failed': return { ...message, text: event.text || message.text, status: 'failed', error: event.message, reason: event.reason };
+    case 'failed': return { ...message, text: event.text || message.text, status: 'failed', error: event.message, reason: event.reason, resetsAt: Number.isFinite(event.resetsAt) && event.resetsAt > 0 ? event.resetsAt : null };
     default: return message;
   }
+}
+
+// Ett kvotfel visas som ett kort. Behåll tidigare arbete, men inte samma feltext en gång till.
+export function quotaNotice(message) {
+  if (message.status !== 'failed' || message.reason !== 'usage_limit') return null;
+  const error = String(message.error || '').trim();
+  const window = /\b(\d+)[ -](hour|day|week)\b/i.exec(error);
+  const title = window ? `${window[1]}-${window[2].toLowerCase()} limit reached` : 'Usage limit reached';
+  const resetsAt = Number.isFinite(message.resetsAt) && message.resetsAt > 0 ? message.resetsAt * 1000 : null;
+  // Äldre sparade svar har bara leverantörens text, ingen maskinläsbar tid. Visa den utan att gissa en timer.
+  const reportedReset = /\bresets?\s+(.+)$/i.exec(error)?.[1]?.trim();
+  const detail = resetsAt
+    ? `Resets ${new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(resetsAt)}`
+    : reportedReset ? `Resets ${reportedReset}` : `${message.providerName || 'This AI'} has reached its usage limit. You can try another AI.`;
+  return { title, detail, resetsAt };
+}
+
+export function withoutQuotaError(text, error) {
+  const body = String(text || '').trimEnd();
+  const repeated = String(error || '').trim();
+  return repeated && body.endsWith(repeated) ? body.slice(0, -repeated.length).trimEnd() : body;
 }
 
 // A reply that was still being written when the app closed cannot continue.
@@ -428,7 +449,7 @@ function applyTeamEventCore(run, event) {
     // Live Sync phase 3: the start waits until your team's server confirms the files (null: confirmed).
     case 'coordination': return { ...run, coordination: event.state === 'waiting' ? { message: String(event.message || '').slice(0, 400) } : null };
     case 'run-started': return { ...run, coordination: null, tasks: run.tasks.map((t) => { const a = event.tasks.find((x) => x.id === t.id); return a ? { ...t, plannedAgentId: a.agentId, plannedAgentName: a.agentName } : t; }) };
-    case 'task': return patch(event.taskId, (t) => ({ ...t, status: event.status, agentId: event.agentId ?? t.agentId, attempt: event.attempt || t.attempt, note: event.note ?? null, reason: event.reason ?? null }));
+    case 'task': return patch(event.taskId, (t) => ({ ...t, status: event.status, agentId: event.agentId ?? t.agentId, ...(typeof event.tool === 'string' ? { tool: event.tool } : {}), attempt: event.attempt || t.attempt, note: event.note ?? null, reason: event.reason ?? null }));
     // Retry from the run card: the run works again on these tasks; finished tasks stay as they are.
     case 'run-resumed': return { ...run, status: 'running', summary: null, endedAt: null, retriedAt: Date.now(), tasks: run.tasks.map((t) => ((event.taskIds || []).includes(t.id) ? { ...t, status: 'waiting', note: null, reason: null } : t)) };
     case 'review': return patch(event.taskId, (t) => {
@@ -475,7 +496,7 @@ export function settleTeamRun(run) {
 // Builders and the Manager go on the first tool; reviewers go on another tool when there is one, so
 // work is checked by a different provider. Agents the user already set to a real tool are kept.
 
-const TOOL_ORDER = ['codex', 'claude', 'gemini', 'copilot', 'kimi'];
+const TOOL_ORDER = ['codex', 'claude', 'conn_orqestraai', 'gemini', 'copilot', 'kimi'];
 // Which tool each role starts on when both are connected (the Manager still picks per task).
 export const PREFERRED_TOOL = { Manager: 'claude', Planner: 'claude', Designer: 'claude', Writer: 'claude', 'Code Reviewer': 'claude', Reviewer: 'claude', 'Security Reviewer': 'codex', Builder: 'codex', Tester: 'codex', Debugger: 'codex' };
 
@@ -500,7 +521,9 @@ function toolFor(role, ready, nth) {
 // Add AI connections are never given to agents automatically: one may be billed per use, so the user chooses it for an
 // agent (Add AI's Use for, or the agent editor).
 export function teamTools(statuses) {
-  const ready = readyProviders(statuses).filter((s) => !isConnectionId(s.provider));
+  // The built-in Orqestra AI is subscription-backed, so it can fill the team's roles automatically.
+  // User-added API connections stay opt-in because they may incur per-use charges.
+  const ready = readyProviders(statuses).filter((s) => !isConnectionId(s.provider) || s.provider === 'conn_orqestraai');
   const text = ['gemini', 'copilot', 'kimi'];
   return [...ready.filter((s) => !text.includes(s.provider)), ...ready.filter((s) => text.includes(s.provider))];
 }
@@ -585,7 +608,7 @@ export function replanMessage(run) {
     `The team run "${run.goal}" did not finish. ${run.summary || ''}`.trim(),
     'Tasks:', ...tasks,
     `Files already in the project folder: ${files.length ? files.join(', ') : 'none'}.`,
-    'Make a new plan for what is left. Build on the files that exist, and change them only where needed. Reply in the language I used earlier in this conversation.',
+    'Make a new plan for what is left. Build on the files that exist, and change them only where needed. Fit the team to what went wrong (for example a Debugger after failed reviews, a Tester after bugs). Reply in the language I used earlier in this conversation.',
   ].join('\n');
 }
 
@@ -744,7 +767,7 @@ export function mergeProducts(found, messages) {
       const match = out.find((p) => p.folder.toLowerCase() === planned.folder.toLowerCase());
       if (match) {
         if (!match.plannedIds.includes(planned.id)) match.plannedIds.push(planned.id);
-        match.name = planned.name;
+        if (match.kind !== 'document' || !match.name) match.name = planned.name;
       } else if (run === latest) {
         const doc = planned.kind === 'document';
         out.push({ id: productKey(planned.folder), folder: planned.folder, entry: doc ? `${planned.folder ? `${planned.folder}/` : ''}rapport.md` : planned.folder ? `${planned.folder}/index.html` : 'index.html', name: planned.name, kind: doc ? 'document' : 'web', files: [], updatedAt: 0, planned: true, plannedIds: [planned.id] });
@@ -864,7 +887,7 @@ export function addOutput(list, event, now = Date.now()) {
   const entry = {
     taskId: String(event.taskId), agentId: String(event.agentId), kind: event.kind === 'review' ? 'review' : 'work', attempt: Number(event.attempt) || 1,
     text: event.done ? text.slice(0, OUTPUT_KEEP) : text.slice(-OUTPUT_KEEP), done: Boolean(event.done),
-    ...(event.failed ? { failed: String(event.failed).slice(0, 500) } : {}), at: now,
+    ...(event.failed ? { failed: String(event.failed).slice(0, 500) } : {}), ...(typeof event.tool === 'string' ? { tool: event.tool.slice(0, 80) } : {}), at: now,
   };
   const same = (o) => o.taskId === entry.taskId && o.agentId === entry.agentId && o.kind === entry.kind && o.attempt === entry.attempt;
   const old = (list || []).find(same);
@@ -1019,14 +1042,15 @@ const STARTER_NAMES = { planner: 'The architect', builder: 'Code builder', 'buil
 export function planTeam(value) {
   if (!Array.isArray(value)) return [];
   const out = [];
-  for (const a of value.slice(0, 8)) {
+  for (const a of value.slice(0, 12)) {
     const role = typeof a?.role === 'string' ? a.role.trim() : '';
     const name = typeof a?.name === 'string' ? a.name.replace(/\s+/g, ' ').trim().slice(0, 48) : '';
+    const why = typeof a?.why === 'string' ? a.why.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
     if (!TEAM_ROLES.includes(role) || !TEAM_NAME.test(name)) continue;
     if (out.some((o) => o.name.toLowerCase() === name.toLowerCase())) continue;
-    out.push({ role, name });
+    out.push({ role, name, ...(why ? { why } : {}) });
   }
-  return out.slice(0, 6);
+  return out.slice(0, 8);
 }
 
 export const madeByApp = (n) => n.role !== 'Manager' && !n.profileId && (n.auto === true || STARTER_NAMES[n.id] === n.name);
@@ -1170,4 +1194,51 @@ const ACTIVE_NOW = new Set(['working', 'waiting_context', 'reviewing']);
 export function workingNow(run, toolOf = () => null) {
   const agents = [...new Set((run?.tasks || []).filter((t) => ACTIVE_NOW.has(t.status) && t.agentId).map((t) => t.agentId))];
   return { agents: agents.length, tools: new Set(agents.map((a) => toolOf(a) || a)).size };
+}
+
+// What changed in the team for a piece of work, for the chat: who joined and why, and who left. null when nothing did.
+export function teamChangeText(before, after, plan) {
+  const old = new Map((before?.nodes || []).map((n) => [n.id, n]));
+  const now = new Set((after?.nodes || []).map((n) => n.id));
+  const why = (name) => (plan?.team || []).find((m) => m.name.toLowerCase() === String(name).toLowerCase())?.why;
+  const joined = (after?.nodes || []).filter((n) => !old.has(n.id) && n.role !== 'Manager');
+  const left = [...old.values()].filter((n) => !now.has(n.id) && n.role !== 'Manager');
+  if (!joined.length && !left.length) return null;
+  const tool = (n) => TOOL_NAMES[n.agent?.tool] || null;
+  const lines = ['The team for this work:'];
+  for (const n of joined) lines.push(`+ ${n.name} (${n.role}${tool(n) ? `, ${tool(n)}` : ''})${why(n.name) ? `: ${why(n.name)}` : ''}`);
+  for (const n of left) lines.push(`− ${n.name} (${n.role}): not needed for this work`);
+  return lines.join('\n');
+}
+
+// What each agent in the tree is doing right now, for its node: the task, whether it writes or reviews, and the latest
+// line it wrote ("Writing index.html" while it writes a file). Only agents with work going on are listed.
+const BUSY_NOW = new Set(['working', 'waiting_context', 'reviewing']);
+function latestLine(text) {
+  const t = String(text || '');
+  const open = [...t.matchAll(/<orqestra-file path="([^"]{1,200})">/g)].at(-1);
+  if (open && t.lastIndexOf('</orqestra-file>') < open.index) return `Writing ${open[1]}`;
+  const plain = t.replace(/<orqestra-file[\s\S]*?<\/orqestra-file>/g, '').replace(/<\/?orqestra-[^>]*>/g, '');
+  const line = plain.split('\n').map((l) => l.replace(/^[#>*\-\s`]+|[*`_]+/g, '').trim()).filter(Boolean).at(-1) || '';
+  return line.length > 90 ? `${line.slice(0, 89)}…` : line;
+}
+export function nodeActivity(run) {
+  const out = {};
+  if (!run || run.status !== 'running') return out;
+  for (const t of run.tasks || []) {
+    if (!BUSY_NOW.has(t.status) || !t.agentId) continue;
+    // The author of a task in review waits for its reviewers (the task names its reviewer then, so the author is
+    // whoever wrote the latest version); the reviewers' own outputs say they review.
+    const author = t.status === 'reviewing' ? (run.outputs || []).filter((o) => o.taskId === t.id && o.kind === 'work').sort((a, b) => (b.attempt - a.attempt) || ((b.at || 0) - (a.at || 0)))[0]?.agentId || t.agentId : t.agentId;
+    out[author] = { task: t.title, kind: t.status === 'reviewing' ? 'in-review' : 'work', line: '' };
+  }
+  for (const o of run.outputs || []) {
+    if (o.done) continue;
+    const task = (run.tasks || []).find((t) => t.id === o.taskId);
+    if (!task || !BUSY_NOW.has(task.status)) continue;
+    const prev = out[o.agentId];
+    if (prev?.at && prev.at > o.at) continue;
+    out[o.agentId] = { task: task.title, kind: o.kind, line: latestLine(o.text), at: o.at };
+  }
+  return out;
 }

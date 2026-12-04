@@ -54,6 +54,12 @@ export const errorText = (error) => String(error?.message || error).replace(/^Er
 
 // The shared project this local project is linked to on this computer, with its team. Null for a
 // solo project, so the tree keeps its usual layout.
+// The shared projects the person is in, for AI & Billing's project budgets: id, name, team and whether they own it.
+export function sharedProjectsOf(view) {
+  if (!view || view.status !== 'signed_in') return [];
+  return (view.teams || []).flatMap((team) => (team.projects || []).map((p) => ({ id: p.id, name: p.name, teamName: team.name, isOwner: Boolean(team.isOwner) })));
+}
+
 export function linkedTeamProject(view, localProjectId) {
   if (!view || view.status !== 'signed_in') return null;
   for (const team of view.teams || []) {

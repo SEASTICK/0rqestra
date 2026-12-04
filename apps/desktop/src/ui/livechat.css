@@ -13,6 +13,25 @@
 .live-error{color:light-dark(#9b2c2c,#f2a8a8)}
 .live-error strong{font-weight:600}
 .live-error .chat-connect{margin-left:8px}
+.quota-card{margin:18px 0 8px 32px;max-width:640px;padding:18px 20px;border:1px solid var(--shell-line);border-radius:16px;background:var(--shell-card);color:var(--shell-text);box-shadow:0 1px 2px #00000008}
+.quota-card-heading{display:flex;align-items:center;gap:12px;font-size:15px}
+.quota-card-icon{display:grid;place-items:center;color:light-dark(#a33a2c,#f0a294)}
+.quota-card-heading strong{font-weight:600}
+.quota-card>p{margin:10px 0 0 32px;color:var(--shell-muted);font-size:13px}
+.quota-auto{display:flex;align-items:center;gap:9px;margin:14px 0 0 32px;font-size:13px;cursor:pointer}
+.quota-auto input{width:17px;height:17px;accent-color:light-dark(#5379dc,#8b9ff0)}
+.quota-auto-hint{font-size:11px!important}
+.quota-card-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.quota-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;padding:7px 12px;border:0;border-radius:10px;background:var(--shell-hover);color:var(--shell-text);font:inherit;font-size:13px}
+.quota-button:hover:not(:disabled){filter:brightness(.97)}
+.quota-button:disabled{opacity:.55;cursor:not-allowed}
+.quota-button-primary{background:var(--shell-text);color:var(--shell-bg)}
+.project-menu-list.project-menu-fixed{width:300px!important;padding:7px!important;border-radius:18px!important;box-shadow:0 18px 52px #0003,0 2px 8px #00000012!important}
+.project-menu-list.project-menu-fixed>button{position:relative;min-height:40px;padding:8px 12px!important;border-radius:9px!important;gap:11px!important;font-size:13px!important;color:var(--shell-text)}
+.project-menu-list.project-menu-fixed>button>svg{width:16px;height:16px;flex:none;opacity:.78}
+.project-menu-list.project-menu-fixed>button:hover{background:var(--shell-hover)!important}
+.project-menu-list.project-menu-fixed>button.danger-button{color:light-dark(#a94e37,#e5a08c)}
+.project-menu-line{margin:6px 5px!important;background:var(--shell-line)!important}
 @keyframes live-blink{to{visibility:hidden}}
 @media (prefers-reduced-motion:reduce){.live-caret{animation:none}}
 .accounts-actions{display:flex;gap:8px;align-items:flex-start}
@@ -1074,3 +1093,44 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .fr-note-body{margin:0;font-size:13.5px;white-space:pre-wrap;overflow-wrap:anywhere}
 
 .run-more { padding: 4px 18px 0; }
+/* What an agent is doing right now, in its node while the team works side by side. */
+.agent-node .node-bottom{display:flex;flex-direction:column;gap:3px;min-width:0}
+.agent-node .node-bottom>span:first-child{display:flex;align-items:center;gap:5px;min-width:0;white-space:nowrap}
+.agent-node .node-bottom .node-task{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.node-task{color:var(--shell-text);font-weight:500}
+.node-live-line{font-size:11px;color:var(--shell-muted);font-style:italic;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agent-node .node-bottom{text-align:left;align-items:stretch}
+/* AI view of the tree: one box per AI between the Manager and the role boxes, and arms while they work. */
+.ai-box{position:absolute;width:224px;display:flex;align-items:center;gap:12px;padding:0 16px;background:light-dark(#f7f7f7, #2a2a2a);border:1px solid light-dark(#dedede, #444444);border-radius:12px;box-shadow:0 4px 11px #0000000d;pointer-events:auto;cursor:default;transition:border-color .2s,box-shadow .2s}
+.ai-box>div{display:flex;flex-direction:column;gap:3px;min-width:0}
+.ai-box strong{font-size:14px;font-weight:600;color:light-dark(#1f1f1f, #e2e2e2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ai-box span{font-size:12px;color:light-dark(#626262, #a3a3a3)}
+.ai-box-mark{width:34px;height:34px;flex-shrink:0;display:flex;align-items:center;justify-content:center;border-radius:10px;background:light-dark(#ffffff, #363636);border:1px solid light-dark(#e2e2e2, #484848);font-size:15px!important;font-weight:650;color:light-dark(#2b2b2b, #dadada)!important}
+.ai-box-busy{border-color:light-dark(#8c8c8c, #8a8a8a);box-shadow:0 0 0 3px light-dark(#0000000a, #ffffff0d),0 6px 14px #00000014}
+.ai-box-busy>div>span{color:light-dark(#2f2f2f, #d0d0d0);font-weight:550}
+.ai-arm-review .edge-line{stroke:light-dark(#2e2e2e, #d6d6d6);stroke-width:4;stroke-dasharray:.1 8;stroke-linecap:round;animation-duration:1.2s}
+.ai-arm-review circle{fill:light-dark(#3d3d3d, #cfcfcf)}
+.ai-arm-review{pointer-events:stroke}
+@media(prefers-reduced-motion:reduce){.ai-arm-review .edge-line{animation:none!important}}
+.ai-legend{position:absolute;left:16px;bottom:14px;display:flex;gap:16px;padding:7px 12px;border-radius:9px;background:light-dark(#ffffffe6, #303030e6);border:1px solid light-dark(#e4e4e4, #424242);font-size:12px;color:light-dark(#4a4a4a, #b9b9b9)}
+.ai-legend span{display:flex;align-items:center;gap:7px}
+.ai-legend i{display:inline-block;width:24px;height:0}
+.ai-legend-work{border-top:2.8px dashed light-dark(#717171, #939393)}
+.ai-legend-review{border-top:4px dotted light-dark(#2e2e2e, #d6d6d6)}
+.ai-link .edge-line{stroke-dasharray:2 5}
+.ai-link.edge-flowing .edge-line{stroke-dasharray:7 5}
+.ai-arm-work .edge-line{stroke:light-dark(#6a6a6a, #9a9a9a);stroke-width:3}
+.node-any-ai{color:light-dark(#6b6b6b, #9c9c9c)}
+.node-now-on{color:light-dark(#1f1f1f, #e6e6e6);font-weight:550}
+.ai-arm{animation:ai-arm-in .4s ease-out}
+@keyframes ai-arm-in{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.ai-arm{animation:none}}
+/* Each AI's colour (ai-logos.mjs): its arms, and its box while it works. */
+.ai-box-mark .ai-logo{color:light-dark(#1a1a1a, #ececec)}
+.ai-box-busy{border-color:var(--ai-color, light-dark(#8c8c8c, #8a8a8a));box-shadow:0 0 0 3px color-mix(in srgb, var(--ai-color, #888) 18%, transparent),0 6px 14px #00000014}
+.ai-link.edge-flowing .edge-line,.ai-arm-work .edge-line{stroke:var(--ai-color, light-dark(#6a6a6a, #9a9a9a))}
+.ai-arm-review .edge-line{stroke:var(--ai-color, light-dark(#2e2e2e, #d6d6d6))}
+.ai-link.edge-flowing circle,.ai-arm circle{fill:var(--ai-color, light-dark(#3d3d3d, #cfcfcf))}
+.node-model .node-logo{margin-right:5px}
+.node-now-on{display:inline-flex;align-items:center}
+.addai-card header .ai-logo{margin-top:2px}

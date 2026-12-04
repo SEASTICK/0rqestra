@@ -5,6 +5,7 @@ import { isProviderId, PROVIDER_IDS, TOOL_DISPLAY, type ChatEvent, type ChatHand
 // answers, so the window shows the latest values with their time; Codex can also be asked directly.
 
 export class LimitsStore {
+  private blocked = new Map<ProviderId, number>();
   private latest = new Map<ProviderId, { limits: RateLimit[]; at: number }>();
 
   constructor(private readonly now: () => number = Date.now) {}
@@ -17,7 +18,10 @@ export class LimitsStore {
     this.file = file;
     try {
       const saved = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, { limits?: unknown; at?: unknown }>;
+      const blocks = (saved as unknown as { __blocked?: Record<string, unknown> }).__blocked;
       for (const id of PROVIDER_IDS) {
+        const until = blocks?.[id];
+        if (typeof until === "number" && Number.isFinite(until) && until > this.now()) this.blocked.set(id, until);
         const v = saved[id];
         if (v && Array.isArray(v.limits) && typeof v.at === "number" && !this.latest.has(id)) {
           const limits = (v.limits as RateLimit[]).filter((l) => l && typeof l.label === "string" && typeof l.usedPercent === "number" && Number.isFinite(l.usedPercent));
@@ -30,17 +34,26 @@ export class LimitsStore {
   }
 
   record(provider: ProviderId, limits: RateLimit[]): void {
-    if (!limits.length) return;
+    const cleared = this.blocked.delete(provider);
+    if (!limits.length) { if (cleared) this.flush(); return; }
     const old = this.latest.get(provider)?.limits ?? [];
     // A reply can report only the window that limits right now: keep the other window's last value.
     const merged = [...old.filter((o) => !limits.some((l) => l.label === o.label)), ...limits];
     this.latest.set(provider, { limits: merged, at: this.now() });
+    this.flush();
+  }
+
+  // Ett verkligt kvotfel räcker även när leverantören inte skickar procenttal.
+  // Utan känd återställning gör Auto ett nytt försök efter fem minuters nedkylning.
+  exhausted(provider: ProviderId, resetsAt?: number | null): void {
+    this.blocked.set(provider, typeof resetsAt === "number" && Number.isFinite(resetsAt) && resetsAt * 1000 > this.now() ? resetsAt * 1000 : this.now() + 5 * 60_000);
+    this.flush();
+  }
+
+  private flush(): void {
     if (this.file) {
-      try {
-        fs.writeFileSync(this.file, JSON.stringify(Object.fromEntries(this.latest)));
-      } catch {
-        /* the values are still shown for this run */
-      }
+      try { fs.writeFileSync(this.file, JSON.stringify({ ...Object.fromEntries(this.latest), __blocked: Object.fromEntries(this.blocked) })); }
+      catch { /* Inställningen finns kvar i denna session. */ }
     }
   }
 
@@ -52,7 +65,11 @@ export class LimitsStore {
       const open = limits.filter((l) => !(typeof l.resetsAt === "number" && l.resetsAt > 0 && l.resetsAt * 1000 <= nowMs));
       if (open.length) out[id] = Math.max(0, Math.min(100, Math.round(Math.min(...open.map((l) => 100 - l.usedPercent)))));
     }
-    return out;
+    return { ...out, ...this.blockedLeft(nowMs) };
+  }
+
+  blockedLeft(nowMs: number = this.now()): Partial<Record<ProviderId, number>> {
+    return Object.fromEntries([...this.blocked].filter(([, until]) => until > nowMs).map(([id]) => [id, 0]));
   }
 
   get(provider: ProviderId): { limits: RateLimit[]; at: number } | null {
@@ -89,6 +106,7 @@ export function recordLimits<T extends ProviderAdapter>(adapter: T, store: Limit
     async function* events(): AsyncGenerator<ChatEvent> {
       for await (const event of handle.events) {
         if (event.type === "completed" && isProviderId(adapter.id)) store.record(adapter.id, event.limits);
+        if (event.type === "failed" && event.reason === "usage_limit" && isProviderId(adapter.id)) store.exhausted(adapter.id, event.resetsAt);
         yield event;
       }
     }

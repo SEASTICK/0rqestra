@@ -189,7 +189,7 @@ export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPre
             <span className={`team-chip chip-${t.status}`}>{STATUS_LABEL[t.status] || t.status}</span>
             <div className="team-task-main">
               <strong>{t.title}</strong>
-              {(t.agentId || t.plannedAgentId) && <span>{nameOf(t.agentId || t.plannedAgentId)}{toolOf(t.agentId || t.plannedAgentId) ? ` · ${TOOL_NAME[toolOf(t.agentId || t.plannedAgentId)] || toolOf(t.agentId || t.plannedAgentId)}` : ''}</span>}
+              {(t.agentId || t.plannedAgentId) && <span>{nameOf(t.agentId || t.plannedAgentId)}{((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId)) ? ` · ${TOOL_NAME[((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId))] || ((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId))}` : ''}</span>}
               {(t.note || t.files.length > 0 || t.brief?.summary) && <More label="Details">
               {t.note && <small className="team-note-full">{t.note}</small>}
               {(t.skills || []).filter((s) => s.loaded.length || s.refused.length).map((s) => <small key={`${s.agentId}-${s.kind}`} className="team-skills">
@@ -198,7 +198,7 @@ export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPre
               {t.brief?.summary && <small className="team-brief">{t.brief.summary}{t.brief.unresolved?.length ? ` · Open: ${t.brief.unresolved.slice(0, 2).join('; ')}` : ''}</small>}
               {t.review && !t.review.approved && t.review.problems.length > 0 && <small className="team-problems">Review: {t.review.problems.slice(0, 3).join(' · ')}</small>}
               {t.files.length > 0 && <div className="plan-files">{t.files.map((f) => <code key={f.path}>{f.path}</code>)}</div>}
-              {toolOf(t.agentId || t.plannedAgentId) && <small className="team-skills">Runs on {TOOL_NAME[toolOf(t.agentId || t.plannedAgentId)] || toolOf(t.agentId || t.plannedAgentId)}{t.attempt > 1 ? ` · attempt ${t.attempt}` : ''}</small>}
+              {((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId)) && <small className="team-skills">Runs on {TOOL_NAME[((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId))] || ((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId))}{t.attempt > 1 ? ` · attempt ${t.attempt}` : ''}</small>}
               </More>}
               {(t.switches || []).map((sw, i) => <p key={`sw-${i}`} className="task-switch" role="status">{switchText(sw)}{resetText(sw.resetsAt) ? ` ${resetText(sw.resetsAt)}` : ''}</p>)}
               {!running && taskReason(t) && <TaskRecovery key={`${t.id}-${run.retriedAt || 0}`} run={run} task={t} reason={taskReason(t)} nameOf={nameOf} recovery={recovery} onReplan={onReplan}/>}

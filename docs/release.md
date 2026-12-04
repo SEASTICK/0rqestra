@@ -42,6 +42,28 @@ Status (2026-11-17):
 | `test` | Builds and publishes `/test/latest.json` on the update site. Creates a pre-release `test-vX.Y.Z` under Releases (not "Latest") and no `v` tag. Skips the approval. The test app is called **0rqestra Updater Test** and has its own package name and app id, so it installs to its own folder, keeps its own projects and settings, and only follows the test channel. |
 | `stable` | Builds, **pauses for approval**, publishes at the root of the update site, and creates a regular release tagged `vX.Y.Z`, shown as "Latest" on the repository page. Everyone who has the app receives the update. |
 
+## Two apps from one code base: Orqestra Dev and Orqestra
+
+Decided by Philip (2026-12-03): one repository, two apps that can be installed and open at the same time.
+
+| | Orqestra Dev | Orqestra (customer app) |
+|---|---|---|
+| Built by | `stable` (and `test`) | `commercial` |
+| App id | `dev.orqestra.desktop` (unchanged) | `app.orqestra.desktop` |
+| Data folder | the one the app always had, so projects, settings and sign-ins stay | its own (`Orqestra`) |
+| Updates | root of the update site (`/test` for test) | `/commercial` |
+| `app-flavor.json` | `dev` (what the repository ships) | `commercial` (written by `prepare-release.mjs`) |
+| Backend | `teams-config.json` | its own Supabase project, from the repository variables `COMMERCIAL_SUPABASE_URL` and `COMMERCIAL_SUPABASE_PUBLISHABLE_KEY`, or else `tools/releasing/commercial-backend.json` (now orqestra-commercial). **Never Dev's**: without them, or with Dev's project, the build stops, and the installed app refuses Dev's project from any setting |
+| In the window | "Orqestra" with an orange **Dev** mark | "Orqestra" |
+
+The installed Dev app keeps its name on the desktop and in the install folder ("0rqestra"): changing those would move
+its data folder. Only the window says Orqestra Dev.
+
+**Build the customer app:** first set the repository variables `COMMERCIAL_SUPABASE_URL` and
+`COMMERCIAL_SUPABASE_PUBLISHABLE_KEY` to the customer app's own Supabase project (Settings → Secrets and variables →
+Actions → Variables); until then a commercial build stops at "Prepare". Then Run workflow with `channel = commercial`. No approval is asked (it is a pre-release
+tagged `commercial-vX.Y.Z`, never "Latest"). Download its `.exe` from that pre-release and install it next to Dev.
+
 ## How to release
 
 1. **Prepare the version.** Leave the *version* field blank in Run workflow to get the previous

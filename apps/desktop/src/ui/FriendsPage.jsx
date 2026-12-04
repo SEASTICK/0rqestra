@@ -1,4 +1,5 @@
 // Friends: one list of your friends. Pick a friend to invite them to a project, see which
+import { askConfirm } from './Confirm.jsx';
 // projects you share and which invitations are waiting. Requests and invitations sent to you show
 // at the top when there are any. Only usernames and display names are shown; email addresses stay
 // private. The main process does every step (main/teams); this page never handles a token.
@@ -232,8 +233,8 @@ export function FriendsPage({ view, onView: setView, onBack, notify, projects = 
     if (detailOpen && selectedId === f.userId) { setDetailOpen(false); setInviting(false); return; }
     setSelectedId(f.userId); setInviting(false); setDetailOpen(true);
   };
-  const remove = (f) => {
-    if (!window.confirm(`Remove @${f.username} from your friends? Pending invitations between you are cancelled. Projects you already share stay.`)) return;
+  const remove = async (f) => {
+    if (!await askConfirm(`Remove @${f.username} from your friends?\n\nPending invitations between you are cancelled. Projects you already share stay.`, { confirm: 'Remove friend', danger: true })) return;
     void run(async () => { onView(await api.removeFriend(f.userId)); if (selectedId === f.userId) { setSelectedId(null); setDetailOpen(false); } notify?.(`@${f.username} is no longer your friend.`); });
   };
   const copy = () => navigator.clipboard?.writeText(`@${view.username}`).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }).catch(() => notify?.('Could not copy. Select the username and copy it.'));

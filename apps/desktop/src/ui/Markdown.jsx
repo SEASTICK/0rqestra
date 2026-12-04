@@ -2,6 +2,7 @@
 // tables, and code in its own block with a Copy button. Text is only ever text here: no HTML is parsed.
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { parseBlocks, parseInline, safeLink } from './markdown.mjs';
+import { GalleryImage } from './ImageGallery.jsx';
 import { texParts } from './tex.mjs';
 
 // An equation ($…$) as readable text: \cdot → ·, x_{a} → x with a lowered a.
@@ -23,7 +24,6 @@ function joinPath(base, src) {
 function Picture({ alt, src, figure }) {
   const where = useContext(MarkdownImages);
   const [url, setUrl] = useState(null);
-  const [big, setBig] = useState(false);
   const local = !/^[a-z]+:/i.test(src) && !src.startsWith('/') && /\.(png|jpe?g|gif|webp)$/i.test(src);
   const rel = where?.projectId && local ? joinPath(where.base || '', src) : null;
   useEffect(() => {
@@ -34,9 +34,8 @@ function Picture({ alt, src, figure }) {
   const caption = alt ? <Inline parts={parseInline(alt)} /> : null;
   if (!figure) return url ? <img className="md-inline-img" src={url} alt={alt} /> : <em>{caption}</em>;
   return <figure className="md-figure">
-    {url && <button type="button" className="md-figure-img" aria-label={alt ? `Show ${alt}` : 'Show the picture'} onClick={() => setBig(true)}><img src={url} alt={alt} /></button>}
+    {url && <GalleryImage className="md-figure-img" item={{ kind: 'work', projectId: where.projectId, path: rel, name: alt || src }} src={url} alt={alt}/>}
     {caption && <figcaption>{caption}</figcaption>}
-    {big && <div className="lightbox" role="dialog" aria-label={alt || 'Picture'} onClick={() => setBig(false)}><img src={url} alt={alt} onClick={(e) => e.stopPropagation()} /><div className="lightbox-bar"><span>{alt}</span><button type="button" aria-label="Close the picture" onClick={() => setBig(false)}>×</button></div></div>}
   </figure>;
 }
 

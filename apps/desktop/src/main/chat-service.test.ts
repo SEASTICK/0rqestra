@@ -259,9 +259,11 @@ describe("Auto picks the tool", () => {
     expect(pickTool("Skriv ett mejl", [], [...all], false, [], { claude: 15, codex: 30 }).provider).toBe("claude");
     // Gemini is never used by Auto inside a project, whatever is left.
     expect(pickTool("Skriv ett mejl", [], [...all], true, [], { claude: 15, codex: 20, gemini: 100 }).provider).toBe("claude");
-    // PDFs and pictures stay with Claude; when everything is out, the task decides.
+    // PDF preference stays while Claude is available; exhausted tools are never selected by Auto.
     expect(pickTool("Sammanfatta", [{ kind: "pdf" }], [...all], false, [], { claude: 10, codex: 90 }).provider).toBe("claude");
-    expect(pickTool("Skriv ett mejl", [], [...all], false, [], { claude: 1, codex: 1, gemini: 1 }).provider).toBe("claude");
+    expect(() => pickTool("Skriv ett mejl", [], [...all], false, [], { claude: 1, codex: 1, gemini: 1 })).toThrow(/No connected AI/);
+    expect(pickTool("Sammanfatta", [{ kind: "pdf" }], [...all], false, [], { claude: 0, codex: 90 }).provider).toBe("codex");
+    expect(pickTool("Skriv ett mejl", [], [...all], true, [], { claude: 0, codex: 0, gemini: 80 }).provider).toBe("gemini");
     // Windows that have started over do not count; the tightest open window does.
     const st = (provider: string, limits: object[]) => ({ provider, limits }) as never;
     expect(usageLeft([st("claude", [{ label: "5h", usedPercent: 98, windowMinutes: 300, resetsAt: 100 }, { label: "week", usedPercent: 40, windowMinutes: 10080, resetsAt: 9999999999 }]), st("codex", [])], 200_000)).toEqual({ claude: 60 });
@@ -316,5 +318,104 @@ describe("Auto picks the tool", () => {
     // A short code question: Codex, with its light model.
     expect(events[0]).toEqual({ type: "routed", provider: "codex", model: "gpt-6.2-mini", reason: "code" });
     expect(used).toEqual(["codex:gpt-6.2-mini"]);
+  });
+
+  it("uses Orqestra AI for Auto in the customer app when no subscription tool is connected", async () => {
+    const used: string[] = [];
+    const off = (id: "claude" | "codex") => ({ id, status: async () => ({ provider: id, name: id, installed: false, version: null, signedIn: false, plan: null, subscription: false, models: [], limits: [], problem: "not offered" }), chat: () => { throw new Error("must not start"); } });
+    const builtIn = { id: "conn_orqestraai", status: async () => ({ provider: "conn_orqestraai", name: "Orqestra AI", installed: true, version: null, signedIn: true, plan: null, subscription: true, billing: "orqestra", models: [{ id: "claude-sonnet-x", isDefault: true }, { id: "claude-haiku-x" }], limits: [], problem: null }), chat: (r: { model: string | null }) => {
+      used.push(`orqestra:${r.model}`);
+      return { events: (async function* () { yield { type: "completed", text: "ok", usage: null, limits: [] }; })(), stop() {} };
+    } };
+    const connections = { adapter: (id: string) => (id === "conn_orqestraai" ? builtIn : null), statuses: async () => [await builtIn.status()] };
+    const { ChatService } = await import("./chat-service.js");
+    const service = new ChatService({ claude: off("claude"), codex: off("codex"), connections } as never, () => "/tmp");
+    await service.providers(true);
+    const events: unknown[] = [];
+    await new Promise<void>((resolve) => service.start({ ...valid, provider: "auto", model: "auto", text: "Vad är 2+2?" }, (_id, e) => { events.push(e); if (e.type === "completed") resolve(); }));
+    // A quick question: its light model.
+    expect(events[0]).toEqual({ type: "routed", provider: "conn_orqestraai", model: "claude-haiku-x", reason: "Orqestra AI answers." });
+    expect(used).toEqual(["orqestra:claude-haiku-x"]);
+  });
+
+  it("Work directly with Auto and no subscription tool: Orqestra AI works in the folder with the Tool Engine", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { execFileSync } = await import("node:child_process");
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "orq-engine-direct-"));
+    execFileSync("git", ["init", "-q", repo]);
+    const seen: { workFolder?: string; workCommands?: boolean; model: string | null }[] = [];
+    const off = (id: "claude" | "codex") => ({ id, status: async () => ({ provider: id, name: id, installed: false, version: null, signedIn: false, plan: null, subscription: false, models: [], limits: [], problem: "not offered" }), chat: () => { throw new Error("must not start"); } });
+    const builtIn = { id: "conn_orqestraai", status: async () => ({ provider: "conn_orqestraai", name: "Orqestra AI", installed: true, version: null, signedIn: true, plan: null, subscription: true, billing: "orqestra", models: [{ id: "claude-sonnet-x", isDefault: true }], limits: [], problem: null }), chat: (r: { workFolder?: string; workCommands?: boolean; model: string | null }) => {
+      seen.push(r);
+      fs.writeFileSync(path.join(repo, "app.js"), "ok");
+      return { events: (async function* () { yield { type: "delta", text: "› Wrote `app.js`\n" }; yield { type: "completed", text: "Built it.", usage: null, limits: [] }; })(), stop() {} };
+    } };
+    const connections = { adapter: (id: string) => (id === "conn_orqestraai" ? builtIn : null), statuses: async () => [await builtIn.status()] };
+    const { ChatService } = await import("./chat-service.js");
+    const service = new ChatService({ claude: off("claude"), codex: off("codex"), connections } as never, () => "/tmp", Date.now, () => null, () => null, (id) => (id === valid.projectId ? repo : null));
+    await service.providers(true);
+    const events: { type: string; text?: string; provider?: string; reason?: string }[] = [];
+    await new Promise<void>((resolve) => service.start({ ...valid, provider: "auto", model: "auto", text: "Bygg en app", direct: true, directCommands: true }, (_id, e) => { events.push(e as never); if (e.type === "completed") resolve(); }));
+    expect(events[0]).toMatchObject({ type: "routed", provider: "conn_orqestraai", reason: expect.stringContaining("with Orqestra's tools and runs commands there") });
+    expect(seen).toEqual([expect.objectContaining({ workFolder: repo, workCommands: true, model: null })]);
+    expect(events.at(-1)!.text).toMatch(/Built it\.\n\nChanged in .+ \(not committed\):\n- app\.js \(new\)/);
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+});
+
+
+describe("Auto byter AI när kvoten är slut", () => {
+  it("fortsätter direktarbetet på Codex i samma mapp efter Claudes kvotfel", async () => {
+    const { sharedLimits } = await import("./providers/limits-store.js");
+    const claude = new FakeAdapter("claude"), codex = new FakeAdapter("codex");
+    const service = new ChatService({ claude, codex }, () => "/tmp", Date.now, () => null, () => null, () => "/tmp");
+    const events: ChatEvent[] = [];
+    await service.providers(true);
+    service.start({ ...valid, provider: "auto", model: "auto", direct: true, directCommands: true }, (_id,e) => events.push(e));
+    claude.queues[0]!.push({ type: "failed", reason: "usage_limit", text: "Edited report.md before reaching limit", message: "limit" }); claude.queues[0]!.end();
+    await tick();
+    expect(codex.requests[0]).toMatchObject({ provider: "codex", workFolder: "/tmp", workCommands: true, workBrowser: false });
+    expect(codex.requests[0]?.text).toContain("Inspect the current files first");
+    expect(codex.requests[0]?.text).toContain("Edited report.md");
+    expect(events).toContainEqual(expect.objectContaining({ type: "routed", provider: "codex", restart: true }));
+    expect(events.some(e => e.type === "failed")).toBe(false);
+    expect(service.stop(valid.requestId)).toBe(true);
+    expect(codex.stopped).toBe(1);
+    await tick();
+    sharedLimits.record("claude", []);
+  });
+  it("fortsätter på Codex efter Claudes kvotfel och återställer den strömmade feltexten", async () => {
+    const { sharedLimits } = await import("./providers/limits-store.js");
+    const { service, claude, codex, emitted, emit } = setup();
+    await service.providers(true);
+    service.start({ ...valid, provider: "auto", model: "auto", text: "Skriv ett brev" }, emit);
+    claude.queues[0]!.push({ type: "delta", text: "You've hit your limit" });
+    claude.queues[0]!.push({ type: "failed", reason: "usage_limit", message: "limit", text: "limit" }); claude.queues[0]!.end();
+    await tick();
+    expect(codex.requests).toHaveLength(1);
+    codex.queues[0]!.push({ type: "completed", text: "Ett färdigt brev", usage: null, limits: [] }); codex.queues[0]!.end(); await tick();
+    expect(emitted.map(([,e]) => e)).toContainEqual(expect.objectContaining({ type: "routed", provider: "codex", restart: true }));
+    expect(emitted.some(([,e]) => e.type === "failed")).toBe(false);
+    expect(emitted.at(-1)?.[1]).toMatchObject({ type: "completed", text: "Ett färdigt brev" });
+    expect(sharedLimits.left().claude).toBe(0);
+    sharedLimits.record("claude", []);
+  });
+  it("byter aldrig bort ett manuellt val av Codex vid arbete direkt", async () => {
+    const claude = new FakeAdapter("claude"), codex = new FakeAdapter("codex");
+    const service = new ChatService({ claude, codex }, () => "/tmp", Date.now, () => null, () => null, () => "/tmp");
+    await service.providers(true);
+    service.start({ ...valid, provider: "codex", direct: true, directCommands: false }, () => {});
+    expect(claude.requests).toHaveLength(0); expect(codex.requests).toHaveLength(1);
+    expect(codex.requests[0]?.workFolder).toBeUndefined();
+    codex.queues[0]!.end(); await tick();
+    const events: unknown[] = [];
+    await service.providers(true);
+    service.start({ ...valid, provider: "codex", direct: true, directCommands: true, directBrowser: true }, (_id,e) => events.push(e));
+    expect(codex.requests).toHaveLength(2); expect(claude.requests).toHaveLength(0);
+    expect(codex.requests[1]).toMatchObject({ provider: "codex", workCommands: true });
+    expect(codex.requests[1]?.workBrowser).toBeUndefined();
+    codex.queues[1]!.end(); await tick();
   });
 });

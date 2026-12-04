@@ -2,6 +2,7 @@
 // attachments shown in a sent message. The bytes go to the main process, which checks and keeps them
 // (main/attachments.ts); the window keeps only a small picture of each image.
 import React, { useEffect, useRef, useState } from 'react';
+import { GalleryImage } from './ImageGallery.jsx';
 
 export const MAX_ATTACHMENTS = 6;
 const size = (n) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)} MB` : n >= 1000 ? `${Math.round(n / 1000)} kB` : `${n} B`);
@@ -82,22 +83,6 @@ export function handlePaste(event, room, onResult) {
   return false;
 }
 
-// A picture shown big, over the window. The full image is read from the main process by its id.
-export function Lightbox({ item, onClose }) {
-  const [src, setSrc] = useState(item?.thumb || null);
-  useEffect(() => {
-    let live = true;
-    window.orqestra?.chat?.attachmentImage?.(item.id).then((url) => { if (live && url) setSrc(url); }).catch(() => {});
-    const key = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', key);
-    return () => { live = false; window.removeEventListener('keydown', key); };
-  }, [item?.id]);
-  return <div className="lightbox" role="dialog" aria-label={item.name} onClick={onClose}>
-    {src ? <img src={src} alt={item.name} onClick={(e) => e.stopPropagation()} /> : <p>No picture to show.</p>}
-    <div className="lightbox-bar"><span>{item.name}</span><button type="button" aria-label="Close the picture" onClick={onClose}>×</button></div>
-  </div>;
-}
-
 const ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,application/pdf,text/*,.md,.csv,.json,.js,.ts,.jsx,.tsx,.py,.html,.css,.sql,.yaml,.yml,.xml,.txt';
 
 // The + in the message box opens a small menu, like Claude's: add files or photos (also Ctrl+U), add one of
@@ -149,16 +134,14 @@ export function AttachButton(props) {
 }
 
 function Chip({ a, onRemove, Icon }) {
-  const [big, setBig] = useState(false);
   if (a.pasted) return <span className="attach-chip attach-pasted" title={`${a.name} · ${size(a.size)}`}>
     <span className="attach-pasted-text">{a.preview}</span>
     <span className="attach-pasted-label">Pasted</span>
     {onRemove && <button type="button" aria-label={`Remove ${a.name}`} onClick={onRemove}>×</button>}
   </span>;
   if (a.kind === 'image' && a.thumb) return <span className="attach-chip attach-image" title={`${a.name} · ${size(a.size)}`}>
-    <button type="button" className="attach-image-open" aria-label={`Show ${a.name}`} onClick={() => setBig(true)}><img src={a.thumb} alt="" /></button>
+    <GalleryImage className="attach-image-open" item={{ kind: 'attachment', id: a.id, name: a.name }} src={a.thumb}/>
     {onRemove && <button type="button" className="attach-remove" aria-label={`Remove ${a.name}`} onClick={onRemove}>×</button>}
-    {big && <Lightbox item={a} onClose={() => setBig(false)} />}
   </span>;
   return <span className={`attach-chip kind-${a.kind}`} title={`${a.name} · ${size(a.size)}`}>
     {a.thumb ? <img src={a.thumb} alt="" /> : <span className="attach-icon"><Icon name={a.kind === 'pdf' ? 'folder' : 'code'} size={15} /></span>}
@@ -169,7 +152,7 @@ function Chip({ a, onRemove, Icon }) {
 
 export function PendingAttachments({ items, onRemove, Icon }) {
   if (!items.length) return null;
-  return <div className="attach-pending">{items.map((a) => <Chip key={a.id} a={a} Icon={Icon} onRemove={() => onRemove(a.id)} />)}</div>;
+  return <div className="attach-pending" data-gallery-scope>{items.map((a) => <Chip key={a.id} a={a} Icon={Icon} onRemove={() => onRemove(a.id)} />)}</div>;
 }
 
 export function SentAttachments({ items, Icon }) {

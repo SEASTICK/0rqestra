@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { app, clipboard, dialog, ipcMain, nativeImage, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import type { ReplyNotifications } from "./notifications";
 import { ChatService } from "./chat-service";
 import { AttachmentStore, LIMITS } from "./attachments";
 import { ChatLibrary } from "./chat-library";
@@ -41,7 +42,7 @@ export function setWorkFolder(fn: (projectId: string) => string | null): void {
   workFolder = fn;
 }
 
-export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, adapters = createAdapters(), teamNow: (projectId: string) => string | null = () => null): ChatService {
+export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, adapters: AdapterSet = createAdapters(), teamNow: (projectId: string) => string | null = () => null, notifications?: ReplyNotifications): ChatService {
   // An empty folder that is the working directory of every chat. The tools get no tools in a
   // chat, but if one ever looked around, there is nothing here to find.
   const cwd = () => {
@@ -63,13 +64,17 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
     if (refresh === true) await toolEnvironment.refresh();
     return limitsStore.merge(await service!.providers(refresh === true));
   });
-  ipcMain.handle("chat:send", (event, payload: unknown) => {
+  ipcMain.handle("chat:send", async (event, payload: unknown) => {
     guard(event);
+    await firstPath;
+    await service!.providers(false);
     const sender = event.sender;
+    const notify = (payload as { notifyOnCompletion?: unknown } | null)?.notifyOnCompletion === true ? notifications?.watch() : undefined;
     return service!.start(payload, (requestId, chatEvent) => {
       const window = getWindow();
       if (window && !window.isDestroyed() && window.webContents === sender && !sender.isDestroyed()) {
         sender.send("chat:event", { requestId, event: chatEvent });
+        notify?.(chatEvent);
       }
     });
   });

@@ -12,6 +12,11 @@ describe('first launch and staying signed in', () => {
     expect(gateState({ loaded: true, view: { status: 'signed_out' }, choice: 'local' })).toBe('app');
     expect(gateState({ loaded: true, view: { status: 'code_sent' }, choice: 'local' })).toBe('welcome');
   });
+  it('needs an account in the customer app: "Continue without an account" is not offered there', () => {
+    expect(gateState({ loaded: true, view: { status: 'signed_out' }, choice: 'local', requireAccount: true })).toBe('welcome');
+    expect(gateState({ loaded: true, view: { status: 'signed_out' }, choice: 'local', dismissedEnd: true, requireAccount: true })).toBe('welcome');
+    expect(gateState({ loaded: true, view: { status: 'signed_in', email: 'a@x.se' }, choice: null, requireAccount: true })).toBe('app');
+  });
   it('asks to sign in again when the session ended, unless the user declines', () => {
     const ended = { status: 'signed_out', sessionEnded: 'Your 0rqestra session has ended.' };
     expect(gateState({ loaded: true, view: ended, choice: 'local' })).toBe('welcome');

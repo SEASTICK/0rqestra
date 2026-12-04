@@ -43,6 +43,8 @@ const readFile = (file: string): string | null => {
 
 export interface TeamsWiring {
   service: TeamsService;
+  // The Supabase project this app uses, or null when none is set up (or it was refused).
+  backend: () => { url: string; publishableKey: string } | null;
   // Team run events from main/team, for work briefs (phase 3) and releasing reservations (phase 5).
   onRunEvent: (info: { runId: string; localProjectId: string; plan: Plan }, event: TeamEvent) => Promise<void>;
   // Before a team run starts: reserve its paths in a linked project (phase 5). While coordination is
@@ -68,7 +70,8 @@ export function setCheckoutGrant(fn: (localProjectId: string, folder: string) =>
   grantCheckout = fn;
 }
 
-export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null): TeamsWiring {
+// refuseHosts: Supabase projects this app must never use (the customer app refuses Orqestra Dev's).
+export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, opts: { refuseHosts?: readonly string[] } = {}): TeamsWiring {
   const dir = () => path.join(app.getPath("userData"), "teams");
   const config = () =>
     loadTeamsConfig({
@@ -76,6 +79,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       readFile,
       userFile: path.join(app.getPath("userData"), "teams-config.json"),
       bundledFile: path.join(app.getAppPath(), "teams-config.json"),
+      refuseHosts: opts.refuseHosts ?? [],
     });
   const fetchImpl: FetchLike = async (url, init) => {
     const response = await net.fetch(url, { method: init.method, headers: init.headers, ...(init.body !== undefined ? { body: init.body } : {}), ...(init.signal ? { signal: init.signal } : {}) });
@@ -791,6 +795,10 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   });
   return {
     service,
+    backend: () => {
+      const c = config();
+      return c.ok ? { url: c.config.url, publishableKey: c.config.publishableKey } : null;
+    },
     beforeStart: async (info, notify) => {
       // Shared projects start from the newest origin/<branch> when that overwrites nothing.
       await service.syncBeforeRun(info.localProjectId);

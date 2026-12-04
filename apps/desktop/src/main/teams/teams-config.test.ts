@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkConfig, loadTeamsConfig } from "./teams-config";
+import { checkConfig, DEV_BACKEND_HOSTS, loadTeamsConfig } from "./teams-config";
 
 const jwt = (role: string) => `x.${Buffer.from(JSON.stringify({ role })).toString("base64url")}.y`;
 const ok = { supabaseUrl: "https://abcdefgh.supabase.co/", publishableKey: "sb_publishable_abc_123" };
@@ -43,5 +45,22 @@ describe("Teams configuration", () => {
     expect((load({}) as { config: { url: string } }).config.url).toBe("https://abcdefgh.supabase.co");
     delete files.bundled;
     expect(load({})).toEqual({ ok: false, problem: null });
+  });
+
+  it("the customer app refuses Orqestra Dev's backend from every source, and the shipped file is Dev's", () => {
+    const shipped = JSON.parse(readFileSync(path.join(__dirname, "../../../teams-config.json"), "utf8")) as { supabaseUrl: string };
+    expect(DEV_BACKEND_HOSTS).toContain(new URL(shipped.supabaseUrl).hostname);
+    const dev = { supabaseUrl: "https://wlwspolislzdkdqukdfd.supabase.co", publishableKey: "sb_publishable_d" };
+    const files: Record<string, string> = { bundled: JSON.stringify(dev) };
+    const load = (env: NodeJS.ProcessEnv, refuse = DEV_BACKEND_HOSTS) => loadTeamsConfig({ env, readFile: (f) => files[f] ?? null, userFile: "user", bundledFile: "bundled", refuseHosts: refuse });
+    expect(load({})).toMatchObject({ ok: false, problem: expect.stringContaining("Orqestra Dev") });
+    expect(load({ ORQESTRA_SUPABASE_URL: dev.supabaseUrl, ORQESTRA_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_d" }).ok).toBe(false);
+    files.user = JSON.stringify(dev);
+    expect(load({}).ok).toBe(false);
+    files.user = JSON.stringify({ supabaseUrl: "https://shop123.supabase.co", publishableKey: "sb_publishable_s" });
+    expect(load({})).toMatchObject({ ok: true, config: { url: "https://shop123.supabase.co" } });
+    // Orqestra Dev itself refuses nothing.
+    delete files.user;
+    expect(load({}, [])).toMatchObject({ ok: true, config: { url: dev.supabaseUrl } });
   });
 });

@@ -1,0 +1,685 @@
+// Orqestra AI gateway: the logic of the Edge Function (index.ts), without Deno, so it is unit-tested with a fake AI
+// company and a fake database. It speaks the OpenAI Chat Completions format (POST /chat/completions, GET /models), so
+// the desktop app talks to it like to any OpenAI-compatible server: streamed or not, with tool calls, pictures and PDFs.
+// For an Anthropic model the request and the answer are translated to and from the Messages API.
+//
+// One request: who asks (their verified Orqestra sign-in), which model, the messages. The gateway holds the most the
+// request can cost (one hold per request, with its own id), streams it from the AI company with Orqestra's own key,
+// and settles the hold with what the AI company counted. Money is in micro-dollars (0.000001 USD). What the AI company
+// charges Orqestra (provider cost) and what the person is charged (provider cost times GATEWAY_MARKUP) are kept apart;
+// the cost is recorded as it is, also above what was held, and the person is never charged more than was held.
+// Keys, prompts, pictures and answers are never logged or stored; only token counts are.
+
+export type Provider = "anthropic" | "openai";
+
+// What a model costs Orqestra, in USD per million tokens, exactly as on the AI company's price list (GATEWAY_RATES),
+// and what it can do. cache_read and cache_write are the prices of cached input; left out, Anthropic's published
+// multipliers are used (reads 0.1 times, writes 1.25 times the input price) and for OpenAI the full input price (never
+// less than the cost). tools, vision (pictures), pdf default to true; reasoning (a reasoning level is passed on) to false.
+export interface Rate {
+  provider: Provider;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  tools: boolean;
+  vision: boolean;
+  pdf: boolean;
+  reasoning: boolean;
+}
+
+export interface GatewayConfig {
+  enabled: boolean;
+  rates: Record<string, Rate>;
+  keys: Partial<Record<Provider, string>>;
+  maxOutputTokens: number;
+  markup: number;
+}
+
+// The gateway's own standard for a conversation, which both AI companies' formats are made from.
+export type Part = { type: "text"; text: string } | { type: "image"; mediaType: string; data: string } | { type: "pdf"; name: string; data: string };
+export interface ToolCall {
+  id: string;
+  name: string;
+  // JSON text, as the model wrote it.
+  arguments: string;
+}
+export type ChatMessage =
+  | { role: "user"; content: Part[] }
+  | { role: "assistant"; content: string; toolCalls: ToolCall[] }
+  | { role: "tool"; toolCallId: string; content: string };
+export interface ToolSpec {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+export type ToolChoice = "auto" | "none" | "required" | { name: string };
+
+export interface GatewayRequest {
+  model: string;
+  system: string | null;
+  messages: ChatMessage[];
+  tools: ToolSpec[];
+  toolChoice: ToolChoice;
+  reasoning: "low" | "medium" | "high" | null;
+  maxTokens: number;
+  stream: boolean;
+  projectId: string | null;
+  // Which agent and task the request is for (cost per agent and task), when the app says so.
+  agent: string | null;
+  task: string | null;
+  // One Tool Engine run and its money limit (micro-dollars, what the person is charged): every request of the run
+  // counts against it on the server, so agents working at the same time can never go over it together.
+  runId: string | null;
+  runCapMicros: number | null;
+}
+
+// ok: answered. failed: the AI company refused with an error status before answering; recorded with the status for
+// the invoice check. unknown: sent, but the answer broke off, could not be read, or the AI company failed in a way it
+// may bill for; free for the person, listed for follow-up. cancelled: the person stopped it while it was answering;
+// charged for what was used, estimated.
+export type Outcome = "ok" | "failed" | "unknown" | "cancelled";
+
+export interface Usage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+export interface SettleInfo {
+  // The token counts were incomplete and partly estimated.
+  estimated: boolean;
+  // The AI company's HTTP status for a refusal.
+  status: number | null;
+}
+
+export interface Database {
+  reserve(user: string, provider: Provider, model: string, project: string | null, micros: number, providerMicros: number, agent: string | null, task: string | null, run?: { id: string; capMicros: number } | null): Promise<{ ok: boolean; reason?: string; hold_id?: string; balance_micros?: number }>;
+  settle(hold: string, outcome: Outcome, usage: Usage, providerCost: number, charged: number, info: SettleInfo): Promise<{ settled: boolean; balance_micros?: number }>;
+}
+
+export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; body: ReadableStream<Uint8Array> | null }>;
+
+const MODEL = /^[A-Za-z0-9._:-]{1,80}$/;
+const PROJECT = /^[A-Za-z0-9_-]{1,80}$/;
+const AGENT = /^[A-Za-z0-9 ._-]{1,60}$/;
+const TASK = /^[A-Za-z0-9._:-]{1,80}$/;
+const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+const CALL_ID = /^[A-Za-z0-9_-]{1,80}$/;
+const MAX_TEXT = 1_000_000;
+const MAX_MESSAGES = 400;
+const MAX_TOOLS = 64;
+const MAX_FILES = 20;
+const MAX_FILE_BYTES = 20_000_000;
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+// The most tokens a picture can count as with either AI company (they scale big pictures down first).
+const IMAGE_TOKENS = 6000;
+// The most tokens a PDF page can count as (its text plus the page as a picture).
+const PDF_PAGE_TOKENS = 5000;
+
+const round6 = (v: number) => Math.round(v * 1e6) / 1e6;
+const price = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 10_000 ? v : null);
+const flag = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
+
+export function parseRates(raw: string | undefined): Record<string, Rate> {
+  if (!raw) return {};
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  const out: Record<string, Rate> = {};
+  if (!v || typeof v !== "object") return out;
+  for (const [model, r] of Object.entries(v as Record<string, unknown>)) {
+    const x = (r ?? {}) as Record<string, unknown>;
+    if (!MODEL.test(model) || (x.provider !== "anthropic" && x.provider !== "openai")) continue;
+    const input = price(x.input);
+    const output = price(x.output);
+    if (input === null || output === null) continue;
+    const anthropic = x.provider === "anthropic";
+    out[model] = {
+      provider: x.provider,
+      input,
+      output,
+      cacheRead: price(x.cache_read) ?? (anthropic ? round6(input * 0.1) : input),
+      cacheWrite: price(x.cache_write) ?? (anthropic ? round6(input * 1.25) : input),
+      tools: flag(x.tools, true),
+      vision: flag(x.vision, true),
+      pdf: flag(x.pdf, true),
+      reasoning: flag(x.reasoning, false),
+    };
+  }
+  return out;
+}
+
+export function configFrom(env: (name: string) => string | undefined): GatewayConfig {
+  const max = Number(env("GATEWAY_MAX_OUTPUT_TOKENS") ?? 8000);
+  const markup = Number(env("GATEWAY_MARKUP") ?? 1);
+  return {
+    enabled: env("GATEWAY_ENABLED") === "true",
+    rates: parseRates(env("GATEWAY_RATES")),
+    keys: { anthropic: env("ANTHROPIC_API_KEY") || undefined, openai: env("OPENAI_API_KEY") || undefined },
+    maxOutputTokens: Number.isInteger(max) && max > 0 && max <= 64_000 ? max : 8000,
+    markup: Number.isFinite(markup) && markup >= 1 && markup <= 10 ? markup : 1,
+  };
+}
+
+// The models offered (GET /models), in the OpenAI format, with what each can do and costs (USD per million tokens, as
+// charged to the person), so the app's router can choose per task.
+export function modelList(config: GatewayConfig): Record<string, unknown> {
+  const data = config.enabled
+    ? Object.entries(config.rates).filter(([, r]) => config.keys[r.provider]).map(([id, r]) => ({
+        id, object: "model", owned_by: r.provider,
+        orqestra: { tools: r.tools, vision: r.vision, pdf: r.pdf, reasoning: r.reasoning, input_per_million: round6(r.input * config.markup), output_per_million: round6(r.output * config.markup) },
+      }))
+    : [];
+  return { object: "list", data };
+}
+
+const DATA_URL = /^data:([a-z]+\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/]+={0,2})$/;
+
+function decodedSize(b64: string): number {
+  return Math.floor((b64.length * 3) / 4) - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0);
+}
+
+// One user message's content: a text, or OpenAI's parts (text, image_url with a data URL, file with a PDF data URL).
+// Pictures and PDFs must be sent inline: the gateway never fetches a URL.
+function userParts(content: unknown): Part[] | string {
+  if (typeof content === "string") return content ? [{ type: "text", text: content }] : "invalid_messages";
+  if (!Array.isArray(content) || !content.length) return "invalid_messages";
+  const out: Part[] = [];
+  for (const raw of content) {
+    const p = (raw ?? {}) as Record<string, unknown>;
+    if (p.type === "text" && typeof p.text === "string") {
+      if (p.text) out.push({ type: "text", text: p.text });
+    } else if (p.type === "image_url") {
+      const url = String(((p.image_url ?? {}) as Record<string, unknown>).url ?? "");
+      const m = DATA_URL.exec(url);
+      if (!m || !IMAGE_TYPES.has(m[1]!)) return "invalid_image";
+      if (decodedSize(m[2]!) > MAX_FILE_BYTES) return "file_too_large";
+      out.push({ type: "image", mediaType: m[1]!, data: m[2]! });
+    } else if (p.type === "file") {
+      const f = (p.file ?? {}) as Record<string, unknown>;
+      const m = DATA_URL.exec(String(f.file_data ?? ""));
+      if (!m || m[1] !== "application/pdf") return "invalid_file";
+      if (decodedSize(m[2]!) > MAX_FILE_BYTES) return "file_too_large";
+      const name = typeof f.filename === "string" && /^[^\\/\0]{1,200}$/.test(f.filename) ? f.filename : "document.pdf";
+      out.push({ type: "pdf", name, data: m[2]! });
+    } else return "invalid_messages";
+  }
+  return out.length ? out : "invalid_messages";
+}
+
+function toolCallsOf(raw: unknown): ToolCall[] | string {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > MAX_TOOLS) return "invalid_tool_calls";
+  const out: ToolCall[] = [];
+  for (const c of raw) {
+    const x = (c ?? {}) as Record<string, unknown>;
+    const f = (x.function ?? {}) as Record<string, unknown>;
+    if (typeof x.id !== "string" || !CALL_ID.test(x.id) || typeof f.name !== "string" || !TOOL_NAME.test(f.name)) return "invalid_tool_calls";
+    const args = typeof f.arguments === "string" ? f.arguments : "{}";
+    out.push({ id: x.id, name: f.name, arguments: args });
+  }
+  return out;
+}
+
+function toolsOf(raw: unknown): ToolSpec[] | string {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > MAX_TOOLS) return "invalid_tools";
+  const out: ToolSpec[] = [];
+  for (const t of raw) {
+    const x = (t ?? {}) as Record<string, unknown>;
+    const f = (x.function ?? {}) as Record<string, unknown>;
+    if (x.type !== "function" || typeof f.name !== "string" || !TOOL_NAME.test(f.name)) return "invalid_tools";
+    const parameters = f.parameters && typeof f.parameters === "object" && !Array.isArray(f.parameters) ? (f.parameters as Record<string, unknown>) : { type: "object", properties: {} };
+    out.push({ name: f.name, description: typeof f.description === "string" ? f.description.slice(0, 4000) : "", parameters });
+  }
+  if (new Set(out.map((t) => t.name)).size !== out.length) return "invalid_tools";
+  return out;
+}
+
+function toolChoiceOf(raw: unknown, tools: ToolSpec[]): ToolChoice | string {
+  if (raw === undefined || raw === null || raw === "auto") return "auto";
+  if (raw === "none" || raw === "required") return raw;
+  const name = ((raw as Record<string, unknown>)?.function as Record<string, unknown> | undefined)?.name;
+  if (typeof name === "string" && tools.some((t) => t.name === name)) return { name };
+  return "invalid_tool_choice";
+}
+
+export function parseRequest(body: unknown, config: GatewayConfig): GatewayRequest | { error: string } {
+  const v = (body ?? {}) as Record<string, unknown>;
+  if (typeof v.model !== "string" || !MODEL.test(v.model)) return { error: "invalid_model" };
+  const rate = config.rates[v.model];
+  if (!rate) return { error: "model_not_offered" };
+  if (!Array.isArray(v.messages) || !v.messages.length || v.messages.length > MAX_MESSAGES) return { error: "invalid_messages" };
+  const messages: ChatMessage[] = [];
+  const system: string[] = typeof v.system === "string" && v.system ? [v.system] : [];
+  let size = system.join("").length;
+  let files = 0;
+  for (const m of v.messages) {
+    const x = (m ?? {}) as Record<string, unknown>;
+    if (x.role === "system" || x.role === "developer") {
+      if (typeof x.content !== "string" || !x.content) return { error: "invalid_messages" };
+      system.push(x.content);
+      size += x.content.length;
+    } else if (x.role === "user") {
+      const parts = userParts(x.content);
+      if (typeof parts === "string") return { error: parts };
+      for (const p of parts) {
+        if (p.type === "text") size += p.text.length;
+        else files++;
+      }
+      messages.push({ role: "user", content: parts });
+    } else if (x.role === "assistant") {
+      const calls = toolCallsOf(x.tool_calls);
+      if (typeof calls === "string") return { error: calls };
+      const text = typeof x.content === "string" ? x.content : "";
+      if (!text && !calls.length) return { error: "invalid_messages" };
+      size += text.length + calls.reduce((n, c) => n + c.arguments.length, 0);
+      messages.push({ role: "assistant", content: text, toolCalls: calls });
+    } else if (x.role === "tool") {
+      if (typeof x.tool_call_id !== "string" || !CALL_ID.test(x.tool_call_id) || typeof x.content !== "string") return { error: "invalid_messages" };
+      size += x.content.length;
+      messages.push({ role: "tool", toolCallId: x.tool_call_id, content: x.content });
+    } else return { error: "invalid_messages" };
+  }
+  const end = messages[messages.length - 1];
+  if (!end || end.role === "assistant") return { error: "invalid_messages" };
+  if (size > MAX_TEXT) return { error: "too_long" };
+  if (files > MAX_FILES) return { error: "too_many_files" };
+  const hasImage = messages.some((m) => m.role === "user" && m.content.some((p) => p.type === "image"));
+  const hasPdf = messages.some((m) => m.role === "user" && m.content.some((p) => p.type === "pdf"));
+  if (hasImage && !rate.vision) return { error: "model_cannot_see" };
+  if (hasPdf && !rate.pdf) return { error: "model_cannot_read_pdf" };
+  const tools = toolsOf(v.tools);
+  if (typeof tools === "string") return { error: tools };
+  const usesTools = tools.length > 0 || messages.some((m) => m.role === "tool" || (m.role === "assistant" && m.toolCalls.length > 0));
+  if (usesTools && !rate.tools) return { error: "model_without_tools" };
+  const toolChoice = toolChoiceOf(v.tool_choice, tools);
+  if (typeof toolChoice === "string" && toolChoice.startsWith("invalid")) return { error: toolChoice };
+  const asked = v.max_completion_tokens ?? v.max_tokens ?? config.maxOutputTokens;
+  if (typeof asked !== "number" || !Number.isInteger(asked) || asked < 1) return { error: "invalid_max_tokens" };
+  const effort = v.reasoning_effort;
+  const reasoning = rate.reasoning && (effort === "low" || effort === "medium" || effort === "high") ? effort : null;
+  const meta = (v.metadata ?? {}) as Record<string, unknown>;
+  const project = typeof v.project_id === "string" ? v.project_id : typeof meta.project_id === "string" ? meta.project_id : null;
+  const agent = typeof meta.agent === "string" && AGENT.test(meta.agent) ? meta.agent : null;
+  const task = typeof meta.task === "string" && TASK.test(meta.task) ? meta.task : null;
+  const runId = typeof meta.run_id === "string" && RUN_ID.test(meta.run_id) ? meta.run_id.toLowerCase() : null;
+  const cap = meta.run_budget_micros;
+  const runCapMicros = runId && typeof cap === "number" && Number.isInteger(cap) && cap >= 1 && cap <= 1_000_000_000 ? cap : null;
+  return {
+    model: v.model, system: system.length ? system.join("\n\n") : null, messages, tools, toolChoice: toolChoice as ToolChoice, reasoning,
+    maxTokens: Math.min(asked, config.maxOutputTokens), stream: v.stream === true, projectId: project && PROJECT.test(project) ? project : null, agent, task,
+    runId: runCapMicros !== null ? runId : null, runCapMicros,
+  };
+}
+
+// What tokens cost Orqestra, in micro-dollars (USD per million tokens times tokens), rounded up to the next one.
+export function providerMicros(rate: Rate, u: Usage): number {
+  return Math.max(0, Math.ceil(u.input * rate.input + u.cacheRead * rate.cacheRead + u.cacheWrite * rate.cacheWrite + u.output * rate.output - 1e-9));
+}
+
+export const chargeFor = (config: GatewayConfig, providerCost: number) => Math.ceil(providerCost * config.markup - 1e-9);
+
+const bytes = (s: string) => new TextEncoder().encode(s).length;
+
+function pdfPages(b64: string): number {
+  // Page objects in the file; a PDF that hides them in compressed streams still counts at least by its size below.
+  let text: string;
+  try {
+    text = atob(b64);
+  } catch {
+    return 1;
+  }
+  return Math.max(1, (text.match(/\/Type\s*\/Page(?!s)/g) ?? []).length);
+}
+
+// The most the input can count as: every UTF-8 byte of text as a token (a token is never less than a byte), a few
+// tokens per message for the format, the tool definitions, the most a picture can count as, and for a PDF the most
+// per page or its size, whichever is more.
+export function inputBound(req: GatewayRequest): number {
+  let n = bytes(req.system ?? "") + 32 + bytes(JSON.stringify(req.tools));
+  for (const m of req.messages) {
+    n += 8;
+    if (m.role === "user") {
+      for (const p of m.content) n += p.type === "text" ? bytes(p.text) : p.type === "image" ? IMAGE_TOKENS : Math.max(decodedSize(p.data), pdfPages(p.data) * PDF_PAGE_TOKENS);
+    } else if (m.role === "assistant") n += bytes(m.content) + m.toolCalls.reduce((t, c) => t + bytes(c.name) + bytes(c.arguments) + 16, 0);
+    else n += bytes(m.content) + 16;
+  }
+  return n;
+}
+
+// The most a request can cost Orqestra: the input at its dearest price (a cache write) and the full answer.
+export function maxProviderMicros(rate: Rate, req: GatewayRequest): number {
+  return providerMicros({ ...rate, input: Math.max(rate.input, rate.cacheWrite) }, { input: inputBound(req), output: req.maxTokens, cacheRead: 0, cacheWrite: 0 });
+}
+
+// What the AI company sends while it answers, the same for both.
+type Piece =
+  | { text: string }
+  | { toolStart: { key: number; id: string; name: string } }
+  | { toolArgs: { key: number; text: string } }
+  | { usage: Partial<Usage> }
+  | { stop: string }
+  | { error: string };
+
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : 0);
+
+async function* lines(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let rest = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      rest += decoder.decode(value, { stream: true });
+      const parts = rest.split(/\r?\n/);
+      rest = parts.pop() ?? "";
+      for (const line of parts) if (line.startsWith("data:")) yield line.slice(5).trim();
+    }
+    if (rest.startsWith("data:")) yield rest.slice(5).trim();
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+// Anthropic's stop reasons in OpenAI's words.
+const STOPS: Record<string, string> = { end_turn: "stop", stop_sequence: "stop", max_tokens: "length", tool_use: "tool_calls", refusal: "content_filter", pause_turn: "stop" };
+
+export async function* providerPieces(provider: Provider, body: ReadableStream<Uint8Array>): AsyncGenerator<Piece> {
+  for await (const data of lines(body)) {
+    if (!data || data === "[DONE]") continue;
+    const json = JSON.parse(data) as Record<string, unknown>;
+    if (provider === "anthropic") {
+      if (json.type === "message_start") {
+        const u = ((json.message as Record<string, unknown> | undefined)?.usage ?? {}) as Record<string, unknown>;
+        yield { usage: { input: num(u.input_tokens), cacheRead: num(u.cache_read_input_tokens), cacheWrite: num(u.cache_creation_input_tokens) } };
+      } else if (json.type === "content_block_start") {
+        const b = (json.content_block ?? {}) as Record<string, unknown>;
+        if (b.type === "tool_use" && typeof b.id === "string" && typeof b.name === "string") yield { toolStart: { key: num(json.index), id: b.id, name: b.name } };
+      } else if (json.type === "content_block_delta") {
+        const d = (json.delta ?? {}) as Record<string, unknown>;
+        if (d.type === "text_delta" && typeof d.text === "string" && d.text) yield { text: d.text };
+        else if (d.type === "input_json_delta" && typeof d.partial_json === "string" && d.partial_json) yield { toolArgs: { key: num(json.index), text: d.partial_json } };
+      } else if (json.type === "message_delta") {
+        const u = (json.usage ?? {}) as Record<string, unknown>;
+        if (typeof u.output_tokens === "number") yield { usage: { output: num(u.output_tokens) } };
+        const stop = (json.delta as Record<string, unknown> | undefined)?.stop_reason;
+        if (typeof stop === "string") yield { stop: STOPS[stop] ?? "stop" };
+      } else if (json.type === "error") yield { error: "provider_error" };
+    } else {
+      const choice = (Array.isArray(json.choices) ? json.choices[0] : null) as Record<string, unknown> | null;
+      const delta = (choice?.delta ?? {}) as Record<string, unknown>;
+      if (typeof delta.content === "string" && delta.content) yield { text: delta.content };
+      for (const c of (Array.isArray(delta.tool_calls) ? delta.tool_calls : []) as Record<string, unknown>[]) {
+        const f = (c.function ?? {}) as Record<string, unknown>;
+        const key = num(c.index);
+        if (typeof c.id === "string" && typeof f.name === "string") yield { toolStart: { key, id: c.id, name: f.name } };
+        if (typeof f.arguments === "string" && f.arguments) yield { toolArgs: { key, text: f.arguments } };
+      }
+      if (typeof choice?.finish_reason === "string") yield { stop: choice.finish_reason };
+      if (json.usage) {
+        const u = json.usage as Record<string, unknown>;
+        const cached = num((u.prompt_tokens_details as Record<string, unknown> | undefined)?.cached_tokens);
+        yield { usage: { input: Math.max(0, num(u.prompt_tokens) - cached), cacheRead: cached, cacheWrite: 0, output: num(u.completion_tokens) } };
+      }
+      if (json.error) yield { error: "provider_error" };
+    }
+  }
+}
+
+// ---- Requests to the AI companies ----------------------------------------------------------------------------
+
+type Block = Record<string, unknown>;
+
+// The conversation for Anthropic's Messages API: tool results go in a user turn, and turns of the same role are joined
+// (Anthropic needs user and assistant turns in turn).
+export function anthropicMessages(messages: ChatMessage[]): { role: "user" | "assistant"; content: Block[] }[] {
+  const out: { role: "user" | "assistant"; content: Block[] }[] = [];
+  const push = (role: "user" | "assistant", blocks: Block[]) => {
+    if (!blocks.length) return;
+    const prev = out[out.length - 1];
+    if (prev && prev.role === role) prev.content.push(...blocks);
+    else out.push({ role, content: blocks });
+  };
+  for (const m of messages) {
+    if (m.role === "user") {
+      push("user", m.content.map((p) => (p.type === "text" ? { type: "text", text: p.text } : p.type === "image" ? { type: "image", source: { type: "base64", media_type: p.mediaType, data: p.data } } : { type: "document", source: { type: "base64", media_type: "application/pdf", data: p.data }, title: p.name })));
+    } else if (m.role === "assistant") {
+      const blocks: Block[] = m.content ? [{ type: "text", text: m.content }] : [];
+      for (const c of m.toolCalls) {
+        let input: unknown;
+        try {
+          input = JSON.parse(c.arguments || "{}");
+        } catch {
+          input = {};
+        }
+        blocks.push({ type: "tool_use", id: c.id, name: c.name, input: input && typeof input === "object" && !Array.isArray(input) ? input : {} });
+      }
+      push("assistant", blocks);
+    } else push("user", [{ type: "tool_result", tool_use_id: m.toolCallId, content: m.content || "(no output)" }]);
+  }
+  return out;
+}
+
+function openaiMessages(req: GatewayRequest): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = req.system ? [{ role: "system", content: req.system }] : [];
+  for (const m of req.messages) {
+    if (m.role === "user") {
+      const plain = m.content.every((p) => p.type === "text");
+      out.push({ role: "user", content: plain ? m.content.map((p) => (p as { text: string }).text).join("\n\n") : m.content.map((p) => (p.type === "text" ? { type: "text", text: p.text } : p.type === "image" ? { type: "image_url", image_url: { url: `data:${p.mediaType};base64,${p.data}` } } : { type: "file", file: { filename: p.name, file_data: `data:application/pdf;base64,${p.data}` } })) });
+    } else if (m.role === "assistant") {
+      out.push({ role: "assistant", content: m.content || null, ...(m.toolCalls.length ? { tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments } })) } : {}) });
+    } else out.push({ role: "tool", tool_call_id: m.toolCallId, content: m.content });
+  }
+  return out;
+}
+
+export function providerRequest(rate: Rate, key: string, req: GatewayRequest): { url: string; headers: Record<string, string>; body: string } {
+  if (rate.provider === "anthropic") {
+    const choice = req.toolChoice === "auto" ? { type: "auto" } : req.toolChoice === "none" ? { type: "none" } : req.toolChoice === "required" ? { type: "any" } : { type: "tool", name: req.toolChoice.name };
+    return {
+      url: "https://api.anthropic.com/v1/messages",
+      headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({
+        model: req.model, max_tokens: req.maxTokens, stream: true, ...(req.system ? { system: req.system } : {}), messages: anthropicMessages(req.messages),
+        ...(req.tools.length ? { tools: req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })), tool_choice: choice } : {}),
+      }),
+    };
+  }
+  const choice = typeof req.toolChoice === "string" ? req.toolChoice : { type: "function", function: { name: req.toolChoice.name } };
+  return {
+    url: "https://api.openai.com/v1/chat/completions",
+    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model: req.model, max_completion_tokens: req.maxTokens, stream: true, stream_options: { include_usage: true }, messages: openaiMessages(req),
+      ...(req.tools.length ? { tools: req.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })), tool_choice: choice } : {}),
+      ...(req.reasoning ? { reasoning_effort: req.reasoning } : {}),
+    }),
+  };
+}
+
+// What comes back to the app: a JSON reply, or a stream of OpenAI-format chunks.
+export type Reply = { status: number; body: Record<string, unknown> } | { status: number; stream: ReadableStream<Uint8Array> };
+
+const REFUSED: Record<string, { status: number; message: string }> = {
+  no_credits: { status: 402, message: "Not enough Orqestra AI left this month." },
+  budget: { status: 402, message: "Your own monthly AI budget is used up. Raise it in AI & Billing." },
+  project_budget: { status: 402, message: "This project's shared AI budget is used up for this month. The team owner can raise it." },
+  run_budget: { status: 402, message: "This run's budget is used up." },
+  rate_limited: { status: 429, message: "Too many requests in a minute. Wait a moment." },
+  too_many_open: { status: 429, message: "Too many requests at the same time for your plan." },
+  unconfirmed: { status: 403, message: "Confirm your email address first." },
+  service_cap: { status: 503, message: "Orqestra AI has reached its limit for this month. It is not your plan; try again later." },
+  free_cap: { status: 503, message: "Orqestra AI's free use is used up for this month. A paid plan still works." },
+};
+const BAD_REQUEST: Record<string, string> = {
+  model_not_offered: "Orqestra AI does not offer this model.",
+  model_cannot_see: "This model cannot read pictures. Choose another model.",
+  model_cannot_read_pdf: "This model cannot read PDFs. Choose another model.",
+  model_without_tools: "This model cannot use tools. Choose another model.",
+  too_long: "The request is too long.",
+  too_many_files: "Too many pictures or files in one request.",
+  file_too_large: "A picture or file is too large.",
+  invalid_image: "Pictures must be PNG, JPEG, GIF or WebP, sent inline.",
+  invalid_file: "Files must be PDFs, sent inline.",
+};
+const error = (status: number, code: string, message: string): Reply => ({ status, body: { error: { message, type: "orqestra_error", code } } });
+
+// Statuses with which the AI companies refuse a request before any work on it (a bad request, a refused key, an
+// unknown model, too large, too many requests). They do not bill those; each is still recorded with its status so the
+// invoice can confirm it. Any other error status (an overloaded or failing server, a timeout) may have cost something:
+// it is settled as unknown, counted at most, and listed for follow-up.
+const REJECTED = new Set([400, 401, 403, 404, 413, 422, 429]);
+
+export interface Deps {
+  config: GatewayConfig;
+  db: Database;
+  fetch: Fetch;
+  signal?: AbortSignal;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+// One request from a signed-in person (`user` is their verified id).
+export async function handle(user: string, body: unknown, deps: Deps): Promise<Reply> {
+  const { config, db } = deps;
+  if (!config.enabled) return error(503, "not_enabled", "Orqestra AI is not switched on yet.");
+  const req = parseRequest(body, config);
+  if ("error" in req) return error(400, req.error, BAD_REQUEST[req.error] ?? "The request could not be read.");
+  const rate = config.rates[req.model]!;
+  const key = config.keys[rate.provider];
+  if (!key) return error(503, "not_enabled", "Orqestra AI is not switched on for this model yet.");
+  const mostCost = maxProviderMicros(rate, req);
+  const most = chargeFor(config, mostCost);
+  const hold = await db.reserve(user, rate.provider, req.model, req.projectId, most, mostCost, req.agent, req.task,
+    req.runId && req.runCapMicros !== null ? { id: req.runId, capMicros: req.runCapMicros } : null);
+  if (!hold.ok || !hold.hold_id) {
+    const r = REFUSED[hold.reason ?? "no_credits"] ?? REFUSED.no_credits!;
+    return error(r.status, hold.reason ?? "no_credits", r.message);
+  }
+  const holdId = hold.hold_id;
+  const none: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  // Settled once. Tried three times; if the database still cannot be reached, the hold is released after 15 minutes
+  // as 'expired' and listed for follow-up (gateway_followup), never silently free.
+  const settle = async (outcome: Outcome, usage: Usage, cost: number, info: SettleInfo = { estimated: false, status: null }): Promise<{ balance_micros?: number } | null> => {
+    const charged = outcome === "ok" || outcome === "cancelled" ? Math.min(most, chargeFor(config, cost)) : 0;
+    for (let i = 0; i < 3; i++) {
+      try {
+        return await db.settle(holdId, outcome, usage, cost, charged, info);
+      } catch {
+        await (deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(200 * 4 ** i);
+      }
+    }
+    return null;
+  };
+
+  const abort = new AbortController();
+  deps.signal?.addEventListener("abort", () => abort.abort(), { once: true });
+  const call = providerRequest(rate, key, req);
+  let res: Awaited<ReturnType<Fetch>>;
+  try {
+    res = await deps.fetch(call.url, { method: "POST", headers: call.headers, body: call.body, signal: abort.signal });
+  } catch {
+    // Sent, but nothing came back: the AI company may have started.
+    await settle("unknown", none, 0);
+    return error(502, "provider_unreachable", "The AI company could not be reached. Nothing was charged.");
+  }
+  if (!res.ok || !res.body) {
+    const rejected = !res.ok && REJECTED.has(res.status);
+    await settle(rejected ? "failed" : "unknown", none, 0, { estimated: false, status: res.ok ? null : res.status });
+    return res.status === 429 || res.status === 529 ? error(503, "provider_busy", "The AI company is busy. Try again in a moment. Nothing was charged.") : error(502, "provider_error", "The AI company could not answer. Nothing was charged.");
+  }
+
+  // Reads the answer; `on` gets each piece of text and each tool call as it comes. Returns how it ended.
+  const usage: Usage = { ...none };
+  const reported = { input: false, output: false };
+  let text = "";
+  let pieces = 0;
+  let stop: string | null = null;
+  // Tool calls by the provider's own key (Anthropic: the content block index), numbered from 0 for the app.
+  const calls = new Map<number, { index: number; id: string; name: string; arguments: string }>();
+  type On = { text(t: string): void; toolStart(index: number, id: string, name: string): void; toolArgs(index: number, t: string): void };
+  const read = async (on: On): Promise<Outcome> => {
+    try {
+      for await (const p of providerPieces(rate.provider, res.body!)) {
+        if ("text" in p) { text += p.text; pieces++; on.text(p.text); }
+        else if ("toolStart" in p) {
+          if (!calls.has(p.toolStart.key)) {
+            const c = { index: calls.size, id: p.toolStart.id, name: p.toolStart.name, arguments: "" };
+            calls.set(p.toolStart.key, c);
+            on.toolStart(c.index, c.id, c.name);
+          }
+        } else if ("toolArgs" in p) {
+          const c = calls.get(p.toolArgs.key);
+          if (c) { c.arguments += p.toolArgs.text; pieces++; on.toolArgs(c.index, p.toolArgs.text); }
+        } else if ("usage" in p) {
+          for (const [k, v] of Object.entries(p.usage)) if (typeof v === "number") usage[k as keyof Usage] = v;
+          if (p.usage.input !== undefined) reported.input = true;
+          if (p.usage.output !== undefined) reported.output = true;
+        } else if ("stop" in p) stop = p.stop;
+        else return "unknown";
+      }
+      return stop !== null ? "ok" : "unknown";
+    } catch {
+      return abort.signal.aborted ? "cancelled" : "unknown";
+    }
+  };
+  // Token counts the AI company did not report (stopped by the person, or a stream that ended without them) are
+  // estimated, a token per four bytes: the output from what came through (at least one token a piece), the input from
+  // the request. The settle is then marked estimated.
+  const costOf = (outcome: Outcome): { cost: number; estimated: boolean } => {
+    if (outcome !== "ok" && outcome !== "cancelled") return { cost: 0, estimated: false };
+    let estimated = outcome === "cancelled";
+    const written = bytes(text) + [...calls.values()].reduce((n, c) => n + bytes(c.name) + bytes(c.arguments), 0);
+    if (!reported.output || outcome === "cancelled") {
+      const guess = Math.max(pieces, Math.ceil(written / 4));
+      if (!reported.output || guess > usage.output) { usage.output = Math.max(usage.output, guess); estimated = true; }
+    }
+    if (!reported.input && usage.input + usage.cacheRead + usage.cacheWrite === 0) {
+      usage.input = Math.ceil(inputBound(req) / 4);
+      estimated = true;
+    }
+    return { cost: providerMicros(rate, usage), estimated };
+  };
+  const tokens = () => ({ prompt_tokens: usage.input + usage.cacheRead + usage.cacheWrite, completion_tokens: usage.output, prompt_tokens_details: { cached_tokens: usage.cacheRead } });
+  const finish = async (outcome: Outcome) => {
+    const { cost, estimated } = costOf(outcome);
+    const settled = await settle(outcome, usage, cost, { estimated, status: null });
+    return { charged_micros: outcome === "ok" || outcome === "cancelled" ? Math.min(most, chargeFor(config, cost)) : 0, ...(settled?.balance_micros !== undefined ? { balance_micros: settled.balance_micros } : {}), ...(estimated ? { estimated: true } : {}) };
+  };
+  const toolCalls = () => [...calls.values()].map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments } }));
+
+  if (!req.stream) {
+    const outcome = await read({ text: () => {}, toolStart: () => {}, toolArgs: () => {} });
+    const orqestra = await finish(outcome);
+    if (outcome !== "ok") return error(502, "provider_error", "The answer broke off. Nothing was charged.");
+    return { status: 200, body: { object: "chat.completion", model: req.model, choices: [{ index: 0, message: { role: "assistant", content: text || null, ...(calls.size ? { tool_calls: toolCalls() } : {}) }, finish_reason: stop }], usage: tokens(), orqestra } };
+  }
+
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (json: unknown) => { try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(json)}\n\n`)); } catch { /* the app went away */ } };
+      const chunk = (delta: Record<string, unknown>, finish: string | null = null, extra: Record<string, unknown> = {}) => send({ object: "chat.completion.chunk", model: req.model, choices: [{ index: 0, delta, finish_reason: finish }], ...extra });
+      const outcome = await read({
+        text: (t) => chunk({ content: t }),
+        toolStart: (index, id, name) => chunk({ tool_calls: [{ index, id, type: "function", function: { name, arguments: "" } }] }),
+        toolArgs: (index, t) => chunk({ tool_calls: [{ index, function: { arguments: t } }] }),
+      });
+      const orqestra = await finish(outcome);
+      if (outcome === "ok") chunk({}, stop, { usage: tokens(), orqestra });
+      else if (outcome === "unknown") send({ error: { message: "The answer broke off. Nothing was charged.", type: "orqestra_error", code: "provider_error" } });
+      try { controller.enqueue(encoder.encode("data: [DONE]\n\n")); controller.close(); } catch { /* closed */ }
+    },
+    cancel() {
+      abort.abort();
+    },
+  });
+  return { status: 200, stream };
+}

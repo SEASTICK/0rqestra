@@ -21,7 +21,6 @@
 .profile-text{min-width:0;display:flex;flex-direction:column;line-height:1.25}
 .profile-text strong{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .profile-text span{font-size:11px;color:var(--shell-muted)}
-.profile-more{margin-left:auto;color:var(--shell-muted);letter-spacing:1px}
 .profile-menu{position:absolute;left:0;bottom:calc(100% + 8px);width:max(100%,272px);z-index:60;background:var(--shell-card);color:var(--shell-text);border:1px solid var(--shell-line);border-radius:14px;padding:6px;box-shadow:var(--shell-pop);animation:shell-pop .16s ease-out both;transform-origin:bottom left}
 .profile-menu-head{padding:9px 10px 10px;display:flex;flex-direction:column;gap:2px}
 .profile-menu-head strong{font-size:13px;font-weight:600}

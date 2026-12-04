@@ -582,6 +582,14 @@ The summary never reports "passed" unless the check's task result says passed.
 - Builder A becomes unavailable while an item waits for it → the Manager asks the user; the item
   is not moved to Builder B silently.
 
+
+**AI pool (Philip, 2026-12-03):** in a team run every signed-in subscription AI works for every role.
+The agent (role, name, skills) is chosen as above; the AI that does its work is chosen when the request
+starts: a free AI first, then the one used least in the run, then the agent's own AI. A review goes to
+another AI than the author's, a retry to another AI than the last attempt's, and an AI that cannot work
+(signed out, no plan, usage limit) sits out and another continues without a failed attempt. An agent on an
+Add AI connection (API key) keeps that connection. Fixture: `apps/desktop/src/main/team/pool.test.ts`.
+
 ## AC-22 Adding a child agent with "+" (Stage 2 interface) [fixture]
 
 **(Agreed) The "+" interaction and automatic parent-to-child connection:**

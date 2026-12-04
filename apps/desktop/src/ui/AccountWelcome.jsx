@@ -51,7 +51,7 @@ export function AccountForms({ api, view, onView, initialStep = 'sign_in', onBac
   if (step === 'register') {
     return (
       <form className="account-form" onSubmit={(e) => { e.preventDefault(); run(() => api.sendCode(email, { mode: 'register', username: cleanUsername(username) })); }}>
-        <h2>Create your 0rqestra account</h2>
+        <h2>Create your Orqestra account</h2>
         <p className="account-lead">We email you a one-time code; there is no password. Your account is separate from Claude Code and Codex.</p>
         <label className="account-field">Email<input autoFocus type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" maxLength={254} required/></label>
         <label className="account-field">Username<input autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. alex_k" maxLength={25} spellCheck={false} required/></label>
@@ -67,7 +67,7 @@ export function AccountForms({ api, view, onView, initialStep = 'sign_in', onBac
   }
   return (
     <form className="account-form" onSubmit={(e) => { e.preventDefault(); run(() => api.sendCode(email, { mode: 'sign_in' })); }}>
-      <h2>Sign in to 0rqestra</h2>
+      <h2>Sign in to Orqestra</h2>
       <p className="account-lead">Enter your account's email and we send you a one-time code.</p>
       <label className="account-field">Email<input autoFocus type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" maxLength={254} required/></label>
       {error && <p className="account-error" role="alert">{error}</p>}
@@ -113,7 +113,7 @@ export function AccountWelcome({ api, view, onView, onContinueLocal, onDismissEn
     return (
       <div className="account-screen" role="dialog" aria-modal="true" aria-label="Choose your username">
         <div className="account-card">
-          <div className="account-brand"><img src="logo.png" alt="" width="56" height="56"/><span>0rqestra</span></div>
+          <div className="account-brand"><img src="logo.png" alt="" width="56" height="56"/><span>Orqestra</span></div>
           <UsernameForm api={api} view={view} onView={onView} onSignOut={onSignOut}/>
         </div>
       </div>
@@ -126,9 +126,9 @@ function WelcomeCard({ api, view, onView, onContinueLocal, onDismissEnded }) {
   const [step, setStep] = useState(view?.sessionEnded ? 'sign_in' : view?.status === 'code_sent' ? 'code' : 'welcome');
   const showForms = step !== 'welcome' || view?.status === 'code_sent';
   return (
-    <div className="account-screen" role="dialog" aria-modal="true" aria-label="Your 0rqestra account">
+    <div className="account-screen" role="dialog" aria-modal="true" aria-label="Your Orqestra account">
       <div className="account-card">
-        <div className="account-brand"><img src="logo.png" alt="" width="56" height="56"/><span>0rqestra</span></div>
+        <div className="account-brand"><img src="logo.png" alt="" width="56" height="56"/><span>Orqestra</span></div>
         {view?.sessionEnded && <p className="account-notice" role="status">{view.sessionEnded}</p>}
         {view?.serverProblem && <p className="account-error" role="alert">{view.serverProblem}</p>}
         {!showForms ? (
@@ -143,8 +143,10 @@ function WelcomeCard({ api, view, onView, onContinueLocal, onDismissEnded }) {
         ) : (
           <AccountForms api={api} view={view} onView={onView} initialStep={step === 'register' ? 'register' : 'sign_in'} onBack={view?.status === 'code_sent' ? null : () => setStep('welcome')}/>
         )}
-        <button className="account-local" type="button" onClick={() => { if (view?.sessionEnded) onDismissEnded(); onContinueLocal(); }}>Continue without an account</button>
-        <p className="account-footnote">Local projects work without an account. Friends and shared projects need one. Claude Code and Codex keep their own sign-in in AI accounts.</p>
+        {onContinueLocal ? <>
+          <button className="account-local" type="button" onClick={() => { if (view?.sessionEnded) onDismissEnded(); onContinueLocal(); }}>Continue without an account</button>
+          <p className="account-footnote">Local projects work without an account. Friends and shared projects need one. Claude Code and Codex keep their own sign-in in AI & Billing.</p>
+        </> : <p className="account-footnote">Orqestra needs an account. Your projects and files stay on this computer; the account is for your plan, your friends and shared projects.</p>}
       </div>
     </div>
   );

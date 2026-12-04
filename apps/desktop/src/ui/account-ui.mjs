@@ -7,10 +7,12 @@ export const ACCOUNT_CHOICE_KEY = 'orqestra-account-choice';
 // signed-in account still has to choose its username, 'welcome' for the
 // account screens, 'app' otherwise. A user who chose "Continue without an account" sees the app,
 // unless Supabase ended their session (then they are asked to sign in again, and may decline).
-export function gateState({ loaded, view, choice, dismissedEnd }) {
+// `requireAccount`: the customer app (Orqestra) needs an Orqestra account; only Orqestra Dev can be used without one.
+export function gateState({ loaded, view, choice, dismissedEnd, requireAccount = false }) {
   if (!loaded) return 'loading';
   if (view?.status === 'signed_in' && view.needsUsername) return 'username';
   if (!view || view.status === 'unconfigured' || view.status === 'signed_in') return 'app';
+  if (requireAccount) return 'welcome';
   if (view.status === 'code_sent') return 'welcome';
   if (view.sessionEnded && !dismissedEnd) return 'welcome';
   return choice === 'local' ? 'app' : 'welcome';

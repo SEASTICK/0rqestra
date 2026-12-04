@@ -3,7 +3,7 @@
 // from a folder holding the complete, signed release file set. The files themselves are downloaded
 // from the GitHub release with this tag, because installers are far larger than the 100 MB that a
 // Git branch accepts.
-//   node tools/releasing/build-manifest.mjs <stable|test> <X.Y.Z> <release-files-dir> <notes-file> <out-dir>
+//   node tools/releasing/build-manifest.mjs <stable|test|commercial> <X.Y.Z> <release-files-dir> <notes-file> <out-dir>
 // Reads DOWNLOAD_BASE, for example https://github.com/OWNER/REPO/releases/download.
 // Fails if any file or signature is missing or empty.
 import fs from "node:fs";
@@ -11,10 +11,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PRODUCT, releaseFileNames, VERSION_PATTERN, writeJson } from "./lib.mjs";
 
-export const releaseTag = (channel, version) => `${channel === "test" ? "test-" : ""}v${version}`;
+export const releaseTag = (channel, version) => `${channel === "stable" ? "" : `${channel}-`}v${version}`;
 
 export function buildManifest({ channel, version, filesDir, notes, downloadBase, now = new Date() }) {
-  if (!["stable", "test"].includes(channel)) throw new Error(`Invalid channel: ${channel}`);
+  if (!["stable", "test", "commercial"].includes(channel)) throw new Error(`Invalid channel: ${channel}`);
   if (!VERSION_PATTERN.test(version)) throw new Error(`Invalid version: ${version}`);
   if (!/^https:\/\//.test(downloadBase ?? "")) throw new Error("DOWNLOAD_BASE must be an https URL.");
   const base = `${downloadBase.replace(/\/+$/, "")}/${releaseTag(channel, version)}`;
@@ -55,7 +55,7 @@ ${links}
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [channel, version, filesDir, notesFile, outDir] = process.argv.slice(2);
   if (!outDir) {
-    console.error("usage: build-manifest.mjs <stable|test> <X.Y.Z> <release-files-dir> <notes-file> <out-dir>");
+    console.error("usage: build-manifest.mjs <stable|test|commercial> <X.Y.Z> <release-files-dir> <notes-file> <out-dir>");
     process.exit(2);
   }
   try {

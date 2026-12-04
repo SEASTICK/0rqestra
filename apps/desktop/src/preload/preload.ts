@@ -3,6 +3,10 @@ import { contextBridge, ipcRenderer } from "electron";
 // Sandboxed preloads cannot require local modules, so channel names and the flag are repeated here.
 contextBridge.exposeInMainWorld("orqestra", {
   getAppInfo: () => ipcRenderer.invoke("app:get-info"),
+  notifications: {
+    settings: () => ipcRenderer.invoke("notifications:settings"),
+    save: (replies: boolean) => ipcRenderer.invoke("notifications:save", replies),
+  },
   // App updates (main/update/index.ts). The page receives state messages and can only ask for a
   // check or answer the "Restart now / Later" question; the main process decides everything else.
   updates: {
@@ -71,6 +75,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     stop: (runId: string) => ipcRenderer.invoke("team:stop", String(runId)),
     stopProject: (projectId: string) => ipcRenderer.invoke("team:stop-project", String(projectId)),
     openFolder: (projectId: string) => ipcRenderer.invoke("team:open-folder", String(projectId)),
+    openDocument: (projectId: string, path: string) => ipcRenderer.invoke("team:open-document", String(projectId), String(path)),
     readDocument: (projectId: string, rel: string) => ipcRenderer.invoke("team:read-document", String(projectId), String(rel)),
     exportDocx: (projectId: string, rel: string) => ipcRenderer.invoke("team:export-docx", String(projectId), String(rel)),
     products: (projectId: string) => ipcRenderer.invoke("team:products", String(projectId)),
@@ -326,6 +331,13 @@ contextBridge.exposeInMainWorld("orqestra", {
       discover: (input: { id?: string; method?: string; baseUrl?: string; key?: string }) => ipcRenderer.invoke("connections:discover", {
         ...(input?.id ? { id: String(input.id) } : {}), ...(input?.method ? { method: String(input.method) } : {}), ...(input?.baseUrl ? { baseUrl: String(input.baseUrl) } : {}), ...(input?.key ? { key: String(input.key) } : {}),
       }),
+    },
+    // Orqestra AI in the customer app (main/orqestra-ai): its state and the person's credits this month.
+    orqestraAI: {
+      billing: (refresh?: boolean) => ipcRenderer.invoke("orqestra-ai:billing", refresh === true),
+      setBudget: (micros: number | null) => ipcRenderer.invoke("orqestra-ai:set-budget", micros === null ? null : Number(micros)),
+      projectUsage: (project: string) => ipcRenderer.invoke("orqestra-ai:project-usage", String(project)),
+      setProjectBudget: (project: string, micros: number | null) => ipcRenderer.invoke("orqestra-ai:set-project-budget", String(project), micros === null ? null : Number(micros)),
     },
   },
 });

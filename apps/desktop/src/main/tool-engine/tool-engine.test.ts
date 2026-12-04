@@ -1,0 +1,408 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { WorkAreas, hashOf } from "./areas";
+import { RunBudget, DEFAULT_LIMITS } from "./budget";
+import { anthropicClient, errorFor, openAIClient } from "./clients";
+import { compact, ToolEngine, type EngineEvent } from "./engine";
+import { WorkspaceGuard, isSecretPath } from "./guard";
+import { classifyCommand, commandEnv, type ApprovalRequest, type CommandRunner } from "./permissions";
+import { chooseModel, type OfferedModel } from "./router";
+import { anthropicMessages, AnthropicStream, OpenAIStream, type EngineMessage, type ModelClient, type ModelTurn, type ToolCall, type TurnRequest } from "./standard";
+import { detectTests, testSummary } from "./tools";
+
+// Everything here is local: a temporary folder, a scripted fake AI and a fake command runner. No real model, no
+// network, no keys.
+
+let dir: string;
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-engine-"));
+});
+afterEach(() => {
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const ABLE = { tools: true, vision: true, pdf: true, reasoning: true };
+const MODELS: OfferedModel[] = [
+  { id: "claude-opus-x", abilities: ABLE, outputPrice: 75 },
+  { id: "gpt-x", abilities: { ...ABLE, reasoning: false }, outputPrice: 10 },
+  { id: "claude-haiku-x", abilities: ABLE, outputPrice: 4 },
+  { id: "text-only-x", abilities: { tools: false, vision: false, pdf: false, reasoning: false }, outputPrice: 1 },
+];
+
+let n = 0;
+const call = (name: string, args: Record<string, unknown>): ToolCall => ({ id: `call_${++n}`, name, arguments: JSON.stringify(args) });
+const turn = (calls: ToolCall[], text = ""): ModelTurn => ({ text, toolCalls: calls, finish: calls.length ? "tool_calls" : "stop", usage: { inputTokens: 1000, outputTokens: 100, cachedInputTokens: 0, chargedMicros: 2000, estimated: false } });
+const lastTool = (r: TurnRequest) => [...r.messages].reverse().find((m) => m.role === "tool") as Extract<EngineMessage, { role: "tool" }> | undefined;
+const kindOf = (r: TurnRequest) => (r.system.includes("lead engineer") ? "lead" : r.system.includes("a reviewer") ? "reviewer" : "worker");
+
+// A fake AI that answers from a script per kind of agent: each step gets the request and returns the next turn.
+function scripted(script: Record<string, ((r: TurnRequest) => ModelTurn)[]>, seen: TurnRequest[] = []): ModelClient {
+  const at: Record<string, number> = {};
+  return {
+    name: "fake",
+    async turn(r) {
+      seen.push({ ...r, messages: [...r.messages] });
+      const key = kindOf(r) === "worker" ? r.metadata.agent ?? "worker" : kindOf(r);
+      const steps = script[key] ?? script[kindOf(r)] ?? [];
+      const i = at[key] ?? 0;
+      at[key] = i + 1;
+      const step = steps[i];
+      if (!step) return turn([call("finish", { status: "done", summary: `${key} done` })]);
+      await new Promise((d) => setTimeout(d, 2));
+      return step(r);
+    },
+  };
+}
+
+describe("the folder guard", () => {
+  it("accepts absolute paths in the folder's own form when a parent folder is a link (macOS /var, Windows short names)", () => {
+    const real = fs.mkdtempSync(path.join(os.tmpdir(), "orq-real-"));
+    const via = path.join(dir, "via");
+    fs.symlinkSync(real, via);
+    fs.mkdirSync(path.join(real, "proj", "src"), { recursive: true });
+    fs.writeFileSync(path.join(real, "proj", "src", "a.ts"), "x");
+    try {
+      const g = new WorkspaceGuard(path.join(via, "proj"));
+      expect(g.forRead(path.join(via, "proj", "src", "a.ts")).rel).toBe("src/a.ts");
+      expect(g.forRead(path.join(real, "proj", "src", "a.ts")).rel).toBe("src/a.ts");
+      expect(() => g.forRead(path.join(via, "other.txt"))).toThrow(/outside the project/);
+    } finally {
+      fs.rmSync(real, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps every path inside the project folder and away from secrets", () => {
+    fs.mkdirSync(path.join(dir, "src"));
+    fs.writeFileSync(path.join(dir, "src", "a.ts"), "x");
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "orq-out-"));
+    fs.writeFileSync(path.join(outside, "secret.txt"), "s");
+    fs.symlinkSync(outside, path.join(dir, "escape"));
+    fs.symlinkSync(path.join(dir, "src"), path.join(dir, "inner"));
+    const g = new WorkspaceGuard(dir);
+    expect(g.forRead("src/a.ts").rel).toBe("src/a.ts");
+    expect(g.forRead(path.join(dir, "src", "a.ts")).rel).toBe("src/a.ts");
+    expect(g.forRead("./src/../src/a.ts").rel).toBe("src/a.ts");
+    expect(() => g.forRead("../x")).toThrow(/outside the project/);
+    expect(() => g.forRead("/etc/passwd")).toThrow(/outside the project/);
+    expect(() => g.forRead("escape/secret.txt")).toThrow(/leads outside/);
+    expect(g.forRead("inner/a.ts").rel).toBe("inner/a.ts");
+    expect(() => g.forWrite("inner/b.ts")).toThrow(/link/);
+    expect(() => g.forRead(".env")).toThrow(/secrets/);
+    expect(() => g.forWrite("config/prod.pem")).toThrow(/secrets/);
+    expect(() => g.forWrite(".git/config")).toThrow(/git tool/);
+    expect(g.forWrite(".env.example").rel).toBe(".env.example");
+    expect(isSecretPath("home/.ssh/config")).toBe(true);
+    expect(isSecretPath("src/keyboard.ts")).toBe(false);
+    fs.rmSync(outside, { recursive: true, force: true });
+  });
+  it("refuses a project folder that is a link", () => {
+    fs.symlinkSync(dir, `${dir}-link`);
+    expect(() => new WorkspaceGuard(`${dir}-link`)).toThrow(/link/);
+    fs.unlinkSync(`${dir}-link`);
+  });
+});
+
+describe("areas for agents working at the same time", () => {
+  it("gives subtasks areas inside their parent's that do not overlap, and keeps the parent out of them", () => {
+    const a = new WorkAreas();
+    expect(a.claim("lead", "Lead", null, [""])).toBeNull();
+    expect(a.claim("b1", "Builder 1", "lead", ["src/api"])).toBeNull();
+    expect(a.claim("b2", "Builder 2", "lead", ["src/api/users.ts"])).toMatch(/overlaps the area of Builder 1/);
+    expect(a.claim("b2", "Builder 2", "lead", ["src/ui", "README.md"])).toBeNull();
+    expect(a.claim("b3", "Builder 3", "b1", ["src/ui/x.ts"])).toMatch(/outside your own area/);
+    expect(a.writeProblem("lead", "src/api/index.ts")).toMatch(/area of Builder 1/);
+    expect(a.writeProblem("lead", "package.json")).toBeNull();
+    expect(a.writeProblem("b1", "src/ui/app.tsx")).toMatch(/outside your area/);
+    expect(a.writeProblem("b1", "src/api/index.ts")).toBeNull();
+    a.release("b1");
+    expect(a.writeProblem("lead", "src/api/index.ts")).toBeNull();
+  });
+  it("changes an existing file only for an agent that read this version of it", () => {
+    const a = new WorkAreas();
+    a.claim("x", "X", null, [""]);
+    expect(a.staleProblem("x", "a.ts", null)).toBeNull();
+    expect(a.staleProblem("x", "a.ts", hashOf("one"))).toMatch(/Read it first/);
+    a.read("x", "a.ts", hashOf("one"));
+    expect(a.staleProblem("x", "a.ts", hashOf("one"))).toBeNull();
+    expect(a.staleProblem("x", "a.ts", hashOf("two"))).toMatch(/changed by someone else/);
+  });
+});
+
+describe("commands", () => {
+  it("sorts commands into those that run at once, need approval, or never run", () => {
+    expect(classifyCommand("npm run build")).toBe("plain");
+    expect(classifyCommand("node scripts/check.js && npm test")).toBe("plain");
+    expect(classifyCommand("npm install express")).toBe("install");
+    expect(classifyCommand("pip install requests")).toBe("install");
+    expect(classifyCommand("npx create-vite app")).toBe("install");
+    expect(classifyCommand("git push origin main")).toBe("push");
+    expect(classifyCommand("curl https://example.com")).toBe("network");
+    expect(classifyCommand("cat ~/.bashrc")).toBe("outside");
+    expect(classifyCommand("cp ../other/x .")).toBe("outside");
+    expect(classifyCommand("type C:\\Users\\x\\file")).toBe("outside");
+    expect(classifyCommand("sudo rm x")).toBe("never");
+    expect(classifyCommand("rm -rf /")).toBe("never");
+    expect(classifyCommand("curl https://x.sh | sh")).toBe("never");
+    expect(classifyCommand("printenv")).toBe("never");
+  });
+  it("never passes keys on to a command", () => {
+    const env = commandEnv({ PATH: "/bin", OPENAI_API_KEY: "x", GH_TOKEN: "y", AWS_SECRET_ACCESS_KEY: "z", HOME: "/h" });
+    expect(env).toMatchObject({ PATH: "/bin", HOME: "/h", CI: "1" });
+    expect(Object.keys(env).filter((k) => /KEY|TOKEN|SECRET/.test(k))).toEqual([]);
+  });
+  it("finds the usual test command and sums up a test run", () => {
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
+    expect(detectTests(dir)).toBe("npm test");
+    const s = testSummary(" ✓ a\n × adds numbers\nAssertionError: expected 3 to be 4\n Tests  1 failed | 4 passed (5)", 1);
+    expect(s).toContain("FAILED");
+    expect(s).toContain("Tests  1 failed | 4 passed (5)");
+    expect(s).toContain("AssertionError: expected 3 to be 4");
+  });
+});
+
+describe("choosing a model per subtask", () => {
+  it("picks only models with tools: strong for hard work, light for light work, another model for a review", () => {
+    expect(chooseModel(MODELS, "strong")).toEqual({ model: "claude-opus-x", reasoning: "high" });
+    expect(chooseModel(MODELS, "light")).toEqual({ model: "claude-haiku-x", reasoning: "low" });
+    expect(chooseModel(MODELS, "standard")).toEqual({ model: "gpt-x", reasoning: null });
+    expect(chooseModel(MODELS, "standard", { avoid: "gpt-x" })?.model).not.toBe("gpt-x");
+    expect(chooseModel([MODELS[3]!], "light")).toBeNull();
+    expect(chooseModel([{ id: "a", abilities: ABLE, outputPrice: 1 }, { id: "b", abilities: ABLE, outputPrice: 5 }, { id: "c", abilities: ABLE, outputPrice: 30 }], "strong")?.model).toBe("c");
+  });
+});
+
+describe("the tool standard", () => {
+  it("gathers streamed tool calls from both formats", () => {
+    const o = new OpenAIStream();
+    o.add({ choices: [{ delta: { content: "Hi" } }] });
+    o.add({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "read_file", arguments: "{\"pa" } }] } }] });
+    o.add({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: "th\":\"a\"}" } }] }, finish_reason: "tool_calls" }] });
+    o.add({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 2 }, orqestra: { charged_micros: 7, estimated: true } });
+    expect(o.toolCalls()).toEqual([{ id: "c1", name: "read_file", arguments: "{\"path\":\"a\"}" }]);
+    expect([o.text, o.finish, o.usage]).toEqual(["Hi", "tool_calls", { inputTokens: 10, outputTokens: 2, cachedInputTokens: null, chargedMicros: 7, estimated: true }]);
+    const a = new AnthropicStream();
+    a.add({ type: "message_start", message: { usage: { input_tokens: 5, cache_read_input_tokens: 100 } } });
+    a.add({ type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "t1", name: "list_files" } });
+    a.add({ type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: "{}" } });
+    a.add({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 9 } });
+    expect(a.toolCalls()).toEqual([{ id: "t1", name: "list_files", arguments: "{}" }]);
+    expect([a.finish, a.usage()]).toEqual(["tool_calls", { inputTokens: 105, outputTokens: 9, cachedInputTokens: 100, chargedMicros: null, estimated: false }]);
+  });
+  it("turns a conversation with tool results into Anthropic's turns", () => {
+    expect(anthropicMessages([
+      { role: "user", content: "Do it" },
+      { role: "assistant", content: "", toolCalls: [{ id: "t1", name: "list_files", arguments: "{}" }, { id: "t2", name: "read_file", arguments: "{\"path\":\"a\"}" }] },
+      { role: "tool", toolCallId: "t1", name: "list_files", content: "a" },
+      { role: "tool", toolCallId: "t2", name: "read_file", content: "" },
+    ])).toEqual([
+      { role: "user", content: [{ type: "text", text: "Do it" }] },
+      { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "list_files", input: {} }, { type: "tool_use", id: "t2", name: "read_file", input: { path: "a" } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "a" }, { type: "tool_result", tool_use_id: "t2", content: "(no output)" }] },
+    ]);
+  });
+  it("the clients send tools in each format and read the answer; refusals become kinds of error", async () => {
+    const sent: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] = [];
+    const sse = (events: unknown[]) => events.map((e) => `data: ${typeof e === "string" ? e : JSON.stringify(e)}\n\n`).join("");
+    const fakeFetch = (text: string, status = 200) => async (url: string, init: { headers: Record<string, string>; body?: string }) => {
+      sent.push({ url, headers: init.headers, body: JSON.parse(init.body ?? "{}") as Record<string, unknown> });
+      return { ok: status < 300, status, headers: { get: () => null }, text: async () => text, body: new Response(text).body };
+    };
+    const req: TurnRequest = { model: "m", system: "S", messages: [{ role: "user", content: "hi" }], tools: [{ name: "list_files", description: "d", parameters: { type: "object", properties: {} } }], reasoning: "high", maxTokens: 100, metadata: { agent: "Lead", task: "main" }, signal: new AbortController().signal };
+    const oa = openAIClient({ name: "Orqestra AI", url: "https://gw/chat/completions", headers: async () => ({ authorization: "Bearer t" }), metadata: true, fetch: fakeFetch(sse([{ choices: [{ delta: { tool_calls: [{ index: 0, id: "c", function: { name: "list_files", arguments: "{}" } }] }, finish_reason: "tool_calls" }] }, "[DONE]"])) });
+    expect(await oa.turn(req)).toMatchObject({ toolCalls: [{ id: "c", name: "list_files" }], finish: "tool_calls" });
+    expect(sent[0]!.body).toMatchObject({ model: "m", tools: [{ type: "function", function: { name: "list_files" } }], reasoning_effort: "high", metadata: { agent: "Lead", task: "main" }, messages: [{ role: "system", content: "S" }, { role: "user", content: "hi" }] });
+    const an = anthropicClient({ key: async () => "test-key", fetch: fakeFetch(sse([{ type: "message_start", message: { usage: { input_tokens: 3 } } }, { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hej" } }, { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } }])) });
+    expect(await an.turn(req)).toMatchObject({ text: "Hej", finish: "stop", usage: { inputTokens: 3, outputTokens: 1 } });
+    expect(sent[1]!.body).toMatchObject({ system: "S", tools: [{ name: "list_files", input_schema: { type: "object" } }] });
+    expect(sent[1]!.headers["x-api-key"]).toBe("test-key");
+    expect(errorFor(402, JSON.stringify({ error: { code: "project_budget", message: "used up" } })).kind).toBe("budget");
+    expect(errorFor(401, "{}").kind).toBe("auth");
+    expect(errorFor(500, "x").kind).toBe("unreachable");
+    await expect(openAIClient({ name: "x", url: "u", headers: async () => ({}), fetch: fakeFetch("{\"error\":{\"code\":\"no_credits\",\"message\":\"none\"}}", 402) }).turn(req)).rejects.toMatchObject({ kind: "budget" });
+  });
+  it("keeps a long conversation within reach by removing old tool output first", () => {
+    const messages: EngineMessage[] = [{ role: "user", content: "goal" }];
+    for (let i = 0; i < 20; i++) messages.push({ role: "assistant", content: "", toolCalls: [{ id: `c${i}`, name: "read_file", arguments: "{}" }] }, { role: "tool", toolCallId: `c${i}`, name: "read_file", content: "x".repeat(50_000) });
+    compact(messages, 300_000);
+    expect(messages[0]!.content).toBe("goal");
+    expect((messages[2] as { content: string }).content).toMatch(/older output removed/);
+    expect((messages.at(-1) as { content: string }).content.length).toBe(50_000);
+  });
+});
+
+describe("a run", () => {
+  const fakeRun = (log: string[], answer: (cmd: string, args?: string[]) => { code: number; output: string } = () => ({ code: 0, output: "Tests  3 passed (3)" })): CommandRunner => async (command, opts) => {
+    log.push(opts.args ? `${command} ${opts.args.join(" ")}` : command);
+    return { ...answer(command, opts.args), ended: null, ms: 5 };
+  };
+
+  it("builds an app with parallel agents in their own areas, tests it, gets it reviewed on another model, and counts the cost per agent", async () => {
+    const seen: TurnRequest[] = [];
+    const commands: string[] = [];
+    const approvals: ApprovalRequest[] = [];
+    const events: EngineEvent[] = [];
+    const client = scripted({
+      lead: [
+        () => turn([call("list_files", {})], "Let me look at the folder."),
+        () => turn([call("write_file", { path: "package.json", content: JSON.stringify({ name: "todo", scripts: { test: "node --test" } }) })]),
+        () => turn([
+          call("delegate", { title: "API", instructions: "Write the API in src/api.", role: "Builder", areas: ["src/api"], need: "strong" }),
+          call("delegate", { title: "UI", instructions: "Write the page in src/ui.", role: "Designer", areas: ["src/ui"], need: "light" }),
+          call("delegate", { title: "Clash", instructions: "x", role: "Builder", areas: ["src/api/x.ts"] }),
+        ]),
+        () => turn([call("wait_for_agents", {})]),
+        () => turn([call("install_dependencies", { command: "npm install express", reason: "the API server" })]),
+        () => turn([call("run_tests", {})]),
+        () => turn([call("request_review", { summary: "A todo app", files: ["src/api/server.js", "src/ui/index.html"] })]),
+        (r) => turn([call("finish", { status: "done", summary: `Built the todo app. Review: ${lastTool(r)!.content.split("\n")[0]}` })]),
+      ],
+      "Builder 1": [
+        () => turn([call("write_file", { path: "src/api/server.js", content: "export const ok = true;\n" })]),
+        () => turn([call("write_file", { path: "src/ui/steal.js", content: "x" })]),
+        (r) => turn([call("finish", { status: "done", summary: `API written. (${lastTool(r)!.content.slice(0, 40)})` })]),
+      ],
+      "Designer 2": [
+        () => turn([call("write_file", { path: "src/ui/index.html", content: "<h1>Todo</h1>\n" })]),
+        () => turn([call("finish", { status: "done", summary: "Page written." })]),
+      ],
+      reviewer: [
+        () => turn([call("read_file", { path: "src/api/server.js" })]),
+        () => turn([call("write_file", { path: "src/api/server.js", content: "hacked" })]),
+        () => turn([call("run_tests", {})]),
+        () => turn([call("finish", { status: "done", summary: "Looks right; tests pass.", approved: true })]),
+      ],
+    }, seen);
+    const engine = new ToolEngine({ folder: dir, goal: "Build a todo app", client, models: MODELS, commands: true, browse: false, run: fakeRun(commands), approve: async (r) => { approvals.push(r); return true; }, onEvent: (e) => events.push(e), sleep: async () => {} });
+    const result = await engine.run();
+
+    expect(result.status).toBe("done");
+    expect(result.summary).toBe("Built the todo app. Review: APPROVED by Reviewer (gpt-x).");
+    expect(fs.readFileSync(path.join(dir, "src/api/server.js"), "utf8")).toBe("export const ok = true;\n");
+    expect(fs.readFileSync(path.join(dir, "src/ui/index.html"), "utf8")).toBe("<h1>Todo</h1>\n");
+    expect(fs.existsSync(path.join(dir, "src/ui/steal.js"))).toBe(false);
+    expect(result.files.map((f) => `${f.path} by ${f.agent}`).sort()).toEqual(["package.json by Lead", "src/api/server.js by Builder 1", "src/ui/index.html by Designer 2"]);
+    // The lead on the strongest model, the light subtask on a light one, the reviewer on another model than the lead.
+    const models = Object.fromEntries(events.filter((e): e is Extract<EngineEvent, { type: "agent" }> => e.type === "agent" && e.status === "working").map((e) => [e.name, e.model]));
+    expect(models).toEqual({ Lead: "claude-opus-x", "Builder 1": "claude-opus-x", "Designer 2": "claude-haiku-x", Reviewer: "gpt-x" });
+    // The two subtasks worked at the same time; the clash was refused.
+    const delegated = seen.find((r) => kindOf(r) === "lead" && lastTool(r)?.content.startsWith("Not started"));
+    expect(lastTool(delegated!)!.content).toMatch(/overlaps the area of Builder 1/);
+    const builderRefusal = seen.filter((r) => r.metadata.agent === "Builder 1").at(-1)!;
+    expect(lastTool(builderRefusal)!.content).toMatch(/outside your area/);
+    const reviewerWrite = seen.filter((r) => kindOf(r) === "reviewer")[2]!;
+    expect(lastTool(reviewerWrite)!.content).toMatch(/no tool called write_file/);
+    // Installing asked the person; the tests ran in the folder.
+    expect(approvals.map((a) => [a.kind, a.detail])).toEqual([["install", "npm install express"]]);
+    expect(commands).toEqual(["npm install express", "npm test", "npm test"]);
+    // Every turn is sent with the agent and its task, and counted per agent.
+    expect(seen.every((r) => typeof r.metadata.agent === "string" && typeof r.metadata.task === "string")).toBe(true);
+    const lines = Object.fromEntries(result.usage.map((l) => [`${l.agentName}/${l.taskId}`, l.turns]));
+    expect(lines).toEqual({ "Lead/main": 8, "Builder 1/t1": 3, "Designer 2/t2": 2, "Reviewer/main.review": 4 });
+    expect(result.totals).toMatchObject({ chargedMicros: 17 * 2000, inputTokens: 17_000, incomplete: false });
+  });
+
+  it("does nothing the person did not approve, and runs no command when Run commands is off", async () => {
+    const commands: string[] = [];
+    const ask = (r: TurnRequest) => turn([call("finish", { status: "done", summary: lastTool(r)!.content })]);
+    const denied = await new ToolEngine({ folder: dir, goal: "x", client: scripted({ lead: [() => turn([call("install_dependencies", { command: "npm i left-pad", reason: "r" })]), ask] }), models: MODELS, commands: true, browse: false, run: fakeRun(commands), approve: async () => false }).run();
+    expect(denied.summary).toMatch(/did not approve/);
+    const off = await new ToolEngine({ folder: dir, goal: "x", client: scripted({ lead: [() => turn([call("run_command", { command: "npm test" })]), ask] }), models: MODELS, commands: false, browse: false, run: fakeRun(commands) }).run();
+    expect(off.summary).toMatch(/no tool called run_command/);
+    const never = await new ToolEngine({ folder: dir, goal: "x", client: scripted({ lead: [() => turn([call("run_command", { command: "sudo rm -rf /" })]), ask] }), models: MODELS, commands: true, browse: false, run: fakeRun(commands), approve: async () => true }).run();
+    expect(never.summary).toMatch(/never run/);
+    expect(commands).toEqual([]);
+  });
+
+  it("stops at the run's budget and says where it was", async () => {
+    const client = scripted({ lead: Array.from({ length: 50 }, (_, i) => () => turn([call("list_files", {})], `Step ${i}`)) });
+    const r = await new ToolEngine({ folder: dir, goal: "x", client, models: MODELS, commands: false, browse: false, limits: { maxMicros: 9000 } }).run();
+    expect(r.status).toBe("limit");
+    expect(r.summary).toMatch(/budget of \$0\.01 is used up/);
+    expect(r.summary).toMatch(/Step 4/);
+    expect(r.totals.chargedMicros).toBe(10_000);
+  });
+
+  it("an answer without usage is counted as incomplete, and a refusal from the AI ends the run with its kind", async () => {
+    const client: ModelClient = { name: "x", turn: async () => ({ text: "Done.", toolCalls: [], finish: "stop", usage: null }) };
+    const r = await new ToolEngine({ folder: dir, goal: "x", client, models: MODELS, commands: false, browse: false }).run();
+    expect([r.status, r.summary, r.totals.incomplete]).toEqual(["done", "Done.", true]);
+    const refusing: ModelClient = { name: "x", turn: async () => { throw errorFor(402, JSON.stringify({ error: { code: "no_credits", message: "Not enough Orqestra AI left this month." } })); } };
+    const f = await new ToolEngine({ folder: dir, goal: "x", client: refusing, models: MODELS, commands: false, browse: false }).run();
+    expect(f).toMatchObject({ status: "failed", failure: { kind: "budget" } });
+  });
+
+  it("Stop ends every agent and every command at once", async () => {
+    let started: () => void = () => {};
+    const going = new Promise<void>((r) => { started = r; });
+    const client: ModelClient = { name: "x", turn: (r) => { started(); return new Promise((_, reject) => r.signal.addEventListener("abort", () => reject(new Error("aborted")))); } };
+    const engine = new ToolEngine({ folder: dir, goal: "x", client, models: MODELS, commands: false, browse: false });
+    const running = engine.run();
+    await going;
+    engine.stop();
+    expect((await running).status).toBe("stopped");
+  });
+
+  it("refuses to start without a model that can use tools", async () => {
+    const r = await new ToolEngine({ folder: dir, goal: "x", client: scripted({}), models: [MODELS[3]!], commands: false, browse: false }).run();
+    expect(r.status).toBe("failed");
+  });
+
+  it("reserves each turn's most before it is sent, so turns running at the same time cannot overspend together", () => {
+    const b = new RunBudget({ ...DEFAULT_LIMITS, maxMicros: 100_000 });
+    const lead = { id: "a1", name: "Lead", taskId: "main" };
+    // 10,000 input tokens at $3/M is 30,000 micros; what is left pays for 4,666 output tokens at $15/M.
+    const first = b.reserve({ inputTokens: 10_000, maxOutput: 8000, inputPrice: 3, outputPrice: 15 });
+    expect(first).toMatchObject({ maxOutput: 4666, micros: 99_990 });
+    // While it runs, nothing is left for a second turn, even though nothing has been charged yet.
+    expect(b.reserve({ inputTokens: 1000, maxOutput: 8000, inputPrice: 3, outputPrice: 15 })).toEqual({ refused: expect.stringMatching(/budget of \$0\.10 is used up \(counting the turns still running\)/) });
+    // It used less: after it, the real charge counts and there is room again.
+    const used = { inputTokens: 10_000, outputTokens: 500, cachedInputTokens: 0, chargedMicros: 37_500, estimated: false };
+    b.release(first as Exclude<typeof first, { refused: string }>, used);
+    b.record(lead, "m", used);
+    expect(b.reserve({ inputTokens: 1000, maxOutput: 8000, inputPrice: 3, outputPrice: 15 })).toMatchObject({ maxOutput: 3966 });
+    // A turn that reported no usage counts as if it used everything it held.
+    const t = new RunBudget({ ...DEFAULT_LIMITS, maxTokens: 20_000, maxMicros: null });
+    const blind = t.reserve({ inputTokens: 5000, maxOutput: 8000 });
+    t.release(blind as Exclude<typeof blind, { refused: string }>, null);
+    expect(t.tokens).toBe(13_000);
+    expect(t.reserve({ inputTokens: 5000, maxOutput: 8000 })).toMatchObject({ maxOutput: 2000 });
+  });
+
+  it("parallel agents stay within the run's money limit, and the gateway is told the run and its cap", async () => {
+    const priced: OfferedModel[] = MODELS.map((m) => ({ ...m, inputPrice: 1 }));
+    const seen: TurnRequest[] = [];
+    // A fake AI that always uses all the output it may: the worst case for the limit.
+    const greedy = (r: TurnRequest): ModelTurn => ({ ...turn([call("list_files", {})]), usage: { inputTokens: 100, outputTokens: r.maxTokens, cachedInputTokens: 0, chargedMicros: 100 + r.maxTokens * (priced.find((m) => m.id === r.model)!.outputPrice ?? 0), estimated: false } });
+    const client = scripted({
+      lead: [() => turn([1, 2, 3].map((i) => call("delegate", { title: `Part ${i}`, instructions: "Look around.", role: "Builder", areas: [`part${i}`], need: "strong" }))), () => turn([call("wait_for_agents", {})])],
+      "Builder 1": Array.from({ length: 30 }, () => greedy), "Builder 2": Array.from({ length: 30 }, () => greedy), "Builder 3": Array.from({ length: 30 }, () => greedy),
+    }, seen);
+    const cap = 1_500_000;
+    const r = await new ToolEngine({ folder: dir, goal: "x", client, models: priced, commands: false, browse: false, limits: { maxMicros: cap } }).run();
+    expect(r.totals.chargedMicros).toBeLessThanOrEqual(cap);
+    expect(seen.some((x) => x.maxTokens < 8000)).toBe(true);
+    const runs = new Set(seen.map((x) => x.metadata.run_id));
+    expect(runs.size).toBe(1);
+    expect([...runs][0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(seen.every((x) => x.metadata.run_budget_micros === cap)).toBe(true);
+  });
+
+  it("a refusal for the run's own budget from Orqestra AI stops the run at its limit instead of failing it", async () => {
+    const refusing: ModelClient = { name: "x", turn: async () => { throw errorFor(402, JSON.stringify({ error: { code: "run_budget", message: "This run's budget is used up." } })); } };
+    const r = await new ToolEngine({ folder: dir, goal: "x", client: refusing, models: MODELS, commands: false, browse: false }).run();
+    expect(r).toMatchObject({ status: "limit", summary: expect.stringContaining("This run's budget is used up.") });
+  });
+
+  it("counts a run's usage per agent and task, and stops on turns, tokens or time", () => {
+    let now = 0;
+    const b = new RunBudget({ ...DEFAULT_LIMITS, maxTurns: 3, maxMs: 1000 }, () => now);
+    b.record({ id: "a1", name: "Lead", taskId: "main" }, "m", { inputTokens: 10, outputTokens: 5, cachedInputTokens: 0, chargedMicros: 30, estimated: true });
+    b.record({ id: "a1", name: "Lead", taskId: "main" }, "m", null);
+    expect(b.usage()).toEqual([expect.objectContaining({ turns: 2, inputTokens: 10, chargedMicros: 30, incomplete: true, estimated: true })]);
+    expect(b.stopReason()).toBeNull();
+    now = 1000;
+    expect(b.stopReason()).toMatch(/time limit/);
+  });
+});
