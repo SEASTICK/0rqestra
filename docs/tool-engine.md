@@ -115,4 +115,17 @@ estimate is marked as estimated.
 - refusals: no approval, Run commands off, a command that is never run; the run's budget; a provider refusal; Stop;
 - Orqestra AI's adapter working directly through a fake gateway, and a person's own connection with its own key.
 
-**Not tried:** a real model, a real gateway, Windows, and a large real project.
+**Not tried:** a real model, a real gateway, and a large real project. CI runs the tests on Linux, macOS and Windows.
+
+## The real end-to-end test (prepared, not run)
+
+`apps/desktop/scripts/e2e-orqestra-ai.mjs` is the test of the whole thing as a customer sees it: a fresh test user with
+no AI accounts of their own signs in, and Orqestra AI builds a small to-do app with tests from an empty folder, with
+several agents. The script then checks the result itself (files there, `npm test` passes here, more than one agent
+worked) and prints the cost per agent and every approval question.
+
+It makes real, paid calls, so it never runs in CI. It needs a TEST Supabase project with the migrations and the
+gateway deployed with provider keys, and a test user with a confirmed email; every value comes from environment
+variables (see the top of the file). It sets the test user's own monthly cap first (`ORQESTRA_E2E_MAX_USD`, at most
+5 USD) and refuses to run without `ORQESTRA_E2E_CONFIRM=yes`. Installing packages in the test folder is approved;
+everything else that would ask the person is refused.
