@@ -496,7 +496,7 @@ export function settleTeamRun(run) {
 // Builders and the Manager go on the first tool; reviewers go on another tool when there is one, so
 // work is checked by a different provider. Agents the user already set to a real tool are kept.
 
-const TOOL_ORDER = ['codex', 'claude', 'gemini', 'copilot', 'kimi'];
+const TOOL_ORDER = ['codex', 'claude', 'conn_orqestraai', 'gemini', 'copilot', 'kimi'];
 // Which tool each role starts on when both are connected (the Manager still picks per task).
 export const PREFERRED_TOOL = { Manager: 'claude', Planner: 'claude', Designer: 'claude', Writer: 'claude', 'Code Reviewer': 'claude', Reviewer: 'claude', 'Security Reviewer': 'codex', Builder: 'codex', Tester: 'codex', Debugger: 'codex' };
 
