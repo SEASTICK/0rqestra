@@ -243,6 +243,16 @@ describe("handle, not streamed", () => {
     expect(settled[0]!.usage).toEqual({ input: 100, output: 50, cacheRead: 8000, cacheWrite: 0 });
     expect(settled[0]!.cost).toBe(Math.ceil(100 * 1.25 + 8000 * 0.125 + 50 * 10));
   });
+  it("always sends a model's fixed reasoning level to OpenAI, whatever the app asked", async () => {
+    const rates = JSON.stringify({ "gpt-terra": { provider: "openai", input: 2, output: 12, reasoning: true, effort: "none" }, "claude-y": { provider: "anthropic", input: 1, output: 2, effort: "none" } });
+    const parsed = parseRates(rates);
+    expect(parsed["gpt-terra"]!.effort).toBe("none");
+    expect(parsed["claude-y"]!.effort).toBeNull();
+    const { db } = fakeDb();
+    const ai = fakeAI({ events: openaiStream(["Hi"], { prompt: 10, completion: 2 }) });
+    await handle("u1", { ...ask, model: "gpt-terra", reasoning_effort: "high" }, { config: config({ rates: parsed }), db, fetch: ai.fetch, sleep: noSleep });
+    expect(ai.sent[0]!.body).toMatchObject({ reasoning_effort: "none" });
+  });
   it("bills tokens OpenAI wrote to its cache at the cache-write price (GPT-5.6 and later)", async () => {
     const { db, settled } = fakeDb();
     const ai = fakeAI({ events: openaiStream(["Hi"], { prompt: 9100, completion: 50, cached: 1000, written: 8000 }) });

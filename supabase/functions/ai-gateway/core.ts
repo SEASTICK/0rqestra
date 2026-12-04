@@ -17,6 +17,8 @@ export type Provider = "anthropic" | "openai";
 // multipliers are used (reads 0.1 times, writes 1.25 times the input price) and for OpenAI the full input price for
 // reads and 1.25 times it for writes (GPT-5.6 and later; never less than the cost). tools, vision (pictures), pdf default
 // to true; reasoning (a reasoning level is passed on) to false.
+// effort: an OpenAI reasoning level always sent for this model, whatever the app asks ("none" for a model that can
+// only call functions through Chat Completions with reasoning off, such as GPT-5.6 Terra).
 // long: the prices when a request's input (all of it, cached or not) is more than `above` tokens, for models whose
 // price list has a higher price for long input (OpenAI above 272K, Claude Haiku 5.5 above 100K).
 export interface Prices {
@@ -36,6 +38,7 @@ export interface Rate {
   vision: boolean;
   pdf: boolean;
   reasoning: boolean;
+  effort: "none" | "low" | "medium" | "high" | null;
   long: (Prices & { above: number }) | null;
 }
 
@@ -169,6 +172,7 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
       vision: flag(x.vision, true),
       pdf: flag(x.pdf, true),
       reasoning: flag(x.reasoning, false),
+      effort: x.provider === "openai" && (x.effort === "none" || x.effort === "low" || x.effort === "medium" || x.effort === "high") ? x.effort : null,
       long: l && above !== null && longInput !== null && longOutput !== null
         ? { above, input: longInput, output: longOutput, cacheRead: cacheRead(longInput, l.cache_read), cacheWrite: cacheWrite(longInput, l.cache_write) }
         : null,
@@ -535,7 +539,7 @@ export function providerRequest(rate: Rate, key: string, req: GatewayRequest): {
     body: JSON.stringify({
       model: req.model, max_completion_tokens: req.maxTokens, stream: true, stream_options: { include_usage: true }, messages: openaiMessages(req),
       ...(req.tools.length ? { tools: req.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })), tool_choice: choice } : {}),
-      ...(req.reasoning ? { reasoning_effort: req.reasoning } : {}),
+      ...(rate.effort ?? req.reasoning ? { reasoning_effort: rate.effort ?? req.reasoning } : {}),
     }),
   };
 }
