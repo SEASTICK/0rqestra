@@ -15,13 +15,38 @@ Claude har gjort detta, med Philips godkännande:
 - Supabase-projektet **orqestra-commercial** (`pcvfhmoedimxzpvsybkh`, eu-north-1, Micro, i Pro-organisationen) är
   skapat. Alla 26 migreringar är inlagda. E-postinloggning med sexsiffrig kod (giltig en timme) är inställd. Orqestras
   tak är 5 USD i månaden, varav 1 USD för gratiskonton.
-- Gatewayen är driftsatt med pristabell för Claude Sonnet 5.5 och Haiku 5.5, men **avstängd**: inga AI-nycklar och
-  ingen `GATEWAY_ENABLED`.
+- Gatewayen är **påslagen** (`GATEWAY_ENABLED=true`) med Philips nycklar för Anthropic och OpenAI. Den erbjuder
+  Claude Sonnet 5.5, Claude Haiku 5.5 och GPT-5.6 Terra. GPT-6-modellerna är inte med, eftersom de bara kan använda
+  verktyg via OpenAIs Responses API och gatewayen använder Chat Completions.
+- Philips konto och testanvändaren har testplanen Pro.
 - Kundappens backend står i `tools/releasing/commercial-backend.json` (publika värden), så repo-variablerna behövs inte.
 - Dropleten används inte av kundappen (den kör bara Live-servern, som kundappen inte har).
 - Dev-projektet är inte ändrat.
 
-Kvar för Philip: AI-nycklar och krediter (steg 3 och 4), egen e-posttjänst (SMTP) innan riktiga kunder. Resten av
+Riktiga tester (4 december 2026, som testanvändare via gatewayen):
+
+| Test | Resultat |
+|---|---|
+| Korta frågor | Haiku 1,2–1,9 s, Sonnet cirka 1,4 s, Terra cirka 2 s. Svaren var rätta. |
+| Strömning | Fungerar med båda leverantörerna. |
+| Verktygsanrop och verktygssvar | Fungerar med båda leverantörerna. |
+| Bilder | Båda svarade rätt färg. |
+| Okänd modell | Gatewayen vägrar (`model_not_offered`). |
+| Avbruten strömning | Debiteras för de tokens som faktiskt användes. Ingen reservation blir hängande. |
+| Kostnadsberäkning | Stämmer med pristabellen när den räknas för hand. |
+| Helhetstest 1 (flera agenter bygger en att-göra-app) | Klart på 1,4 min för 0,32 USD. 1 av 7 dolda acceptanstester föll: tom text kastade ett fel i stället för att ignoreras. |
+| Helhetstest 2, med prompt-cache för Anthropic | Klart på 2,1 min för 0,30 USD. 7 av 7 acceptanstester gick igenom. Utan cache hade samma arbete kostat cirka 0,58 USD. |
+
+I båda helhetstesterna leddes arbetet av GPT-5.6 Terra (OpenAI). Byggarna och granskaren var Claude Sonnet 5.5
+(Anthropic). Alla AI-anrop hittills har tillsammans kostat cirka 0,63 USD av taket på 5 USD.
+
+Fel som hittades och rättades under testerna:
+
+- OpenAI-cacheskrivningar debiterades för lågt.
+- GPT-6 kunde inte använda verktyg via gatewayen. Terra används i stället.
+- Anthropic-anrop använde ingen prompt-cache.
+
+Kvar för Philip: egen e-posttjänst (SMTP) innan riktiga kunder. Resten av
 guiden beskriver alla steg, även de som redan är gjorda.
 
 Gör stegen i den här ordningen. Varje steg slutar med en kontroll, så att du vet att det blev rätt innan du går vidare.
@@ -492,7 +517,6 @@ direkt; skriv det i stället för en siffra.
 
 ## Inte provat än
 
-- Allt i den här guiden mot riktiga konton: ingen av stegen har körts mot ett riktigt kundprojekt, riktiga AI-nycklar
-  eller en riktig release.
-- Gatewayen mot riktiga AI-företag. Den är testad med falska svar och mot en lokal Postgres.
+- Kundappen på Philips egen dator med Orqestra AI. Gatewayen och agenterna är provade härifrån, inte i den installerade appen.
+- PDF via OpenAI (avstängt i pristabellen) och Claude Opus (erbjuds inte).
 - Sandlådan på Windows: där finns ingen inbyggd, så kommandon kräver Docker Desktop i kundappen.
