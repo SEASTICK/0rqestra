@@ -8,6 +8,7 @@
 // backend is COMMERCIAL_SUPABASE_URL and COMMERCIAL_SUPABASE_PUBLISHABLE_KEY (a separate Supabase project).
 // Without them, or with Orqestra Dev's project, the build stops: the customer app never uses Dev's backend.
 // stable and test stay "Orqestra Dev": the app as it is, with its data, id and updates unchanged.
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJson, VERSION_PATTERN, writeJson } from "./lib.mjs";
@@ -49,10 +50,14 @@ if (channel === "commercial") {
   pkg.build.productName = "Orqestra";
   config.feedUrl = `${config.feedUrl}/commercial`;
   writeJson(flavorPath, { flavor: "commercial", name: "Orqestra", appUserModelId: pkg.build.appId });
-  const url = process.env.COMMERCIAL_SUPABASE_URL?.trim().replace(/\/+$/, "");
-  const key = process.env.COMMERCIAL_SUPABASE_PUBLISHABLE_KEY?.trim();
+  // The customer backend: the repository variables when set, otherwise tools/releasing/commercial-backend.json in the
+  // repository. Both values are public (a project address and its publishable key), never a secret key.
+  const backendPath = path.join(root, "tools/releasing/commercial-backend.json");
+  const file = fs.existsSync(backendPath) ? readJson(backendPath) : {};
+  const url = (process.env.COMMERCIAL_SUPABASE_URL?.trim() || String(file.supabaseUrl ?? "").trim()).replace(/\/+$/, "");
+  const key = process.env.COMMERCIAL_SUPABASE_PUBLISHABLE_KEY?.trim() || String(file.publishableKey ?? "").trim();
   if (!url || !key) {
-    console.error("The customer app needs its own backend: set the repository variables COMMERCIAL_SUPABASE_URL and COMMERCIAL_SUPABASE_PUBLISHABLE_KEY. It never uses Orqestra Dev's.");
+    console.error("The customer app needs its own backend: set the repository variables COMMERCIAL_SUPABASE_URL and COMMERCIAL_SUPABASE_PUBLISHABLE_KEY, or tools/releasing/commercial-backend.json. It never uses Orqestra Dev's.");
     process.exit(1);
   }
   if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(url)) {

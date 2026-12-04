@@ -201,6 +201,24 @@ describe("release scripts", () => {
     expect(JSON.parse(fs.readFileSync(path.join(desktop, "teams-config.json"), "utf8"))).toEqual({ supabaseUrl: "https://shop123.supabase.co", publishableKey: "sb_publishable_x" });
   });
 
+  it("prepare-release reads the customer backend from the repository when no variables are set, and still refuses Dev's", () => {
+    fakeRepo("key");
+    const desktop = path.join(dir, "apps/desktop");
+    fs.writeFileSync(path.join(desktop, "app-flavor.json"), "{}");
+    fs.writeFileSync(path.join(desktop, "teams-config.json"), JSON.stringify({ supabaseUrl: "https://dev.supabase.co", publishableKey: "dev" }));
+    fs.mkdirSync(path.join(dir, "tools/releasing"), { recursive: true });
+    const backend = (value) => fs.writeFileSync(path.join(dir, "tools/releasing/commercial-backend.json"), JSON.stringify(value));
+    const build = (env = {}) => spawnSync(process.execPath, [path.join(here, "prepare-release.mjs"), "commercial", "0.5.0", dir], { encoding: "utf8", env: childEnv(env) });
+    backend({ supabaseUrl: "https://wlwspolislzdkdqukdfd.supabase.co", publishableKey: "sb_publishable_x" });
+    expect(build().status).toBe(1);
+    backend({ supabaseUrl: "https://shop123.supabase.co/", publishableKey: "sb_publishable_x" });
+    expect(build().status).toBe(0);
+    expect(JSON.parse(fs.readFileSync(path.join(desktop, "teams-config.json"), "utf8"))).toEqual({ supabaseUrl: "https://shop123.supabase.co", publishableKey: "sb_publishable_x" });
+    // The repository variables win over the file.
+    expect(build({ COMMERCIAL_SUPABASE_URL: "https://other9.supabase.co", COMMERCIAL_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_y" }).status).toBe(0);
+    expect(JSON.parse(fs.readFileSync(path.join(desktop, "teams-config.json"), "utf8")).supabaseUrl).toBe("https://other9.supabase.co");
+  });
+
   it("prepare-release refuses to build without a public key or with bad arguments", () => {
     fakeRepo("");
     expect(prepare("stable", "0.4.0").status).toBe(1);
