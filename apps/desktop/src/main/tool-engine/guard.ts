@@ -41,10 +41,13 @@ export class WorkspaceGuard {
   relative(input: unknown): string {
     if (typeof input !== "string" || input.length > 500 || input.includes("\0")) throw new GuardError("A path must be a short text.");
     const raw = input.trim().replace(/\\/g, "/");
-    let full = path.isAbsolute(raw) || /^[A-Za-z]:\//.test(raw) ? path.resolve(raw) : path.resolve(this.root, raw || ".");
+    const absolute = path.isAbsolute(raw) || /^[A-Za-z]:\//.test(raw);
+    let full = absolute ? path.resolve(raw) : path.resolve(this.root, raw || ".");
     // macOS /var -> /private/var and Windows short paths (RUNNER~1) can name the same folder
-    // with a different spelling. Canonicalize existing targets before comparing to the real root.
-    try { full = fs.realpathSync.native(full); } catch { /* a new file can still be resolved lexically */ }
+    // with a different spelling. Canonicalize absolute inputs before comparing to the real root.
+    if (absolute) {
+      try { full = fs.realpathSync.native(full); } catch { /* a new file can still be resolved lexically */ }
+    }
     const rel = path.relative(this.root, full);
     if (rel === "") return "";
     if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new GuardError(`${input} is outside the project folder.`);
