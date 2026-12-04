@@ -24,9 +24,6 @@ export class GuardError extends Error {}
 
 export class WorkspaceGuard {
   readonly root: string;
-  // The folder as it was given (on macOS /var/... while the real path is /private/var/...; on Windows a short name
-  // like RUNNER~1): an absolute path in that form is the same folder.
-  private readonly given: string;
 
   constructor(folder: string) {
     let st: fs.Stats;
@@ -38,22 +35,16 @@ export class WorkspaceGuard {
     if (st.isSymbolicLink()) throw new GuardError("The project folder may not be a link.");
     if (!st.isDirectory()) throw new GuardError("The project folder is not a folder.");
     this.root = fs.realpathSync.native(folder);
-    this.given = path.resolve(folder);
   }
 
   // The path relative to the folder, with forward slashes; "" is the folder itself.
   relative(input: unknown): string {
     if (typeof input !== "string" || input.length > 500 || input.includes("\0")) throw new GuardError("A path must be a short text.");
     const raw = input.trim().replace(/\\/g, "/");
-    const absolute = path.isAbsolute(raw) || /^[A-Za-z]:\//.test(raw);
-    const full = absolute ? path.resolve(raw) : path.resolve(this.root, raw || ".");
-    const inside = (base: string) => {
-      const r = path.relative(base, full);
-      return !r.startsWith("..") && !path.isAbsolute(r);
-    };
-    const rel = path.relative(absolute && !inside(this.root) && inside(this.given) ? this.given : this.root, full);
+    const full = path.isAbsolute(raw) || /^[A-Za-z]:\//.test(raw) ? path.resolve(raw) : path.resolve(this.root, raw || ".");
+    const rel = path.relative(this.root, full);
     if (rel === "") return "";
-    if (rel.startsWith("..") || path.isAbsolute(rel)) throw new GuardError(`${input} is outside the project folder.`);
+    if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new GuardError(`${input} is outside the project folder.`);
     return rel.split(path.sep).join("/");
   }
 
