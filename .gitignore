@@ -20,3 +20,6 @@ coverage/
 
 # Provider probe output (raw results stay local)
 tools/provider-probes/out/
+
+# Supabase CLI local state
+supabase/.temp/
