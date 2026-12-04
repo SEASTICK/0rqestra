@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { askConfirm } from './Confirm.jsx';
 import { FolderMenu } from './FolderMenu.jsx';
 import { SharedWorkspace, WorkspaceLocations } from './Workspace.jsx';
 
@@ -194,7 +195,7 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack }) {
               <span><strong className="setup-path" title={f.path}>{f.path}</strong><small>{f.available ? (f.write ? 'Agents with permission may read, and apply changes you reviewed' : 'Read only') : f.problem}</small></span>
               <span className="access-folder-actions">
                 <label><input type="checkbox" checked={f.write} disabled={busy} onChange={(e) => run((a) => a.setFolderWrite(project.id, f.id, e.target.checked))}/> Allow changes</label>
-                <button type="button" className="provider-text-link" disabled={busy} onClick={() => { if (window.confirm(`Revoke access to ${f.path}? Agents can no longer read it, checks in it are removed, and a check running there stops.`)) void run((a) => a.revokeFolder(project.id, f.id)); }}>Revoke</button>
+                <button type="button" className="provider-text-link" disabled={busy} onClick={async () => { if (await askConfirm(`Revoke access to ${f.path}?\n\nAgents can no longer read it, checks in it are removed, and a check running there stops.`, { confirm: 'Revoke', danger: true })) void run((a) => a.revokeFolder(project.id, f.id)); }}>Revoke</button>
               </span>
             </li>)}
           </ul>
@@ -206,7 +207,7 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack }) {
           <ul className="cap-list access-agents">
             {agents.map((n) => <li key={n.agentKey}><span><strong>{n.name}</strong><small>{n.role}</small></span><AccessToggles name={n.name} access={accessOf(view, n.agentKey)} busy={busy} onChange={(next) => run((a) => a.setAgent(project.id, n.agentKey, next))}/></li>)}
           </ul>
-          {Object.keys(view.agents).length > 0 && <button type="button" className="button danger-button" disabled={busy} onClick={() => { if (window.confirm('Revoke computer access for every agent in this project? A check that is running stops.')) void run((a) => a.revokeAgents(project.id)); }}>Revoke all agents</button>}
+          {Object.keys(view.agents).length > 0 && <button type="button" className="button danger-button" disabled={busy} onClick={async () => { if (await askConfirm('Revoke computer access for every agent in this project?\n\nA check that is running stops.', { confirm: 'Revoke all', danger: true })) void run((a) => a.revokeAgents(project.id)); }}>Revoke all agents</button>}
         </section>
         <section className="access-section">
           <h3>Approved checks</h3>
@@ -261,7 +262,7 @@ export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDi
     return () => { live = false; };
   }, [project.id, folderKey]);
   const publish = async (wf) => {
-    if (!window.confirm(`Start “${wf.name}” on GitHub from the branch ${release?.branch || 'main'}?\n\nIt builds and publishes a new release of the app from what is pushed there. Changes on this computer that are not pushed are not included.\n\nThis click is also the approval: when the build is done the update goes out to everyone, with no approval issue to answer.`)) return;
+    if (!await askConfirm(`Start “${wf.name}” on GitHub from the branch ${release?.branch || 'main'}?\n\nIt builds and publishes a new release of the app from what is pushed there. Changes on this computer that are not pushed are not included.\n\nThis click is also the approval: when the build is done the update goes out to everyone, with no approval issue to answer.`, { confirm: 'Publish release' })) return;
     setPublishing(true);
     try {
       const r = await api.publishRelease(project.id, wf.file);
@@ -296,17 +297,19 @@ export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDi
         Work directly
       </label>}
       {direct && onCommands && (folders.some((f) => f.write) || !folders.length) && <label className={`environment-direct ${commands ? 'is-on is-strong' : ''}`} title="When on, it may also run commands in this folder: tests, builds, git commit and push to the branch. Claude Code or Codex does the work, whichever has more usage left (or the one you picked in the message box). Force pushes, history rewrites, releases, sudo and downloads stay blocked.">
-        <input type="checkbox" role="switch" checked={commands} onChange={(e) => {
-          if (e.target.checked && !window.confirm('Let Claude Code run commands in this folder on your computer?\n\nIt can run tests, type checks and builds and fix what fails, like a developer in a terminal. It cannot push, publish, use sudo, download or rewrite git history, and it gets no API keys. Commands can still change or delete files in the folder, so keep your work committed.')) return;
-          onCommands(e.target.checked);
+        <input type="checkbox" role="switch" checked={commands} onChange={async (e) => {
+          const on = e.target.checked;
+          if (on && !await askConfirm('Let the AI run commands in this folder on your computer?\n\nClaude Code or Codex can run tests, type checks and builds, fix what fails, and commit and push to the current branch, like a developer in a terminal. Force pushes, history rewrites, releases, sudo and downloads stay blocked, and it gets no API keys.\n\nCommands can still change or delete files in the folder, so keep your work committed.', { confirm: 'Allow commands' })) return;
+          onCommands(on);
         }}/>
         <span className="environment-switch" aria-hidden="true"/>
         Run commands
       </label>}
       {direct && onBrowser && (folders.some((f) => f.write) || !folders.length) && <label className={`environment-direct ${browser ? 'is-on' : ''}`} title="Claude Code uses your own Chrome through the Claude in Chrome extension, where you are signed in (Canvas and other sites): it opens pages, reads them and downloads what the task needs. Chrome must be open with the extension installed and signed in to the same Claude account.">
-        <input type="checkbox" role="switch" checked={browser} onChange={(e) => {
-          if (e.target.checked && !window.confirm('Let Claude Code use your Chrome?\n\nIt works in your own Chrome through the Claude in Chrome extension, with the sites you are signed in to (like Canvas): it opens pages, reads them, clicks through and downloads the files the task needs. It is told never to submit, post, buy or type passwords, and Chrome asks you before it acts on a new site.\n\nChrome must be open, with the Claude extension installed and signed in to the same Claude account as Claude Code.')) return;
-          onBrowser(e.target.checked);
+        <input type="checkbox" role="switch" checked={browser} onChange={async (e) => {
+          const on = e.target.checked;
+          if (on && !await askConfirm('Let Claude Code use your Chrome?\n\nIt works in your own Chrome through the Claude in Chrome extension, with the sites you are signed in to (like Canvas): it opens pages, reads them, clicks through and downloads the files the task needs. It is told never to submit, post, buy or type passwords, and Chrome asks you before it acts on a new site.\n\nChrome must be open, with the Claude extension installed and signed in to the same Claude account as Claude Code.', { confirm: 'Allow Chrome' })) return;
+          onBrowser(on);
         }}/>
         <span className="environment-switch" aria-hidden="true"/>
         Use Chrome

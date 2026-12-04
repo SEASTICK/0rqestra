@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { askConfirm } from './Confirm.jsx';
 import { FolderMenu } from './FolderMenu.jsx';
 import { directSummary, kindLabel, locationDetail, networkFormProblem, networkProtocol, remoteFormProblem, RETENTION_CHOICES, splitAddress, usageLine, usageWarning } from './workspace-ui.mjs';
 
@@ -100,7 +101,7 @@ export function WorkspaceLocations({ projectId, notify }) {
           </span>
           <span className="access-folder-actions">
             {!l.primary && <button type="button" className="provider-text-link" disabled={busy || l.kind === 'cloud'} onClick={() => run((a) => a.setPrimary(projectId, l.id))}>Make primary</button>}
-            {l.kind !== 'app' && <button type="button" className="provider-text-link" disabled={busy} onClick={() => { if (window.confirm(`Remove ${l.label} from this project's workspace? Its files stay where they are, and Computer access is unchanged.`)) void run((a) => a.removeLocation(projectId, l.id)); }}>Remove</button>}
+            {l.kind !== 'app' && <button type="button" className="provider-text-link" disabled={busy} onClick={async () => { if (await askConfirm(`Remove ${l.label} from this project's workspace?\n\nIts files stay where they are, and Computer access is unchanged.`, { confirm: 'Remove', danger: true })) void run((a) => a.removeLocation(projectId, l.id)); }}>Remove</button>}
           </span>
         </li>)}
       </ul>

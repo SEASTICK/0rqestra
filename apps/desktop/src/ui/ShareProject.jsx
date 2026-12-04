@@ -1,4 +1,5 @@
 // Access from a project: invite friends to this project (no GitHub repository needed). Before anything changes it shows who has access now, who is pending, and who would
+import { askConfirm } from './Confirm.jsx';
 // gain access. It reuses the project invitation and shared-project calls (main/teams); each person's
 // folder and Git branch stay on their own computer.
 import React, { useEffect, useState } from 'react';
@@ -58,10 +59,10 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
   const changeRole = (m, role) => run(async () => {
     const who = displayName(m.name);
     if (role === 'owner') {
-      if (!window.confirm(`Make ${who} the owner of this project? You become an editor.`)) return;
+      if (!await askConfirm(`Make ${who} the owner of this project?\n\nYou become an editor.`, { confirm: 'Make owner' })) return;
       onView(await api.transferOwnership(linked.team.id, m.userId));
     } else if (role === 'remove') {
-      if (!window.confirm(`Remove ${who} from this project? They lose access to it. Their own copy stays on their computer.`)) return;
+      if (!await askConfirm(`Remove ${who} from this project?\n\nThey lose access to it. Their own copy stays on their computer.`, { confirm: 'Remove', danger: true })) return;
       onView(await api.removeMember(linked.team.id, m.userId));
     } else {
       onView(await api.setMemberRole(linked.team.id, m.userId, role));

@@ -1,4 +1,5 @@
 // AI & Billing: how Orqestra chooses a model, the person's subscriptions (with a switch for whether the team may use
+import { askConfirm } from './Confirm.jsx';
 // each), Orqestra AI (the built-in AI, with the person's credits), their own API keys, and this month's usage from the app's records.
 // Clicking an AI opens its panel: subscription tools (Claude Code, Codex, Antigravity, Copilot, Kimi) with their guided
 // sign-in (AccountsSetup.jsx), and API providers and custom endpoints saved by the main process (main/connections): a
@@ -104,7 +105,7 @@ function ConnectionCard({ c, api, now, notify, nodes, projects, chatTool, onUseF
   };
   const remove = async () => {
     const using = agentsUsing(projects, c.id, chatTool);
-    if (!window.confirm(removeQuestion(c, using))) return;
+    if (!await askConfirm(removeQuestion(c, using), { confirm: 'Remove', danger: true })) return;
     try { await api.remove(c.id); notify?.(using.length ? `${c.name} removed. Reconfigure: ${using.map((a) => a.name).join(', ')}.` : `${c.name} removed.`); await onChanged(); } catch (error) { notify?.(message(error)); }
   };
   return (

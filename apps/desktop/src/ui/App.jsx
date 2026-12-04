@@ -18,6 +18,7 @@ parsePlan,teamTools,readTarget,saveTarget,effectiveTarget,historyFor,newAssistan
 import {AgentRunsOn,TryAgent} from './AgentRuntime.jsx';
 import {PlanCard,TeamRunCard,PlannerCard} from './TeamRun.jsx';
 import {ImageGalleryProvider} from './ImageGallery.jsx';
+import {ConfirmHost} from './Confirm.jsx';
 import {ProductNode,ProductPreview} from './Preview.jsx';
 import {UsagePanel} from './Activity.jsx';
 import {AgentPanel} from './AgentPanel.jsx';
@@ -832,7 +833,7 @@ teamsView?.userId||'signed-out'} view={teamsView} onView={setTeamsView} projects
     {unreadableNotice&&<div className="save-alert" role="alert"><span><strong>Your earlier projects could not be read.</strong> A copy was kept on this computer ({unreadableNotice}) and a fresh workspace was started.</span><button type="button" aria-label="Hide this notice" onClick={()=>setUnreadableNotice(null)}><Icon name="close" size={13}/></button></div>}
     {teamsView?.status&&<ProjectJoin view={teamsView} onView={setTeamsView} onSignIn={()=>setGateOpen(true)} notify={setToast} Icon={Icon}/>}
     {toast&&<div className={`toast ${isNotice(toast)?'toast-notice':''}`} role="status"><Icon name={isNotice(toast)?'info':'check'} size={15}/>{toast}<button aria-label="Dismiss notification" onClick={()=>setToast('')}><Icon name="close" size={13}/></button></div>}
-  </div></AvatarsContext.Provider></ImageGalleryProvider>;
+  <ConfirmHost/></div></AvatarsContext.Provider></ImageGalleryProvider>;
 }
 
 const TREE_VIEW_KEY='orqestra-tree-view';

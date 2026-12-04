@@ -590,3 +590,12 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 @media (max-width:600px){.gallery-stage{inset:48px 10px 100px}.gallery-footer{left:12px;right:12px;display:flex;flex-direction:column;gap:6px}.gallery-name{max-width:100%}.gallery-navigation{gap:10px}}
 /* Orqestra Dev: a small mark after the name, so it is never mistaken for the customer app. */
 .dev-badge{display:inline-block;margin-left:7px;padding:1px 6px;border-radius:5px;font-size:10px;font-weight:650;letter-spacing:.3px;vertical-align:2px;background:light-dark(#fff1e0, #4a3418);color:light-dark(#9a5a12, #f3c182);border:1px solid light-dark(#f2d3a8, #6b4a22)}
+/* The app's own "Are you sure?" dialog (Confirm.jsx), above every other dialog. */
+.confirm-scrim{z-index:950}
+.confirm-dialog{width:min(440px,94vw)}
+.confirm-dialog h2{font-size:19px;letter-spacing:-.3px;margin:2px 0 10px;line-height:1.35}
+.confirm-dialog .dialog-description{font-size:13px;line-height:1.6}
+.confirm-dialog .dialog-description p{margin:0 0 10px}
+.confirm-dialog .dialog-description p:last-child{margin-bottom:0}
+.confirm-dialog .confirm-danger{background:var(--shell-danger,#b42318);border-color:var(--shell-danger,#b42318);color:#fff}
+.confirm-dialog .confirm-danger:hover{filter:brightness(1.08)}
