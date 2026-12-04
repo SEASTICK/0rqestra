@@ -528,6 +528,9 @@ export function providerRequest(rate: Rate, key: string, req: GatewayRequest): {
       headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
       body: JSON.stringify({
         model: req.model, max_tokens: req.maxTokens, stream: true, ...(req.system ? { system: req.system } : {}), messages: anthropicMessages(req.messages),
+        // Automatic prompt caching: an agent resends the same growing conversation each step, and a cached prefix is
+        // read back at a tenth of the input price. Writes cost a quarter more, which the rate's cache_write covers.
+        cache_control: { type: "ephemeral" },
         ...(req.tools.length ? { tools: req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })), tool_choice: choice } : {}),
       }),
     };

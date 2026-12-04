@@ -225,7 +225,7 @@ describe("handle, not streamed", () => {
     expect(bodyOf(r)).toMatchObject({ object: "chat.completion", choices: [{ message: { role: "assistant", content: "Hej!" }, finish_reason: "stop" }], usage: { prompt_tokens: 15_000, completion_tokens: 800, prompt_tokens_details: { cached_tokens: 10_000 } }, orqestra: { charged_micros: cost * 2 } });
     expect(ai.sent[0]!.url).toBe("https://api.anthropic.com/v1/messages");
     expect(ai.sent[0]!.headers["x-api-key"]).toBe("test-a");
-    expect(ai.sent[0]!.body).toMatchObject({ model: "claude-x", max_tokens: 1000, system: "Be brief.", stream: true });
+    expect(ai.sent[0]!.body).toMatchObject({ model: "claude-x", max_tokens: 1000, system: "Be brief.", stream: true, cache_control: { type: "ephemeral" } });
     expect(reserved[0]).toMatchObject({ provider: "anthropic", model: "claude-x", project: "p1" });
     expect(reserved[0]!.micros).toBe(reserved[0]!.providerMicros * 2);
     expect(settled).toEqual([{ hold: "h1", outcome: "ok", usage: { input: 5000, output: 800, cacheRead: 10_000, cacheWrite: 0 }, cost, charged: cost * 2, info: { estimated: false, status: null } }]);
