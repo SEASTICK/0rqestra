@@ -67,13 +67,25 @@ engine's steps the same way ("Wrote `src/app.js` · Builder 1"), and the app add
   lead out are refused; nothing is ever written through a link; the folder itself may not be a link.
 - **No secrets.** `.env` files (not `.env.example`), keys, certificates, `.npmrc`, `.netrc`, credentials files and
   folders like `.ssh` and `.aws` are never read or written. `.git` is changed only through the git tool.
-- **Commands** run only with **Run commands** on. Environment variables that look like keys are removed first.
-  Installing packages, pushing or publishing, using the network (curl, ssh, git clone) and touching paths outside the
-  folder each need the person's approval in a dialog, where the default is no. Some commands are never run (sudo,
-  `rm -rf /`, piping a download into a shell, printing the environment, changing global settings).
+- **Commands** run only with **Run commands** on, and **in a sandbox** (`isolation.ts`):
+  - macOS: `sandbox-exec`. Writes only in the project folder and temporary folders; nothing in the home folder can be
+    read except the project and installed developer tools (nvm, volta, pyenv, cargo, ...); no network.
+  - Linux: bubblewrap. The same, plus its own processes and network: the home folder is replaced by an empty one with
+    only the developer tools put back read-only, `/tmp` is empty, and other processes are not visible.
+  - Windows (or where neither works): Docker, if Docker Desktop is installed, running Linux containers: a locked
+    container (no capabilities, no new privileges, at most 2 GB and 512 processes) that sees only the project folder.
+  - Every command gets its own empty home folder, and environment variables that look like keys are removed.
+  - **Network only after approval.** Installing packages, pushing or publishing, and commands that use the network
+    each need the person's approval in a dialog (default no), and only those get network access in the sandbox.
+    Some commands are never run (sudo, `rm -rf /`, piping a download into a shell, printing the environment).
+  - **The customer app runs no command without a sandbox.** Agents are told why, and can still read and write files.
+    Orqestra Dev uses the sandbox when there is one and otherwise runs commands as before (as the person).
+  - git and gh (fixed programs with fixed arguments) are not run in the sandbox: pushing needs the person's own sign-in.
 - **No approver means no.** Without a window, or in tests, every approval is refused.
-- **Honest limit:** a command that is allowed runs as the person, like in their own terminal. The checks above catch
-  the usual dangerous commands; they are not a sandbox. Leave Run commands off for a project you do not trust.
+- **What the sandbox does not cover:** system folders can still be read (not written) on macOS and Linux, and on macOS
+  other temporary folders can be read too. `sandbox-exec` is deprecated by Apple, though it still works. On Windows
+  without Docker there is no sandbox yet, so the customer app runs no commands there. A built-in Windows sandbox
+  (AppContainer, or a small Linux VM through WSL) is the next step for Windows customers.
 
 ## Agents working at the same time
 
@@ -97,6 +109,18 @@ model leads.
 Each run has limits (`budget.ts`, `DEFAULT_LIMITS`): 200 model turns, 6 million tokens, 60 minutes, and for Orqestra AI
 **2 USD** of credits. When one is reached, every agent stops after its current step and the chat says where it was.
 The person's own monthly cap and a shared project budget still apply on the server (docs/orqestra-ai.md).
+
+The money and token limits are **real caps, also with agents working at the same time**:
+
+- **In the app:** before each model turn, the turn's most is reserved: the input (estimated on the high side, about
+  three characters a token) and the largest output it may ask for, at the model's listed price. Turns still running
+  count as spent. The turn's output is cut to what is left; with less than 1,000 tokens' worth left, the agent stops
+  at the limit. A turn that reports no usage counts as if it used all it reserved.
+- **On the server (Orqestra AI):** every request of the run carries the run's id and cap (`metadata.run_id`,
+  `metadata.run_budget_micros`). The gateway refuses a request with `run_budget` when what the run has held and been
+  charged, plus this request's hold, would go over the cap. That check runs under the person's account lock, like
+  every other reservation, so it is exact even for requests sent at the same moment
+  (migration `20261205090000_ai_gateway_run_cap.sql`).
 
 Every model turn is recorded per agent and task: through Orqestra AI the gateway stores it with `metadata.agent` and
 `metadata.task`, and the app counts turns, tokens and the charged amount. The chat's answer ends with **who worked on

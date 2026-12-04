@@ -4,6 +4,7 @@ import { ToolEngine, type EngineEvent, type EngineOptions, type EngineResult } f
 import type { Approver } from "./permissions";
 import type { OfferedModel } from "./router";
 import type { ModelClient, ModelErrorKind } from "./standard";
+import { commandSandbox } from "./command-sandbox";
 import { GuardError } from "./guard";
 
 // Work directly with the Tool Engine: what an API model (Orqestra AI, or the person's own connection) does when the
@@ -88,7 +89,9 @@ export function directWork(request: ChatRequest, o: DirectOptions): ChatHandle {
     }
     const goal = goalFor(request.history, request.text);
     try {
+      const box = request.workCommands ? commandSandbox() : { sandbox: null, policy: "preferred" as const };
       engine = new ToolEngine({
+        sandbox: box.sandbox, sandboxPolicy: box.policy,
         folder, goal, client: o.client, models: o.models, leadModel: request.model && request.model !== "auto" && request.model !== "default" ? request.model : null,
         commands: Boolean(request.workCommands), browse: Boolean(request.workBrowser), approve: o.approve, projectId: o.projectId ?? null, ...(o.limits ? { limits: o.limits } : {}),
         ...(request.memory?.length ? { memory: request.memory } : {}), onEvent, ...o.engine,

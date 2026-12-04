@@ -1,4 +1,8 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { Sandbox } from "./isolation";
 
 // What agents may do in one run, and which actions the person approves one at a time.
 //
@@ -83,17 +87,40 @@ export interface CommandResult {
 
 export const OUTPUT_LIMIT = 40_000;
 
-export type CommandRunner = (command: string, opts: { cwd: string; timeoutMs: number; signal: AbortSignal; args?: string[] }) => Promise<CommandResult>;
+// network: the person approved this command for the network (in the sandbox, other commands get none).
+export type CommandRunner = (command: string, opts: { cwd: string; timeoutMs: number; signal: AbortSignal; args?: string[]; network?: boolean }) => Promise<CommandResult>;
 
 // Runs a command in the project folder: through the shell for `run_command`, or a program with fixed arguments
 // (`args`, no shell) for git and gh. The output is kept to its last OUTPUT_LIMIT characters.
-export const runCommand: CommandRunner = (command, opts) => new Promise((resolve) => {
+export const runCommand: CommandRunner = (command, opts) => collect(
+  opts.args
+    ? spawn(command, opts.args, { cwd: opts.cwd, env: commandEnv(), shell: false, windowsHide: true })
+    : spawn(command, { cwd: opts.cwd, env: commandEnv(), shell: true, windowsHide: true }),
+  opts,
+);
+
+// Runs agents' commands in the sandbox (isolation.ts), each with its own empty home folder that is removed
+// afterwards. git and gh (a fixed program with fixed arguments) run as before: they need the person's sign-in.
+export function sandboxedRunner(sandbox: Sandbox): CommandRunner {
+  return async (command, opts) => {
+    if (opts.args) return runCommand(command, opts);
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "orq-home-"));
+    try {
+      const realHome = fs.realpathSync.native(home);
+      const w = sandbox.wrap({ folder: opts.cwd, home: realHome, command, network: Boolean(opts.network) });
+      const env = { ...commandEnv(), HOME: realHome, USERPROFILE: realHome, XDG_CONFIG_HOME: path.join(realHome, ".config"), XDG_CACHE_HOME: path.join(realHome, ".cache") };
+      return await collect(spawn(w.file, w.args, { cwd: opts.cwd, env, shell: false, windowsHide: true }), opts);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  };
+}
+
+function collect(child: ChildProcess, opts: { timeoutMs: number; signal: AbortSignal }): Promise<CommandResult> {
+  return new Promise((resolve) => {
   const started = Date.now();
   let out = "";
   let ended: string | null = null;
-  const child = opts.args
-    ? spawn(command, opts.args, { cwd: opts.cwd, env: commandEnv(), shell: false, windowsHide: true })
-    : spawn(command, { cwd: opts.cwd, env: commandEnv(), shell: true, windowsHide: true });
   const add = (b: Buffer) => {
     out += b.toString("utf8");
     if (out.length > OUTPUT_LIMIT * 2) out = out.slice(-OUTPUT_LIMIT);
@@ -116,4 +143,5 @@ export const runCommand: CommandRunner = (command, opts) => new Promise((resolve
     opts.signal.removeEventListener("abort", onAbort);
     resolve({ code, output: out.length > OUTPUT_LIMIT ? `[... earlier output cut ...]\n${out.slice(-OUTPUT_LIMIT)}` : out, ended, ms: Date.now() - started });
   });
-});
+  });
+}

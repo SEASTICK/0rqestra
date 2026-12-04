@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { WorkAreas } from "./areas";
 import { DEFAULT_LIMITS, RunBudget, type RunLimits, type UsageLine } from "./budget";
 import { WorkspaceGuard } from "./guard";
-import { denyAll, runCommand, type Approver, type CommandRunner, type Permissions } from "./permissions";
+import { commandsAllowed, type Sandbox, type SandboxPolicy } from "./isolation";
+import { denyAll, runCommand, sandboxedRunner, type Approver, type CommandRunner, type Permissions } from "./permissions";
 import { chooseModel, type Need, type OfferedModel, type Reasoning } from "./router";
 import { ModelError, type EngineMessage, type ModelClient, type ModelErrorKind, type ModelTurn } from "./standard";
 import { runTool, toolsFor, type BrowseFetch, type TeamHooks, type ToolContext } from "./tools";
@@ -25,6 +26,10 @@ export interface EngineOptions {
   // The model the person chose for the lead, when they chose one.
   leadModel?: string | null;
   commands: boolean;
+  // Where commands run (isolation.ts). "required" (the customer app): without a sandbox, commands are off.
+  // "preferred" (Orqestra Dev, the default): the sandbox when there is one, otherwise as the person.
+  sandbox?: Sandbox | null;
+  sandboxPolicy?: SandboxPolicy;
   browse: boolean;
   allowedHosts?: string[];
   approve?: Approver;
@@ -94,8 +99,11 @@ const RULES = `Rules:
 - In finish, say plainly what you did, what you checked and how, and what is not done or not checked.
 - If a tool refuses, read why and adapt; do not repeat the same call.`;
 
-function systemPrompt(agent: Agent, opts: EngineOptions): string {
-  const can = [agent.permissions.write ? "read and change files" : "read files", agent.permissions.commands ? "run commands and tests" : "not run commands (Run commands is off)", agent.permissions.browse ? "read web pages" : null].filter(Boolean).join(", ");
+function systemPrompt(agent: Agent, opts: EngineOptions, commandsOff: string | null): string {
+  const commands = agent.permissions.commands
+    ? opts.sandbox ? "run commands and tests (in a sandbox: they see only the project folder, and have no network unless the person approves the command)" : "run commands and tests"
+    : commandsOff ? `not run commands (${commandsOff})` : "not run commands (Run commands is off)";
+  const can = [agent.permissions.write ? "read and change files" : "read files", commands, agent.permissions.browse ? "read web pages" : null].filter(Boolean).join(", ");
   const memory = opts.memory?.length ? `\n\nThe project's saved facts and decisions:\n${opts.memory.map((m) => `- ${m}`).join("\n")}` : "";
   if (agent.kind === "lead") {
     return `You are ${agent.name}, the lead engineer of Orqestra, working directly in the person's project folder. You can ${can}.
@@ -137,11 +145,15 @@ export class ToolEngine {
   private readonly slots: Semaphore;
   private readonly files = new Map<string, { kind: "write" | "delete"; agent: string }>();
   private agents = 0;
+  // Why commands are off although the person turned them on (no sandbox where one is required), or null.
+  private readonly commandsOff: string | null;
   // Sent with every Orqestra AI request of this run, so the gateway holds the run to its money limit too.
   private readonly runId = randomUUID();
 
   constructor(private readonly o: EngineOptions) {
     this.guard = new WorkspaceGuard(o.folder);
+    const allowed = commandsAllowed(o.sandboxPolicy ?? "preferred", o.sandbox ?? null);
+    this.commandsOff = o.commands && !allowed.ok ? allowed.reason : null;
     this.budget = new RunBudget({ ...DEFAULT_LIMITS, ...o.limits }, o.now);
     // At least two: an agent waiting for a subtask or a review keeps its own place.
     this.slots = new Semaphore(Math.max(2, this.budget.limits.maxParallel));
@@ -186,7 +198,7 @@ export class ToolEngine {
     this.agents += 1;
     return {
       id: `a${this.agents}`, name: a.name, role: a.role, kind: a.kind, taskId: a.taskId, model: a.model, reasoning: a.reasoning, parent: a.parent, instructions: a.instructions, children: new Map(),
-      permissions: { write: a.write, commands: this.o.commands, browse: this.o.browse, allowedHosts: this.o.allowedHosts ?? DEFAULT_HOSTS, delegate: a.delegate },
+      permissions: { write: a.write, commands: this.o.commands && !this.commandsOff, browse: this.o.browse, allowedHosts: this.o.allowedHosts ?? DEFAULT_HOSTS, delegate: a.delegate },
     };
   }
 
@@ -269,12 +281,12 @@ export class ToolEngine {
 
   private async loop(agent: Agent): Promise<AgentEnd> {
     const tools = toolsFor(agent.permissions);
-    const system = systemPrompt(agent, this.o);
+    const system = systemPrompt(agent, this.o, this.commandsOff);
     const messages: EngineMessage[] = [{ role: "user", content: agent.instructions }];
     const created = new Set<string>();
     const ctx: ToolContext = {
       agentId: agent.id, agentName: agent.name, guard: this.guard, areas: this.areas, permissions: agent.permissions, approve: this.o.approve ?? denyAll,
-      run: this.o.run ?? runCommand, fetch: this.o.fetch ?? (fetch as unknown as BrowseFetch), signal: this.abort.signal, created, commandSeconds: 300,
+      run: this.o.run ?? (this.o.sandbox ? sandboxedRunner(this.o.sandbox) : runCommand), fetch: this.o.fetch ?? (fetch as unknown as BrowseFetch), signal: this.abort.signal, created, commandSeconds: 300, ...(this.commandsOff ? { commandsOff: this.commandsOff } : {}),
       step: (text) => this.emit({ type: "step", agentId: agent.id, name: agent.name, text }),
       changed: (rel, kind) => this.files.set(rel, { kind, agent: agent.name }),
       team: agent.permissions.delegate ? this.hooks(agent) : null,

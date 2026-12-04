@@ -15,6 +15,8 @@ import { registerTeamsIpc, setCheckoutGrant, setProjectFolders, setSeedFolder, t
 import { OrqestraAI, withOrqestraAI } from "./orqestra-ai/orqestra-ai";
 import { registerOrqestraAIIpc } from "./orqestra-ai/orqestra-ai-ipc";
 import { setApprover } from "./tool-engine/approvals";
+import { setCommandSandbox } from "./tool-engine/command-sandbox";
+import { findDocker } from "./sandbox/docker-cli";
 import type { ApprovalRequest } from "./tool-engine/permissions";
 import { DEV_BACKEND_HOSTS } from "./teams/teams-config";
 import { registerCanvasIpc } from "./canvas/canvas-ipc";
@@ -126,6 +128,8 @@ app.on("web-contents-created", (_event, contents) => {
 
 // Orqestra Dev or the customer app Orqestra (flavor.ts).
 const FLAVOR = readFlavor(app.getAppPath());
+// Agents' commands (the Tool Engine) run in a sandbox; the customer app runs none without one (tool-engine/isolation.ts).
+setCommandSandbox({ policy: FLAVOR.flavor === "commercial" ? "required" : "preferred", docker: () => findDocker() });
 
 ipcMain.handle("app:get-info", (event) => {
   if (!isFromMainWindow(event)) {

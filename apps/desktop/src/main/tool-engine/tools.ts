@@ -42,6 +42,8 @@ export interface ToolContext {
   team: TeamHooks | null;
   // Seconds a command may run.
   commandSeconds: number;
+  // Why commands are off when the reason is not the person's switch (no sandbox in the customer app).
+  commandsOff?: string;
 }
 
 export interface ToolOutcome {
@@ -122,8 +124,16 @@ function writeChecked(ctx: ToolContext, rel: string, full: string, content: stri
 }
 
 // The command an agent asked for, checked and, where needed, approved. Returns why it may not run, or null.
+// Whether a command may run, and with network access: in the sandbox (isolation.ts) only a command the person
+// approved (install, push, network) gets the network.
+async function commandCheck(ctx: ToolContext, command: string, install: boolean): Promise<{ problem: string } | { network: boolean }> {
+  const problem = await commandProblem(ctx, command, install);
+  if (problem) return { problem };
+  return { network: install || classifyCommand(command) !== "plain" };
+}
+
 async function commandProblem(ctx: ToolContext, command: string, install: boolean): Promise<string | null> {
-  if (!ctx.permissions.commands) return "Running commands is off for this project. Ask the person to turn on Run commands, or do without.";
+  if (!ctx.permissions.commands) return ctx.commandsOff ?? "Running commands is off for this project. Ask the person to turn on Run commands, or do without.";
   const kind = classifyCommand(command);
   if (kind === "never") return "This command is never run by agents (it could harm the computer or reveal secrets).";
   if (install && kind !== "install" && kind !== "plain") return "install_dependencies is for installing packages only.";
@@ -296,11 +306,11 @@ export const TOOLS: Tool[] = [
     async run(args, ctx) {
       const command = str(args.command, 2000).trim();
       if (!command) return { content: "Give a command." };
-      const problem = await commandProblem(ctx, command, false);
-      if (problem) return { content: problem };
+      const check = await commandCheck(ctx, command, false);
+      if ("problem" in check) return { content: check.problem };
       ctx.step(`› Ran ${code(command)}`);
       const seconds = Math.min(900, Math.max(5, typeof args.timeout_seconds === "number" ? args.timeout_seconds : ctx.commandSeconds));
-      return { content: runResult(command, await ctx.run(command, { cwd: ctx.guard.root, timeoutMs: seconds * 1000, signal: ctx.signal })) };
+      return { content: runResult(command, await ctx.run(command, { cwd: ctx.guard.root, timeoutMs: seconds * 1000, signal: ctx.signal, network: check.network })) };
     },
   },
   {
@@ -308,10 +318,10 @@ export const TOOLS: Tool[] = [
     needs: "commands",
     async run(args, ctx) {
       const command = str(args.command, 1000).trim();
-      const problem = await commandProblem(ctx, command, true);
-      if (problem) return { content: problem };
+      const check = await commandCheck(ctx, command, true);
+      if ("problem" in check) return { content: check.problem };
       ctx.step(`› Ran ${code(command)}`);
-      return { content: runResult(command, await ctx.run(command, { cwd: ctx.guard.root, timeoutMs: 900_000, signal: ctx.signal })) };
+      return { content: runResult(command, await ctx.run(command, { cwd: ctx.guard.root, timeoutMs: 900_000, signal: ctx.signal, network: check.network })) };
     },
   },
   {
@@ -320,10 +330,10 @@ export const TOOLS: Tool[] = [
     async run(args, ctx) {
       const command = str(args.command, 1000).trim() || detectTests(ctx.guard.root);
       if (!command) return { content: "No test command was found. Give one, or add tests first." };
-      const problem = await commandProblem(ctx, command, false);
-      if (problem) return { content: problem };
+      const check = await commandCheck(ctx, command, false);
+      if ("problem" in check) return { content: check.problem };
       ctx.step(`› Ran ${code(command)}`);
-      const r = await ctx.run(command, { cwd: ctx.guard.root, timeoutMs: Math.max(ctx.commandSeconds, 600) * 1000, signal: ctx.signal });
+      const r = await ctx.run(command, { cwd: ctx.guard.root, timeoutMs: Math.max(ctx.commandSeconds, 600) * 1000, signal: ctx.signal, network: check.network });
       return { content: `${testSummary(r.output, r.ended ? null : r.code)}\n\n--- output ---\n${runResult(command, r)}` };
     },
   },
