@@ -1,6 +1,6 @@
 import type { ComputerGate } from "../access/access-service";
 import { adapterOf, isConnectionId, type AdapterSet, type ChatEvent, type ProviderId, type ToolId, type Usage } from "../providers/types";
-import { ancestors, REVIEW_ROLES, safeRelativePath, type Plan, type PlanTask } from "./plan";
+import { ancestors, safeRelativePath, type Plan, type PlanTask } from "./plan";
 import { deliveryProblems, parseFiles, parseReview, reviewPrompt, workerPrompt, type AgentRef, type LoadedSkill } from "./prompts";
 import { loadSkill } from "../capabilities/registry";
 import { resolveHandoff, type ResolvedHandoff, type TaskOutput } from "./handoff";
@@ -8,6 +8,7 @@ import { followUpPrompt, needKey, parseAnswer, researchedFiles, resolveNeed } fr
 import { completeBrief, parseBrief, parseNeeds, type ContextNeed, type ReturnBrief } from "./return-brief";
 import { routeModel, routingNeed, type RoutingMode, type ToolModel } from "./routing";
 import { UsageLedger, type CallKind, type UsageEntry, type UsageTotals } from "./usage-ledger";
+import { AgentLocks, capabilitiesOf, missingText, permissionsOf, qualified, qualifies, taskNeeds, type Capability, type TaskNeeds } from "./assignment";
 import { outputProblems, unifiedDiff } from "./diff";
 import { applyAnswerEdits } from "./edits";
 import { fileVersions, listFiles, readFiles, writeFiles } from "./workspace";
@@ -39,9 +40,12 @@ export interface TeamAgent extends AgentRef {
   backupMode?: "auto" | "ask";
   // False when the app knows this agent's tool is not ready (not installed or signed out).
   ready?: boolean;
+  // Phase 3 (assignment.ts): capabilities it declares beyond its role's, and its permissions (replacing the role's).
+  capabilities?: string[];
+  permissions?: string[];
 }
 
-export type TaskStatus = "waiting" | "working" | "waiting_context" | "reviewing" | "done" | "unverified" | "failed" | "blocked" | "stopped";
+export type TaskStatus = "waiting" | "queued" | "working" | "waiting_context" | "reviewing" | "done" | "unverified" | "failed" | "blocked" | "stopped";
 
 // Rounds of context requests one task may make before it is shown as blocked (Stage 2).
 export const MAX_CONTEXT_ROUNDS = 2;
@@ -124,7 +128,13 @@ export interface RunOptions {
   // AI & Billing: how a model is chosen per request (routing.ts), from the models each AI offers. Absent: defaults.
   routing?: RoutingMode;
   toolModels?: Partial<Record<string, ToolModel[]>>;
+  // The team as it is now (the window sends changes during a run): a queued task is checked against it again right
+  // before it starts, so a permission taken away while it waited counts (phase 3).
+  agentsNow?: () => TeamAgent[];
 }
+
+// The agents a run may give work to: everyone but the Manager (strict Manager role).
+export const withoutManager = (agents: TeamAgent[]): TeamAgent[] => agents.filter((a) => a.role !== "Manager");
 
 const byPriority = (a: TeamAgent, b: TeamAgent) => a.priority - b.priority || a.name.localeCompare(b.name);
 
@@ -134,19 +144,37 @@ export function agentsFor(role: string, agents: TeamAgent[]): TeamAgent[] {
 
 // A reviewer for a worker: a review role, preferably on another tool, since a model that checks its
 // own provider's work tends to miss the same mistakes.
-export function reviewerFor(worker: TeamAgent, agents: TeamAgent[]): TeamAgent | null {
-  const reviewers = agents.filter((a) => REVIEW_ROLES.includes(a.role) && a.id !== worker.id)
-    .sort((a, b) => REVIEW_ROLES.indexOf(a.role) - REVIEW_ROLES.indexOf(b.role) || byPriority(a, b));
+// Phase 3: the reviewer must have the review's capability ("review" for a code review, "security-review" for a
+// security review), whatever its role is called; a Security Reviewer is not given an ordinary code review, nor a Code
+// Reviewer a security review, unless it declares that capability. Among those that qualify, another tool than the
+// author's is preferred (as before), then the standard role, then the configured priority.
+export function reviewerFor(worker: TeamAgent, agents: TeamAgent[], kind: Capability = "review", usable: (a: TeamAgent) => boolean = () => true): TeamAgent | null {
+  const reviewers = qualified(agents.filter((a) => a.id !== worker.id && usable(a)), { capabilities: [kind], permissions: [], role: kind === "security-review" ? "Security Reviewer" : "Reviewer" });
   return reviewers.find((r) => r.tool !== worker.tool) ?? reviewers[0] ?? null;
 }
 
+// Tasks no agent in the team may do (capability and permission, assignment.ts), with what is missing.
+export function unassignable(plan: Plan, agents: TeamAgent[]): { task: PlanTask; missing: string }[] {
+  const team = withoutManager(agents);
+  return plan.tasks.filter((t) => !qualified(team, needsOf(t)).length).map((task) => ({ task, missing: missingText(team, needsOf(task)) }));
+}
 export function missingRoles(plan: Plan, agents: TeamAgent[]): string[] {
-  return [...new Set(plan.tasks.map((t) => t.role).filter((role) => agentsFor(role, agents).length === 0))];
+  return [...new Set(unassignable(plan, agents).map((u) => u.task.role))];
+}
+// A direct request (task.open) goes to the agent the person asked: it needs that agent's role and may read; whether
+// it may change files is checked when it delivers them.
+export function needsOf(task: PlanTask): TaskNeeds {
+  if (task.open) return { capabilities: [], permissions: ["read"], role: task.role };
+  return taskNeeds(task);
 }
 
 class Stopped extends Error {}
 
 export class TeamRun {
+  // One task per agent at a time (phase 3): a task whose qualified agents are all busy waits in line.
+  private wakeUp: (() => void) | null = null;
+  private readonly locks = new AgentLocks(() => { const w = this.wakeUp; this.wakeUp = null; w?.(); }, (id) => (this.pooled(this.o.agents.find((a) => a.id === id)) ? this.o.pool!.length : 1));
+  private readonly holder = new Map<string, string>();
   private readonly limits: Limits;
   private calls = 0;
   private readonly ledger = new UsageLedger();
@@ -192,7 +220,9 @@ export class TeamRun {
   private readonly toolNow = new Map<string, ToolId>();
 
   constructor(options: RunOptions) {
-    this.o = { ...options };
+    // Strict Manager role (manager-role.ts): the Manager is never a worker, reviewer or backup, also when an agent
+    // list reaches the runner some other way (a restored run, a retry, a backup chain).
+    this.o = { ...options, agents: withoutManager(options.agents) };
     this.limits = { ...DEFAULT_LIMITS, ...options.limits };
     // A panel task asks every connected AI each round: give the run room for those requests.
     const panelTasks = options.plan.tasks.filter((t) => t.panel).length;
@@ -264,6 +294,8 @@ export class TeamRun {
   stop(): void {
     this.stopped = true;
     for (const handle of this.active) handle.stop();
+    // Tasks waiting in line for an agent stop waiting (they see the stop and end).
+    this.locks.abort();
   }
 
   private set(task: PlanTask, status: TaskStatus, agentId: string | null, attempt: number, note?: string, reason?: TaskReason, cause: "own" | "dependency" | "halted" = "own"): void {
@@ -333,16 +365,69 @@ export class TeamRun {
     return last.text;
   }
 
-  private async runTask(task: PlanTask): Promise<void> {
-    const { plan, agents, workspace } = this.o;
-    // A direct request goes to the agent the user asked first, then to others with its role.
-    const listed = task.agentId ? [...agents.filter((a) => a.id === task.agentId), ...agentsFor(task.role, agents).filter((a) => a.id !== task.agentId)] : agentsFor(task.role, agents);
-    // Spread the subscriptions: a task meant for an agent whose tool is nearly used up starts on an agent
-    // with the same role whose tool has clearly more left, before the limit stops it halfway.
-    const balanced = balanceWorkers(listed, this.o.usageLeft?.() ?? {});
-    const workers = freeFirst(balanced.workers, task, new Set(this.workingOn.values()), this.exhausted);
+  // The team as it is now, never with the Manager (phase 2) and never anyone else after a change (phase 3).
+  private team(): TeamAgent[] {
+    return withoutManager(this.o.agentsNow?.() ?? this.o.agents);
+  }
+
+  // Who may do a task, in the order they are chosen (assignment.ts): qualified by capability and permission, the
+  // agent the person or the Manager named first, the usage-spread rule kept (balanceWorkers).
+  private candidates(task: PlanTask): TeamAgent[] {
+    const list = qualified(this.team(), needsOf(task));
+    const named = task.agentId ? list.find((a) => a.id === task.agentId) : task.agent ? list.find((a) => a.name.toLowerCase() === task.agent!.toLowerCase()) : undefined;
+    const ordered = named ? [named, ...list.filter((a) => a !== named)] : list;
+    const balanced = balanceWorkers(ordered, this.o.usageLeft?.() ?? {});
     if (balanced.note) this.notices.push(`Task ${task.id}: ${balanced.note}`);
-    if (workers[0]) this.workingOn.set(task.id, workers[0].id);
+    return balanced.workers;
+  }
+
+  // Assignment, checked when a task may start (also after it waited in the queue): a free qualified agent; or the
+  // queue, when every qualified agent that can work is busy; or the person's decision, when no agent qualifies or
+  // none of them can work. The agent the person chose on Retry, or a named agent, is waited for when busy.
+  private assign(task: PlanTask): { agent: TeamAgent; workers: TeamAgent[] } | { queued: string } | { missing: string; unavailable: boolean } {
+    const workers = this.candidates(task);
+    if (!workers.length) return { missing: missingText(this.team(), needsOf(task)), unavailable: false };
+    const able = workers.filter((a) => a.ready !== false && !this.exhausted.has(a.tool));
+    if (!able.length) return { missing: `${workers.map((a) => a.name).join(", ")} can do this work but cannot work now (signed out, or out of usage). Sign one in, wait for its limit to reset, or add an agent.`, unavailable: true };
+    const pinned = this.pin.get(task.id);
+    const wanted = pinned ? able.find((a) => a.id === pinned) : task.agentId || task.agent ? able[0] : undefined;
+    const keep = wanted && (wanted.id === task.agentId || wanted.name.toLowerCase() === task.agent?.toLowerCase() || wanted.id === pinned);
+    const choices = keep ? [wanted!] : able;
+    const free = choices.find((a) => this.locks.claim(a.id, task.id));
+    if (!free) {
+      const busy = choices.map((a) => `${a.name}${this.locks.owner(a.id) ? ` (on ${this.locks.owner(a.id)})` : ""}`).join(", ");
+      return { queued: `Queued: waiting for ${busy} to be free.` };
+    }
+    this.holder.set(task.id, free.id);
+    return { agent: free, workers: [free, ...workers.filter((a) => a !== free)] };
+  }
+
+  private release(task: PlanTask): void {
+    const id = this.holder.get(task.id);
+    if (id) this.locks.release(id, task.id);
+    this.holder.delete(task.id);
+  }
+
+  // The agent for the next attempt: it holds that agent while it works. When the one it wants is busy it waits in
+  // line, shown as queued, and starts once it gets it.
+  private async hold(task: PlanTask, agent: TeamAgent, attempt: number): Promise<TeamAgent> {
+    const current = this.holder.get(task.id);
+    if (current === agent.id) return agent;
+    if (!this.locks.claim(agent.id, task.id)) {
+      this.set(task, "queued", agent.id, attempt, `Queued: waiting for ${agent.name} to be free.`);
+      await this.locks.acquire(agent.id, task.id);
+      if (this.stopped) { this.locks.release(agent.id, task.id); throw new Stopped(); }
+    }
+    if (current) this.locks.release(current, task.id);
+    this.holder.set(task.id, agent.id);
+    return agent;
+  }
+
+  private async runTask(task: PlanTask, assigned: { agent: TeamAgent; workers: TeamAgent[] }): Promise<void> {
+    const { plan, workspace } = this.o;
+    const agents = this.team();
+    const workers = assigned.workers;
+    this.workingOn.set(task.id, assigned.agent.id);
     // A direct request (no plan, no handoff) may touch any file, so its agent reads the project (up to the limit).
     const existing = task.open ? listFiles(workspace) : [];
     // Gemini, Copilot and Kimi take the prompt on the command line, which holds less: an agent that may do this task on
@@ -392,7 +477,11 @@ export class TeamRun {
     let lastTool: string | null = null;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       // A retry goes to the next agent with the same role, if there is one (escalation by priority).
-      const worker = this.seat(pinned ?? workers[(attempt - 1) % workers.length]!, attempt > 1 && lastTool ? [lastTool] : []);
+      // A retry goes to the next qualified agent when it is free (escalation by priority); otherwise the same agent
+      // continues. The agent is held while it works, so no other task uses it at the same time (phase 3).
+      const rotated = pinned ?? workers[(attempt - 1) % workers.length]!;
+      const next = pinned || attempt === 1 || !this.locks.busy(rotated.id) || this.locks.holds(rotated.id, task.id) ? rotated : agents.find((a) => a.id === (this.holder.get(task.id) ?? primary.id)) ?? primary;
+      const worker = this.seat(await this.hold(task, next, attempt), attempt > 1 && lastTool ? [lastTool] : []);
       lastTool = worker.tool;
       this.toolNow.set(task.id, worker.tool);
       this.workingOn.set(task.id, worker.id);
@@ -479,6 +568,8 @@ export class TeamRun {
         return name ? readFiles(workspace, [name], Number.MAX_SAFE_INTEGER)[0]?.content ?? null : null;
       });
       const files = [...whole, ...patched.files];
+      // A direct request may only change files when its agent may (phase 3 permissions).
+      if (task.open && files.length && !permissionsOf(worker).includes("write")) patched.problems.push(`${worker.name} may not change project files; answer in text, or give ${worker.name} the permission to change files.`);
       // Deterministic checks first (missing or extra files, empty files, broken JSON or JavaScript):
       // a reviewer is only asked about output that passes them.
       const delivery = [...patched.problems, ...deliveryProblems(task, files)];
@@ -544,7 +635,9 @@ export class TeamRun {
       const brief = completeBrief(parseBrief(text, task.id, plan.tasks.map((t) => t.id)), task.id, summary, saved.map((f) => f.path), observed);
       this.outputs.set(task.id, { title: task.title, role: task.role, summary: brief.summary, files: saved.map((f) => f.path), brief });
       // A panel has one reviewer per AI; the usual reviewer takes a free AI from the pool other than the author's.
-      const panel = !REVIEW_ROLES.includes(task.role) ? this.reviewersFor(task, worker).map((r) => (task.panel ? r : this.seat(r, [worker.tool]))) : [];
+      // Every task is reviewed, test tasks too (phase 3); a review's author is never its own reviewer.
+      const chosen = this.reviewersFor(task, worker);
+      const panel = chosen.reviewers.map((r) => (task.panel ? r : this.seat(r, [worker.tool])));
       const reviewNext = panel.length > 0;
       const before = this.checkpoints.get(task.id);
       this.checkpoint(task, {
@@ -556,9 +649,11 @@ export class TeamRun {
 
       if (!panel.length) {
         this.keepBrief(task, brief);
-        this.set(task, "unverified", worker.id, attempt, "No reviewer in the tree, so this was not checked.");
+        this.set(task, "unverified", worker.id, attempt, chosen.missing.length ? `No agent in the team can do the ${chosen.missing.join(" and ")} this task needs, so it was not checked.` : "No reviewer in the tree, so this was not checked.");
         return;
       }
+      // The author's agent is free while the reviewers work; a fix waits for it again (no task holds two agents).
+      this.release(task);
       const checks = [
         `Delivery check passed: ${outgoing.map((f) => f.path).join(", ")} delivered, none empty${task.open ? "" : ", no other files"}.`,
         ...(patched.applied.length ? [`Edits applied by the app to ${patched.applied.join(", ")}: only the SEARCH/REPLACE pairs changed, the rest of each file is unchanged.`] : []),
@@ -571,7 +666,11 @@ export class TeamRun {
       // Every reviewer at once. A reviewer that fails (a limit, an error) is noted, not waited for.
       const results = await Promise.all(panel.map(async (reviewer) => {
         try {
-          const reviewBase = withComputer(reviewPrompt(plan, task, reviewer, worker, changes, resolved, checks, brief, this.skills(task, reviewer, "review")), this.o.computer?.describe(reviewer.agentKey));
+          // The reviewer reviews one task at a time: it waits in line when busy, and is given back afterwards.
+          await this.locks.acquire(reviewer.id, `${task.id}:review`);
+          if (this.stopped) { this.locks.release(reviewer.id, `${task.id}:review`); throw new Stopped(); }
+          try {
+          const reviewBase = withComputer(reviewPrompt(plan, task, reviewer, worker, changes, resolved, checks, brief, this.skills(task, reviewer, "review"), chosen.kinds.get(reviewer.id) ?? ["review"]), this.o.computer?.describe(reviewer.agentKey));
           let reviewText = await this.ask(reviewer, reviewBase, { taskId: task.id, kind: "review", attempt });
           // A reviewer with computer access may read the checkout or run an approved check, then review.
           for (let round = 0; round < 2 && this.o.computer; round += 1) {
@@ -582,6 +681,7 @@ export class TeamRun {
             reviewText = await this.ask(reviewer, `${reviewBase}\n\n## What you asked for\n${answers.join("\n\n")}\n\nNow give your review.`, { taskId: task.id, kind: "review", attempt });
           }
           return { reviewer, review: parseReview(reviewText), error: null as Error | null };
+          } finally { this.locks.release(reviewer.id, `${task.id}:review`); }
         } catch (error) {
           if (error instanceof Stopped) throw error;
           return { reviewer, review: null, error: error as Error };
@@ -606,6 +706,10 @@ export class TeamRun {
         if (missed.length) this.notices.push(`Task ${task.id}: not reviewed by ${missed.join(", ")}.`);
         this.checkpoint(task, { step: "reviewed", completed: [...(this.checkpoints.get(task.id)?.completed ?? []), `Approved by ${names}.`], pending: [], findings: [] });
         const one = approvedBy[0]!;
+        if (chosen.missing.length) {
+          this.set(task, "unverified", worker.id, attempt, `Approved by ${names}, but no agent in the team can do the ${chosen.missing.join(" and ")} this task needs.`);
+          return;
+        }
         this.set(task, "done", worker.id, attempt, approvedBy.length > 1 ? `Approved by all ${approvedBy.length} reviewers: ${names}.` : `Approved by ${one.name}${one.tool === worker.tool ? " (same tool as the author)" : ""}.`);
         return;
       }
@@ -624,14 +728,17 @@ export class TeamRun {
   // this run (same account) and any the app knows is not ready. The checkpoint is saved first. Returns
   // the backup to continue with (auto), or null when the task paused (ask) or failed (no backup).
   private onUsageLimit(task: PlanTask, primary: TeamAgent, worker: TeamAgent, tried: Set<string>, problems: string[], current: { path: string; content: string }[], attempt: number, resetsAt: number | null, why: string, error?: ProviderFailure): { agent: TeamAgent; note: string } | null {
-    const agents = this.o.agents;
-    const configured = (primary.backups ?? []).map((id) => agents.find((a) => a.id === id)).filter((a): a is TeamAgent => Boolean(a) && a!.role === task.role && a!.id !== primary.id);
+    const agents = this.team();
+    // A backup must meet the same requirements as the task (capability and permission, phase 3) besides the rule it
+    // always had (same role); when to use one is unchanged: after a usage limit, in the order the person set.
+    const configured = (primary.backups ?? []).map((id) => agents.find((a) => a.id === id)).filter((a): a is TeamAgent => Boolean(a) && a!.role === task.role && a!.id !== primary.id && qualifies(a!, needsOf(task)));
     const skipped: string[] = [];
     let next: TeamAgent | null = null;
     for (const b of configured) {
       if (tried.has(b.id)) continue;
       if (this.exhausted.has(b.tool)) { skipped.push(`${b.name} uses ${toolLabel(b)}, which reached its limit too (same account)`); continue; }
       if (b.ready === false) { skipped.push(`${b.name} is not ready (${toolLabel(b)} is not installed or signed out)`); continue; }
+      if (this.locks.busy(b.id) && !this.locks.holds(b.id, task.id)) { skipped.push(`${b.name} is busy with another task`); continue; }
       next = b;
       break;
     }
@@ -737,19 +844,35 @@ export class TeamRun {
 
   // Who reviews a task: the tree's reviewer, and for a panel task one reviewer per connected AI, so Claude,
   // Codex and Gemini all read it at once. An AI with no agent in the tree reviews as "<AI> reviewer".
-  private reviewersFor(task: PlanTask, worker: TeamAgent): TeamAgent[] {
-    const { agents } = this.o;
-    const usual = reviewerFor(worker, agents);
-    if (!task.panel) return usual ? [usual] : [];
+  private reviewersFor(task: PlanTask, worker: TeamAgent): { reviewers: TeamAgent[]; kinds: Map<string, Capability[]>; missing: string[] } {
+    const agents = this.team();
+    const usable = (a: TeamAgent) => a.ready !== false && !this.exhausted.has(a.tool);
+    const wanted: Capability[] = task.review?.length ? task.review : ["review"];
+    const kinds = new Map<string, Capability[]>();
+    const missing: string[] = [];
+    const reviewers: TeamAgent[] = [];
+    // One reviewer per kind of review, by capability; an agent with several review capabilities covers them at once.
+    for (const kind of wanted) {
+      const covering = reviewers.find((r) => capabilitiesOf(r).includes(kind));
+      const r = covering ?? reviewerFor(worker, agents, kind, usable);
+      if (!r) { missing.push(kind === "security-review" ? "security review" : "code review"); continue; }
+      if (!covering) reviewers.push(r);
+      kinds.set(r.id, [...(kinds.get(r.id) ?? []), kind]);
+    }
+    if (!task.panel) return { reviewers, kinds, missing };
+    // A panel task: one reviewer per connected AI (Claude, Codex, Gemini), each with the review capability when the
+    // tree has one on that AI. An AI with no such agent reviews as "<AI> reviewer".
+    const usual = reviewers[0] ?? null;
     const tools = [...new Set([...(this.o.panelTools ?? []), ...(usual ? [usual.tool] : [])])];
     const panel: TeamAgent[] = [];
     for (const tool of tools) {
       const own = (usual && usual.tool === tool ? usual : null)
-        ?? agents.filter((a) => a.tool === tool && a.id !== worker.id && REVIEW_ROLES.includes(a.role)).sort(byPriority)[0]
-        ?? agents.filter((a) => a.tool === tool && a.id !== worker.id && a.role !== "Manager").sort(byPriority)[0];
+        ?? agents.filter((a) => a.tool === tool && a.id !== worker.id && capabilitiesOf(a).includes("review")).sort(byPriority)[0]
+        ?? agents.filter((a) => a.tool === tool && a.id !== worker.id).sort(byPriority)[0];
       panel.push(own ?? { id: `panel-${tool}`, name: `${TOOL_NAME[tool] ?? tool} reviewer`, role: "Reviewer", priority: 9, tool, model: null, effort: null } as TeamAgent);
     }
-    return panel.length ? panel : usual ? [usual] : [];
+    for (const r of panel) if (!kinds.has(r.id)) kinds.set(r.id, ["review"]);
+    return { reviewers: panel.length ? panel : reviewers, kinds, missing };
   }
 
   private skills(task: PlanTask, agent: TeamAgent, kind: "work" | "review"): LoadedSkill[] {
@@ -864,19 +987,23 @@ export class TeamRun {
   }
 
   async start(): Promise<void> {
-    const { plan, agents, emit } = this.o;
+    const { plan, emit } = this.o;
+    const agents = this.team();
     const assignments = plan.tasks.map((t) => {
-      const agent = (t.agentId ? agents.find((a) => a.id === t.agentId) : undefined) ?? agentsFor(t.role, agents)[0];
+      const agent = this.candidates(t)[0];
       return { id: t.id, title: t.title, role: t.role, agentId: agent?.id ?? "", agentName: agent?.name ?? "", deliverables: t.deliverables };
     });
     emit({ type: "run-started", tasks: assignments });
-    const missing = missingRoles(plan, agents);
-    if (missing.length) {
+    // No qualified agent for a task (capability or permission, phase 3): nothing starts, and the person decides (add
+    // or change an agent, then Retry). The Manager never does the work instead.
+    const lacking = unassignable(plan, agents);
+    if (lacking.length) {
       for (const t of plan.tasks) {
-        if (missing.includes(t.role)) this.set(t, "blocked", null, 0, `No agent with the role ${t.role}.`, { kind: "agent_missing", title: `No agent in the tree has the role ${t.role} and runs on Claude Code, Codex, Gemini, Copilot or Kimi.`, detail: `Missing role: ${t.role}.`, role: t.role });
-        else this.set(t, "blocked", null, 0, "Not started: the team is missing agents.", { kind: "dependency", title: "Not started: the team is missing agents for other tasks.", detail: `Missing roles: ${missing.join(", ")}.`, after: [] }, "halted");
+        const gap = lacking.find((u) => u.task.id === t.id);
+        if (gap) this.set(t, "blocked", null, 0, gap.missing, { kind: "agent_missing", title: `No agent in the team may do this task (${t.title}). ${gap.missing}`, detail: gap.missing, role: t.role });
+        else this.set(t, "blocked", null, 0, "Not started: the team is missing agents.", { kind: "dependency", title: "Not started: the team is missing agents for other tasks.", detail: lacking.map((u) => u.missing).join(" "), after: [] }, "halted");
       }
-      return this.finish("failed", `No agent in the tree runs on Claude Code, Codex, Gemini, Copilot or Kimi for: ${missing.join(", ")}. Set one in the tree and start again.`);
+      return this.finish("failed", `No agent in the team may do: ${lacking.map((u) => `${u.task.title} (${u.missing.replace(/\.$/, "")})`).join("; ")}. Add or change an agent, then Retry.`);
     }
     for (const t of plan.tasks) this.set(t, "waiting", null, 0);
     await this.schedule();
@@ -890,15 +1017,15 @@ export class TeamRun {
     const task = plan.tasks.find((t) => t.id === taskId);
     if (!task) throw new Error("Unknown task.");
     if (!["failed", "blocked", "stopped"].includes(this.status.get(taskId) ?? "")) throw new Error("Only a task that failed or is blocked can be retried.");
-    const missing = missingRoles({ ...plan, tasks: [task] }, agents);
-    if (missing.length) throw new Error(`No agent in the tree has the role ${missing.join(", ")}.`);
+    const lacking = unassignable({ ...plan, tasks: [task] }, agents);
+    if (lacking.length) throw new Error(lacking[0]!.missing);
     if (options.switchTo) {
-      const to = agents.find((a) => a.id === options.switchTo);
-      if (!to || to.role !== task.role) throw new Error("That backup agent does not have this task's role.");
+      const to = withoutManager(agents).find((a) => a.id === options.switchTo);
+      if (!to || to.role !== task.role || !qualifies(to, needsOf(task))) throw new Error("That backup agent does not have this task's role, capability or permission.");
       this.pin.set(taskId, to.id);
       this.resumed.add(taskId);
     }
-    this.o.agents = agents;
+    this.o.agents = withoutManager(agents);
     // A retry asks the tools again: a usage limit may have reset since.
     this.exhausted.clear();
     if (writeGuard) this.o.writeGuard = writeGuard;
@@ -937,7 +1064,7 @@ export class TeamRun {
         const finished = (id: string) => ["done", "unverified"].includes(this.status.get(id) ?? "");
         for (const t of plan.tasks) {
           const failedDeps = t.dependsOn.filter((d) => ["failed", "blocked", "stopped"].includes(this.status.get(d) ?? ""));
-          if (!this.stopped && this.status.get(t.id) === "waiting" && failedDeps.length) {
+          if (!this.stopped && ["waiting", "queued"].includes(this.status.get(t.id) ?? "") && failedDeps.length) {
             const names = failedDeps.map((d) => plan.tasks.find((x) => x.id === d)?.title ?? d);
             this.set(t, "blocked", null, 0, "An earlier task it needs did not finish.", { kind: "dependency", title: `Waiting for ${names.join(", ")} to pass. Retry that task first.`, detail: `Depends on ${failedDeps.join(", ")}.`, after: failedDeps }, "dependency");
           }
@@ -945,8 +1072,20 @@ export class TeamRun {
         if (!this.stopped && !failure) {
           for (const t of plan.tasks) {
             if (running.size >= this.limits.maxParallel) break;
-            if (this.status.get(t.id) !== "waiting" || running.has(t.id) || !t.dependsOn.every(finished)) continue;
-            const job = this.runTask(t).catch((error: unknown) => {
+            const state = this.status.get(t.id);
+            if ((state !== "waiting" && state !== "queued") || running.has(t.id) || !t.dependsOn.every(finished)) continue;
+            // Assignment, checked again right before the start (phase 3): a free qualified agent, else the queue, else
+            // the person's decision. No model is asked who should do it, and the Manager is never woken for it.
+            const pick = this.assign(t);
+            if ("queued" in pick) {
+              if (state !== "queued") this.set(t, "queued", null, 0, pick.queued);
+              continue;
+            }
+            if ("missing" in pick) {
+              this.set(t, "blocked", null, 0, pick.missing, { kind: pick.unavailable ? "signed_out" : "agent_missing", title: pick.unavailable ? pick.missing : `No agent in the team may do this task now. ${pick.missing}`, detail: pick.missing, role: t.role });
+              continue;
+            }
+            const job = this.runTask(t, pick).catch((error: unknown) => {
               if (error instanceof Stopped) this.set(t, "stopped", null, 0);
               else {
                 failure = (error as Error).message;
@@ -955,15 +1094,16 @@ export class TeamRun {
                   ? { kind: "limit", title: "The run reached its limit of agent requests before this task passed.", detail: failure }
                   : { kind: "unknown", title: "The task stopped with an error the app did not expect.", detail: failure });
               }
-            }).finally(() => { running.delete(t.id); this.workingOn.delete(t.id); });
+            }).finally(() => { running.delete(t.id); this.workingOn.delete(t.id); this.release(t); this.locks.releaseAll(`${t.id}:review`); });
             running.set(t.id, job);
           }
         }
         if (running.size === 0) break;
-        await Promise.race(running.values());
+        // Wake when a task ends or an agent is given back (a queued task may start then).
+        await Promise.race([...running.values(), new Promise<void>((resolve) => { this.wakeUp = resolve; })]);
       }
       for (const t of plan.tasks) {
-        if (this.status.get(t.id) === "waiting") {
+        if (this.status.get(t.id) === "waiting" || this.status.get(t.id) === "queued") {
           if (this.stopped) this.set(t, "stopped", null, 0, undefined, undefined, "halted");
           else this.set(t, "blocked", null, 0, failure ?? undefined, { kind: "dependency", title: "Not started: the run stopped before this task.", detail: failure ?? "The run stopped.", after: [] }, "halted");
         }

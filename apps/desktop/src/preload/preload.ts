@@ -59,6 +59,8 @@ contextBridge.exposeInMainWorld("orqestra", {
     direct: (payload: unknown) => ipcRenderer.invoke("team:direct", payload),
     undo: (payload: unknown) => ipcRenderer.invoke("team:undo", payload),
     retry: (payload: unknown) => ipcRenderer.invoke("team:retry", payload),
+    // The team as it is now, while a run works (phase 3).
+    agents: (payload: unknown) => ipcRenderer.invoke("team:agents", payload),
     // Apps the team built, run in a locked container (main/sandbox).
     appDocker: () => ipcRenderer.invoke("team:app-docker"),
     appStatus: (projectId: string) => ipcRenderer.invoke("team:app-status", String(projectId)),

@@ -87,6 +87,10 @@ function startTurn() {
     notify("item/agentMessage/delta", { delta: "Hello" });
     notify("item/agentMessage/delta", { delta: " world" });
     finishTurn("completed", "Hello world");
+  } else if (mode === "tool-use") {
+    // A read-only command the model starts anyway (the strict Manager role must end the turn here).
+    notify("item/started", { item: { type: "commandExecution", command: ["cat", "secret.ts"] } });
+    setTimeout(() => finishTurn("completed", "I read it."), 300);
   } else if (mode === "final-only") {
     finishTurn("completed", "Only the final text");
   } else if (mode === "approval") {

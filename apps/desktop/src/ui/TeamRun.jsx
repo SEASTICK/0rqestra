@@ -5,7 +5,7 @@ import { directReply, elapsed, runUsage, TEAM_ROLES, textParts, TOOL_NAMES, work
 import { resetText, switchText } from './backup-ui.mjs';
 
 const STATUS_LABEL = {
-  waiting: 'Waiting', working: 'Working', waiting_context: 'Waiting for context', reviewing: 'In review', done: 'Done', unverified: 'Done, not reviewed',
+  waiting: 'Waiting', queued: 'Queued (agent busy)', working: 'Working', waiting_context: 'Waiting for context', reviewing: 'In review', done: 'Done', unverified: 'Done, not reviewed',
   failed: 'Failed', blocked: 'Blocked', stopped: 'Stopped',
 };
 // Short by default, like Claude and Codex: one line per task, the rest behind "Show more".

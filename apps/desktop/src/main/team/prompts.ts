@@ -144,7 +144,7 @@ export function changesText(changes: Change[]): string {
 // check facts against their source instead of wanting to open it.
 export const REVIEW_SOURCE_CHARS = 6000;
 
-export function reviewPrompt(plan: Plan, task: PlanTask, reviewer: AgentRef, author: AgentRef, changes: Change[], resolved: ResolvedHandoff, checks: string[], authorBrief?: ReturnBrief, skills: LoadedSkill[] = []): string {
+export function reviewPrompt(plan: Plan, task: PlanTask, reviewer: AgentRef, author: AgentRef, changes: Change[], resolved: ResolvedHandoff, checks: string[], authorBrief?: ReturnBrief, skills: LoadedSkill[] = [], focus: string[] = ["review"]): string {
   const claims = authorBrief ? claimsText(authorBrief) : "";
   const changed = new Set(changes.map((c) => c.path.toLowerCase()));
   const sources = resolved.attachments.filter((a) => !changed.has(a.path.toLowerCase()));
@@ -155,6 +155,7 @@ export function reviewPrompt(plan: Plan, task: PlanTask, reviewer: AgentRef, aut
     `${author.name} (${author.role}) did this task:`,
     handoffText(plan, task, resolved, true),
     ...(skills.length ? [skillsText(skills)] : []),
+    ...(focus.includes("security-review") ? [`Your review: ${focus.includes("review") ? "the code and its security" : "security only"} (sign-in, passwords, personal data, input handling, secrets, anything run on a server).`] : []),
     `Verification results so far:\n${list(checks)}`,
     `Submitted changes (the latest version):\n${changesText(changes)}`,
     ...(sources.length && fits ? [`What the author worked from:\n${sources.map((a) => `${attachmentHeader(a)}\n${a.content}`).join("\n\n")}`] : []),

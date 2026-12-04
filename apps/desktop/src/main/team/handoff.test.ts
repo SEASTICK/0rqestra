@@ -226,7 +226,8 @@ describe("the plan format the Manager and the Planner are shown", () => {
   it("is itself a valid plan with handoffs", async () => {
     const { PLAN_FORMAT } = await import("../providers/history.js");
     const json = /<orqestra-plan>\s*([\s\S]*?)\s*<\/orqestra-plan>/.exec(PLAN_FORMAT)![1]!;
-    const plan = parsePlan(JSON.parse(json), ["Builder"]);
+    // Phase 3: the format names the standard roles (Developer, Reviewer); a Builder is the same as a Developer.
+    const plan = parsePlan(JSON.parse(json), ["Builder", "Developer"]);
     expect(plan.rules).toEqual(["Swedish interface text"]);
     expect(plan.tasks[0]!.handoff!.acceptance).toContain("A new set shows in the list");
     expect(plan.tasks[1]!.handoff!.references).toEqual([{ file: "workout-log/index.html", why: "Its class names", full: false }]);

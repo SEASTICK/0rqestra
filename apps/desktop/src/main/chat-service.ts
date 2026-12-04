@@ -9,6 +9,8 @@ import { instructionsFor, loadSkill, parseSkillRefs, profileStore, skillsFor } f
 import { adapterOf, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type TeamMember, type ToolId, type Usage } from "./providers/types";
 import { MODEL_ID } from "./connections/openai-compatible";
 import { modelTier } from "./team/routing";
+import { DETAIL_OPEN, detailFor, detailRequest, parseCoordination, type Coordination } from "./manager-context";
+import { ASK_ANYTHING_BLOCKER, canCoordinateOnly, CoordinatorFilter, directSpecialists, isSpecialistWork, isTeamConfigured, KIMI_BLOCKER, NO_SPECIALIST_BLOCKER, withoutSpecialistOutput, type DirectSpecialist } from "./manager-role";
 
 // The chat between the window and the provider tools, free of Electron so it is unit-tested.
 // Everything that arrives from the window is validated here before any tool is started.
@@ -42,6 +44,11 @@ export interface SendPayload {
   directBrowser?: boolean;
   // A shared (Teams) project: its id, so Orqestra AI counts the use against the project's shared budget.
   sharedProjectId?: string;
+  // Ask anything (no team in the payload): whether the person has an agent team in a project, so the strict
+  // Manager role applies here too (manager-role.ts).
+  teamConfigured?: boolean;
+  // Phase 4: the team runs' structured results (manager-context.ts), for the Manager's compact status and details.
+  coordination?: Coordination;
 }
 
 export function parseSend(value: unknown): SendPayload {
@@ -73,7 +80,7 @@ export function parseSend(value: unknown): SendPayload {
   if (!Array.isArray(attachments) || attachments.length > MAX_PER_MESSAGE || !attachments.every((a) => typeof a === "string")) throw new Error("Invalid attachments.");
   const memory = v.memory ?? [];
   if (!Array.isArray(memory) || memory.length > MAX_MEMORY || !memory.every((m) => typeof m === "string" && m.trim() && m.length <= 300)) throw new Error("Invalid project memory.");
-  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}) };
+  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}), ...(!team && v.teamConfigured === true ? { teamConfigured: true } : {}), ...(team && parseCoordination(v.coordination) ? { coordination: parseCoordination(v.coordination)! } : {}) };
 }
 
 // What the Manager may use, read from the skill store now (so a skill added, turned off or removed
@@ -240,7 +247,16 @@ export class ChatService {
     // Auto chooses among the subscription tools only; a connection is used when the user picks it. The exception is
     // Orqestra AI in the customer app (paid from the person's Orqestra credits): Auto uses it when no subscription
     // tool is connected.
-    const ready = (this.statusCache?.value ?? []).filter((s) => s.installed && s.subscription).map((s) => s.provider).filter(isProviderId);
+    // Strict Manager role (manager-role.ts): with an agent team the Manager only plans, delegates, coordinates and
+    // talks, whatever tool and model the person chose for it. Busy or unavailable agents do not change that.
+    const strict = isTeamConfigured(payload.team, payload.teamConfigured === true);
+    const ready = (this.statusCache?.value ?? []).filter((s) => s.installed && s.subscription).map((s) => s.provider).filter(isProviderId).filter((p) => !strict || canCoordinateOnly(p));
+    if (strict) {
+      // Working directly with a team: a Builder does it, with its own tool and model, never the Manager's target.
+      if (payload.direct) return this.startDelegatedDirect(payload, attachments, emit);
+      if (!payload.team && isSpecialistWork(payload.text)) return this.block(payload, emit, ASK_ANYTHING_BLOCKER);
+      if (payload.provider !== AUTO && !canCoordinateOnly(payload.provider)) return this.block(payload, emit, KIMI_BLOCKER);
+    }
     const builtIn = (this.statusCache?.value ?? []).find((s) => s.billing === "orqestra" && s.installed && s.subscription)?.provider ?? null;
     let chatFallback: string | null = null;
     if (payload.direct) {
@@ -268,6 +284,17 @@ export class ChatService {
       ...(payload.memory?.length ? { memory: payload.memory } : {}),
       ...(payload.manager ? { manager: payload.manager } : {}),
       ...(payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}),
+      ...(strict ? { coordinatorOnly: true } : {}),
+      // Phase 4: with a team the Manager gets the project's status from the runs' results, not from old messages.
+      ...(strict && payload.coordination ? { coordination: payload.coordination } : {}),
+    };
+    // With a team, code in the Manager's reply is left out as it streams and in the finished text.
+    const filter = strict ? new CoordinatorFilter() : null;
+    const shown = (event: ChatEvent): ChatEvent | null => {
+      if (!filter) return event;
+      if (event.type === "delta") { const text = filter.push(event.text); return text ? { ...event, text } : null; }
+      if (event.type === "completed" || event.type === "cancelled" || event.type === "failed") return { ...event, text: withoutSpecialistOutput(event.text) };
+      return event;
     };
     let stopped = false;
     const current: { handle: ChatHandle | null } = { handle: null };
@@ -283,13 +310,26 @@ export class ChatService {
           let limitFailure: Extract<ChatEvent, { type: "failed" }> | null = null;
           const relay = (event: ChatEvent) => {
             if (payload.provider === AUTO && event.type === "failed" && event.reason === "usage_limit") limitFailure = event;
-            else emit(payload.requestId, event);
+            else { const out = shown(event); if (out) emit(payload.requestId, out); }
           };
           const first = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: selectedModel });
           current.handle = first;
-          const answer = await relayUntilPlanNeeded(first, relay);
+          let answer = await relayUntilPlanNeeded(first, relay, Boolean(strict && request.coordination));
+          // Phase 4: the Manager asked for a task's details. The app answers from the runs' results (no model is asked
+          // for them) and asks the Manager once more, with the same model; it cannot ask for details again.
+          const refs = answer && answer.text.trim() !== PLAN_NEEDED ? detailRequest(answer.text) : null;
+          if (answer && refs) {
+            const detail = detailFor(request.coordination, refs) ?? "Details you asked for: none of those tasks are in the project status.";
+            const again = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: selectedModel, detail });
+            current.handle = again;
+            const before = answer.usage;
+            answer = await relayUntilPlanNeeded(again, (event) => relay(event.type === "completed" ? { ...event, usage: addUsage(before, event.usage) } : event));
+            if (answer) answer = { ...answer, usage: addUsage(before, answer.usage) };
+          }
           if (answer) {
-            const planModel = payload.model === AUTO || routed ? autoModel(tool, { text: payload.text, history: payload.history }, true, this.statusCache?.value ?? []) : selectedModel;
+            // With a team the Manager keeps the model it answered with: planning is its job, and a harder task is the
+            // specialists' work, so it is never moved to a stronger model for it.
+            const planModel = strict ? selectedModel : payload.model === AUTO || routed ? autoModel(tool, { text: payload.text, history: payload.history }, true, this.statusCache?.value ?? []) : selectedModel;
             const second = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: planModel, planMode: true });
             current.handle = second;
             for await (const event of second.events) relay(event.type === "completed" ? { ...event, usage: addUsage(answer.usage, event.usage) } : event);
@@ -420,6 +460,85 @@ export class ChatService {
     return payload.requestId;
   }
 
+  // A request the strict Manager role refuses (manager-role.ts): the reason is shown and nothing is sent to any tool.
+  // The person decides what happens next.
+  private block(payload: SendPayload, emit: Emit, message: string): string {
+    setTimeout(() => emit(payload.requestId, { type: "failed", reason: "manager_role", message, text: "" }), 0);
+    return payload.requestId;
+  }
+
+  // Work directly in a project with an agent team: a Builder works in the folder with its own tool and model
+  // (manager-role.ts directSpecialists). After a usage limit the next such Builder continues; when none can, the
+  // reason is shown. The Manager's own tool and model never do the work.
+  private startDelegatedDirect(payload: SendPayload, attachments: Attachment[], emit: Emit): string {
+    let folder: string | null;
+    try {
+      folder = this.workFolderFor(payload.projectId);
+    } catch {
+      folder = null;
+    }
+    if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Manage and allow changes for the project's folder.");
+    const statuses = this.statusCache?.value ?? [];
+    const known = Boolean(this.statusCache);
+    const left = () => ({ ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? statuses, this.now()), ...sharedLimits.blockedLeft(this.now()) });
+    const usable = (tool: ToolId, out: Set<ToolId>) => {
+      if (out.has(tool)) return false;
+      if (isConnectionId(tool)) return !known || statuses.some((s) => s.provider === tool && s.installed);
+      return (!known || statuses.some((s) => s.provider === tool && s.installed && s.subscription)) && ((left() as Partial<Record<string, number>>)[tool] ?? 100) > EXHAUSTED_PERCENT;
+    };
+    const out = new Set<ToolId>();
+    const candidates = () => directSpecialists(payload.team ?? [], (t) => usable(t, out), Boolean(payload.directCommands));
+    const first = candidates()[0];
+    if (!first) return this.block(payload, emit, `${NO_SPECIALIST_BLOCKER} ${payload.directCommands ? "Give a Developer Claude Code, Codex or an API connection and the permission to change files, sign it in, or wait for its usage limit to reset." : "Give a Developer Claude Code (or turn on Run commands for one on Codex) and the permission to change files, sign it in, or wait for its usage limit to reset."}`);
+    const root = folder;
+    const ask = (who: DirectSpecialist, text: string) => adapterOf(this.adapters, who.tool).chat({
+      provider: who.tool, model: who.model, effort: null, history: payload.history, text, cwd: this.cwd(), workFolder: root,
+      ...(payload.directCommands ? { workCommands: true } : {}), ...(payload.directBrowser && who.tool === "claude" ? { workBrowser: true } : {}),
+      ...(attachments.length ? { attachments } : {}), ...(payload.memory?.length ? { memory: payload.memory } : {}),
+      ...(payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}),
+    });
+    const routedTo = (who: DirectSpecialist, restart: boolean) => emit(payload.requestId, { type: "routed", provider: who.tool, model: who.model, reason: `${restart ? "The previous Developer reached its usage limit; " : ""}${who.name} (${who.role}) works directly in ${path.basename(root)}${payload.directCommands ? " and runs commands there" : ""}; the Manager only coordinates`, ...(restart ? { restart: true } : {}) });
+    let who = first;
+    routedTo(who, false);
+    let current = ask(who, payload.text);
+    let stopped = false;
+    const handle: ChatHandle = { events: current.events, stop: () => { stopped = true; current.stop(); } };
+    this.running.set(payload.requestId, { projectId: payload.projectId, handle });
+    void (async () => {
+      try {
+        while (true) {
+          let retry: Extract<ChatEvent, { type: "failed" }> | null = null;
+          for await (const event of current.events) {
+            if (event.type === "failed" && event.reason === "usage_limit") {
+              if (isProviderId(who.tool)) sharedLimits.exhausted(who.tool, event.resetsAt);
+              retry = event;
+              continue;
+            }
+            if (event.type === "completed" || event.type === "cancelled" || event.type === "failed") {
+              const changed = await changedFiles(root);
+              if (changed) emit(payload.requestId, { type: "delta", text: `\n\n${changed}` });
+              emit(payload.requestId, { ...event, text: `${event.text}${changed ? `\n\n${changed}` : ""}` });
+            } else emit(payload.requestId, event);
+          }
+          if (!retry) break;
+          if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); break; }
+          out.add(who.tool);
+          const next = candidates()[0];
+          if (!next) { emit(payload.requestId, { ...retry, message: `${retry.message} ${NO_SPECIALIST_BLOCKER}` }); break; }
+          who = next;
+          routedTo(who, true);
+          current = ask(who, `${payload.text}\n\nThe previous AI reached its usage limit. Continue this request in the same folder. Inspect the current files first and preserve completed work; do not repeat actions that are already done.${retry.text ? `\nPrevious AI's partial output:\n${retry.text}` : ""}`);
+        }
+      } catch (error) {
+        emit(payload.requestId, { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" });
+      } finally {
+        this.running.delete(payload.requestId);
+        this.statusCache = null;
+      }
+    })();
+    return payload.requestId;
+  }
+
   private teamNowFor(projectId: string): string | null {
     try {
       return this.teamNow(projectId);
@@ -448,15 +567,18 @@ export class ChatService {
 // Passes a reply's events on, except when the whole reply is the "plan needed" marker: then nothing
 // of it is shown, and its completed event is returned so the caller can ask again. Text that could
 // still turn out to be the marker is held back until it is clear.
-export async function relayUntilPlanNeeded(handle: ChatHandle, emit: (event: ChatEvent) => void): Promise<Extract<ChatEvent, { type: "completed" }> | null> {
+// Phase 4: with `details` on, a reply that is only a request for task details (<orqestra-detail>) is held back the
+// same way and returned.
+export async function relayUntilPlanNeeded(handle: ChatHandle, emit: (event: ChatEvent) => void, details = false): Promise<Extract<ChatEvent, { type: "completed" }> | null> {
   let held: ChatEvent[] = [];
   let text = "";
   let open = true;
   for await (const event of handle.events) {
-    if (event.type === "completed" && event.text.trim() === PLAN_NEEDED) return event;
+    if (event.type === "completed" && (event.text.trim() === PLAN_NEEDED || (details && detailRequest(event.text)))) return event;
     if (open && event.type === "delta") {
       text += event.text;
-      if (PLAN_NEEDED.startsWith(text.trimStart())) {
+      const start = text.trimStart();
+      if (PLAN_NEEDED.startsWith(start) || (details && (DETAIL_OPEN.startsWith(start) || start.startsWith(DETAIL_OPEN)))) {
         held.push(event);
         continue;
       }

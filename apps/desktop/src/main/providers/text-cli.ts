@@ -268,7 +268,7 @@ export class TextCliAdapter implements ProviderAdapter {
     const needs = spec.requirement?.(this.options.env ?? toolEnvironment.env(), this.options.platform ?? process.platform) ?? null;
     if (needs) return fail("not_installed", needs);
     if ((request.attachments ?? []).some((a) => a.kind === "image")) return fail("provider_error", `${spec.name} cannot take pictures here yet. Choose Claude Code or Codex for those.`);
-    const body = request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? []);
+    const body = request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], undefined, Boolean(request.coordinatorOnly), request);
     const prompt = `${withTextFiles(body, request.attachments ?? [], true)}\n\n(Answer in text only. Do not use tools: do not read files, run commands or search the web.)`;
     if (prompt.length > MAX_TEXT_PROMPT_CHARS) return fail("provider_error", `This message is too long to send to ${spec.name}. Choose Claude Code for it, or shorten it.`);
     if (control.stopped) {

@@ -74,6 +74,52 @@ export function historyFor(messages, max = 40) {
       : { role: m.kind === 'user' ? 'user' : 'assistant', text: `${m.to ? `(To ${m.to}, not to you) ` : ''}${(m.kind === 'user' ? String(m.text) : parseRemember(m.text).text).slice(0, 20000)}${m.attachments?.length ? `\n[Attached earlier: ${m.attachments.map((a) => a.name).join(', ')}]` : ''}` }));
 }
 
+// ---- Lightweight Manager context (phase 4, main/manager-context.ts) -----------------------------------------
+// The team runs' structured results, as the main process builds the Manager's compact project status and answers its
+// requests for a task's details from them. Only short, structured fields: summaries, decisions, finding titles,
+// open questions, the files' names and whether the app's review approved it. Never file contents, the agents'
+// answers (run.outputs) or logs.
+const BLOCKED = new Set(['blocked', 'failed']);
+export function coordinationFor(messages, graph = null, maxRuns = 4) {
+  const nameOf = (id) => (graph?.nodes || []).find((n) => n.id === id)?.name;
+  const runs = (messages || []).filter((m) => m.kind === 'team' && m.run).map((m) => m.run).slice(-maxRuns);
+  if (!runs.length) return undefined;
+  const short = (v, n) => (typeof v === 'string' && v.trim() ? v.replace(/\s+/g, ' ').trim().slice(0, n) : undefined);
+  return {
+    runs: runs.map((run) => ({
+      status: String(run.status || 'unknown'),
+      ...(short(run.goal || run.plan?.goal, 160) ? { goal: short(run.goal || run.plan?.goal, 160) } : {}),
+      ...(short(run.summary, 240) ? { summary: short(run.summary, 240) } : {}),
+      ...(run.undone ? { undone: true } : {}),
+      ...(run.direct?.name ? { direct: String(run.direct.name).slice(0, 48) } : {}),
+      tasks: (run.tasks || []).slice(0, 8).map((t) => {
+        const b = t.brief || {};
+        const why = BLOCKED.has(t.status) ? short(t.reason?.title || t.note, 240) : undefined;
+        return {
+          id: String(t.id), title: String(t.title || t.id).slice(0, 120), role: String(t.role || ''), status: String(t.status || 'waiting'),
+          ...(nameOf(t.agentId) || t.plannedAgentName || t.agentId ? { agent: String(nameOf(t.agentId) || t.plannedAgentName || t.agentId).slice(0, 48) } : {}),
+          ...(Array.isArray(t.dependsOn) && t.dependsOn.length ? { dependsOn: t.dependsOn.slice(0, 8) } : {}),
+          ...(why ? { blocker: why } : {}),
+          ...(short(b.summary, 400) ? { summary: short(b.summary, 400) } : {}),
+          ...(Array.isArray(b.decisions) && b.decisions.length ? { decisions: b.decisions.slice(0, 6) } : {}),
+          ...(Array.isArray(b.findings) && b.findings.length ? { findings: b.findings.slice(0, 8).map((f) => `${f.id || ''} ${f.title || ''}`.trim()) } : {}),
+          ...((b.verified || []).some((v) => v.source === 'runner') ? { verified: true } : {}),
+          ...(Array.isArray(b.unresolved) && b.unresolved.length ? { unresolved: b.unresolved.slice(0, 5) } : {}),
+          ...(Array.isArray(t.files) && t.files.length ? { files: t.files.slice(0, 8).map((f) => f.path || String(f)) } : {}),
+        };
+      }),
+    })),
+  };
+}
+
+// The agents working on a task of a running team run now (by node id), for the Manager's team view.
+const BUSY_STATES = new Set(['working', 'waiting_context', 'reviewing']);
+export function busyAgents(messages) {
+  const ids = new Set();
+  for (const m of messages || []) if (m.kind === 'team' && m.run?.status === 'running') for (const t of m.run.tasks || []) if (BUSY_STATES.has(t.status) && t.agentId) ids.add(t.agentId);
+  return ids;
+}
+
 // A finished team run as the Manager sees it in its next turn: the outcome, and each task's return
 // brief (summary, decisions, what was verified and by whom, what is still open). The briefs are
 // short, so the Manager can use them in the next plan without the agents' transcripts.
@@ -158,6 +204,7 @@ export const FAILURE_HELP = {
   timeout: 'No answer in time. Try again.',
   provider_error: 'The tool could not answer. Try again.',
   crashed: 'The tool stopped unexpectedly. Try again.',
+  manager_role: 'With an agent team the Manager only plans, delegates and coordinates. Ask the Manager to hand the work to the team, or decide what the blocked step needs.',
 };
 
 // ---- Agents in the tree (phase 2) -------------------------------------------------------------
@@ -340,6 +387,9 @@ export function parsePlan(raw) {
       ...(text(t?.why, 160) ? { why: text(t.why, 160) } : {}),
       ...(typeof t?.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(t.model) ? { model: t.model } : {}),
       ...(t?.panel === true ? { panel: true } : {}),
+      // Phase 3: what the task needs and which reviews it must pass; checked again in the main process.
+      ...(Array.isArray(t?.requires) ? { requires: t.requires.filter((c) => CAPABILITIES.includes(c)).slice(0, 4) } : {}),
+      ...(Array.isArray(t?.review) ? { review: t.review.filter((c) => c === 'review' || c === 'security-review') } : {}),
     }));
     // A task without files is kept: the main process gives it notes/<id>.md (main/team/plan.ts).
     if (parsed.some((t) => !t.id || !t.title || !t.role || !t.goal)) return { body: source, plan: null };
@@ -371,11 +421,13 @@ export function managerSkillRefs(graph) {
   return manager ? skillRefs(manager, graph) : {};
 }
 
-export function teamMembers(graph, statuses = []) {
+export function teamMembers(graph, statuses = [], busy = new Set()) {
   return (graph?.nodes || []).filter((n) => n.role !== 'Manager').map((n) => {
-    if (!isRealAgent(n)) return { name: String(n.name).slice(0, 48), role: n.role, ready: false };
+    // Phase 4: whether the agent works on a task of a running team run now (busyAgents), for the Manager's team view.
+    const spec = { ...specialistFields(n), priority: Number(n.priority) || 0, ...(busy.has(n.id) ? { busy: true } : {}) };
+    if (!isRealAgent(n)) return { name: String(n.name).slice(0, 48), role: n.role, ready: false, ...spec };
     const models = modelsOf(n.agent.tool, statuses);
-    return { name: String(n.name).slice(0, 48), role: n.role, ready: true, tool: n.agent.tool, ...(n.agent.model ? { model: n.agent.model } : {}), ...(models.length ? { models } : {}), ...skillRefs(n, graph) };
+    return { name: String(n.name).slice(0, 48), role: n.role, ready: true, tool: n.agent.tool, ...(n.agent.model ? { model: n.agent.model } : {}), ...(models.length ? { models } : {}), ...skillRefs(n, graph), ...spec };
   });
 }
 
@@ -392,6 +444,7 @@ export function teamAgents(graph, statuses = []) {
       id: n.id, name: String(n.name).slice(0, 48), role: n.role, priority: Number(n.priority) || 0,
       tool: n.agent.tool, ...(isConnectionId(n.agent.tool) && n.provider ? { toolName: String(n.provider).slice(0, 48) } : {}), model: n.agent.model ?? null, effort: n.agent.effort ?? null, ...(models.length ? { models } : {}), ...skillRefs(n, graph),
       ...(backups.length ? { backups, backupMode: n.backupMode === 'ask' ? 'ask' : 'auto' } : {}),
+      ...specialistFields(n),
       ...(known && !ready.has(n.agent.tool) ? { ready: false } : {}),
     };
   });
@@ -470,7 +523,7 @@ function applyTeamEventCore(run, event) {
 }
 
 // What each agent in the tree is doing in a run, using the tree's own status names.
-const TREE_STATE = { working: 'working', waiting_context: 'working', reviewing: 'reviewing', waiting: 'queued', done: 'completed', unverified: 'completed', failed: 'blocked', blocked: 'blocked', stopped: 'interrupted' };
+const TREE_STATE = { working: 'working', waiting_context: 'working', reviewing: 'reviewing', waiting: 'queued', queued: 'queued', done: 'completed', unverified: 'completed', failed: 'blocked', blocked: 'blocked', stopped: 'interrupted' };
 const RANK = ['working', 'reviewing', 'queued', 'blocked', 'interrupted', 'completed'];
 export function nodeStates(run) {
   const states = {};
@@ -498,7 +551,7 @@ export function settleTeamRun(run) {
 
 const TOOL_ORDER = ['codex', 'claude', 'conn_orqestraai', 'gemini', 'copilot', 'kimi'];
 // Which tool each role starts on when both are connected (the Manager still picks per task).
-export const PREFERRED_TOOL = { Manager: 'claude', Planner: 'claude', Designer: 'claude', Writer: 'claude', 'Code Reviewer': 'claude', Reviewer: 'claude', 'Security Reviewer': 'codex', Builder: 'codex', Tester: 'codex', Debugger: 'codex' };
+export const PREFERRED_TOOL = { Manager: 'claude', Planner: 'claude', Designer: 'claude', Writer: 'claude', 'Code Reviewer': 'claude', Reviewer: 'claude', 'Security Reviewer': 'codex', Builder: 'codex', Developer: 'codex', Researcher: 'claude', Database: 'codex', Tester: 'codex', Debugger: 'codex' };
 
 export function firstModel(status) {
   const models = status?.models || [];
@@ -614,7 +667,7 @@ export function replanMessage(run) {
 
 // Products (web pages the team built) in the tree. The main process finds them in the project's folder;
 // here they are linked to the agents that wrote or reviewed their files, and placed under those agents.
-const ACTIVE = ['waiting', 'working', 'waiting_context', 'reviewing'];
+const ACTIVE = ['waiting', 'queued', 'working', 'waiting_context', 'reviewing'];
 const inProduct = (file, product) => product.files.includes(file) || (product.folder !== '' && file.startsWith(`${product.folder}/`));
 
 export function productLinks(product, messages, graph) {
@@ -1007,6 +1060,12 @@ export const STARTER_TEAM = [
   { id: 'reviewer', name: 'Fresh eyes', role: 'Code Reviewer' },
 ];
 
+// Whether the person has an agent team in any project (agents besides the Manager, ready or not). Ask anything then
+// holds the Manager to its strict role (main/manager-role.ts): a busy or signed-out team is still a team.
+export function hasAgentTeam(projects, isGeneral = () => false) {
+  return (projects || []).some((p) => !isGeneral(p) && (p?.graph?.nodes || []).some((n) => n.role !== 'Manager'));
+}
+
 export function onlyManager(graph) {
   return (graph?.nodes || []).every((n) => n.role === 'Manager');
 }
@@ -1034,7 +1093,26 @@ export function greeting(name, hour = new Date().getHours()) {
 // missing and removes agents it made itself earlier that this work does not need. Agents the user made or
 // changed are never removed. Pure, so it is unit-tested.
 
-export const TEAM_ROLES = ['Builder', 'Tester', 'Debugger', 'Code Reviewer', 'Security Reviewer'];
+export const TEAM_ROLES = ['Developer', 'Researcher', 'Reviewer', 'Database', 'Builder', 'Tester', 'Debugger', 'Code Reviewer', 'Security Reviewer'];
+
+// Phase 3 (main/team/assignment.ts): what an agent can do and may do. The standard roles have defaults; an agent may
+// declare more capabilities and its own permissions (a custom role). The main process checks them before every task.
+export const CAPABILITIES = ['code', 'research', 'review', 'security-review', 'test', 'database', 'debug', 'plan'];
+export const CAPABILITY_LABEL = { code: 'Code', research: 'Research', review: 'Code review', 'security-review': 'Security review', test: 'Tests', database: 'Database', debug: 'Debugging', plan: 'Planning' };
+export const PERMISSIONS = ['read', 'write', 'report', 'run'];
+export const PERMISSION_LABEL = { read: 'Read project files', write: 'Change project files', report: 'Write reports', run: 'Run checks' };
+const ROLE_CAPS = { Developer: ['code'], Builder: ['code'], Debugger: ['debug'], Researcher: ['research'], Reviewer: ['review'], 'Code Reviewer': ['review'], 'Security Reviewer': ['security-review'], Tester: ['test'], Database: ['database'], Planner: ['plan'] };
+const WRITERS = ['read', 'write', 'report'];
+const READERS = ['read', 'report'];
+const ROLE_PERMS = { Developer: WRITERS, Builder: WRITERS, Debugger: WRITERS, Database: WRITERS, Tester: WRITERS, Researcher: READERS, Reviewer: READERS, 'Code Reviewer': READERS, 'Security Reviewer': READERS, Planner: READERS };
+export const roleCapabilities = (role) => ROLE_CAPS[role] || [];
+export const rolePermissions = (role) => ROLE_PERMS[role] || [];
+// What a node declares, as the main process reads it (unknown words left out).
+export function specialistFields(node) {
+  const capabilities = (Array.isArray(node?.capabilities) ? node.capabilities : []).filter((c) => CAPABILITIES.includes(c));
+  const permissions = Array.isArray(node?.permissions) ? node.permissions.filter((p) => PERMISSIONS.includes(p)) : null;
+  return { ...(capabilities.length ? { capabilities } : {}), ...(permissions ? { permissions } : {}) };
+}
 const TEAM_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ,.'&-]{0,47}$/u;
 // The starter team older versions made for every project: made by the app, so the same as auto.
 const STARTER_NAMES = { planner: 'The architect', builder: 'Code builder', 'builder-2': 'Interface builder', reviewer: 'Fresh eyes' };
@@ -1106,7 +1184,8 @@ export function teamForPlan(graph, plan, statuses, makeId = (i) => `a${Date.now(
     }
   }
   if (!wanted.length) return { graph, plan, added: [], removed: [] };
-  if (!wanted.some((w) => w.role === 'Code Reviewer' || w.role === 'Security Reviewer' || w.role === 'Tester') && !nodes.some((n) => ['Code Reviewer', 'Security Reviewer', 'Tester'].includes(n.role) && !madeByApp(n))) {
+  // Every task is reviewed (phase 3): a team without a code reviewer gets one.
+  if (!wanted.some((w) => w.role === 'Code Reviewer' || w.role === 'Reviewer') && !nodes.some((n) => ['Code Reviewer', 'Reviewer'].includes(n.role) && !madeByApp(n))) {
     wanted.push({ role: 'Code Reviewer', name: 'Reviewer' });
   }
   const used = new Set();

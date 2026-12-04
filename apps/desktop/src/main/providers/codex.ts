@@ -22,6 +22,8 @@ export interface CodexOptions {
 
 type Json = Record<string, unknown>;
 const APPROVALS = ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"];
+// The only steps a Manager's turn may have (strict Manager role): the user's message, its own answer and reasoning.
+export const MANAGER_ITEMS = new Set(["userMessage", "agentMessage", "reasoning"]);
 
 class RpcProcess {
   readonly child: ChildProcess;
@@ -242,6 +244,17 @@ export class CodexAdapter implements ProviderAdapter {
       else finish({ type: "failed", reason: "crashed", message: `Codex stopped without an answer. ${rpc.stderr.trim().slice(-300)}`.trim(), text });
     };
     rpc.onNotification = (method, params) => {
+      // Strict Manager role: in read-only mode Codex can still run commands that read files, search the web or call
+      // tools. For the Manager any step but its own message and reasoning ends the turn at once, before its result
+      // can reach an answer (manager-role.ts).
+      if (request.coordinatorOnly && (method === "item/started" || method === "item/completed")) {
+        const kind = (params.item as { type?: unknown } | undefined)?.type;
+        if (typeof kind === "string" && !MANAGER_ITEMS.has(kind)) {
+          if (threadId && turnId) void rpc.request("turn/interrupt", { threadId, turnId }).catch(() => undefined);
+          killTree(rpc.child);
+          return finish({ type: "failed", reason: "manager_role", message: `The Manager tried to use a tool (${kind.slice(0, 40)}), which it may not do with an agent team. Nothing it did was used; ask again, and the Manager hands the work to the team.`, text: "" });
+        }
+      }
       if (method === "item/agentMessage/delta") {
         const delta = typeof params.delta === "string" ? params.delta : typeof params.text === "string" ? params.text : "";
         if (delta) {
@@ -315,7 +328,7 @@ export class CodexAdapter implements ProviderAdapter {
         // Working directly with commands: Codex may write in the project folder and its .git, and reach the
         // network (git push, gh). Nothing outside the folder; approvals are still never granted.
         ...(request.workFolder ? { sandboxPolicy: { type: "workspaceWrite", writableRoots: [request.workFolder, path.join(request.workFolder, ".git")], networkAccess: true, excludeTmpdirEnvVar: false, excludeSlashTmp: false } } : {}),
-        input: codexInput(request.workFolder ? workPrompt(request.history, request.text, request.memory ?? [], true, true) : request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager), request.attachments ?? []), ...(request.effort ? { effort: request.effort } : {}),
+        input: codexInput(request.workFolder ? workPrompt(request.history, request.text, request.memory ?? [], true, true) : request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager, Boolean(request.coordinatorOnly), request), request.attachments ?? []), ...(request.effort ? { effort: request.effort } : {}),
       });
       turnId = turn?.turn?.id ?? null;
       if (control.stopped) control.stop();

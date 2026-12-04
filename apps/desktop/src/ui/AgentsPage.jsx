@@ -12,7 +12,11 @@ const errorText = (error) => String(error?.message || error).replace(/^Error inv
 const ROLE_HINT = {
   Manager: 'Talks with you, decides what the team does and hands work out. A project has one Manager.',
   Planner: 'Turns the Manager’s brief into a plan of tasks.',
-  Builder: 'Writes and changes the files.',
+  Developer: 'Writes and changes code and pages.',
+  Builder: 'Writes and changes the files (the same as a Developer).',
+  Researcher: 'Finds, compares and sums up facts and sources.',
+  Reviewer: 'Reviews code before it is accepted.',
+  Database: 'Designs schemas, queries and migrations.',
   'Code Reviewer': 'Checks other agents’ work before it is accepted.',
   Debugger: 'Finds and fixes what is broken.',
   Tester: 'Checks that the work does what it should.',

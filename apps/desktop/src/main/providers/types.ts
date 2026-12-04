@@ -55,6 +55,14 @@ export interface ChatRequest {
   // The Manager's own skills (Capabilities), read from the skill store for this message: names and
   // short descriptions, plus the full instructions of a skill the user invoked by name (/id).
   manager?: ManagerSkills;
+  // Strict Manager role (manager-role.ts): this request is the Manager's in a project with an agent team (or Ask
+  // anything for someone who has one). It may only plan, delegate, coordinate and talk: the prompt says so, and the
+  // adapter ends the reply if the tool still tries any tool step.
+  coordinatorOnly?: boolean;
+  // Phase 4 (manager-context.ts): the team runs' structured results, for the Manager's compact project status, and
+  // the task details it asked for (from the same results, no model call).
+  coordination?: import("../manager-context").Coordination;
+  detail?: string;
 }
 
 export interface ManagerSkills {
@@ -80,6 +88,12 @@ export interface TeamMember {
   agentKey?: string;
   projectSkills?: string[];
   skills?: { id: string; name: string; description: string }[];
+  // Phase 3 (team/assignment.ts): declared capabilities and permissions, and its priority within its role.
+  capabilities?: string[];
+  permissions?: string[];
+  priority?: number;
+  // Phase 4: working on a task of a running team run now (still in the team; its work waits in the queue).
+  busy?: boolean;
 }
 
 // Every input token (cached ones included), output tokens, and how many input tokens came from the
@@ -107,7 +121,9 @@ export type FailureReason =
   | "usage_limit"
   | "timeout"
   | "provider_error"
-  | "crashed";
+  | "crashed"
+  // Strict Manager role (manager-role.ts): the Manager may not do this, or tried a tool it may not use.
+  | "manager_role";
 
 export type ChatEvent =
   | { type: "started"; model: string | null }

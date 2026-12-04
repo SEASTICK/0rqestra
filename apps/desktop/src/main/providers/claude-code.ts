@@ -402,6 +402,13 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
         }
       } else if (event.type === "assistant") {
         const content = (event.message as { content?: { type?: string; text?: string; name?: string; input?: Record<string, unknown> }[] } | undefined)?.content ?? [];
+        // Strict Manager role: the Manager's request has no tools (--tools ""); if Claude Code still reports a tool
+        // step, the reply ends here and nothing of it is used (manager-role.ts).
+        const tool = request.coordinatorOnly ? content.find((b) => b.type === "tool_use" || b.type === "server_tool_use") : undefined;
+        if (tool) {
+          killTree(child);
+          return finish({ type: "failed", reason: "manager_role", message: `The Manager tried to use a tool (${String(tool.name ?? "unknown").slice(0, 60)}), which it may not do with an agent team. Nothing it did was used; ask again, and the Manager hands the work to the team.`, text: "" });
+        }
         // Working directly: one short line per thing it does ("Edited src/app.ts"), like Claude Code shows.
         if (request.workFolder) {
           for (const b of content) {
@@ -435,7 +442,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       }
     });
 
-    const prompt = request.workFolder ? workPrompt(request.history, request.text, request.memory ?? [], Boolean(request.workCommands), true, Boolean(request.workBrowser)) : request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager);
+    const prompt = request.workFolder ? workPrompt(request.history, request.text, request.memory ?? [], Boolean(request.workCommands), true, Boolean(request.workBrowser)) : request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager, Boolean(request.coordinatorOnly), request);
     child.stdin?.on("error", () => {});
     child.stdin?.write(`${JSON.stringify({ type: "user", message: { role: "user", content: claudeContent(prompt, request.attachments ?? []) } })}\n`);
   }

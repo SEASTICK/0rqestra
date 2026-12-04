@@ -1,3 +1,5 @@
+import { isCapability, isReport, ROLE_CAPABILITIES, type Capability } from "./assignment";
+
 // A plan from the Manager: tasks for the roles in the tree, their order, and the files each one
 // delivers. Everything here comes from a model and then from the window, so it is validated before
 // anything runs.
@@ -67,6 +69,11 @@ export interface PlanTask {
   // the app claims them before the run starts (teams/shared-tasks.ts).
   shared?: string;
   needs?: string[];
+  // Phase 3 (assignment.ts): what the work needs (capabilities), set by the Manager or derived from the role and the
+  // files, and which reviews it must pass ("review", "security-review"; default a code review). The runner chooses a
+  // qualified agent for each in code.
+  requires?: Capability[];
+  review?: Capability[];
 }
 
 // Something the user can see, such as a web page: it becomes a node in the tree as soon as the run starts.
@@ -87,7 +94,7 @@ export interface Plan {
   team?: { role: string; name: string; why?: string }[];
 }
 
-export const TEAM_ROLES = ["Builder", "Tester", "Debugger", "Code Reviewer", "Security Reviewer"];
+export const TEAM_ROLES = ["Developer", "Researcher", "Reviewer", "Database", "Builder", "Tester", "Debugger", "Code Reviewer", "Security Reviewer"];
 const TEAM_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ,.'&-]{0,47}$/u;
 
 export const MAX_TEAM = 8;
@@ -222,6 +229,22 @@ export function fileOwner(plan: Plan, file: string): PlanTask | null {
   return plan.tasks.find((t) => t.deliverables.some((d) => d.toLowerCase() === key)) ?? null;
 }
 
+// What a task needs, checked against what it delivers so the work goes to the right specialist whatever its size:
+// a database file (.sql, migrations/) needs "database"; another code file needs "code" unless the task already
+// needs test, debug or database work. A research or review task that writes only notes keeps what it asked for.
+const CODE_FILE = /\.(js|mjs|cjs|ts|tsx|jsx|py|html?|css|scss|json|java|kt|go|rs|cs|php|rb|swift|c|cpp|h|sh|ps1|vue|svelte)$/i;
+const DB_FILE = /\.sql$|(^|\/)migrations?\//i;
+export function requiredCapabilities(role: string, requires: unknown, deliverables: string[]): Capability[] {
+  const asked = Array.isArray(requires) ? requires.filter(isCapability).slice(0, 4) : [];
+  const caps = new Set<Capability>(asked.length ? asked : ROLE_CAPABILITIES[role] ?? []);
+  const files = deliverables.filter((d) => !isReport(d));
+  // Only database files and no capability asked for: database work, whatever role the plan named.
+  if (!asked.length && files.length && files.every((f) => DB_FILE.test(f))) return ["database"];
+  if (files.some((f) => DB_FILE.test(f))) caps.add("database");
+  if (files.some((f) => CODE_FILE.test(f) && !DB_FILE.test(f)) && !["code", "test", "debug"].some((c) => caps.has(c as Capability))) caps.add("code");
+  return [...caps];
+}
+
 const SHARED_KEY = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
 
 // The phase 5 fields, kept only when well-formed (a plan with a malformed key still runs, uncoordinated by it).
@@ -249,6 +272,8 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
     const role = typeof t.role === "string" && ROLE.test(t.role) ? t.role : null;
     const taskGoal = str(t.goal, 3000);
     if (!id || !title || !role || !taskGoal) throw new Error(`Task ${index + 1} is incomplete.`);
+    // Strict Manager role (manager-role.ts): the Manager plans and delegates; it never takes a task itself.
+    if (role === "Manager") throw new Error(`Task ${id} is given to the Manager, which only plans and delegates. Give it to an agent in the team.`);
     if (!roles.includes(role)) throw new Error(`Task ${id} needs the role ${role}, which no agent in the tree has.`);
     const dependsOn = Array.isArray(t.dependsOn) ? t.dependsOn : [];
     if (!dependsOn.every((d) => typeof d === "string" && TASK_ID.test(d))) throw new Error(`Task ${id} has an invalid dependency.`);
@@ -271,7 +296,9 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
     const agent = str(t.agent, 48);
     const model = typeof t.model === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(t.model) ? t.model : null;
     const why = str(t.why, 160);
-    return { id, title, role, goal: taskGoal, dependsOn: dependsOn as string[], deliverables: deliverables as string[], ...(agent ? { agent } : {}), ...(why ? { why } : {}), ...(model ? { model } : {}), ...(knownProduct ? { product: knownProduct } : {}), ...(handoff ? { handoff } : {}), ...(t.panel === true ? { panel: true } : {}), ...sharedFields(t) };
+    const requires = requiredCapabilities(role, t.requires, deliverables as string[]);
+    const review = Array.isArray(t.review) ? [...new Set(t.review.filter((c): c is Capability => c === "review" || c === "security-review"))] : [];
+    return { ...(requires.length ? { requires } : {}), ...(review.length ? { review } : {}), id, title, role, goal: taskGoal, dependsOn: dependsOn as string[], deliverables: deliverables as string[], ...(agent ? { agent } : {}), ...(why ? { why } : {}), ...(model ? { model } : {}), ...(knownProduct ? { product: knownProduct } : {}), ...(handoff ? { handoff } : {}), ...(t.panel === true ? { panel: true } : {}), ...sharedFields(t) };
   });
   const ids = new Set(tasks.map((t) => t.id));
   if (ids.size !== tasks.length) throw new Error("Two tasks have the same id.");

@@ -14,13 +14,15 @@ const graph = {
 
 describe('roles', () => {
   it('offers exactly the agreed specialist roles', () => {
-    expect(AGREED_ROLES).toEqual(['Planner', 'Builder', 'Code Reviewer', 'Debugger', 'Tester', 'Security Reviewer']);
+    // Phase 3 adds the standard specialist roles Developer, Researcher, Reviewer and Database.
+    expect(AGREED_ROLES).toEqual(['Planner', 'Developer', 'Researcher', 'Reviewer', 'Database', 'Builder', 'Code Reviewer', 'Debugger', 'Tester', 'Security Reviewer']);
   });
   it('recognises the Manager and agreed roles, not template-only roles', () => {
     expect(isAgreedRole('Manager')).toBe(true);
     expect(isAgreedRole('Debugger')).toBe(true);
-    expect(isAgreedRole('Reviewer')).toBe(false);
-    expect(isAgreedRole('Researcher')).toBe(false);
+    expect(isAgreedRole('Reviewer')).toBe(true);
+    expect(isAgreedRole('Researcher')).toBe(true);
+    expect(isAgreedRole('Designer')).toBe(false);
   });
 });
 

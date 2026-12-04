@@ -107,6 +107,11 @@ export function registerTeamIpc(
       throw error;
     }
   });
+  // The team as the window has it now, while a run works (phase 3): queued tasks are checked against it before they start.
+  ipcMain.handle("team:agents", (event, payload: unknown) => {
+    guard(event);
+    return service.updateAgents(payload);
+  });
   ipcMain.handle("team:undo", (event, payload: unknown) => {
     guard(event);
     return service.undo(payload);

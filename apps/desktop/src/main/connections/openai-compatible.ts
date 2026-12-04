@@ -148,7 +148,7 @@ export function requestBody(wire: Wire, model: string, prompt: string): Record<s
 }
 
 export function promptFor(request: ChatRequest): string {
-  const body = request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager);
+  const body = request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager, Boolean(request.coordinatorOnly), request);
   return withTextFiles(body, request.attachments ?? []);
 }
 

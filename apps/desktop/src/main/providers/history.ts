@@ -1,4 +1,6 @@
 import { TOOL_DISPLAY, type ChatTurn, type ManagerSkills, type TeamMember } from "./types";
+import { isSpecialistWork } from "../manager-role";
+import { compactHistory, DETAIL_OPEN, planningTeamExtras, statusSection, teamLines, type Coordination } from "../manager-context";
 
 // Phase 1 keeps the conversation in 0rqestra and sends recent turns with each message, instead of
 // relying on each tool's own session store. That works the same for every provider, survives a
@@ -33,10 +35,10 @@ const PREAMBLE = [
 // each planning call (input) and in what it writes back (output).
 export const PLAN_FORMAT = [
   "<orqestra-plan>",
-  '{"goal": "A simple workout log", "rules": ["Swedish interface text"], "team": [{"role": "Builder", "name": "Page builder", "why": "Builds the page"}, {"role": "Code Reviewer", "name": "Fresh eyes", "why": "Checks the work"}], "products": [{"id": "workout-log", "name": "Workout log", "folder": "workout-log"}], "tasks": [' +
-    '{"id": "t1", "title": "Build the page", "role": "Builder", "product": "workout-log", "goal": "Concrete instructions.", "dependsOn": [], "deliverables": ["workout-log/index.html"], ' +
+  '{"goal": "A simple workout log", "rules": ["Swedish interface text"], "team": [{"role": "Developer", "name": "Page builder", "why": "Builds the page"}, {"role": "Reviewer", "name": "Fresh eyes", "why": "Checks the work"}], "products": [{"id": "workout-log", "name": "Workout log", "folder": "workout-log"}], "tasks": [' +
+    '{"id": "t1", "title": "Build the page", "role": "Developer", "requires": ["code"], "product": "workout-log", "goal": "Concrete instructions.", "dependsOn": [], "deliverables": ["workout-log/index.html"], ' +
     '"handoff": {"decisions": ["Save sets in localStorage"], "acceptance": ["A new set shows in the list", "The list survives a reload"]}}, ' +
-    '{"id": "t2", "title": "Style it", "role": "Builder", "product": "workout-log", "goal": "...", "dependsOn": ["t1"], "deliverables": ["workout-log/style.css"], ' +
+    '{"id": "t2", "title": "Style it", "role": "Developer", "requires": ["code"], "product": "workout-log", "goal": "...", "dependsOn": ["t1"], "deliverables": ["workout-log/style.css"], ' +
     '"handoff": {"references": [{"file": "workout-log/index.html", "why": "Its class names"}], "acceptance": ["..."]}}]}',
   "</orqestra-plan>",
 ].join("\n");
@@ -73,21 +75,24 @@ export const DOCUMENT_RULES = [
   "Equations in $...$ (inline) or on their own between $$ lines, with ordinary LaTeX (\\frac, \\cdot, _{} and ^{}).",
 ].join("\n");
 
-export const TEAM_ROLES = ["Builder", "Tester", "Debugger", "Code Reviewer", "Security Reviewer"];
+export const TEAM_ROLES = ["Developer", "Researcher", "Reviewer", "Database", "Builder", "Tester", "Debugger", "Code Reviewer", "Security Reviewer"];
 export const TEAM_RULES = [
-  "Choose the team this work needs in \"team\": 2 to 8 agents, each {\"role\", \"name\", \"why\"}. Roles: Builder (writes code,",
-  "pages and text), Tester, Debugger, Code Reviewer, Security Reviewer. Give each a short name for its job in the user's language",
+  "Choose the team this work needs in \"team\": 2 to 8 agents, each {\"role\", \"name\", \"why\"}. Roles: Developer (code and pages;",
+  "a Builder is the same), Researcher, Reviewer (code reviews), Security Reviewer, Database, Tester, Debugger. Give each a short name for its job in the user's language",
   "(for example \"Game builder\", \"Text writer\", \"Fresh eyes\") and in \"why\" a few words on why this work needs it.",
   "Fit the team to this work, not to a template:",
-  "- One Builder per part that can be done side by side (page, logic, data; or each section of a document), so several AIs work at",
-  "  once. A small change needs one Builder.",
+  "- One Developer per part that can be done side by side (page, logic; or each section of a document), so several AIs work at",
+  "  once. A small change needs one Developer. Research goes to a Researcher, database work to a Database agent.",
   "- A Tester when there is logic to check (calculations, forms, game rules, data handling); none for plain text or a static page.",
   "- A Security Reviewer when the work touches sign-in, passwords, payments, personal data, uploads or anything run on a server.",
   "- A Debugger when the work is fixing a bug, or when the last run failed its review or tests.",
-  "- Always one Code Reviewer.",
+  "- Always one Reviewer.",
   "Change the team when the work changes: after a run, look at how it went (in this chat) and add what was missing (a Debugger after",
-  "failed reviews, a Tester after bugs, more Builders for more parts), drop agents the next work does not need, and keep agents",
-  "that did well (same name). Every task's role must be in the team; give a task to one of them with \"agent\": \"<name>\".",
+  "failed reviews, a Tester after bugs, more Developers for more parts), drop agents the next work does not need, and keep agents",
+  "that did well (same name). Every task's role must be in the team. Each task names the one skill it needs in \"requires\": code,",
+  "research, review, security-review, test, database or debug; split work that needs several into tasks. Every task is reviewed",
+  "(\"review\": [\"review\"]; add \"security-review\" when it touches sign-in, passwords, payments, personal data or a server).",
+  "The app gives each task to a qualified, free agent by the team's priority; name one with \"agent\" only when it matters.",
   "The app creates the agents that are missing, gives them different AIs, and removes the ones it made for earlier work that this",
   "work does not need; the user sees the change in the chat.",
 ].join("\n");
@@ -169,7 +174,7 @@ export function teamSection(team: TeamMember[]): string {
   const notSetUp = team.filter((m) => !m.ready);
   const lines = ["Your team:"];
   lines.push(working.length
-    ? working.map((m) => `- ${m.role}: ${m.name}${m.tool ? ` — ${TOOL_NAME[m.tool] ?? m.tool}${m.model ? ` (${m.model})` : ""}` : ""} (can work)`).join("\n")
+    ? working.map((m) => `- ${m.role}: ${m.name}${m.tool ? ` — ${TOOL_NAME[m.tool] ?? m.tool}${m.model ? ` (${m.model})` : ""}` : ""}${m.capabilities?.length ? `, also ${m.capabilities.join(", ")}` : ""}${m.permissions ? `, may ${m.permissions.join("/") || "nothing"}` : ""} (can work)`).join("\n")
     : "- No agents yet. Choose the team in your plan's \"team\"; the app creates it on the connected tools.");
   if (notSetUp.length) lines.push(`Agents without a tool, which cannot work yet: ${notSetUp.map((m) => `${m.name} (${m.role})`).join(", ")}.`);
   const tools = new Set(working.map((m) => m.tool).filter(Boolean));
@@ -234,6 +239,21 @@ export const BUILD_RULE = [
   "follows it in the team tree. Short code examples that explain an answer are fine. When the user wants something built,",
   "plan it for the team.",
 ].join("\n");
+// Strict Manager role (manager-role.ts): with an agent team the Manager only plans, delegates, coordinates and talks.
+// Kept short: it is paid for in every Manager call. The app enforces the same in code (tools off, code left out).
+export const STRICT_RULE = [
+  "You lead an agent team: you only plan, delegate, coordinate and talk with the user. You never write or change code,",
+  "analyse the code base, debug, research or review code yourself, not even as text in this chat, and you put no code",
+  "in a reply (the app removes it). Answer status questions from the team's results in this chat; hand everything that",
+  "needs a specialist to the team in a plan, also when the user only wants an answer in text.",
+].join("\n");
+const STRICT_LIGHT = [
+  "You can only talk in this reply. If the user wants files built, written or changed, or asks for code, an analysis or",
+  "explanation of code, a review, debugging or research (even only as text), answer with exactly",
+  `${PLAN_NEEDED} and nothing else; the app then asks you again with what you need to plan the work.`,
+].join("\n");
+const STRICT_PLANNING = "A review, analysis, explanation of code, debugging or research the user asks for is a task like any other (not an automatic review): give it to the specialist for it (Reviewer for a code review, Security Reviewer for a security review, Researcher for research, Developer or Debugger for code), have it write its answer to notes/<task id>.md, and list the files it must read in references.";
+const STRICT_GENERAL = "This is Ask anything, and the user has an agent team in their projects. Answer general questions and talk, but do not write code, analyse or review code, debug or research: for that, tell the user to ask in their project, where you hand it to the team. Put no code in a reply (the app removes it).";
 const GENERAL_RULE = "This is Ask anything: answer directly. Keep code short; for a whole app, site or larger program, suggest starting a project, where a team builds it.";
 
 // The Manager's own skills (Capabilities), apart from its agents' skills: names and short descriptions,
@@ -271,7 +291,84 @@ export const DIRECT_HELP = [
   "New project → Work in a folder, or Environment → Add repository…) and send the same message again.",
 ].join("\n");
 
-export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember[], teamNow?: string | null, mode: "auto" | "plan" = "auto", memory: string[] = [], manager?: ManagerSkills): string {
+// ---- Lightweight Manager context (phase 4, manager-context.ts) --------------------------------------------
+// With an agent team the Manager's prompt is built from short named parts, in an order that keeps the unchanging
+// rules first: its role and limits, how to delegate, the team in one line per agent, project memory, the last few
+// turns (plans and run reports taken out), the project's status now, any task details it asked for, the message.
+// Specialist rules (web, app and document formats, handoff details) are left to the specialists' own prompts.
+const STRICT_CORE = [
+  "You are the Manager in 0rqestra and lead an agent team. Reply in the user's language, in short plain sentences for a",
+  "non-programmer; leave out file names, task ids, JSON and code unless asked, and do not think aloud.",
+  STRICT_RULE,
+  "When work is blocked (no qualified agent, a missing permission, or a decision only the user can make), say what blocks it",
+  "and ask the user what to do; never do the work yourself. Websites, portals and the user's own folder: tell the user to turn",
+  "on Work directly (with Run commands and Use Chrome) on the project's Environment row; a Developer in the team then works there.",
+].join("\n");
+const STRICT_QUESTIONS = "Before building something new, ask 2 to 4 multiple-choice questions once if the answers change the plan (not for a small change or when told to start); ask one question for a single open decision. Put them last, exactly as <orqestra-question>{\"questions\": [{\"question\": \"...\", \"options\": [{\"label\": \"...\", \"description\": \"...\"}], \"recommended\": 0}]}</orqestra-question> (2 to 4 options each). Never a question and a plan in one reply.";
+const STRICT_DETAIL = `If a decision needs a task's details that the project status leaves out (its decisions, findings, open questions or blocker), answer exactly ${DETAIL_OPEN}2.t1</orqestra-detail> with up to 3 task numbers from the status, and nothing else; the app answers from the team's results.`;
+export const COMPACT_PLAN_FORMAT = [
+  "<orqestra-plan>",
+  '{"goal": "A workout log", "team": [{"role": "Developer", "name": "Page builder", "why": "Builds the page"}, {"role": "Reviewer", "name": "Fresh eyes", "why": "Checks it"}], "products": [{"id": "log", "name": "Workout log", "folder": "log"}], "tasks": [{"id": "t1", "title": "Build the page", "role": "Developer", "requires": ["code"], "product": "log", "goal": "A page to add a set and list sets, saved in localStorage.", "dependsOn": [], "deliverables": ["log/index.html"], "handoff": {"acceptance": ["A new set shows in the list", "The list survives a reload"]}}]}',
+  "</orqestra-plan>",
+].join("\n");
+export const COMPACT_PLAN_RULES = [
+  "Plan rules: 1 to 8 tasks, never one for the Manager. Each task has a role and \"requires\" (one of",
+  "code, research, review, security-review, test, database or debug; split work that needs several), a goal of one or two sentences (what, not how),",
+  "deliverables (plain relative file names, each file in one task; a report goes to notes/<task id>.md), dependsOn only when it",
+  "needs another task's result, and handoff.acceptance; add handoff references ({\"file\": ...} or {\"task\": \"t1\"}), decisions or",
+  "findings only for what the agent cannot know. Do not repeat the user's message, the plan's \"rules\" or general working rules",
+  "in tasks: the agents get them. To change an existing file, make it a deliverable.",
+  "Team (\"team\", 2 to 8 agents {role, name, why}): roles Developer, Researcher, Reviewer, Security Reviewer, Database, Tester,",
+  "Debugger; always a Reviewer; one Developer per part that can be done side by side; keep agents that did well. The app gives",
+  "each task to a qualified free agent by the team's priority; name one with \"agent\" only when it matters.",
+  "Every task is reviewed (\"review\": [\"review\"]; add \"security-review\" for sign-in, passwords, payments, personal data or a",
+  "server); do not add review tasks unless the user asks for a review. Agents only write text files and nothing is run: code",
+  "that must run is written by a task, and the user runs it with Work directly.",
+  "Products the user will see go in \"products\" ({id, name, folder}): a web page is a plain index.html without internet or build",
+  "step; a server or npm packages need a Node app (package.json with a dev script); a document is {\"kind\": \"document\"}, written",
+  "as Markdown by several Developers (one file per part, then one task joins them with \"panel\": true).",
+  "A task's \"model\" may only be one its agent's tool offers (strong for hard work, light for simple).",
+].join("\n");
+const STRICT_PLAN = [
+  "When the user wants work done and you know enough, reply with one or two sentences and end with a plan, exactly in this",
+  "form, with nothing after it:",
+  COMPACT_PLAN_FORMAT,
+  COMPACT_PLAN_RULES,
+  STRICT_PLANNING,
+  "The user reads the plan and starts it; nothing runs before that.",
+].join("\n");
+
+export interface ManagerExtra { coordination?: Coordination; detail?: string }
+export interface PromptPart { name: "system" | "agents" | "skills" | "memory" | "history" | "status" | "results" | "user"; text: string }
+
+// The strict Manager's prompt as named parts (also used to measure each part, phase 4).
+export function managerPromptParts(history: ChatTurn[], text: string, team: TeamMember[], teamNow: string | null | undefined, mode: "auto" | "plan", memory: string[], manager: ManagerSkills | undefined, extra: ManagerExtra = {}): PromptPart[] {
+  const status = statusSection(extra.coordination);
+  const plan = mode === "plan" || wantsTeamWork(text, history) || isSpecialistWork(text);
+  const planner = hasWorkingPlanner(team);
+  const system = [STRICT_CORE, STRICT_QUESTIONS, plan ? (planner ? HANDOFF : STRICT_PLAN) : STRICT_LIGHT, ...(!plan && status && !extra.detail ? [STRICT_DETAIL] : [])].join("\n\n");
+  const extras = plan ? planningTeamExtras(team) : null;
+  const ownSkills = manager && (manager.skills.length || manager.instructions || manager.invoked?.length || manager.name) ? managerSkillsSection(manager) : null;
+  const { recent, earlier } = compactHistory(history, Boolean(status));
+  const conversation = [
+    ...(earlier.length ? [`Earlier requests from the user:\n${earlier.map((e) => `- ${e}`).join("\n")}`] : []),
+    ...(recent.length ? [`Recent conversation:\n${recent.join("\n\n")}`] : []),
+  ].join("\n\n");
+  const parts: PromptPart[] = [
+    { name: "system", text: system },
+    { name: "agents", text: [teamLines(team), extras].filter(Boolean).join("\n") },
+    ...(ownSkills ? [{ name: "skills" as const, text: ownSkills }] : []),
+    { name: "memory", text: memorySection(memory) },
+    ...(conversation ? [{ name: "history" as const, text: conversation }] : []),
+    ...(status || teamNow ? [{ name: "status" as const, text: [status, teamNow].filter(Boolean).join("\n\n") }] : []),
+    ...(extra.detail ? [{ name: "results" as const, text: extra.detail }] : []),
+    { name: "user", text: `User: ${text.trim()}` },
+  ];
+  return parts;
+}
+
+export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember[], teamNow?: string | null, mode: "auto" | "plan" = "auto", memory: string[] = [], manager?: ManagerSkills, strict = false, extra: ManagerExtra = {}): string {
+  if (strict && team && team.some((m) => m.role !== "Manager")) return managerPromptParts(history, text, team, teamNow, mode, memory, manager, extra).map((p) => p.text).join("\n\n");
   const kept: string[] = [];
   let used = 0;
   for (const turn of history.slice(-MAX_HISTORY_TURNS).reverse()) {
@@ -282,13 +379,16 @@ export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember
   }
   const parts = [PREAMBLE];
   // The Manager knows how the app reaches websites and the person's folder, so it points there instead of refusing.
-  if (team) parts.push(DIRECT_HELP);
+  if (team) parts.push(strict ? DIRECT_HELP.replace("(Claude Code works in the project's folder)", "(a Builder in your team works in the project's folder)") : DIRECT_HELP);
   // A project (team given, even an empty one) builds with its team; Ask anything (no team) only answers.
-  parts.push(team ? BUILD_RULE : GENERAL_RULE);
+  // With an agent team (strict), the Manager's role is held to coordination (manager-role.ts).
+  parts.push(team ? (strict ? STRICT_RULE : BUILD_RULE) : strict ? STRICT_GENERAL : GENERAL_RULE);
   if (team) {
-    // An empty team is fine: the plan names the team and the app creates it.
-    const plan = mode === "plan" || wantsTeamWork(text, history);
-    parts.push(plan ? (hasWorkingPlanner(team) ? HANDOFF : PLANNING) : LIGHT, teamSection(team));
+    // An empty team is fine: the plan names the team and the app creates it. With a team, specialist work (code, a
+    // review, an analysis, research) is planned for the team too, decided from the words in code (no model call).
+    const plan = mode === "plan" || wantsTeamWork(text, history) || (strict && isSpecialistWork(text));
+    parts.push(plan ? (hasWorkingPlanner(team) ? HANDOFF : PLANNING) : strict ? STRICT_LIGHT : LIGHT, teamSection(team));
+    if (plan && strict && !hasWorkingPlanner(team)) parts.push(STRICT_PLANNING);
   }
   if (team) parts.push(managerSkillsSection(manager));
   if (teamNow) parts.push(teamNow);

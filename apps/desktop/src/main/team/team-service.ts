@@ -10,7 +10,8 @@ import { adapterOf, isConnectionId, isToolId, PROVIDER_IDS, type AdapterSet, typ
 type Prepared = { runId: string; projectId: string; plan: Plan; agents: TeamAgent[]; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels };
 const modelPattern = (tool: unknown) => (isConnectionId(tool) ? MODEL_ID : MODEL_NAME);
 import { directPlan, missingProjectFiles, parsePlan, TEAM_ROLES, type Plan } from "./plan";
-import { agentsFor, reviewerFor, TeamRun, type TeamAgent, type TeamEvent } from "./runner";
+import { needsOf, reviewerFor, TeamRun, withoutManager, type TeamAgent, type TeamEvent } from "./runner";
+import { isCapability, isPermission, missingText, qualified } from "./assignment";
 import { isRoutingMode, type RoutingMode, type ToolModel } from "./routing";
 import { toolLabel, type TaskReason } from "./recovery";
 import { MODEL_ID } from "../connections/openai-compatible";
@@ -51,7 +52,11 @@ export function parseAgents(value: unknown): TeamAgent[] {
     const backupMode = a.backupMode === "ask" ? "ask" : "auto";
     // A saved agent's custom instructions, from the profile store (never from the window), as they are now.
     const instructions = instructionsFor(refs.agentKey);
-    return { id: a.id, name: a.name.trim(), role: a.role, priority: a.priority as number, tool: a.tool as ToolId, ...(toolName ? { toolName } : {}), model: model as string | null, effort: effort as string | null, ...(models.length ? { models } : {}), ...refs, ...(skills.length ? { skills } : {}), ...(instructions ? { instructions } : {}), ...(backups.length ? { backups, backupMode } : {}), ...(a.ready === false ? { ready: false } : {}) };
+    // Phase 3 (assignment.ts): capabilities it declares beyond its role's, and its permissions (a declared list
+    // replaces the role's); unknown words are dropped.
+    const capabilities = Array.isArray(a.capabilities) ? [...new Set(a.capabilities.filter(isCapability))] : [];
+    const permissions = Array.isArray(a.permissions) ? [...new Set(a.permissions.filter(isPermission))] : null;
+    return { id: a.id, name: a.name.trim(), role: a.role, priority: a.priority as number, tool: a.tool as ToolId, ...(toolName ? { toolName } : {}), model: model as string | null, effort: effort as string | null, ...(models.length ? { models } : {}), ...refs, ...(skills.length ? { skills } : {}), ...(instructions ? { instructions } : {}), ...(backups.length ? { backups, backupMode } : {}), ...(a.ready === false ? { ready: false } : {}), ...(capabilities.length ? { capabilities } : {}), ...(permissions ? { permissions } : {}) };
   });
 }
 
@@ -66,7 +71,10 @@ export function parseTeamMembers(value: unknown): TeamMember[] {
     const models = Array.isArray(m.models) ? m.models.filter((x): x is string => typeof x === "string" && modelPattern(tool).test(x)).slice(0, 16) : [];
     const refs = parseSkillRefs(m);
     const skills = skillsFor(refs.agentKey, refs.projectSkills);
-    return { name: m.name.trim(), role: m.role, ready: m.ready === true, ...(tool ? { tool } : {}), ...(model ? { model } : {}), ...(models.length ? { models } : {}), ...refs, ...(skills.length ? { skills } : {}) };
+    const capabilities = Array.isArray(m.capabilities) ? [...new Set(m.capabilities.filter(isCapability))] : [];
+    const permissions = Array.isArray(m.permissions) ? [...new Set(m.permissions.filter(isPermission))] : null;
+    const priority = Number.isInteger(m.priority) ? (m.priority as number) : null;
+    return { name: m.name.trim(), role: m.role, ready: m.ready === true, ...(tool ? { tool } : {}), ...(model ? { model } : {}), ...(models.length ? { models } : {}), ...refs, ...(skills.length ? { skills } : {}), ...(capabilities.length ? { capabilities } : {}), ...(permissions ? { permissions } : {}), ...(priority !== null ? { priority } : {}), ...(m.busy === true ? { busy: true } : {}) };
   });
 }
 
@@ -130,6 +138,8 @@ export class TeamService {
   private kept = new Map<string, KeptRun>();
   // Retries being checked or started, so a double click never starts two attempts.
   private retrying = new Set<string>();
+  // The latest agents per project (launch, retry, and the window's changes during a run), phase 3.
+  private readonly liveAgents = new Map<string, TeamAgent[]>();
   private planning = new Map<string, ChatHandle>();
 
   constructor(
@@ -193,6 +203,7 @@ export class TeamService {
     if ([...this.runs.values()].some((r) => r.projectId === projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
     const workspace = this.workspaceFor(projectId);
     const kept: KeptRun = { projectId, run: null as unknown as TeamRun, plan, coordId: runId, retries: 0, emit, ...(prepared.panelTools ? { panelTools: prepared.panelTools } : {}), ...(prepared.routing ? { routing: prepared.routing, toolModels: prepared.toolModels ?? {} } : {}) };
+    this.liveAgents.set(projectId, agents);
     const run = this.makeRun(runId, kept, agents, writeGuard);
     kept.run = run;
     this.keep(runId, kept);
@@ -224,7 +235,7 @@ export class TeamService {
     const computer = accessService()?.gateFor(projectId, runId);
     const store = this.checkpoints;
     const checkpoints = store ? { save: (state: RunState) => store.save({ version: 1, runId, projectId, plan, savedAt: new Date().toISOString(), ...state }) } : undefined;
-    return new TeamRun({ plan, agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
+    return new TeamRun({ plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
       kept.emit?.(runId, event);
       // The run's review (Manager chat → Review changes) shows what the app saw: outcomes per task.
       try {
@@ -292,9 +303,10 @@ export class TeamService {
     const task = p.kept.plan.tasks.find((t) => t.id === p.taskId)!;
     // Retrying with a backup checks that backup's tool; otherwise the task's agents in priority order.
     const chosen = p.switchTo ? p.agents.filter((x) => x.id === p.switchTo) : [];
-    const workers = chosen.length ? chosen : agentsFor(task.role, p.agents);
-    if (!workers.length) return { kind: "agent_missing", title: `No agent in the tree has the role ${task.role} and runs on Claude Code, Codex, Gemini, Copilot or Kimi.`, detail: `Missing role: ${task.role}.`, role: task.role };
-    const reviewer = reviewerFor(workers[0]!, p.agents);
+    // Phase 3: the agents qualified by capability and permission (assignment.ts), in the order they are chosen.
+    const workers = chosen.length ? chosen : qualified(withoutManager(p.agents), needsOf(task));
+    if (!workers.length) { const missing = missingText(withoutManager(p.agents), needsOf(task)); return { kind: "agent_missing", title: `No agent in the team may do this task. ${missing}`, detail: missing, role: task.role }; }
+    const reviewer = reviewerFor(workers[0]!, p.agents, task.review?.[0] ?? "review");
     const tools = [...new Set([workers[0]!.tool, ...(reviewer ? [reviewer.tool] : [])])];
     for (const tool of tools) {
       let ready = false;
@@ -322,6 +334,7 @@ export class TeamService {
     kept.coordId = p.coordId;
     kept.emit = emit;
     this.runs.set(runId, { projectId: kept.projectId, run: kept.run });
+    this.liveAgents.set(kept.projectId, p.agents);
     void kept.run.retry(p.taskId, p.agents, writeGuard, p.switchTo ? { switchTo: p.switchTo } : {}).catch((error: unknown) => {
       emit(runId, { type: "run-finished", status: "failed", summary: error instanceof Error ? error.message : String(error), files: [], calls: 0, usage: { inputTokens: 0, outputTokens: 0 } });
     }).finally(() => {
@@ -341,6 +354,16 @@ export class TeamService {
     } catch {
       return null;
     }
+  }
+
+  // The team as the window has it now (phase 3): a running project's queued tasks are checked against it before they
+  // start, so a permission taken away (or an agent removed) while a task waited counts.
+  updateAgents(raw: unknown): number {
+    const v = (raw ?? {}) as Record<string, unknown>;
+    if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
+    const agents = Array.isArray(v.agents) && v.agents.length === 0 ? [] : parseAgents(v.agents);
+    this.liveAgents.set(v.projectId, agents);
+    return agents.length;
   }
 
   // Asks the Planner for a plan from the Manager's brief. Resolves with a validated plan, or throws with a

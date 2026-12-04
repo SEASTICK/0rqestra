@@ -61,6 +61,10 @@ if (args.includes("--version")) {
       delta("Hej");
       delta(" där!");
       finish("Hej där!");
+    } else if (mode === "tool-use") {
+      // A model that asks for a tool anyway (the strict Manager role must end the reply here).
+      emit({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: "secret.ts" } }] } });
+      setTimeout(() => { emit({ type: "assistant", message: { content: [{ type: "text", text: "I read it." }] } }); emit({ type: "result", subtype: "success", is_error: false, result: "I read it." }); process.exit(0); }, 300);
     } else if (mode === "no-deltas") {
       emit({ type: "assistant", message: { content: [{ type: "text", text: "Full answer" }] } });
       emit({ type: "result", subtype: "success", is_error: false, result: "Full answer" });

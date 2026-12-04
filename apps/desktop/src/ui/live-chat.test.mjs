@@ -183,7 +183,8 @@ describe('plans and team runs', () => {
   });
 
   it('lists the team for the Manager and the working agents for a run', () => {
-    expect(teamMembers(graph)).toEqual([{ name: 'Backup builder', role: 'Builder', ready: true, tool: 'claude', model: 'opus' }, { name: 'Code builder', role: 'Builder', ready: true, tool: 'codex', model: 'gpt-6.1-sol' }, { name: 'Reviewer', role: 'Code Reviewer', ready: false }]);
+    // Phase 3: each member carries its priority, so the main process chooses by the team's configured order.
+    expect(teamMembers(graph)).toEqual([{ name: 'Backup builder', role: 'Builder', ready: true, tool: 'claude', model: 'opus', priority: 2 }, { name: 'Code builder', role: 'Builder', ready: true, tool: 'codex', model: 'gpt-6.1-sol', priority: 1 }, { name: 'Reviewer', role: 'Code Reviewer', ready: false, priority: 1 }]);
     expect(teamAgents(graph).map((a) => [a.id, a.tool, a.model])).toEqual([['b2', 'claude', 'opus'], ['b1', 'codex', 'gpt-6.1-sol']]);
     expect(planAssignments(parsePlan(reply).plan, graph).map((t) => t.agent?.id)).toEqual(['b1', 'b1']);
   });

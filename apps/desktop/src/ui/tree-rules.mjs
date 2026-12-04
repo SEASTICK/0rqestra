@@ -6,7 +6,7 @@
 //   - A7 and D7: unique priorities within a role, a "+" agent gets the next free (lowest)
 //     priority, and ties are broken by creation order as a safeguard.
 
-export const AGREED_ROLES = ['Planner', 'Builder', 'Code Reviewer', 'Debugger', 'Tester', 'Security Reviewer'];
+export const AGREED_ROLES = ['Planner', 'Developer', 'Researcher', 'Reviewer', 'Database', 'Builder', 'Code Reviewer', 'Debugger', 'Tester', 'Security Reviewer'];
 
 export const isAgreedRole = (role) => role === 'Manager' || AGREED_ROLES.includes(role);
 
