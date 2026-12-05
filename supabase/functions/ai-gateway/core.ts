@@ -159,6 +159,9 @@ const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp
 const IMAGE_TOKENS = 6000;
 // The most tokens a PDF page can count as (its text plus the page as a picture).
 const PDF_PAGE_TOKENS = 5000;
+// The AI companies add their own instructions when tools are sent (Anthropic: about 350 tokens), which the request's
+// bytes do not show.
+const TOOL_PROMPT_TOKENS = 1000;
 
 const round6 = (v: number) => Math.round(v * 1e6) / 1e6;
 const price = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 10_000 ? v : null);
@@ -427,10 +430,10 @@ function pdfPages(b64: string): number {
 }
 
 // The most the input can count as: every UTF-8 byte of text as a token (a token is never less than a byte), a few
-// tokens per message for the format, the tool definitions, the most a picture can count as, and for a PDF the most
+// tokens per message for the format, the tool definitions and the AI company's own tool instructions, the most a picture can count as, and for a PDF the most
 // per page or its size, whichever is more.
 export function inputBound(req: GatewayRequest): number {
-  let n = bytes(req.system ?? "") + 32 + bytes(JSON.stringify(req.tools));
+  let n = bytes(req.system ?? "") + 32 + bytes(JSON.stringify(req.tools)) + (req.tools.length ? TOOL_PROMPT_TOKENS : 0);
   for (const m of req.messages) {
     n += 8;
     if (m.role === "user") {
@@ -462,7 +465,15 @@ type Piece =
   | { toolArgs: { key: number; text: string } }
   | { usage: Partial<Usage> }
   | { stop: string }
-  | { error: string };
+  // code: the AI company's own error code (never the content), for the function log.
+  | { error: string; code?: string };
+
+// The AI company's error code from an error event, cut to a short, safe word.
+function codeOf(raw: unknown): string | undefined {
+  const e = (raw ?? {}) as Record<string, unknown>;
+  const code = typeof e.code === "string" ? e.code : typeof e.type === "string" ? e.type : null;
+  return code ? code.replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 60) : undefined;
+}
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : 0);
 
@@ -535,7 +546,7 @@ export async function* providerPieces(wire: Wire, body: ReadableStream<Uint8Arra
       } else if (type === "response.failed" || type === "error") {
         const response = (json.response ?? {}) as Record<string, unknown>;
         if (response.usage) yield { usage: responsesUsage(response.usage) };
-        yield { error: "provider_error" };
+        yield { error: "provider_error", code: codeOf(type === "error" ? json : response.error) };
       }
     } else if (wire === "anthropic") {
       if (json.type === "message_start") {
@@ -553,7 +564,7 @@ export async function* providerPieces(wire: Wire, body: ReadableStream<Uint8Arra
         if (typeof u.output_tokens === "number") yield { usage: { output: num(u.output_tokens) } };
         const stop = (json.delta as Record<string, unknown> | undefined)?.stop_reason;
         if (typeof stop === "string") yield { stop: STOPS[stop] ?? "stop" };
-      } else if (json.type === "error") yield { error: "provider_error" };
+      } else if (json.type === "error") yield { error: "provider_error", code: codeOf(json.error) };
     } else {
       const choice = (Array.isArray(json.choices) ? json.choices[0] : null) as Record<string, unknown> | null;
       const delta = (choice?.delta ?? {}) as Record<string, unknown>;
@@ -573,7 +584,7 @@ export async function* providerPieces(wire: Wire, body: ReadableStream<Uint8Arra
         const written = Math.min(num(details.cache_write_tokens), Math.max(0, num(u.prompt_tokens) - cached));
         yield { usage: { input: Math.max(0, num(u.prompt_tokens) - cached - written), cacheRead: cached, cacheWrite: written, output: num(u.completion_tokens) } };
       }
-      if (json.error) yield { error: "provider_error" };
+      if (json.error) yield { error: "provider_error", code: codeOf(json.error) };
     }
   }
 }
@@ -829,10 +840,15 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
           if (p.usage.input !== undefined) reported.input = true;
           if (p.usage.output !== undefined) reported.output = true;
         } else if ("stop" in p) stop = p.stop;
-        else return "unknown";
+        else {
+          console.warn(JSON.stringify({ gateway: "provider_error", model: req.model, code: p.code ?? null }));
+          return "unknown";
+        }
       }
+      if (stop === null) console.warn(JSON.stringify({ gateway: "no_stop", model: req.model }));
       return stop !== null ? "ok" : "unknown";
-    } catch {
+    } catch (e) {
+      if (!abort.signal.aborted) console.warn(JSON.stringify({ gateway: "read_failed", model: req.model, error: e instanceof Error ? e.name : "unknown" }));
       return abort.signal.aborted ? "cancelled" : "unknown";
     }
   };

@@ -651,6 +651,13 @@ describe("the Responses API", () => {
     if ("error" in without || "error" in ok) throw new Error("bad");
     expect(inputBound(ok)).toBe(inputBound(without) + ENC.length);
   });
+  it("the hold counts the AI company's own tool instructions", () => {
+    const c = respConfig();
+    const plain = parseRequest({ ...respAsk, model: "claude-x" }, c);
+    const tools = parseRequest({ ...respAsk, model: "claude-x", tools: TOOLS }, c);
+    if ("error" in plain || "error" in tools) throw new Error("bad");
+    expect(inputBound(tools) - inputBound(plain)).toBe(1000 + new TextEncoder().encode(JSON.stringify(tools.tools)).length - 2);
+  });
   it("too much reasoning handed back in all is refused as too long", () => {
     const big = "A".repeat(1_000_001);
     const msgs: unknown[] = [{ role: "user", content: "a" }];
