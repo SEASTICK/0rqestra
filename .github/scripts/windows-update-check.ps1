@@ -33,7 +33,9 @@ function Installs {
 }
 
 function Packed([string]$folder) {
-  $text = [IO.File]::ReadAllText((Join-Path $folder "resources\app.asar"), [Text.Encoding]::GetEncoding(28591))
+  # While an installer replaces the files, app.asar can be missing or locked for a moment.
+  $text = ""
+  try { $text = [IO.File]::ReadAllText((Join-Path $folder "resources\app.asar"), [Text.Encoding]::GetEncoding(28591)) } catch { $text = "" }
   $pick = { param($pattern) $m = [regex]::Match($text, $pattern); if ($m.Success) { $m.Groups[1].Value } else { "" } }
   [pscustomobject]@{
     Flavor = (& $pick '"flavor":\s*"(\w+)"')
@@ -120,7 +122,8 @@ function Update-InApp([string]$flavor, [int]$port, [string]$expected) {
   $deadline = (Get-Date).AddMinutes(6)
   $now = $null
   while ((Get-Date) -lt $deadline) {
-    $now = Find-Install $flavor
+    $found = Find-Install $flavor
+    if ($found) { $now = $found }
     if ($now -and $now.Version -ne $before -and (Running $i.Folder).Count -gt 0) { break }
     Start-Sleep -Seconds 3
   }
