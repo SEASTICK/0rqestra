@@ -229,6 +229,9 @@ describe("desktop Live Sync client with the Live Event Server", () => {
   it("verifies the session again: an expired session is closed and refused until a fresh one reconnects", async () => {
     // The app cannot renew for 1.8 s (for example offline from Supabase): it keeps handing over the
     // same token, which expires after one second. Then renewal works again.
+    // A token's expiry is in whole seconds, so one minted late in a second can expire within milliseconds, before the
+    // first connection is live (it then never closes at expiry). Mint it just after a second starts.
+    await new Promise((r) => setTimeout(r, 1000 - (Date.now() % 1000) + 10));
     const start = Date.now();
     const stale = supa.token(BOB, 1);
     const bob = client(BOB, server.port, { tokenFor: () => (Date.now() - start < 1800 ? stale : supa.token(BOB, 3600)) });

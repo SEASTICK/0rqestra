@@ -5,6 +5,7 @@ import { readableFile } from "../pdf/pdf-text";
 import { markdownToDocx } from "../docs/docx";
 import type { AdapterSet } from "../providers/types";
 import type { Plan } from "./plan";
+import type { IntelligentRouter } from "../intelligent-routing";
 import type { TeamEvent } from "./runner";
 import { TeamService } from "./team-service";
 
@@ -35,6 +36,7 @@ export function registerTeamIpc(
   teamNow?: (projectId: string) => string | null,
   // Stop pressed while a start still waits for coordination (Live Sync phase 3).
   cancelGate?: (runId: string) => void,
+  router?: IntelligentRouter,
 ): void {
   const base = () => app.getPath("userData");
   const cwd = () => {
@@ -43,7 +45,7 @@ export function registerTeamIpc(
     return dir;
   };
   // Team runs and direct requests write to the project's staging folder (workspace/resolver.ts, "team-run").
-  const service = new TeamService(adapters, (projectId) => workspaceDir(base(), projectId, "team-run"), cwd, observe, teamNow, new CheckpointStore(path.join(base(), "team-checkpoints")), new ProjectDecisions(path.join(base(), "team-decisions")));
+  const service = new TeamService(adapters, (projectId) => workspaceDir(base(), projectId, "team-run"), cwd, observe, teamNow, new CheckpointStore(path.join(base(), "team-checkpoints")), new ProjectDecisions(path.join(base(), "team-decisions")), router);
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
   };

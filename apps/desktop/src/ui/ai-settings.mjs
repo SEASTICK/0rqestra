@@ -9,12 +9,18 @@ export const ROUTING_MODES = [
   { id: 'performance', name: 'Performance', text: 'The strongest model for every task that writes or decides. Uses your limits faster.' },
 ];
 export const DEFAULT_AI_SETTINGS = { off: [], mode: 'balanced' };
+// Commercial plans use automatic routing; no pricing, credit allowance or capacity is activated here.
+export const CUSTOMER_PLAN_PREVIEW = [
+  { id: 'free', name: 'Free', subtitle: 'Discover Orqestra', features: ['Automatic AI routing', 'Basic AI allowance', 'Shared projects', 'Limited agent capacity'] },
+  { id: 'plus', name: 'Plus', subtitle: 'For everyday work', features: ['Everything in Free', 'More AI credits', 'Larger agent teams', 'Higher usage limits'] },
+  { id: 'pro', name: 'Pro', subtitle: 'For ambitious projects', features: ['Everything in Plus', 'Much more AI usage', 'Larger autonomous projects', 'Higher parallel capacity'] },
+];
 const TOOLS = ['claude', 'codex', 'gemini', 'copilot', 'kimi'];
 
 export function cleanAISettings(raw) {
   const v = raw && typeof raw === 'object' ? raw : {};
   const off = Array.isArray(v.off) ? [...new Set(v.off.filter((t) => TOOLS.includes(t)))] : [];
-  const mode = ROUTING_MODES.some((m) => m.id === v.mode) ? v.mode : DEFAULT_AI_SETTINGS.mode;
+  const mode = v.mode === 'automatic' || ROUTING_MODES.some((m) => m.id === v.mode) ? v.mode : DEFAULT_AI_SETTINGS.mode;
   return { off, mode };
 }
 
@@ -40,7 +46,7 @@ export function usageSummary(projects, at = Date.now()) {
   const inMonth = (t) => typeof t === 'number' && t >= from && t < to;
   const byTool = new Map();
   const byProject = [];
-  let calls = 0, inputTokens = 0, outputTokens = 0, unreported = 0, teamCalls = 0, chatCalls = 0;
+  let calls = 0, inputTokens = 0, outputTokens = 0, unreported = 0, teamCalls = 0, chatCalls = 0, chargedMicros = 0, charged = 0;
   const add = (tool, entry, kind) => {
     const key = String(tool || 'unknown');
     const row = byTool.get(key) || { tool: key, calls: 0, inputTokens: 0, outputTokens: 0 };
@@ -51,6 +57,8 @@ export function usageSummary(projects, at = Date.now()) {
       row.inputTokens += entry.inputTokens; row.outputTokens += entry.outputTokens;
       inputTokens += entry.inputTokens; outputTokens += entry.outputTokens;
     } else unreported += 1;
+    // What Orqestra AI charged for it, as its server reported it on the answer (never estimated here).
+    if (typeof entry?.chargedMicros === 'number' && Number.isFinite(entry.chargedMicros) && entry.chargedMicros >= 0) { chargedMicros += entry.chargedMicros; charged += 1; }
     byTool.set(key, row);
   };
   for (const p of projects || []) {
@@ -65,7 +73,7 @@ export function usageSummary(projects, at = Date.now()) {
     if (calls > before) byProject.push({ id: p.id, name: p.name, calls: calls - before });
   }
   const tools = [...byTool.values()].sort((a, b) => b.calls - a.calls).map((r) => ({ ...r, share: calls ? r.calls / calls : 0 }));
-  return { from, calls, teamCalls, chatCalls, inputTokens, outputTokens, unreported, tools, projects: byProject.sort((a, b) => b.calls - a.calls) };
+  return { from, calls, teamCalls, chatCalls, inputTokens, outputTokens, unreported, chargedMicros, charged, tools, projects: byProject.sort((a, b) => b.calls - a.calls) };
 }
 
 // Money from Orqestra AI is counted in micro-dollars (0.000001 USD). Shown in dollars, never rounded down to nothing.
@@ -75,7 +83,7 @@ export function dollars(micros) {
   return `$${(m / 1_000_000).toFixed(2)}`;
 }
 
-const PLAN_NAMES = { free: 'Free', pro: 'Pro', team: 'Team' };
+const PLAN_NAMES = { free: 'Free', plus: 'Plus', pro: 'Pro', team: 'Team' };
 
 const AI_STATES = {
   off: { pill: 'Not on yet', tone: 'is-off', text: 'Built-in AI without your own account: Orqestra sends the work through its own server and counts it against your plan\'s credits. It is part of the customer app Orqestra.' },
@@ -101,10 +109,11 @@ export function orqestraAIView(answer) {
     left: dollars(b.balanceMicros),
     of: dollars(b.planMicros),
     used: dollars(b.spentMicros),
+    periodStart: typeof b.periodStart === 'string' ? b.periodStart : null,
     share: b.planMicros > 0 ? Math.max(0, Math.min(1, b.balanceMicros / b.planMicros)) : 0,
     budget: b.budgetMicros === null || b.budgetMicros === undefined ? null : dollars(b.budgetMicros),
     test: b.paymentsMode !== 'live',
-    models: (b.models || []).map((m) => ({ model: m.model, requests: m.requests, charged: dollars(m.chargedMicros) })),
+    models: (b.models || []).map((m) => ({ provider: m.provider || '', model: m.model, requests: m.requests, inputTokens: m.inputTokens || 0, outputTokens: m.outputTokens || 0, charged: dollars(m.chargedMicros) })),
   };
   return { ...base, state, models, credits };
 }

@@ -8,7 +8,7 @@ import React, { useEffect, useRef, useState } from 'react';
 const api = () => window.orqestra?.updates;
 
 export function useUpdates() {
-  const [state, setState] = useState({ enabled: false, snapshot: null, notice: null, prompt: false });
+  const [state, setState] = useState({ enabled: false, snapshot: null, notice: null, prompt: false, automatic: true });
   const [open, setOpen] = useState(false);
   useEffect(() => {
     const updates = api();
@@ -19,6 +19,8 @@ export function useUpdates() {
       setState((current) => ({
         enabled: message.enabled ?? current.enabled,
         snapshot: message.snapshot ?? current.snapshot,
+        automatic: typeof message.automatic === 'boolean' ? message.automatic : current.automatic,
+        reason: message.reason ?? current.reason ?? null,
         // A new notice replaces the old one; a plain state message keeps it.
         notice: message.notice ?? (message.open ? null : current.notice),
         prompt: message.prompt ?? (message.notice || message.open ? false : current.prompt),
@@ -33,6 +35,13 @@ export function useUpdates() {
   const check = () => {
     api()?.check().catch(() => undefined);
   };
+  // Automatic updates on or off. Shown at once; the main process confirms (or the switch goes back with a notice).
+  const setAutomatic = (on) => {
+    setState((current) => ({ ...current, automatic: on }));
+    api()?.setAutomatic?.(on).then((saved) => {
+      if (saved === false) setState((current) => ({ ...current, automatic: !on }));
+    }).catch(() => setState((current) => ({ ...current, automatic: !on })));
+  };
   const respond = (choice) => {
     setState((current) => ({ ...current, prompt: false, notice: null }));
     if (choice === 'later') setOpen(false);
@@ -42,7 +51,7 @@ export function useUpdates() {
     if (state.prompt) respond('later');
     else setOpen(false);
   };
-  return { ...state, open, check, respond, close };
+  return { ...state, open, check, respond, close, setAutomatic };
 }
 
 export function UpdateDialog({ updates, Icon }) {
@@ -59,7 +68,8 @@ export function UpdateDialog({ updates, Icon }) {
   useEffect(() => {
     if (!open || installing) return undefined;
     const onKey = (event) => {
-      if (event.key === 'Escape') updates.close();
+      // Only this dialog closes: Settings under it (listening on window) stays open.
+      if (event.key === 'Escape') { event.stopPropagation(); updates.close(); }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -71,14 +81,15 @@ export function UpdateDialog({ updates, Icon }) {
   let title = 'Updates';
   let body = '';
   if (notice) {
-    title = notice.kind === 'error' ? 'Update not installed' : 'Updates';
+    // A check that failed before any new version was found is not an update that failed to install.
+    title = notice.kind !== 'error' ? 'Updates' : version ? 'Update not installed' : 'Update check failed';
     body = notice.message;
   } else if (installing) {
     title = `Installing v${version}`;
-    body = 'Your projects are saved. 0rqestra closes, installs the update, and starts again.';
+    body = 'Your projects are saved. The app closes, installs the update, and starts again.';
   } else if (ready && version) {
     title = `A new version is available: v${version}`;
-    body = `You are running v${snapshot.currentVersion}. The update is downloaded and verified. 0rqestra restarts when you install it.`;
+    body = `You are running v${snapshot.currentVersion}. The update is downloaded and verified. The app restarts when you install it.`;
   } else if (status === 'downloading') {
     title = version ? `Downloading v${version}` : 'Downloading the update';
     body = 'The update downloads in the background. You can keep working.';

@@ -7,6 +7,7 @@ import { resolveHandoff, type ResolvedHandoff, type TaskOutput } from "./handoff
 import { followUpPrompt, needKey, parseAnswer, researchedFiles, resolveNeed } from "./context-request";
 import { completeBrief, parseBrief, parseNeeds, type ContextNeed, type ReturnBrief } from "./return-brief";
 import { routeModel, routingNeed, type RoutingMode, type ToolModel } from "./routing";
+import { IntelligentRouter, modelTier, type RoutingCandidate, type RoutingOutcome, type RoutingTask } from "../intelligent-routing";
 import { UsageLedger, type CallKind, type UsageEntry, type UsageTotals } from "./usage-ledger";
 import { AgentLocks, capabilitiesOf, missingText, permissionsOf, qualified, qualifies, taskNeeds, type Capability, type TaskNeeds } from "./assignment";
 import { outputProblems, unifiedDiff } from "./diff";
@@ -157,6 +158,7 @@ export interface RunOptions {
   // AI & Billing: how a model is chosen per request (routing.ts), from the models each AI offers. Absent: defaults.
   routing?: RoutingMode;
   toolModels?: Partial<Record<string, ToolModel[]>>;
+  router?: IntelligentRouter;
   // The team as it is now (the window sends changes during a run): a queued task is checked against it again right
   // before it starts, so a permission taken away while it waited counts (phase 3).
   agentsNow?: () => TeamAgent[];
@@ -316,6 +318,7 @@ export class TeamRun {
   private slowCalls = 0;
   private readonly blockedChecks = new Map<string, string[]>();
   private readonly stats: ParallelStats = { peakTasks: 0, providerWaits: 0, providerWaitMs: 0, claimWaits: 0, clashes: 0, rebased: 0, contextReused: 0, contextDropped: 0, integrationRedos: 0 };
+  private readonly pendingRoutingOutcomes = new Map<string, RoutingOutcome[]>();
 
   constructor(options: RunOptions) {
     // Strict Manager role (manager-role.ts): the Manager is never a worker, reviewer or backup, also when an agent
@@ -663,10 +666,14 @@ The user answered: ${q.answer}`);
     let model = managerChose ? meta.model! : agent.model;
     let effort = agent.effort;
     // Routing fills in where the agent runs on its AI's default model (a model set by the person always wins).
-    const task = this.o.routing && !managerChose && (!agent.model || agent.model === "default") ? this.o.plan.tasks.find((t) => t.id === meta.taskId) : undefined;
+    const planTask = this.o.plan.tasks.find((t) => t.id === meta.taskId);
+    const task = this.o.routing && !managerChose && (!agent.model || agent.model === "default") ? planTask : undefined;
     if (task && this.o.routing) {
       const offered = this.o.toolModels?.[agent.tool] ?? [];
-      const routed = routeModel(routingNeed(this.o.routing, task, meta.kind), offered);
+      const retryLevel = Math.max(0, meta.attempt - 1);
+      const need = routingNeed(this.o.routing, task, meta.kind, retryLevel);
+      const routeSignals: RoutingTask = { surface: "team", text: [task.title, task.goal, ...task.deliverables, ...(task.handoff?.acceptance ?? []), task.handoff?.verify].filter(Boolean).join("\n"), role: task.role, deliverables: task.deliverables.length, dependencies: task.dependsOn.length, acceptanceChecks: task.handoff?.acceptance.length ?? 0, review: meta.kind === "review" || Boolean(task.review?.length), discovery: Boolean(task.discovery), panel: Boolean(task.panel), requiredAbilities: task.requires ?? [], retryLevel };
+      const routed = routeModel(need, offered, this.o.router, this.o.routing === "automatic" ? routeSignals : undefined, agent.tool);
       if (routed.model) {
         model = routed.model;
         const efforts = offered.find((m) => m.id === routed.model)?.efforts ?? [];
@@ -678,6 +685,7 @@ The user answered: ${q.answer}`);
     let last: ChatEvent | null = null;
     let text = "";
     let sentAt = 0;
+    const startedAt = Date.now();
     const output = (done: boolean, failed?: string) => this.o.emit({ type: "output", taskId: meta.taskId, agentId: agent.id, tool: agent.tool, kind: meta.kind === "review" ? "review" : "work", attempt: meta.attempt, done,
       text: done ? text.slice(0, OUTPUT_CHARS) : text.slice(-OUTPUT_CHARS), ...(failed ? { failed: failed.slice(0, 500) } : {}) });
     // At once, so the window shows the agent as thinking from the moment it got the task.
@@ -716,6 +724,18 @@ The user answered: ${q.answer}`);
       const timing = { queueMs: queueMs ?? 0, firstOutputMs: firstOutputMs ?? (last?.type === "completed" ? Date.now() - sentAtMs : null), durationMs: Date.now() - sentAtMs };
       const entry = this.ledger.record(seq, { ...rest, agentId: agent.id, agentName: agent.name, role: agent.role, tool: agent.tool, model, outcome, promptChars: prompt.length, ...(sections ? { sections } : {}), timing }, usage);
       if (entry) this.o.emit({ type: "usage", entry });
+      try {
+        const routingOutcome: RoutingOutcome = {
+          provider: agent.tool, model: model ?? "default",
+          task: { surface: "team", text: planTask ? [planTask.title, planTask.goal, ...planTask.deliverables, ...(planTask.handoff?.acceptance ?? []), planTask.handoff?.verify].filter(Boolean).join("\n") : prompt, ...(planTask ? { role: planTask.role, deliverables: planTask.deliverables.length, dependencies: planTask.dependsOn.length } : {}), acceptanceChecks: planTask?.handoff?.acceptance.length ?? 0, review: meta.kind === "review" || Boolean(planTask?.review?.length), discovery: Boolean(planTask?.discovery), panel: Boolean(planTask?.panel), retryLevel: Math.max(0, meta.attempt - 1) },
+          // A provider error or a stop is a technical failure, not a verdict on quality.
+          passed: outcome === "completed", verified: null, retryCount: Math.max(0, meta.attempt - 1), costMicros: usage?.chargedMicros ?? null, elapsedMs: Date.now() - startedAt,
+        };
+        if (this.o.router && meta.kind === "worker" && outcome === "completed") {
+          const key = `${meta.taskId}:${meta.attempt}`;
+          this.pendingRoutingOutcomes.set(key, [...(this.pendingRoutingOutcomes.get(key) ?? []), routingOutcome]);
+        } else this.o.router?.record(routingOutcome);
+      } catch { /* routing telemetry must never affect a run */ }
     }
     if (last?.type === "completed") text = last.text || text;
     output(true, last?.type === "failed" ? last.message : last?.type === "completed" ? undefined : this.stopped || last?.type === "cancelled" ? "Stopped." : "No answer.");
@@ -723,6 +743,17 @@ The user answered: ${q.answer}`);
     if (last?.type === "failed") throw new ProviderFailure(`${agent.name}: ${last.message}`, last.reason, agent.tool, agent.id, agent.name, model, last.resetsAt ?? null);
     if (last?.type !== "completed") throw new Error(`${agent.name} gave no answer.`);
     return last.text;
+  }
+
+  // A worker's answer came back (technical success); what the checks and reviewers then said is its verified quality:
+  // true approved, false rejected, null not checked.
+  private finishWorkerRouting(taskId: string, attempt: number, verified: boolean | null): void {
+    const key = `${taskId}:${attempt}`;
+    const pending = this.pendingRoutingOutcomes.get(key) ?? [];
+    this.pendingRoutingOutcomes.delete(key);
+    for (const outcome of pending) {
+      try { this.o.router?.record({ ...outcome, passed: true, verified }); } catch { /* best-effort telemetry */ }
+    }
   }
 
   // The team as it is now, never with the Manager (phase 2) and never anyone else after a change (phase 3).
@@ -906,7 +937,7 @@ The user answered: ${q.answer}`);
         }
         next = replacement!;
       }
-      const worker = this.seat(await this.hold(task, next, attempt), attempt > 1 && lastTool ? [lastTool] : []);
+      const worker = this.seat(await this.hold(task, next, attempt), attempt > 1 && lastTool ? [lastTool] : [], task, attempt);
       lastTool = worker.tool;
       this.toolNow.set(task.id, worker.tool);
       this.workingOn.set(task.id, worker.id);
@@ -988,6 +1019,7 @@ The user answered: ${q.answer}`);
       }
       const needs = parseNeeds(text);
       if (needs.length) {
+        this.finishWorkerRouting(task.id, attempt, null);
         rounds += 1;
         const blocker = await this.answerNeeds(task, worker, needs, asked, resolved, rounds);
         if (blocker === USER_INPUT) {
@@ -1026,6 +1058,7 @@ The user answered: ${q.answer}`);
       const delivery = [...patched.problems, ...deliveryProblems(task, files)];
       // A direct request answered without files: nothing to write or review.
       if (!delivery.length && task.open && !files.length) {
+        this.finishWorkerRouting(task.id, attempt, null);
         this.set(task, "done", worker.id, attempt, "Answered without changing files.");
         return;
       }
@@ -1034,6 +1067,7 @@ The user answered: ${q.answer}`);
         : files.map((f) => ({ path: [...task.deliverables, ...(task.extra ?? [])].find((d) => d.toLowerCase() === f.path.replace(/\\/g, "/").toLowerCase())!, content: f.content }));
       const invalid = delivery.length ? [] : outputProblems(outgoing);
       if (delivery.length || invalid.length) {
+        this.finishWorkerRouting(task.id, attempt, false);
         problems = [...delivery, ...invalid];
         this.failedChecks.set(task.id, problems.map((p) => `The app's delivery check: ${p}`));
         lastReason = { kind: "review_rejected", title: "The delivered files did not pass the app's checks.", detail: problems.join(" "), findings: problems, reviewer: "The app's checks", agentId: worker.id, agentName: worker.name };
@@ -1048,6 +1082,7 @@ The user answered: ${q.answer}`);
           await this.o.writeGuard.authorize(outgoing.map((f) => f.path), task.id);
         } catch (error) {
           if (error instanceof Stopped) throw error;
+          this.finishWorkerRouting(task.id, attempt, null);
           // A teammate's reservation (or lost coordination): nothing is written; the answer is kept for a retry.
           const conflicts = ((error as { conflicts?: ReservationConflict[] }).conflicts ?? []);
           this.carry.set(task.id, { problems: [], files: outgoing });
@@ -1105,6 +1140,7 @@ The user answered: ${q.answer}`);
       }
       if (changedReads.length && !changed.length) changed = changedReads;
       if (changed.length) {
+        this.finishWorkerRouting(task.id, attempt, null);
         // Routine (phase 5): the task is redone on the current files as its next attempt, with the handoff read again;
         // the answer based on the old version is not used. Only when no attempt is left does it wait for the person.
         this.seen.set(task.id, fileVersions(workspace, task.open ? listFiles(workspace) : [...task.deliverables, ...(task.extra ?? [])]));
@@ -1172,6 +1208,7 @@ The user answered: ${q.answer}`);
       // Phase 7.1: an earlier approval never carries over to new code; this version is reviewed again.
       this.approvedBy.delete(task.id);
       if (!panel.length) {
+        this.finishWorkerRouting(task.id, attempt, null);
         this.keepBrief(task, brief);
         this.set(task, "unverified", worker.id, attempt, chosen.missing.length ? `No agent in the team can do the ${chosen.missing.join(" and ")} this task needs, so it was not checked.` : "No reviewer in the tree, so this was not checked.");
         return;
@@ -1215,7 +1252,7 @@ The user answered: ${q.answer}`);
           }
           if (this.stopped || !id) { if (id) this.locks.release(id, owner); throw new Stopped(); }
           const base = options.find((o) => o.id === id) ?? planned;
-          reviewer = task.panel ? base : this.seat(base, [worker.tool]);
+          reviewer = task.panel ? base : this.seat(base, [worker.tool], task, attempt);
           // A review that waited in the queue is active now: the card shows who reviews, without the queue note.
           if (!("now" in got) && panel.length === 1) this.set(task, "reviewing", base.id, attempt);
           this.reviewersSeen.add(base.id);
@@ -1247,6 +1284,7 @@ The user answered: ${q.answer}`);
       if (budget) throw budget.error!;
       const answered = results.filter((r) => r.review);
       if (!answered.length) {
+        this.finishWorkerRouting(task.id, attempt, null);
         problems = results.map((r) => `${r.reviewer.name}: ${r.error?.message ?? "no review"}`);
         continue;
       }
@@ -1268,6 +1306,7 @@ The user answered: ${q.answer}`);
       }
       // Approved when every reviewer that answered approves.
       if (approvedBy.length === answered.length) {
+        this.finishWorkerRouting(task.id, attempt, true);
         const names = approvedBy.map((r) => r.name).join(", ");
         const missed = results.filter((r) => !r.review).map((r) => `${r.reviewer.name} (${r.error?.message ?? "no answer"})`);
         const reviewed = { ...brief, verified: [{ text: `Reviewed and approved by ${approvedBy.map((r) => `${r.name} (${r.role})`).join(", ")}.`, source: "runner" as const }, ...brief.verified] };
@@ -1291,6 +1330,7 @@ The user answered: ${q.answer}`);
         return;
       }
       const against = answered.filter((r) => !r.review!.approved);
+      this.finishWorkerRouting(task.id, attempt, false);
       problems = against.flatMap((r) => (r.review!.problems.length ? r.review!.problems : ["Not approved."]).map((p) => (panel.length > 1 ? `${r.reviewer.name}: ${p}` : p)));
       this.rejected.set(task.id, problems);
       this.reviewNotes.set(task.id, [...(this.reviewNotes.get(task.id) ?? []), ...problems.map((p) => `Attempt ${attempt} (${against.map((r) => r.reviewer.name).join(", ")}): ${p}`)].slice(-12));
@@ -1504,8 +1544,26 @@ The user answered: ${q.answer}`);
   }
 
   // The AI an agent works on for this request (see RunOptions.pool).
-  private seat(agent: TeamAgent, avoid: string[] = []): TeamAgent {
+  private seat(agent: TeamAgent, avoid: string[] = [], task?: PlanTask, attempt = 1): TeamAgent {
     if (!this.pooled(agent)) return agent;
+    if (this.o.routing === "automatic" && task && this.o.router) {
+      const left = this.o.usageLeft?.() ?? {};
+      const candidates = (this.o.pool ?? []).filter((tool) => !avoid.includes(tool) && !this.exhausted.has(tool as ToolId) && !this.out.has(tool)).flatMap((tool) => {
+        const models = this.o.toolModels?.[tool] ?? [];
+        const available = models.filter((model) => model.id !== "auto" && model.id !== "default");
+        const strengths: NonNullable<RoutingCandidate["strengths"]> = tool === "codex" ? ["code", "test", "security", "data"] : tool === "claude" ? ["chat", "writing", "research", "design", "security"] : tool === "gemini" ? ["chat", "research"] : ["chat"];
+        return (available.length ? available : [{ id: "default", efforts: [] }]).map((model) => ({
+          provider: tool, model: model.id, efforts: model.efforts, tier: model.id === "default" ? "standard" as const : modelTier(model.id),
+          quotaRemaining: left[tool as ProviderId] ?? null,
+          activeRequests: this.load.get(tool) ?? 0,
+          requestsUsed: this.used.get(tool) ?? 0,
+          strengths,
+        }));
+      });
+      const need = routingNeed("automatic", task, "worker", Math.max(0, attempt - 1));
+      const choice = this.o.router.choose({ surface: "team", text: [task.title, task.goal, ...task.deliverables].join("\n"), deliverables: task.deliverables.length, dependencies: task.dependsOn.length, acceptanceChecks: task.handoff?.acceptance.length ?? 0, review: Boolean(task.review?.length), discovery: Boolean(task.discovery), panel: Boolean(task.panel), retryLevel: Math.max(0, attempt - 1), explicitNeed: need }, candidates, { avoid });
+      if (choice) return { ...agent, tool: choice.provider as ToolId, model: choice.model === "default" ? null : choice.model, effort: choice.effort, models: [], ready: true };
+    }
     const tool = pickAI(this.o.pool!, { preferred: agent.tool, avoid, load: this.load, used: this.used, unavailable: (t) => this.exhausted.has(t as ToolId) || this.out.has(t) });
     if (!tool || tool === agent.tool) return agent;
     // Another AI: its own default model and effort (the agent's are for its own AI).

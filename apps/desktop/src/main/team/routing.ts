@@ -1,49 +1,55 @@
-// Routing (AI & Billing, "How Orqestra chooses a model"): which of an AI's models, and how much thinking, a team
-// request gets. Economy keeps light work on light models, Performance puts the strongest model on everything that
-// writes or decides, Balanced sits between: a strong model for hard work (code, debugging, security) and a light one
-// for simple work (text, research). A model the Manager chose for a task, or one the person set on the agent, always
-// wins; routing only fills in where the agent runs on its AI's default. Pure, so it is unit-tested.
-
+import { IntelligentRouter, modelTier, type RoutingNeed, type RoutingTask } from "../intelligent-routing";
 import type { PlanTask } from "./plan";
 import type { CallKind } from "./usage-ledger";
 
-export type RoutingMode = "economy" | "balanced" | "performance";
-export const ROUTING_MODES: RoutingMode[] = ["economy", "balanced", "performance"];
+export type RoutingMode = "automatic" | "economy" | "balanced" | "performance";
+export const ROUTING_MODES: RoutingMode[] = ["automatic", "economy", "balanced", "performance"];
 export const isRoutingMode = (v: unknown): v is RoutingMode => ROUTING_MODES.includes(v as RoutingMode);
+type RoutingTaskShape = Pick<PlanTask, "role"> & Partial<Pick<PlanTask, "discovery" | "panel" | "title" | "goal" | "deliverables" | "dependsOn" | "requires" | "review" | "handoff">>;
 
-// One model an AI offers, with its thinking levels (Codex: low, medium, high, ...).
+// Models offered by one connected subscription provider.
 export interface ToolModel { id: string; efforts: string[] }
+export type Need = RoutingNeed;
+export { modelTier };
 
-type Need = "light" | "standard" | "strong";
+const shared = new IntelligentRouter();
 
-// Whole words only: "gemini" is not "mini".
-const word = (names: string) => new RegExp(`(?:^|[^a-z])(?:${names})(?:[^a-z]|$)`, "i");
-const LIGHT = word("haiku|mini|nano|flash|lite|small|spark");
-const STRONG = word("opus|pro|ultra|max|large");
+function taskSignals(task: RoutingTaskShape, kind: CallKind, retryLevel = 0): RoutingTask {
+  return {
+    surface: "team",
+    text: [task.title, task.goal, ...(task.deliverables ?? []), ...(task.handoff?.acceptance ?? []), task.handoff?.verify].filter(Boolean).join("\n"),
+    role: task.role,
+    ...(task.deliverables ? { deliverables: task.deliverables.length } : {}),
+    ...(task.dependsOn ? { dependencies: task.dependsOn.length } : {}),
+    acceptanceChecks: task.handoff?.acceptance?.length ?? 0,
+    review: kind === "review" || Boolean(task.review?.length),
+    discovery: Boolean(task.discovery),
+    panel: Boolean(task.panel),
+    requiredAbilities: task.requires ?? [],
+    retryLevel,
+  };
+}
+
+// Used only by the legacy, manually selected Dev modes. Automatic routing never uses role labels as complexity.
 const HARD_ROLES = new Set(["Builder", "Debugger", "Architect", "Security Reviewer", "Code Reviewer"]);
+export const isHardTask = (task: RoutingTaskShape): boolean => HARD_ROLES.has(task.role) || Boolean(task.discovery) || Boolean(task.panel);
 
-export const modelTier = (id: string): Need => (LIGHT.test(id) ? "light" : STRONG.test(id) ? "strong" : "standard");
-
-// Hard work: code, debugging, security, the architecture, reading the repository, or a text several AIs must agree on.
-export const isHardTask = (task: Pick<PlanTask, "role"> & Partial<Pick<PlanTask, "discovery" | "panel">>): boolean =>
-  HARD_ROLES.has(task.role) || Boolean(task.discovery) || Boolean(task.panel);
-
-export function routingNeed(mode: RoutingMode, task: Parameters<typeof isHardTask>[0], kind: CallKind): Need {
+export function routingNeed(mode: RoutingMode, task: RoutingTaskShape, kind: CallKind, retryLevel = 0): Need {
+  if (mode === "automatic") return shared.assess(taskSignals(task, kind, retryLevel)).need;
   const hard = isHardTask(task);
   if (mode === "performance") return "strong";
   if (mode === "economy") return kind === "review" ? "light" : hard ? "standard" : "light";
-  // Balanced: hard work and its review strong, simple work light, a simple task's review on the default.
   return hard ? "strong" : kind === "review" ? "standard" : "light";
 }
 
-const pickEffort = (efforts: string[], want: string[]): string | null => want.find((e) => efforts.includes(e)) ?? null;
-
-// The model and thinking level for one request, or nulls to keep the AI's default.
-export function routeModel(need: Need, models: ToolModel[]): { model: string | null; effort: string | null } {
-  if (need === "standard" || !models.length) return { model: null, effort: null };
-  const choices = models.filter((m) => m.id !== "default" && m.id !== "auto");
-  const match = choices.find((m) => modelTier(m.id) === need) ?? null;
-  const efforts = match?.efforts ?? models.find((m) => m.id === "default")?.efforts ?? [];
-  const effort = need === "strong" ? pickEffort(efforts, ["high", "xhigh"]) : pickEffort(efforts, ["low", "minimal"]);
-  return { model: match?.id ?? null, effort };
+// Fixed modes remain available in the Dev app. Automatic routing can also rank standard-tier models
+// against task signals; legacy modes preserve their previous default-model behavior for standard work.
+export function routeModel(need: Need, models: ToolModel[], router: IntelligentRouter = shared, task?: RoutingTask, provider = "team"): { model: string | null; effort: string | null } {
+  if ((!task && need === "standard") || !models.length) return { model: null, effort: null };
+  const choices = models.filter((m) => m.id !== "default" && m.id !== "auto" && (task ? true : modelTier(m.id) === need));
+  if (!choices.length) return { model: null, effort: null };
+  const routingTask: RoutingTask = { ...(task ?? { surface: "team" as const }), explicitNeed: need };
+  const choice = router.choose(routingTask, choices.map((m) => ({ provider, model: m.id, efforts: m.efforts, tier: modelTier(m.id) })));
+  const picked = choices.find((m) => m.id === choice?.model);
+  return picked ? { model: picked.id, effort: choice?.effort ?? null } : { model: null, effort: null };
 }

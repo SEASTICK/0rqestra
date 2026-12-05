@@ -37,10 +37,11 @@ engine's steps the same way ("Wrote `src/app.js` · Builder 1"), and the app add
 
 ## A run
 
-1. **The lead** (on the strongest model with tools, or the model the person chose) looks at the folder and plans.
+1. **The lead** (on the cheapest model expected to be good enough for the task, or the model the person chose; see
+   [routing.md](routing.md)) looks at the folder and plans.
 2. For a small change it works itself. For larger work it **delegates** subtasks, each with clear instructions and
-   its own files or folders (its *area*). Independent subtasks run at the same time (at most 4 agents at once, 12 in
-   a run).
+   its own files or folders (its *area*). Independent subtasks run at the same time (at most 4 agents at once). The
+   number of agents follows the task's size (2, 5 or up to 12), and the last place is kept for a reviewer.
 3. It waits for the subtasks, puts the parts together, **runs the tests** and fixes what fails.
 4. It asks for a **review**: a reviewer on another model than the lead reads the files, runs the tests and approves
    or lists the problems. The lead fixes them and can ask again.
@@ -100,11 +101,14 @@ engine's steps the same way ("Wrote `src/app.js` · Builder 1"), and the app add
 
 ## Models
 
-The router (`router.ts`) chooses per agent among the models that **can use tools**: Orqestra AI lists what each model
-can do and costs (`GET /models`, `orqestra`). Hard work goes to a strong model, light work to a light, cheap one; the
-reviewer goes on another model than the lead. A model that takes a reasoning level gets high for strong work, medium
-for standard and low for light. For a person's own connection, its listed models are used, and the person's chosen
-model leads.
+The router (`router.ts`, on the shared router in `intelligent-routing.ts`) chooses per agent among the models that
+**can use tools**: Orqestra AI lists what each model can do, the reasoning levels it takes and what it costs
+(`GET /models`, `orqestra`). Each agent gets the cheapest model and level expected to be good enough. The level is
+sent as chosen (medium stays medium). The reviewer goes on another model than the agents that wrote the work. After a
+test fails following a change, the agent escalates to more reasoning or another model, the cheapest that is good
+enough. Encrypted reasoning goes back only to the model that wrote it. Details and real test results:
+[routing.md](routing.md). For a person's own connection, its listed models are used, and the person's chosen model
+leads.
 
 ## Limits and cost
 

@@ -12,6 +12,14 @@ describe("update config", () => {
     ).toEqual({ channel: "test", feedUrl: `${FEED}/test`, downloadBase: FEED, publicKey: "key" });
   });
 
+  it("accepts the customer app's own channel, only with its own feed", () => {
+    // What the release workflow builds into the customer app Orqestra (tools/releasing/prepare-release.mjs).
+    const commercial = { channel: "commercial", feedUrl: `${FEED}/commercial`, downloadBase: FEED, publicKey: "key" };
+    expect(parseUpdateConfig(JSON.stringify(commercial))).toEqual(commercial);
+    expect(parseUpdateConfig(JSON.stringify({ ...commercial, feedUrl: FEED }))).toBeNull();
+    expect(parseUpdateConfig(JSON.stringify({ channel: "stable", feedUrl: `${FEED}/commercial`, downloadBase: FEED, publicKey: "key" }))).toBeNull();
+  });
+
   it("rejects a bad channel, a non-HTTPS feed, and malformed input", () => {
     const ok = { channel: "stable", feedUrl: FEED, downloadBase: FEED, publicKey: "" };
     expect(parseUpdateConfig(JSON.stringify(ok))).not.toBeNull();

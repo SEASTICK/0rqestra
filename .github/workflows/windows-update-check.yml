@@ -1,0 +1,85 @@
+name: Windows in-app update check
+
+# Installs older released versions of Orqestra Dev and the customer app Orqestra on a clean Windows machine and lets
+# each update itself from its own real update feed, the way a person does: the app's own check at start offers the
+# new version, and Restart now is clicked in the window. Checks that the right channel is used, that data, settings
+# and projects are kept, that Settings -> Updates works, and that a failed check (feed blocked) says so clearly.
+# The feeds must already offer the expected versions. Costs nothing: no AI, nothing is published.
+on:
+  workflow_dispatch:
+    inputs:
+      dev_old:
+        description: "Orqestra Dev to install first (tag); it must be older than the stable feed's version"
+        default: "v0.1.49"
+      dev_expected:
+        description: "Optional: the version Orqestra Dev's feed must offer"
+        default: ""
+      com_old:
+        description: "Customer app to install first (tag, or run:<id>); it must be older than the /commercial feed's version"
+        default: "commercial-v0.1.52"
+      com_expected:
+        description: "Optional: the version the customer app's feed must offer"
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tools for the driver
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force probe | Out-Null
+          Set-Location probe
+          npm init -y | Out-Null
+          npm install --no-audit --no-fund playwright-core@1.49.1 | Out-Null
+      - name: Download installers
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEV_OLD: ${{ inputs.dev_old }}
+          COM_OLD: ${{ inputs.com_old }}
+        run: |
+          New-Item -ItemType Directory -Force dl | Out-Null
+          foreach ($pair in @(@("dev_old", $env:DEV_OLD), @("com_old", $env:COM_OLD))) {
+            $name = $pair[0]; $tag = $pair[1]
+            if ($tag -like "run:*") {
+              $run = $tag.Substring(4)
+              gh run download $run -R "${{ github.repository }}" -n desktop-windows-x64 -D "artifact-$name"
+              if ($LASTEXITCODE -ne 0) { throw "No Windows artifact in run $run" }
+              $exe = Get-ChildItem "artifact-$name" -Recurse -Filter *-setup.exe | Select-Object -First 1
+              if (-not $exe) { throw "No installer in run $run" }
+              Copy-Item $exe.FullName "dl/$name.exe"
+              Write-Host "$name = run $run ($($exe.Name))"
+              continue
+            }
+            $asset = gh api "repos/${{ github.repository }}/releases/tags/$tag" --jq '.assets[] | select(.name | endswith("-setup.exe")) | .browser_download_url'
+            if (-not $asset) { throw "No installer in $tag" }
+            Invoke-WebRequest -Uri $asset -OutFile "dl/$name.exe"
+            Write-Host "$name = $tag ($asset)"
+          }
+      - name: Update from inside the apps and check
+        shell: pwsh
+        env:
+          DEV_EXPECTED: ${{ inputs.dev_expected }}
+          COM_EXPECTED: ${{ inputs.com_expected }}
+        run: pwsh -File .github/scripts/windows-update-check.ps1 -Downloads dl -Probe probe -Shots shots -DevExpected "$env:DEV_EXPECTED" -ComExpected "$env:COM_EXPECTED"
+      - name: Report
+        if: always()
+        shell: pwsh
+        run: if (Test-Path report.md) { Get-Content report.md; Get-Content report.md | Out-File -Append $env:GITHUB_STEP_SUMMARY }
+      - name: Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: update-check-screenshots
+          path: shots
+          if-no-files-found: ignore

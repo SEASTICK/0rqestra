@@ -4,6 +4,7 @@ import { cleanError, MODEL_ID, promptFor, usageOf, type FetchLike } from "../con
 import { openAIClient } from "../tool-engine/clients";
 import { directWork } from "../tool-engine/direct";
 import { approve } from "../tool-engine/approvals";
+import { customerPlanId } from "./customer-plans";
 import { EventQueue, type ChatEvent, type ChatHandle, type ChatRequest, type ConnectionAdapters, type ConnectionId, type FailureReason, type ProviderAdapter, type ProviderStatus, type Usage } from "../providers/types";
 
 // Orqestra AI in the customer app: AI paid from the person's Orqestra credits, through Orqestra's gateway (the Edge
@@ -103,7 +104,9 @@ export function parseBilling(raw: unknown): AIBilling | null {
   const v = raw as Record<string, unknown>;
   if (typeof v.plan !== "string") return null;
   return {
-    plan: v.plan,
+    // Future plan ids are recognized by the desktop backend; unknown/legacy server values stay visible
+    // to the caller, but this layer still has no plan-change or payment operation.
+    plan: customerPlanId(v.plan) ?? v.plan,
     planMicros: n(v.plan_micros),
     balanceMicros: n(v.balance_micros),
     spentMicros: n(v.spent_micros),
@@ -170,13 +173,24 @@ export interface ModelAbilities {
   vision: boolean;
   pdf: boolean;
   reasoning: boolean;
+  // The reasoning levels it takes (low, medium, ...), as the gateway lists them; empty when it lists none.
+  efforts?: string[];
+  // Which provider API the gateway calls for it: "messages", "chat" or "responses".
+  api?: string;
 }
 const TEXT_ONLY: ModelAbilities = { tools: false, vision: false, pdf: false, reasoning: false };
+const EFFORT = /^[a-z]{2,12}$/;
 
 export function abilitiesOf(raw: unknown): ModelAbilities {
   const o = (raw ?? {}) as Record<string, unknown>;
-  return { tools: o.tools === true, vision: o.vision === true, pdf: o.pdf === true, reasoning: o.reasoning === true };
+  const reasoning = o.reasoning === true;
+  const efforts = reasoning && Array.isArray(o.efforts) ? [...new Set(o.efforts.filter((e): e is string => typeof e === "string" && EFFORT.test(e)))].slice(0, 10) : [];
+  const api = typeof o.api === "string" && ["messages", "chat", "responses"].includes(o.api) ? o.api : undefined;
+  return { tools: o.tools === true, vision: o.vision === true, pdf: o.pdf === true, reasoning, ...(efforts.length ? { efforts } : {}), ...(api ? { api } : {}) };
 }
+
+// The levels a model takes: its own list, or the three every reasoning model takes when the gateway lists none.
+export const effortsFor = (a: ModelAbilities): string[] => (a.reasoning ? (a.efforts?.length ? a.efforts : ["low", "medium", "high"]) : []);
 
 // A user message with its files in the OpenAI format. `prompt` already holds the text files (promptFor); pictures and
 // PDFs go along as inline data (the gateway never fetches links).
@@ -290,7 +304,13 @@ export class OrqestraAI {
       plan: "Orqestra AI, from your credits",
       // Ready to use: it is part of the person's Orqestra account and never billed outside it.
       subscription: ready,
-      models: this.models.map((id, i) => ({ id, label: id, efforts: [], isDefault: i === 0 })),
+      // Real levels, abilities and prices from the gateway, so automatic routing (chat-service.autoModelChoice) can
+      // choose the cheapest model expected to be good enough, and a manual choice offers only levels the model takes.
+      models: this.offered().map((m, i) => ({
+        id: m.id, label: m.id, efforts: effortsFor(m.abilities), isDefault: i === 0,
+        abilities: [...(m.abilities.tools ? ["tools"] : []), ...(m.abilities.vision ? ["vision"] : []), ...(m.abilities.pdf ? ["pdf"] : [])],
+        inputPrice: m.inputPrice, outputPrice: m.outputPrice,
+      })),
       limits: [],
       problem: PROBLEMS[this.state] || null,
       authMethod: "other",
@@ -374,12 +394,17 @@ export class OrqestraAI {
     const token = await this.deps.token();
     if (!token) return fail("not_signed_in", PROBLEMS.signed_out);
     if (this.state !== "ready") return fail(this.state === "signed_out" ? "not_signed_in" : "provider_error", PROBLEMS[this.state]);
-    const model = request.model && request.model !== "auto" && request.model !== "default" ? request.model : this.models[0]!;
+    // The chat routes "auto" before it gets here (chat-service.autoModelChoice); a caller that did not gets the first
+    // listed model that can take the attached files.
+    const needs = (a: ModelAbilities) => (!(request.attachments ?? []).some((f) => f.kind === "image") || a.vision) && (!(request.attachments ?? []).some((f) => f.kind === "pdf") || a.pdf);
+    const model = request.model && request.model !== "auto" && request.model !== "default" ? request.model : (this.models.find((id) => needs(this.abilitiesFor(id))) ?? this.models[0]!);
     if (!this.models.includes(model)) return fail("provider_error", REFUSALS.model_not_offered!.message);
     const files = request.attachments ?? [];
     const can = this.abilitiesFor(model);
     if (files.some((a) => a.kind === "image") && !can.vision) return fail("provider_error", REFUSALS.model_cannot_see!.message);
     if (files.some((a) => a.kind === "pdf") && !can.pdf) return fail("provider_error", REFUSALS.model_cannot_read_pdf!.message);
+    // The level chosen (by the router or the person) is sent as it is, and only when the model takes it.
+    const effort = request.effort && effortsFor(can).includes(request.effort) ? request.effort : null;
     let content: string | unknown[];
     try {
       content = messageContent(promptFor(request), files);
@@ -391,7 +416,7 @@ export class OrqestraAI {
       const res = await this.fetchImpl(`${gatewayUrl(backend)}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", accept: "text/event-stream", authorization: `Bearer ${token}`, apikey: backend.publishableKey },
-        body: JSON.stringify({ model, stream: true, messages: [{ role: "user", content }], ...(request.sharedProjectId ? { metadata: { project_id: request.sharedProjectId } } : {}) }),
+        body: JSON.stringify({ model, stream: true, messages: [{ role: "user", content }], ...(effort ? { reasoning_effort: effort } : {}), ...(request.sharedProjectId ? { metadata: { project_id: request.sharedProjectId } } : {}) }),
         signal: abort.signal,
       });
       if (!res.ok) {

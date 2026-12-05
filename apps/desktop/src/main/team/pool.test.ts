@@ -6,6 +6,7 @@ import { EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter, typ
 import { parsePlan } from "./plan.js";
 import { pickAI, TeamRun, type TeamEvent } from "./runner.js";
 import { parseAgents, parseToolModels } from "./team-service.js";
+import { IntelligentRouter } from "../intelligent-routing.js";
 
 // The shared AI pool: every signed-in AI works for every role, and the AI is chosen when the work starts.
 
@@ -96,6 +97,22 @@ describe("AI pool", () => {
     await new TeamRun({ plan: threeTasks(), agents: team(), adapters: { codex, claude }, workspace: path.join(dir, "ws"), cwd: dir, emit: () => {} }).start();
     expect(work(codex)).toBe(3);
     expect(work(claude)).toBe(0);
+  });
+});
+
+describe("team routing quality telemetry", () => {
+  it("measures rejected delivery and approved retry against the author model", async () => {
+    let workCalls = 0;
+    const codex = new Tool("codex", (prompt) => {
+      if (isReview(prompt)) return approve;
+      workCalls += 1;
+      return workCalls === 1 ? 'Rejected draft.\n<orqestra-file path="wrong.md">\nx\n</orqestra-file>' : file(prompt);
+    });
+    const claude = new Tool("claude", worker);
+    const router = new IntelligentRouter();
+    const plan = parsePlan({ goal: "x", tasks: [{ id: "a", title: "A", role: "Builder", goal: "Write a.md.", dependsOn: [], deliverables: ["a.md"] }] }, ["Builder", "Code Reviewer"]);
+    await new TeamRun({ plan, agents: team(), adapters: { codex, claude }, workspace: path.join(dir, "ws"), cwd: dir, emit: () => {}, router }).start();
+    expect(router.telemetry.profile("codex", "gpt-x", "writing")).toMatchObject({ samples: 2, passRate: 1, verifiedSamples: 2, verifiedPassRate: 0.5, qualityRejections: 1, retries: 1 });
   });
 });
 

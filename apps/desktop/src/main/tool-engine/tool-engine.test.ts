@@ -11,6 +11,7 @@ import { classifyCommand, commandEnv, type ApprovalRequest, type CommandRunner }
 import { chooseModel, type OfferedModel } from "./router";
 import { anthropicMessages, AnthropicStream, OpenAIStream, type EngineMessage, type ModelClient, type ModelTurn, type ToolCall, type TurnRequest } from "./standard";
 import { detectTests, testSummary } from "./tools";
+import { IntelligentRouter } from "../intelligent-routing";
 
 // Everything here is local: a temporary folder, a scripted fake AI and a fake command runner. No real model, no
 // network, no keys.
@@ -164,12 +165,30 @@ describe("commands", () => {
 
 describe("choosing a model per subtask", () => {
   it("picks only models with tools: strong for hard work, light for light work, another model for a review", () => {
-    expect(chooseModel(MODELS, "strong")).toEqual({ model: "claude-opus-x", reasoning: "high" });
-    expect(chooseModel(MODELS, "light")).toEqual({ model: "claude-haiku-x", reasoning: "low" });
-    expect(chooseModel(MODELS, "standard")).toEqual({ model: "gpt-x", reasoning: null });
+    expect(chooseModel(MODELS, "strong")).toMatchObject({ model: "claude-opus-x", reasoning: "high" });
+    expect(chooseModel(MODELS, "light")).toMatchObject({ model: "claude-haiku-x", reasoning: "low" });
+    expect(chooseModel(MODELS, "standard")).toMatchObject({ model: "gpt-x", reasoning: null });
     expect(chooseModel(MODELS, "standard", { avoid: "gpt-x" })?.model).not.toBe("gpt-x");
+    // The writers' models are avoided; when they are all there is, a review still gets a model.
+    expect(chooseModel(MODELS, "strong", { avoid: ["claude-opus-x", "claude-haiku-x"] })?.model).toBe("gpt-x");
+    expect(chooseModel([MODELS[0]!], "strong", { avoid: [MODELS[0]!.id] })?.model).toBe(MODELS[0]!.id);
     expect(chooseModel([MODELS[3]!], "light")).toBeNull();
-    expect(chooseModel([{ id: "a", abilities: ABLE, outputPrice: 1 }, { id: "b", abilities: ABLE, outputPrice: 5 }, { id: "c", abilities: ABLE, outputPrice: 30 }], "strong")?.model).toBe("c");
+    // Price is not quality: among models nothing is known about, the dearest is not assumed to be better.
+    expect(chooseModel([{ id: "a", abilities: ABLE, outputPrice: 1 }, { id: "b", abilities: ABLE, outputPrice: 5 }, { id: "c", abilities: ABLE, outputPrice: 30 }], "strong")?.model).toBe("a");
+    // A need of the same tier as the task's own assessment does not raise it: a small fix stays on the small model.
+    const five = [
+      { id: "gpt-6-luna", abilities: { ...ABLE, efforts: ["none", "low", "medium", "high", "xhigh", "max"] }, inputPrice: 0.1, outputPrice: 0.5 },
+      { id: "claude-sonnet-5-5", abilities: { ...ABLE, reasoning: false }, inputPrice: 2, outputPrice: 10 },
+    ];
+    const task = { surface: "tool-engine" as const, text: "The tests fail: the quantity discount in src/price.js is missing. Fix it so npm test passes." };
+    expect(chooseModel(five, "standard", { task })?.model).toBe("gpt-6-luna");
+    // A higher tier asked for is a floor.
+    expect(chooseModel(five, "strong", { task })?.model).toBe("claude-sonnet-5-5");
+    // Medium stays medium: the level the router picks is sent as it is.
+    expect(chooseModel([{ id: "gpt-6-luna", abilities: { ...ABLE, efforts: ["none", "low", "medium", "high"] }, inputPrice: 0.1, outputPrice: 0.5 }], "light", { minEffort: "medium" })?.reasoning).toBe("medium");
+    // An escalation changes something: more reasoning on the same model when it is the only one.
+    expect(chooseModel([{ id: "gpt-6-luna", abilities: { ...ABLE, efforts: ["low", "medium", "high"] }, outputPrice: 0.5 }], "standard", { escalateFrom: { model: "gpt-6-luna", effort: "medium" } })?.reasoning).toBe("high");
+    expect(chooseModel([{ id: "gpt-6-luna", abilities: { ...ABLE, efforts: ["low", "medium", "high"] }, outputPrice: 0.5 }], "standard", { escalateFrom: { model: "gpt-6-luna", effort: "high" } })).toBeNull();
   });
 });
 
@@ -221,6 +240,47 @@ describe("the tool standard", () => {
     expect(errorFor(401, "{}").kind).toBe("auth");
     expect(errorFor(500, "x").kind).toBe("unreachable");
     await expect(openAIClient({ name: "x", url: "u", headers: async () => ({}), fetch: fakeFetch("{\"error\":{\"code\":\"no_credits\",\"message\":\"none\"}}", 402) }).turn(req)).rejects.toMatchObject({ kind: "budget" });
+  });
+  it("keeps Orqestra AI's encrypted reasoning with the answer and hands it back only to Orqestra AI", async () => {
+    const item = { type: "reasoning", id: "rs_1", encrypted_content: "gAAAAB-secret" };
+    const o = new OpenAIStream();
+    o.add({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "list_files", arguments: "{}" } }] } }] });
+    o.add({ choices: [{ delta: { orqestra_reasoning: [item] } }] });
+    o.add({ choices: [{ delta: {}, finish_reason: "tool_calls" }] });
+    expect(o.carry).toEqual([item]);
+    const sent: Record<string, unknown>[] = [];
+    const answer = `data: ${JSON.stringify({ choices: [{ delta: { orqestra_reasoning: [item] } }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: { content: "Klart" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`;
+    const fetch = async (_url: string, init: { body?: string }) => {
+      sent.push(JSON.parse(init.body ?? "{}") as Record<string, unknown>);
+      return { ok: true, status: 200, headers: { get: () => null }, text: async () => answer, body: new Response(answer).body };
+    };
+    const req: TurnRequest = { model: "gpt-6-x", system: "S", messages: [
+      { role: "user", content: "hi" },
+      { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "list_files", arguments: "{}" }], carry: [item], carryModel: "gpt-6-x" },
+      { role: "tool", toolCallId: "c1", name: "list_files", content: "a" },
+    ], tools: [], reasoning: null, maxTokens: 100, metadata: {}, signal: new AbortController().signal };
+    const gateway = openAIClient({ name: "Orqestra AI", url: "https://gw/chat/completions", headers: async () => ({}), metadata: true, fetch });
+    expect(await gateway.turn(req)).toMatchObject({ text: "Klart", carry: [item] });
+    expect((sent[0]!.messages as Record<string, unknown>[])[2]).toEqual({ role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "list_files", arguments: "{}" } }], orqestra_reasoning: [item] });
+    // A person's own OpenAI-compatible connection never gets it.
+    await openAIClient({ name: "Egen", url: "https://api.example/chat/completions", headers: async () => ({}), fetch }).turn(req);
+    expect(JSON.stringify(sent[1])).not.toContain("orqestra_reasoning");
+    // After a switch to another model, the reasoning that the first model wrote stays behind: it is encrypted for that
+    // model only.
+    await gateway.turn({ ...req, model: "claude-sonnet-x" });
+    expect(JSON.stringify(sent[2])).not.toContain("orqestra_reasoning");
+  });
+  it("the engine keeps the reasoning on the agent's answer for its next step", async () => {
+    const seen: TurnRequest[] = [];
+    const item = { type: "reasoning", encrypted_content: "gAAAAB-step1" };
+    const client = scripted({ lead: [
+      () => ({ ...turn([call("list_files", {})]), carry: [item] }),
+      () => turn([call("finish", { status: "done", summary: "ok" })]),
+    ] }, seen);
+    const engine = new ToolEngine({ folder: dir, goal: "Look", client, models: MODELS, commands: false, browse: false, approve: async () => true, sleep: async () => {} });
+    await engine.run();
+    const second = seen.find((r) => kindOf(r) === "lead" && r.messages.some((m) => m.role === "tool"))!;
+    expect(second.messages.find((m) => m.role === "assistant")).toMatchObject({ carry: [item], carryModel: second.model });
   });
   it("keeps a long conversation within reach by removing old tool output first", () => {
     const messages: EngineMessage[] = [{ role: "user", content: "goal" }];
@@ -274,18 +334,20 @@ describe("a run", () => {
         () => turn([call("finish", { status: "done", summary: "Looks right; tests pass.", approved: true })]),
       ],
     }, seen);
-    const engine = new ToolEngine({ folder: dir, goal: "Build a todo app", client, models: MODELS, commands: true, browse: false, run: fakeRun(commands), approve: async (r) => { approvals.push(r); return true; }, onEvent: (e) => events.push(e), sleep: async () => {} });
+    const engine = new ToolEngine({ folder: dir, goal: "Build a todo app with an API and a page, using parallel agents", client, models: MODELS, commands: true, browse: false, run: fakeRun(commands), approve: async (r) => { approvals.push(r); return true; }, onEvent: (e) => events.push(e), sleep: async () => {} });
     const result = await engine.run();
 
     expect(result.status).toBe("done");
-    expect(result.summary).toBe("Built the todo app. Review: APPROVED by Reviewer (gpt-x).");
+    expect(result.summary).toBe("Built the todo app. Review: APPROVED by Reviewer (claude-haiku-x).");
     expect(fs.readFileSync(path.join(dir, "src/api/server.js"), "utf8")).toBe("export const ok = true;\n");
     expect(fs.readFileSync(path.join(dir, "src/ui/index.html"), "utf8")).toBe("<h1>Todo</h1>\n");
     expect(fs.existsSync(path.join(dir, "src/ui/steal.js"))).toBe(false);
     expect(result.files.map((f) => `${f.path} by ${f.agent}`).sort()).toEqual(["package.json by Lead", "src/api/server.js by Builder 1", "src/ui/index.html by Designer 2"]);
-    // The lead on the strongest model, the light subtask on a light one, the reviewer on another model than the lead.
+    // The lead and the strong subtask on the strongest model. The page was asked for as light, but writing code in an
+    // area is more than a light model is expected to do well, so the router gives it the standard one: the lead's need
+    // is a floor, not a ceiling. The reviewer is on another model than both builders.
     const models = Object.fromEntries(events.filter((e): e is Extract<EngineEvent, { type: "agent" }> => e.type === "agent" && e.status === "working").map((e) => [e.name, e.model]));
-    expect(models).toEqual({ Lead: "claude-opus-x", "Builder 1": "claude-opus-x", "Designer 2": "claude-haiku-x", Reviewer: "gpt-x" });
+    expect(models).toEqual({ Lead: "claude-opus-x", "Builder 1": "claude-opus-x", "Designer 2": "gpt-x", Reviewer: "claude-haiku-x" });
     // The two subtasks worked at the same time; the clash was refused.
     const delegated = seen.find((r) => kindOf(r) === "lead" && lastTool(r)?.content.startsWith("Not started"));
     expect(lastTool(delegated!)!.content).toMatch(/overlaps the area of Builder 1/);
@@ -301,6 +363,42 @@ describe("a run", () => {
     const lines = Object.fromEntries(result.usage.map((l) => [`${l.agentName}/${l.taskId}`, l.turns]));
     expect(lines).toEqual({ "Lead/main": 8, "Builder 1/t1": 3, "Designer 2/t2": 2, "Reviewer/main.review": 4 });
     expect(result.totals).toMatchObject({ chargedMicros: 17 * 2000, inputTokens: 17_000, incomplete: false });
+  });
+
+  it("escalates after a failed test and records per-model outcomes, cost and elapsed time", async () => {
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+    const seen: TurnRequest[] = [];
+    const router = new IntelligentRouter();
+    const client = scripted({ lead: [
+      // Failing before it changed anything is the task, not its work: no escalation yet.
+      () => turn([call("run_tests", { command: "npm test" })]),
+      () => turn([call("write_file", { path: "hello.js", content: "export const hello = 1;\n" })]),
+      () => turn([call("run_tests", { command: "npm test" })]),
+      () => turn([call("finish", { status: "done", summary: "Fixed after test failure." })]),
+    ] }, seen);
+    const result = await new ToolEngine({ folder: dir, goal: "Say hello", client, models: [MODELS[0]!, MODELS[2]!], commands: true, browse: false, run: fakeRun([], () => ({ code: 1, output: "AssertionError: expected 1 to be 2" })), router, sleep: async () => {} }).run();
+    expect(result.status).toBe("done");
+    expect(seen.map((request) => request.model)).toEqual(["claude-haiku-x", "claude-haiku-x", "claude-haiku-x", "claude-opus-x"]);
+    // The call worked (technical pass) but its tests failed (verified fail); the stronger model's work was not checked
+    // again, so it has no verified sample.
+    expect(router.telemetry.profile("tool-engine", "claude-haiku-x", "chat")).toMatchObject({ samples: 1, passRate: 1, verifiedSamples: 1, verifiedPassRate: 0, qualityRejections: 1, averageCostMicros: 6000 });
+    expect(router.telemetry.profile("tool-engine", "claude-opus-x", "chat")).toMatchObject({ samples: 1, passRate: 1, verifiedSamples: 0, averageCostMicros: 2000 });
+  });
+
+  it("does not take done in the same step as failing tests, and keeps a place for the review on a small task", async () => {
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+    const seen: TurnRequest[] = [];
+    const client = scripted({ lead: [
+      // A small change: no helpers, the one other place is kept for a reviewer.
+      () => turn([call("delegate", { title: "Help", instructions: "x", role: "Builder", areas: ["src"] })]),
+      () => turn([call("write_file", { path: "a.js", content: "x" })]),
+      () => turn([call("run_tests", {}), call("finish", { status: "done", summary: "All good." })]),
+      () => turn([call("finish", { status: "blocked", summary: "One test still fails." })]),
+    ] }, seen);
+    const result = await new ToolEngine({ folder: dir, goal: "Rename the button label", client, models: [MODELS[2]!], commands: true, browse: false, run: fakeRun([], () => ({ code: 1, output: "fail" })), sleep: async () => {} }).run();
+    expect(lastTool(seen[1]!)!.content).toMatch(/No more agents: .*kept for a review/);
+    expect(lastTool(seen[3]!)!.content).toMatch(/Not finished: the tests failed in this same step/);
+    expect(result).toMatchObject({ status: "blocked", summary: "One test still fails." });
   });
 
   it("does nothing the person did not approve, and runs no command when Run commands is off", async () => {
@@ -380,7 +478,7 @@ describe("a run", () => {
       "Builder 1": Array.from({ length: 30 }, () => greedy), "Builder 2": Array.from({ length: 30 }, () => greedy), "Builder 3": Array.from({ length: 30 }, () => greedy),
     }, seen);
     const cap = 1_500_000;
-    const r = await new ToolEngine({ folder: dir, goal: "x", client, models: priced, commands: false, browse: false, limits: { maxMicros: cap } }).run();
+    const r = await new ToolEngine({ folder: dir, goal: "Build a web app with an API and a page, using parallel agents", client, models: priced, commands: false, browse: false, limits: { maxMicros: cap } }).run();
     expect(r.totals.chargedMicros).toBeLessThanOrEqual(cap);
     expect(seen.some((x) => x.maxTokens < 8000)).toBe(true);
     const runs = new Set(seen.map((x) => x.metadata.run_id));

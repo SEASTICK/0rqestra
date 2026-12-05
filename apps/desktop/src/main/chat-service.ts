@@ -9,6 +9,7 @@ import { instructionsFor, loadSkill, parseSkillRefs, profileStore, skillsFor } f
 import { adapterOf, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type TeamMember, type ToolId, type Usage } from "./providers/types";
 import { MODEL_ID } from "./connections/openai-compatible";
 import { modelTier } from "./team/routing";
+import { IntelligentRouter, type RoutingCandidate, type RoutingTask } from "./intelligent-routing";
 import { DETAIL_OPEN, detailFor, detailRequest, parseCoordination, type Coordination } from "./manager-context";
 import { ASK_ANYTHING_BLOCKER, canCoordinateOnly, CoordinatorFilter, directSpecialists, isSpecialistWork, isTeamConfigured, KIMI_BLOCKER, NO_SPECIALIST_BLOCKER, withoutSpecialistOutput, type DirectSpecialist } from "./manager-role";
 
@@ -105,57 +106,48 @@ export function isQuick(text: string, history: ChatTurn[], hasAttachments: boole
   return !hasAttachments && text.trim().length <= 400 && !wantsTeamWork(text, history);
 }
 
-// The model "Auto" picks from what the tool offers: for Claude Code, Haiku for quick questions and Sonnet
-// otherwise; for Codex, a "mini" model for quick questions when there is one, and its default otherwise.
-export function autoModel(provider: ToolId,payload: { text: string; history: ChatTurn[] }, hasAttachments: boolean, statuses: ProviderStatus[]): string | null {
-  const quick = isQuick(payload.text, payload.history, hasAttachments);
-  const offered = statuses.find((s) => s.provider === provider)?.models ?? [];
-  const has = (id: string) => offered.length === 0 || offered.some((m) => m.id === id);
-  if (provider === "claude") {
-    const want = quick ? "haiku" : "sonnet";
-    return has(want) ? want : null;
-  }
-  // Gemini (Antigravity CLI): a Flash model for quick questions when the plan offers one (fast, and light on the
-  // limits), otherwise the plan's own default model. The names come from `agy models`, so they are matched, not fixed.
-  if (provider === "gemini") {
-    if (!quick) return null;
-    return offered.find((m) => /flash/i.test(m.id) || /flash/i.test(m.label))?.id ?? null;
-  }
-  // A light model by its name (whole words: "gemini" is not "mini"), as team routing reads it.
-  const light = offered.find((m) => modelTier(m.id) === "light");
-  if (quick && light) return light.id;
-  return offered.find((m) => m.isDefault)?.id ?? null;
+// Auto ranks models offered by the connected provider through the shared router.
+const providerStrengths = (provider: ProviderId): NonNullable<RoutingCandidate["strengths"]> => provider === "codex" ? ["code", "test", "security", "data"]
+  : provider === "claude" ? ["chat", "writing", "research", "design", "security"]
+    : provider === "gemini" ? ["chat", "research"] : ["chat"];
+
+function chatTask(text: string, attachments: { kind: string }[], history: ChatTurn[] = []): RoutingTask {
+  return {
+    surface: "chat", text: [...history.slice(-6).map((turn) => turn.text), text].join("\n"),
+    attachments: attachments.map((attachment) => attachment.kind),
+    requiredAbilities: attachments.some((attachment) => attachment.kind === "pdf") ? ["pdf"] : attachments.some((attachment) => attachment.kind === "image") ? ["vision"] : [],
+  };
 }
 
-// Which tool answers when the user chose "Auto": code and errors go to Codex, a very long text to Gemini, a PDF to
-// Claude (Gemini reads text only here), a quick everyday question in Ask anything to Gemini (fast, and it spares the Claude and
-// ChatGPT plans), and writing, studying, planning and design to Claude. In a project the Manager hands work
-// to a team with its own markup, so there Gemini is not chosen unless it is the only tool. Only connected
-// tools are chosen.
-// Tools that only answer in text (no plan markup for a team, no files): Auto does not give them a project.
-const TEXT_ONLY_TOOLS = new Set<ProviderId>(["gemini", "copilot", "kimi"]);
-const WRITING_WORDS = /\b(write|rewrite|draft|essay|email|mail|letter|summari[sz]e|translate|plan|design|story|poem|improve|edit|skriv|skriva|skriv om|mejl|brev|uppsats|sammanfatta|översätt|planera|designa|berättelse|dikt|förbättra)\b/i;
-export const LONG_TEXT_CHARS = 12_000;
-const CODE_WORDS = /```|\b(code|coding|bug|bugs|debug|error|exception|stack ?trace|function|script|regex|sql|api|compile|refactor|unit tests?|typescript|javascript|python|java|rust|golang|c\+\+|html|css|kod|koda|kodar|bugg|buggar|felmeddelande|funktion|skript|programmera|programmering)\b/i;
-function pickByTask(text: string, attachments: { kind: string }[], ready: ProviderId[], inProject: boolean, history: ChatTurn[]): { provider: ProviderId; reason: string } {
-  const has = (p: ProviderId) => ready.includes(p);
-  if (!ready.length) return { provider: "claude", reason: "no tool reported as ready" };
-  if (ready.length === 1) return { provider: ready[0]!, reason: "the only connected tool" };
-  const gemini = has("gemini") && !inProject;
-  if (attachments.some((a) => a.kind === "pdf") && has("claude")) return { provider: "claude", reason: "reads the attached PDF" };
-  // Gemini takes text only here: nothing with a picture or a PDF goes to it.
-  const textOnly = !attachments.some((a) => a.kind !== "text");
-  if (gemini && textOnly && text.length > LONG_TEXT_CHARS && text.length < 20_000) return { provider: "gemini", reason: "a very long text" };
-  if (CODE_WORDS.test(text) && has("codex")) return { provider: "codex", reason: "code" };
-  if (gemini && textOnly && !WRITING_WORDS.test(text) && !CODE_WORDS.test(text) && isQuick(text, history, attachments.length > 0)) return { provider: "gemini", reason: "a quick question" };
-  if (has("claude")) return { provider: "claude", reason: "writing, explaining and planning" };
-  return { provider: ready.find((p) => !TEXT_ONLY_TOOLS.has(p) || !inProject) ?? ready[0]!, reason: "the best connected tool" };
+export function autoModelChoice(provider: ToolId, payload: { text: string; history: ChatTurn[] }, attachments: boolean | { kind: string }[], statuses: ProviderStatus[], router: IntelligentRouter = new IntelligentRouter(), purpose: "reply" | "planning" = "reply"): { model: string | null; effort: string | null } {
+  const status = statuses.find((item) => item.provider === provider);
+  const offered = status?.models.filter((model) => model.id !== "auto" && model.id !== "default") ?? [];
+  if (!offered.length) return { model: null, effort: null };
+  const task = { ...chatTask(payload.text, Array.isArray(attachments) ? attachments : attachments ? [{ kind: "image" }] : [], payload.history), ...(purpose === "planning" ? { discovery: true } : {}) };
+  const candidates: RoutingCandidate[] = offered.map((model) => ({
+    provider, model: model.id, efforts: model.efforts, tier: modelTier(model.id), strengths: isProviderId(provider) ? providerStrengths(provider) : ["chat"],
+    // A gateway model says what it takes and costs; a subscription tool's models take files through the tool.
+    abilities: model.abilities ?? (provider === "claude" || provider === "codex" ? ["pdf", "vision"] : ["pdf"]),
+    ...(provider === "claude" ? { preferredAbilities: ["pdf", "vision"] } : {}),
+    ...(model.inputPrice !== undefined ? { inputPrice: model.inputPrice } : {}),
+    ...(model.outputPrice !== undefined ? { outputPrice: model.outputPrice } : {}),
+    quotaRemaining: status?.limits?.length ? Math.max(0, 100 - Math.max(...status.limits.map((limit) => limit.usedPercent))) : null,
+  }));
+  const choice = router.choose(task, candidates);
+  return choice ? { model: choice.model, effort: choice.effort } : { model: null, effort: null };
 }
+
+export function autoModel(provider: ToolId, payload: { text: string; history: ChatTurn[] }, attachments: boolean | { kind: string }[], statuses: ProviderStatus[], router: IntelligentRouter = new IntelligentRouter(), purpose: "reply" | "planning" = "reply"): string | null {
+  return autoModelChoice(provider, payload, attachments, statuses, router, purpose).model;
+}
+
+// Providers that only answer in text cannot be assigned a project chat with plans or file output.
+const TEXT_ONLY_TOOLS = new Set<ProviderId>(["gemini", "copilot", "kimi"]);
+export const LONG_TEXT_CHARS = 12_000;
 
 // How much of the tightest usage window each tool has left, in percent. Windows that have already
 // started over are ignored; a tool that reports nothing is simply missing (unknown, not empty).
 export const EXHAUSTED_PERCENT = 5;
-export const TIGHT_PERCENT = 25;
 export function usageLeft(statuses: ProviderStatus[], nowMs: number): Partial<Record<ProviderId, number>> {
   const left: Partial<Record<ProviderId, number>> = {};
   for (const st of statuses) {
@@ -165,35 +157,30 @@ export function usageLeft(statuses: ProviderStatus[], nowMs: number): Partial<Re
   return left;
 }
 
-// Auto: the task picks the tool (pickByTask), and the subscriptions' remaining usage can overrule it so
-// all of them get used: a tool that is out is skipped, and one that is running low hands plain text
-// work to a tool with clearly more left. Nothing with pictures or PDFs is moved. With no usage
-// information the task decides alone.
-export function pickTool(text: string, attachments: { kind: string }[], ready: ProviderId[], inProject = false, history: ChatTurn[] = [], left: Partial<Record<ProviderId, number>> = {}): { provider: ProviderId; reason: string } {
-  const compatible = ready.filter(p => !attachments.some(a => a.kind !== "text") || p === "claude" || p === "codex");
-  const preferred = inProject ? compatible.filter(p => !TEXT_ONLY_TOOLS.has(p)) : compatible;
-  const primary = preferred.filter(p => (left[p] ?? 100) > EXHAUSTED_PERCENT);
-  const usable = primary.length ? primary : compatible.filter(p => (left[p] ?? 100) > EXHAUSTED_PERCENT);
-  if (!usable.length) throw new Error("No connected AI has usage available for this request. Choose another AI or wait for its limit to reset.");
-  const base = pickByTask(text, attachments, compatible, inProject, history);
-  const name = (p: ProviderId) => p === "claude" ? "Claude" : p === "codex" ? "Codex" : p;
-  const have = (p: ProviderId) => left[p] ?? null;
-  let pick = base.provider;
-  let why = base.reason;
-  if (!usable.includes(pick)) {
-    // The usual tool is out: the task's choice among the tools that still have usage.
-    pick = pickByTask(text, attachments, usable, inProject, history).provider;
-    why = `${name(base.provider)} has used up its limit; ${base.reason}`;
-  }
-  const mine = have(pick);
-  if (mine !== null && mine < TIGHT_PERCENT && attachments.every(a => a.kind === "text")) {
-    const better = usable.filter((p) => p !== pick).map((p) => ({ p, v: have(p) })).filter((x) => x.v !== null && x.v >= mine + 30).sort((a, b) => b.v! - a.v!)[0];
-    if (better) {
-      pick = better.p;
-      why = `${name(base.provider)} is running low (${Math.round(mine)}% left); ${name(better.p)} has ${Math.round(better.v!)}% left`;
-    }
-  }
-  return { provider: pick, reason: why };
+// Chat, team and Tool Engine all rank candidates through IntelligentRouter. Connections billed per API call are
+// deliberately excluded here; Auto only routes across subscription providers.
+export function pickTool(text: string, attachments: { kind: string }[], ready: ProviderId[], inProject = false, history: ChatTurn[] = [], left: Partial<Record<ProviderId, number>> = {}, router: IntelligentRouter = new IntelligentRouter(), statuses: ProviderStatus[] = []): { provider: ProviderId; reason: string } {
+  const withUsage = ready.filter((provider) => (left[provider] ?? 100) > EXHAUSTED_PERCENT);
+  const workspaceCapable = withUsage.filter((provider) => !inProject || !TEXT_ONLY_TOOLS.has(provider));
+  // Keep text-only subscriptions available as a fallback when every workspace-capable provider is
+  // exhausted. They can still answer or plan; actual file work is assigned to the project team.
+  const compatible = workspaceCapable.length ? workspaceCapable : withUsage;
+  const task = chatTask(text, attachments, history);
+  const candidates: RoutingCandidate[] = compatible.flatMap((provider) => {
+    const status = statuses.find((item) => item.provider === provider);
+    const offered = status?.models.filter((model) => model.id !== "auto" && model.id !== "default") ?? [];
+    const models = offered.length ? offered : [{ id: provider === "gemini" ? "gemini-flash" : provider === "claude" ? "sonnet" : provider === "codex" ? "gpt-standard" : "default", efforts: [] }];
+    const quotaRemaining = left[provider] ?? null;
+    return models.map((model) => ({
+      provider, model: model.id, efforts: model.efforts, tier: modelTier(model.id), strengths: providerStrengths(provider), quotaRemaining,
+      abilities: provider === "claude" || provider === "codex" ? ["pdf", "vision"] : ["pdf"],
+      ...(provider === "claude" ? { preferredAbilities: ["pdf", "vision"] } : {}),
+    }));
+  });
+  const choice = router.choose(task, candidates);
+  if (!choice) throw new Error("No connected AI has the required capabilities and usage available for this request. Choose another AI or wait for its limit to reset.");
+  const reason = choice.reasons.length ? `Orqestra chose ${choice.provider} for ${choice.taskType} work (${choice.reasons.join(", ")}).` : `Orqestra chose ${choice.provider} for this task.`;
+  return { provider: choice.provider as ProviderId, reason };
 }
 
 export type Emit = (requestId: string, event: ChatEvent) => void;
@@ -212,6 +199,7 @@ export class ChatService {
     private readonly attachmentFor: (id: string) => Attachment | null = () => null,
     // Work directly: the project's folder that allows changes (main/access), or null.
     private readonly workFolderFor: (projectId: string) => string | null = () => null,
+    private readonly router: IntelligentRouter = new IntelligentRouter(),
   ) {}
 
   async providers(refresh: boolean): Promise<ProviderStatus[]> {
@@ -272,19 +260,21 @@ export class ChatService {
       chatFallback = payload.provider === "codex" ? "Answering in chat: enable Run commands in Environment for Codex to change files." : "Answering in chat: no available AI can work directly with the current permissions.";
       payload.direct = false;
     }
-    const routed: { provider: ToolId; reason: string } | null = payload.provider === AUTO && !ready.length && builtIn ? { provider: builtIn, reason: "Orqestra AI answers." } : payload.provider === AUTO ? pickTool(payload.text, attachments, ready, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }) : null;
+    const routed: { provider: ToolId; reason: string } | null = payload.provider === AUTO && !ready.length && builtIn ? { provider: builtIn, reason: "Orqestra AI answers." } : payload.provider === AUTO ? pickTool(payload.text, attachments, ready, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }, this.router, this.statusCache?.value ?? []) : null;
     const provider: ToolId = routed ? routed.provider : (payload.provider as ToolId);
-    // "Auto" as the model: a quick question gets a light, fast model; work, files and longer questions a stronger one.
-    const model = payload.model === AUTO || routed ? autoModel(provider, payload, attachments.length > 0, this.statusCache?.value ?? []) : payload.model;
+    const automaticChoice = payload.model === AUTO || routed ? autoModelChoice(provider, payload, attachments, this.statusCache?.value ?? [], this.router) : null;
+    const model = automaticChoice ? automaticChoice.model : payload.model;
+    let selectedEffort = automaticChoice ? automaticChoice.effort : payload.effort;
     if (routed || chatFallback) emit(payload.requestId, { type: "routed", provider, model, reason: [chatFallback, routed?.reason].filter(Boolean).join(" ") });
     const request = {
-      provider, model, effort: routed ? null : payload.effort, history: payload.history, text: payload.text, cwd: this.cwd(), ...(payload.team ? { team: payload.team } : {}),
+      provider, model, effort: selectedEffort, history: payload.history, text: payload.text, cwd: this.cwd(), ...(payload.team ? { team: payload.team } : {}),
       teamNow: this.teamNowFor(payload.projectId),
       ...(attachments.length ? { attachments } : {}),
       ...(payload.memory?.length ? { memory: payload.memory } : {}),
       ...(payload.manager ? { manager: payload.manager } : {}),
       ...(payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}),
       ...(strict ? { coordinatorOnly: true } : {}),
+      router: this.router,
       // Phase 4: with a team the Manager gets the project's status from the runs' results, not from old messages.
       ...(strict && payload.coordination ? { coordination: payload.coordination } : {}),
     };
@@ -308,31 +298,55 @@ export class ChatService {
         while (true) {
           if (isProviderId(tool)) tried.add(tool);
           let limitFailure: Extract<ChatEvent, { type: "failed" }> | null = null;
-          const relay = (event: ChatEvent) => {
-            if (payload.provider === AUTO && event.type === "failed" && event.reason === "usage_limit") limitFailure = event;
-            else { const out = shown(event); if (out) emit(payload.requestId, out); }
+          const modelAttempts: { provider: ToolId; model: string | null; startedAt: number; finishedAt: number | null; usage: Usage | null; completed: boolean; failed: boolean }[] = [];
+          const beginModelAttempt = (attemptModel: string | null) => {
+            const item = { provider: tool, model: attemptModel, startedAt: Date.now(), finishedAt: null as number | null, usage: null as Usage | null, completed: false, failed: false };
+            modelAttempts.push(item);
+            return item;
           };
-          const first = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: selectedModel });
+          const relay = (event: ChatEvent, modelAttempt: typeof modelAttempts[number], rawUsage: Usage | null = event.type === "completed" ? event.usage : null) => {
+            if (event.type === "completed") { modelAttempt.usage = rawUsage; modelAttempt.completed = true; modelAttempt.finishedAt = Date.now(); }
+            if (event.type === "failed") {
+              modelAttempt.failed = true;
+              modelAttempt.finishedAt = Date.now();
+              if (event.reason === "usage_limit") limitFailure = event;
+              else { const out = shown(event); if (out) emit(payload.requestId, out); }
+            } else {
+              if (event.type === "cancelled") { modelAttempt.failed = true; modelAttempt.finishedAt = Date.now(); }
+              const out = shown(event); if (out) emit(payload.requestId, out);
+            }
+          };
+          const firstAttempt = beginModelAttempt(selectedModel);
+          const first = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: selectedModel, effort: selectedEffort });
           current.handle = first;
-          let answer = await relayUntilPlanNeeded(first, relay, Boolean(strict && request.coordination));
+          let answer = await relayUntilPlanNeeded(first, (event) => relay(event, firstAttempt), Boolean(strict && request.coordination));
           // Phase 4: the Manager asked for a task's details. The app answers from the runs' results (no model is asked
           // for them) and asks the Manager once more, with the same model; it cannot ask for details again.
           const refs = answer && answer.text.trim() !== PLAN_NEEDED ? detailRequest(answer.text) : null;
           if (answer && refs) {
             const detail = detailFor(request.coordination, refs) ?? "Details you asked for: none of those tasks are in the project status.";
-            const again = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: selectedModel, detail });
+            const detailAttempt = beginModelAttempt(selectedModel);
+            const again = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: selectedModel, effort: selectedEffort, detail });
             current.handle = again;
             const before = answer.usage;
-            answer = await relayUntilPlanNeeded(again, (event) => relay(event.type === "completed" ? { ...event, usage: addUsage(before, event.usage) } : event));
+            answer = await relayUntilPlanNeeded(again, (event) => relay(event.type === "completed" ? { ...event, usage: addUsage(before, event.usage) } : event, detailAttempt, event.type === "completed" ? event.usage : null));
             if (answer) answer = { ...answer, usage: addUsage(before, answer.usage) };
           }
           if (answer) {
             // With a team the Manager keeps the model it answered with: planning is its job, and a harder task is the
             // specialists' work, so it is never moved to a stronger model for it.
-            const planModel = strict ? selectedModel : payload.model === AUTO || routed ? autoModel(tool, { text: payload.text, history: payload.history }, true, this.statusCache?.value ?? []) : selectedModel;
-            const second = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: planModel, planMode: true });
+            const planChoice = strict || !(payload.model === AUTO || routed) ? { model: selectedModel, effort: selectedEffort } : autoModelChoice(tool, { text: payload.text, history: payload.history }, attachments, this.statusCache?.value ?? [], this.router, "planning");
+            const planModel = planChoice.model ?? selectedModel;
+            const planAttempt = beginModelAttempt(planModel);
+            const second = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: planModel, effort: planChoice.effort, planMode: true });
             current.handle = second;
-            for await (const event of second.events) relay(event.type === "completed" ? { ...event, usage: addUsage(answer.usage, event.usage) } : event);
+            for await (const event of second.events) relay(event.type === "completed" ? { ...event, usage: addUsage(answer.usage, event.usage) } : event, planAttempt, event.type === "completed" ? event.usage : null);
+          }
+          if (payload.provider === AUTO || payload.model === AUTO) {
+            for (const attempt of modelAttempts) {
+              try { this.router.record({ provider: attempt.provider, model: attempt.model ?? "default", task: chatTask(payload.text, attachments, payload.history), passed: attempt.completed && !attempt.failed && !stopped, retryCount: Math.max(0, tried.size - 1), costMicros: attempt.usage?.chargedMicros ?? null, elapsedMs: Math.max(0, (attempt.finishedAt ?? Date.now()) - attempt.startedAt) }); }
+              catch { /* telemetry must never affect a reply */ }
+            }
           }
           if (!limitFailure) break;
           const failure = limitFailure as Extract<ChatEvent, { type: "failed" }>;
@@ -340,10 +354,12 @@ export class ChatService {
           if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); break; }
           const remaining = ready.filter(p => !tried.has(p));
           let next: ReturnType<typeof pickTool>;
-          try { next = pickTool(payload.text, attachments, remaining, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }); }
+          try { next = pickTool(payload.text, attachments, remaining, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }, this.router, this.statusCache?.value ?? []); }
           catch { emit(payload.requestId, failure); break; }
           tool = next.provider;
-          selectedModel = autoModel(tool, payload, attachments.length > 0, this.statusCache?.value ?? []);
+          const nextChoice = autoModelChoice(tool, payload, attachments, this.statusCache?.value ?? [], this.router);
+          selectedModel = nextChoice.model;
+          selectedEffort = nextChoice.effort;
           emit(payload.requestId, { type: "routed", provider: tool, model: selectedModel, reason: "The previous AI reached its usage limit; switching to an available AI.", restart: true });
         }
       } catch (error) {
@@ -374,6 +390,7 @@ export class ChatService {
       ...(payload.directCommands ? { workCommands: true } : {}), ...(payload.directBrowser ? { workBrowser: true } : {}),
       ...(attachments.length ? { attachments } : {}), ...(payload.memory?.length ? { memory: payload.memory } : {}),
       ...(payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}),
+      router: this.router,
     });
     this.running.set(payload.requestId, { projectId: payload.projectId, handle });
     const root = folder;

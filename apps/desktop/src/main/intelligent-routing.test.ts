@@ -1,0 +1,140 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { assessTask, explainChoice, IntelligentRouter, RoutingTelemetry, type RoutingCandidate } from "./intelligent-routing.js";
+
+const dirs: string[] = [];
+afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+
+describe("shared intelligent router", () => {
+  it("routes a small visual polish task lightly, regardless of Builder role", () => {
+    expect(assessTask({ surface: "team", role: "Builder", text: "Change the button color and spacing", deliverables: 1 }).need).toBe("light");
+  });
+
+  it("uses task signals and quality retries to increase capacity", () => {
+    const simple = { surface: "chat" as const, text: "Hello" };
+    expect(assessTask(simple).need).toBe("light");
+    expect(assessTask({ ...simple, retryLevel: 1 }).need).toBe("standard");
+    expect(assessTask({ ...simple, retryLevel: 2 }).need).toBe("strong");
+    expect(assessTask({ surface: "team", text: "Migrate the database schema with encryption and auth checks", deliverables: 3, dependencies: 2, acceptanceChecks: 3, review: true }).need).toBe("strong");
+    expect(assessTask({ surface: "chat", text: "x".repeat(15_000) }).need).toBe("light");
+  });
+
+  it("ranks by task fit, available quota and budget without selecting a stronger model automatically", () => {
+    const router = new IntelligentRouter();
+    const candidates: RoutingCandidate[] = [
+      { provider: "strong", model: "opus", tier: "strong", strengths: ["design"], inputPrice: 15, outputPrice: 60 },
+      { provider: "light", model: "haiku", tier: "light", strengths: ["design"], inputPrice: 0.01, outputPrice: 0.01 },
+      { provider: "standard", model: "sonnet", tier: "standard", strengths: ["design"], inputPrice: 3, outputPrice: 15 },
+    ];
+    const task = { surface: "chat" as const, text: "Change the button color" };
+    expect(router.choose(task, candidates)?.model).toBe("haiku");
+    expect(router.choose(task, candidates, { budgetMicros: 100 })?.provider).toBe("light");
+    expect(router.choose(task, candidates.map((candidate) => ({ ...candidate, quotaRemaining: 0 })))).toBeNull();
+  });
+
+  it("learns from aggregate outcomes and persists no prompt or response text", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orqestra-router-"));
+    dirs.push(dir);
+    const file = path.join(dir, "routing.json");
+    const telemetry = new RoutingTelemetry(file);
+    const router = new IntelligentRouter(telemetry);
+    const task = { surface: "chat" as const, text: "secret prompt: hello" };
+    const candidates: RoutingCandidate[] = [
+      { provider: "historical-failures", model: "standard-a", tier: "light" },
+      { provider: "historical-success", model: "standard-b", tier: "light" },
+    ];
+    for (let i = 0; i < 4; i += 1) router.record({ provider: candidates[0]!.provider, model: candidates[0]!.model, task, passed: false, elapsedMs: 900, retryCount: 1 });
+    for (let i = 0; i < 4; i += 1) router.record({ provider: candidates[1]!.provider, model: candidates[1]!.model, task, passed: true, elapsedMs: 300, costMicros: 10 });
+    expect(router.choose(task, candidates)?.provider).toBe("historical-success");
+    const stored = fs.readFileSync(file, "utf8");
+    expect(stored).toContain("historical-success");
+    expect(stored).not.toContain("secret prompt");
+    expect(stored).not.toContain("hello");
+    expect(new RoutingTelemetry(file).profile("historical-success", "standard-b", "chat")).toMatchObject({ samples: 4, passRate: 1, averageCostMicros: 10, averageElapsedMs: 300 });
+  });
+
+  // Orqestra AI's five models, as the gateway lists them: prices (USD per million tokens) and reasoning levels.
+  const FIVE: RoutingCandidate[] = [
+    { provider: "orqestra-ai", model: "gpt-6.2-sol", inputPrice: 2, outputPrice: 10, efforts: ["low", "medium", "high", "xhigh", "max"], abilities: ["tools", "vision", "pdf"] },
+    { provider: "orqestra-ai", model: "gpt-6-luna", inputPrice: 0.1, outputPrice: 0.5, efforts: ["none", "low", "medium", "high", "xhigh", "max"], abilities: ["tools", "vision", "pdf"] },
+    { provider: "orqestra-ai", model: "gpt-5.6-terra", inputPrice: 2, outputPrice: 12, efforts: [], abilities: ["tools", "vision"] },
+    { provider: "orqestra-ai", model: "claude-sonnet-5-5", inputPrice: 2, outputPrice: 10, efforts: [], abilities: ["tools", "vision", "pdf"] },
+    { provider: "orqestra-ai", model: "claude-haiku-5-5", inputPrice: 0.1, outputPrice: 0.5, efforts: [], abilities: ["tools", "vision", "pdf"] },
+  ];
+  const pick = (router: IntelligentRouter, task: Parameters<IntelligentRouter["choose"]>[0], options = {}) => { const c = router.choose(task, FIVE, options); return c ? `${c.model}/${c.effort ?? "-"}` : null; };
+
+  it("takes the cheapest model and reasoning level expected to be good enough, and more only when the task needs it", () => {
+    const router = new IntelligentRouter();
+    // A quick question: a small model (Haiku costs about what Luna does without reasoning, and is expected to answer
+    // better).
+    expect(pick(router, { surface: "chat", text: "Vad heter Frankrikes huvudstad?" })).toBe("claude-haiku-5-5/-");
+    // Writing: Haiku is expected to be enough and costs least.
+    expect(pick(router, { surface: "chat", text: "Skriv ett kort mejl till min lärare om att jag är sjuk." })).toBe("claude-haiku-5-5/-");
+    // A calculation: Luna with more reasoning before any large model.
+    expect(pick(router, { surface: "chat", text: "Räkna ut 48271 * 9137." })).toMatch(/^gpt-6-luna\/(low|medium|high)$/);
+    // A hard bug with a migration: a strong model.
+    const hard = router.choose({ surface: "tool-engine", text: "Debug the race condition in the database migration and fix the failing tests", agentic: true }, FIVE)!;
+    expect(["gpt-6.2-sol", "claude-sonnet-5-5"]).toContain(hard.model);
+    expect(hard.sufficient).toBe(true);
+    // The dearest model per output token (Terra) is not chosen for anything here.
+    for (const text of ["Hej", "Skriv en uppsats om Rom", "Bygg en app med inloggning och databas", "Bevisa att roten ur 2 är irrationell", "Granska säkerheten i autentiseringen"]) {
+      expect(router.choose({ surface: "chat", text }, FIVE)!.model).not.toBe("gpt-5.6-terra");
+    }
+  });
+
+  it("escalates with retries: more reasoning, then a stronger model, and says when nothing is expected to be enough", () => {
+    const router = new IntelligentRouter();
+    const task = { surface: "tool-engine" as const, text: "Fix the failing test in utils.ts", agentic: true };
+    const first = router.choose(task, FIVE)!;
+    const second = router.choose({ ...task, retryLevel: 1 }, FIVE, { avoid: [first.model] })!;
+    const third = router.choose({ ...task, retryLevel: 2 }, FIVE, { avoid: [first.model, second.model] })!;
+    expect(second.requiredQuality).toBeGreaterThan(first.requiredQuality);
+    expect(third.requiredQuality).toBeGreaterThan(second.requiredQuality);
+    expect(third.expectedQuality).toBeGreaterThanOrEqual(second.expectedQuality);
+    expect(new Set([first.model, second.model, third.model]).size).toBe(3);
+    // Only weak models left for a hard task: the strongest of them, marked as not enough.
+    const weak = router.choose({ surface: "chat", text: "Granska säkerheten i autentiseringen och krypteringen", review: true }, FIVE.filter((m) => m.model.includes("luna") || m.model.includes("haiku")))!;
+    expect(weak.sufficient).toBe(false);
+    expect(explainChoice(weak)).toMatch(/strongest available/);
+  });
+
+  it("keeps the reasoning level an escalation reached, and keeps within the budget", () => {
+    const router = new IntelligentRouter();
+    expect(router.choose({ surface: "chat", text: "Hej" }, FIVE.filter((m) => m.model === "gpt-6-luna"), { minEffort: "high" })!.effort).toBe("high");
+    const cheapOnly = router.choose({ surface: "chat", text: "Skriv en uppsats om Rom" }, FIVE, { budgetMicros: 600 })!;
+    expect(cheapOnly.estimatedCostMicros!).toBeLessThanOrEqual(600);
+    expect(router.choose({ surface: "chat", text: "Hej" }, FIVE, { budgetMicros: 1 })).toBeNull();
+  });
+
+  it("needs the abilities the task needs (a PDF leaves out a model that cannot read PDFs)", () => {
+    const router = new IntelligentRouter();
+    const ranked = router.rank({ surface: "chat", text: "Sammanfatta PDF:en", requiredAbilities: ["pdf"] }, FIVE);
+    expect(ranked.some((r) => r.model === "gpt-5.6-terra")).toBe(false);
+  });
+
+  it("counts a call that worked apart from a result that held up, and only verified results move the choice", () => {
+    const router = new IntelligentRouter();
+    const task = { surface: "tool-engine" as const, text: "Fix the failing test in utils.ts", agentic: true };
+    const first = router.choose(task, FIVE)!;
+    // Five calls that worked, whose results were then rejected by the tests.
+    for (let i = 0; i < 5; i++) router.record({ provider: "orqestra-ai", model: first.model, task, passed: true, verified: false, costMicros: 100, elapsedMs: 1000 });
+    const stats = router.telemetry.profile("orqestra-ai", first.model, "test")!;
+    expect(stats).toMatchObject({ samples: 5, passRate: 1, verifiedSamples: 5, verifiedPassRate: 0, qualityRejections: 5 });
+    expect(router.choose(task, FIVE)!.model).not.toBe(first.model);
+    // Unchecked results change nothing.
+    const other = new IntelligentRouter();
+    for (let i = 0; i < 5; i++) other.record({ provider: "orqestra-ai", model: first.model, task, passed: true, verified: null });
+    expect(other.choose(task, FIVE)!.model).toBe(first.model);
+    expect(other.telemetry.profile("orqestra-ai", first.model, "test")).toMatchObject({ verifiedSamples: 0, verifiedPassRate: null });
+  });
+
+  it("reads version 1 outcome files without counting their rejections as verified quality", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orqestra-router-"));
+    dirs.push(dir);
+    const file = path.join(dir, "routing.json");
+    fs.writeFileSync(file, JSON.stringify({ version: 1, entries: [{ provider: "p", model: "m", taskType: "chat", need: "light", calls: 4, passed: 2, failed: 2, qualityRejected: 2, retryCount: 0, costMicros: 0, costSamples: 0, elapsedMs: 0, elapsedSamples: 0, updatedAt: 1 }] }));
+    expect(new RoutingTelemetry(file).profile("p", "m", "chat")).toMatchObject({ samples: 4, passRate: 0.5, verifiedSamples: 0, verifiedPassRate: null });
+  });
+});

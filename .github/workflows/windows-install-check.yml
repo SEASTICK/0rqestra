@@ -1,0 +1,85 @@
+name: Windows install check
+
+# Installs real released installers on a clean Windows machine and checks that Orqestra Dev and the customer app
+# Orqestra live side by side: own install folders, shortcuts, uninstall entries, processes, data folders, backends
+# and update channels. First a fresh install of both, then an update of each (the way the app updates itself:
+# `--updated /S`). A marker file in Orqestra Dev's data folder must survive every step. Costs nothing: no AI.
+on:
+  workflow_dispatch:
+    inputs:
+      dev_old:
+        description: "Orqestra Dev to install first (tag)"
+        default: "v0.1.47"
+      dev_new:
+        description: "Orqestra Dev to update to (tag)"
+        default: "v0.1.49"
+      com_old:
+        description: "Customer app to install first (tag)"
+        default: "commercial-v0.1.48"
+      com_new:
+        description: "Customer app to update to (tag; the same tag reinstalls)"
+        default: "commercial-v0.1.48"
+      dev_shortcut:
+        description: "Optional: the name Orqestra Dev's shortcuts must have after the update"
+        default: ""
+      com_shortcut:
+        description: "Optional: the name the customer app's shortcuts must have after the update"
+        default: ""
+
+# Any of the four can also be "run:<id>": the Windows installer a desktop-release run built (its artifact), so a
+# build is checked before it is published.
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tools for the probe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force probe | Out-Null
+          Set-Location probe
+          npm init -y | Out-Null
+          npm install --no-audit --no-fund playwright-core@1.49.1 | Out-Null
+      - name: Download installers
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          New-Item -ItemType Directory -Force dl | Out-Null
+          foreach ($pair in @(@("dev_old", "${{ inputs.dev_old }}"), @("dev_new", "${{ inputs.dev_new }}"), @("com_old", "${{ inputs.com_old }}"), @("com_new", "${{ inputs.com_new }}"))) {
+            $name = $pair[0]; $tag = $pair[1]
+            if ($tag -like "run:*") {
+              $run = $tag.Substring(4)
+              gh run download $run -n desktop-windows-x64 -D "artifact-$name"
+              if ($LASTEXITCODE -ne 0) { throw "No Windows artifact in run $run" }
+              $exe = Get-ChildItem "artifact-$name" -Recurse -Filter *-setup.exe | Select-Object -First 1
+              if (-not $exe) { throw "No installer in run $run" }
+              Copy-Item $exe.FullName "dl/$name.exe"
+              Write-Host "$name = run $run ($($exe.Name))"
+              continue
+            }
+            $asset = gh api "repos/${{ github.repository }}/releases/tags/$tag" --jq '.assets[] | select(.name | endswith("-setup.exe")) | .browser_download_url'
+            if (-not $asset) { throw "No installer in $tag" }
+            Invoke-WebRequest -Uri $asset -OutFile "dl/$name.exe"
+            Write-Host "$name = $tag ($asset)"
+          }
+      - name: Install, update and check
+        shell: pwsh
+        env:
+          DEV_SHORTCUT: ${{ inputs.dev_shortcut }}
+          COM_SHORTCUT: ${{ inputs.com_shortcut }}
+        run: pwsh -File .github/scripts/windows-install-check.ps1 -Downloads dl -Probe probe -DevShortcut "$env:DEV_SHORTCUT" -ComShortcut "$env:COM_SHORTCUT"
+      - name: Report
+        if: always()
+        shell: pwsh
+        run: if (Test-Path report.md) { Get-Content report.md; Get-Content report.md | Out-File -Append $env:GITHUB_STEP_SUMMARY }

@@ -1,0 +1,56 @@
+// What each model is expected to do well, per kind of task: the router's starting point before it has outcomes of its
+// own (intelligent-routing.ts). Quality is on a 1-5 scale at the model's medium reasoning level: 2.5 is enough for a
+// quick question or a small edit, 3.5 for ordinary work, 4.3 and up for hard, high-impact work.
+//
+// These are Orqestra's own first estimates, from the AI companies' descriptions (OpenAI: Sol is the everyday model
+// for coding and agents, Luna the small fast one, Terra the earlier generation; Anthropic: Sonnet the balanced model,
+// Haiku the fast one) and from Orqestra's own runs. They are not benchmarks. Verified outcomes (tests that pass,
+// reviews that approve) move them up or down per model and kind of task as the app is used.
+//
+// Price is never quality: GPT-5.6 Terra costs the most per output token of the five and is not rated the strongest.
+
+import type { RoutingTaskType } from "./intelligent-routing";
+
+export interface ModelProfile {
+  // Display name, for the reason shown with a choice.
+  name: string;
+  quality: Record<RoutingTaskType, number>;
+  // Rough time to a first answer at medium reasoning: used only to break near-ties.
+  speed: "fast" | "medium" | "slow";
+  // How well it keeps going on its own with tools over many steps (agent work).
+  agentic: number;
+}
+
+const all = (v: number): Record<RoutingTaskType, number> => ({ chat: v, writing: v, research: v, analysis: v, code: v, test: v, security: v, data: v, design: v, other: v });
+
+export const MODEL_PROFILES: Record<string, ModelProfile> = {
+  "gpt-6.2-sol": {
+    name: "GPT-6.2 Sol",
+    quality: { ...all(4.3), chat: 4.2, writing: 4.0, research: 4.2, analysis: 4.6, code: 4.6, test: 4.5, security: 4.4, data: 4.4, design: 3.8 },
+    speed: "medium", agentic: 4.6,
+  },
+  "gpt-6-luna": {
+    name: "GPT-6 Luna",
+    quality: { ...all(3.0), chat: 3.4, writing: 3.1, research: 2.9, analysis: 3.5, code: 3.2, test: 3.1, security: 2.6, data: 2.9, design: 2.7 },
+    speed: "fast", agentic: 3.0,
+  },
+  "gpt-5.6-terra": {
+    name: "GPT-5.6 Terra",
+    quality: { ...all(3.9), chat: 3.8, writing: 3.6, research: 3.8, analysis: 4.1, code: 4.1, test: 4.0, security: 4.0, data: 4.0, design: 3.4 },
+    speed: "medium", agentic: 3.9,
+  },
+  "claude-sonnet-5-5": {
+    name: "Claude Sonnet 5.5",
+    quality: { ...all(4.3), chat: 4.4, writing: 4.6, research: 4.4, analysis: 4.2, code: 4.5, test: 4.3, security: 4.4, data: 4.2, design: 4.5 },
+    speed: "medium", agentic: 4.5,
+  },
+  "claude-haiku-5-5": {
+    name: "Claude Haiku 5.5",
+    quality: { ...all(3.0), chat: 3.4, writing: 3.3, research: 2.9, analysis: 2.8, code: 2.9, test: 2.8, security: 2.5, data: 2.7, design: 3.0 },
+    speed: "fast", agentic: 2.9,
+  },
+};
+
+export function profileOf(model: string): ModelProfile | null {
+  return MODEL_PROFILES[model] ?? null;
+}

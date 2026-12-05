@@ -18,7 +18,12 @@ export interface ToolCall {
 
 export type EngineMessage =
   | { role: "user"; content: string }
-  | { role: "assistant"; content: string; toolCalls: ToolCall[] }
+  // carry: what the model's service asked to get back with this answer, unread by Orqestra. Orqestra AI's GPT-6
+  // models (OpenAI's Responses API) return their reasoning encrypted, and need it back to keep reasoning between tool
+  // calls; it is only ever sent back to Orqestra AI, which passes it on only to the model that made it.
+  // carryModel: the model that made it; it goes back only to that model (another model, even from the same company,
+  // cannot read it).
+  | { role: "assistant"; content: string; toolCalls: ToolCall[]; carry?: unknown[]; carryModel?: string }
   | { role: "tool"; toolCallId: string; name: string; content: string };
 
 // Tokens and money one model turn used. chargedMicros: what Orqestra AI charged (micro-dollars), when it says so.
@@ -37,6 +42,8 @@ export interface ModelTurn {
   // stop, tool_calls, length, content_filter, or what the provider said.
   finish: string;
   usage: TurnUsage | null;
+  // See EngineMessage: kept with the answer and sent back with it.
+  carry?: unknown[];
 }
 
 export interface TurnRequest {
@@ -44,7 +51,8 @@ export interface TurnRequest {
   system: string;
   messages: EngineMessage[];
   tools: ToolSpec[];
-  reasoning: "low" | "medium" | "high" | null;
+  // A reasoning level the model takes (from its list), or null for its default.
+  reasoning: string | null;
   maxTokens: number;
   // Sent to Orqestra AI so its usage is recorded per agent and per task (ignored by other providers).
   metadata: { agent?: string; task?: string; project_id?: string; run_id?: string; run_budget_micros?: number };
@@ -74,6 +82,10 @@ export interface ModelAbilities {
   vision: boolean;
   pdf: boolean;
   reasoning: boolean;
+  // The reasoning levels it takes, when the service lists them (Orqestra AI's /models).
+  efforts?: string[];
+  // The AI company's API behind it, when known: "messages", "chat" or "responses".
+  api?: string;
 }
 
 export const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
@@ -90,11 +102,13 @@ export function parseArguments(text: string): Record<string, unknown> | null {
 
 // ---- OpenAI Chat Completions --------------------------------------------------------------------------------
 
-export function openAIMessages(system: string, messages: EngineMessage[]): Record<string, unknown>[] {
+// carry: hand back what Orqestra AI asked to get back (only for Orqestra AI; other services would refuse the field),
+// and only to the model that made it (`model`: the model this request goes to).
+export function openAIMessages(system: string, messages: EngineMessage[], opts: { carry?: boolean; model?: string } = {}): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = system ? [{ role: "system", content: system }] : [];
   for (const m of messages) {
     if (m.role === "user") out.push({ role: "user", content: m.content });
-    else if (m.role === "assistant") out.push({ role: "assistant", content: m.content || null, ...(m.toolCalls.length ? { tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments || "{}" } })) } : {}) });
+    else if (m.role === "assistant") out.push({ role: "assistant", content: m.content || null, ...(m.toolCalls.length ? { tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments || "{}" } })) } : {}), ...(opts.carry && m.carry?.length && m.carryModel && m.carryModel === opts.model ? { orqestra_reasoning: m.carry } : {}) });
     else out.push({ role: "tool", tool_call_id: m.toolCallId, content: m.content || "(no output)" });
   }
   return out;
@@ -110,6 +124,8 @@ export class OpenAIStream {
   finish: string | null = null;
   usage: TurnUsage | null = null;
   error: string | null = null;
+  // Orqestra AI's encrypted reasoning for this answer (see EngineMessage).
+  carry: unknown[] = [];
   private calls = new Map<number, ToolCall>();
 
   add(json: Record<string, unknown>, onText?: (t: string) => void): void {
@@ -124,6 +140,7 @@ export class OpenAIStream {
       this.text += delta.content;
       onText?.(delta.content);
     }
+    if (Array.isArray(delta.orqestra_reasoning)) this.carry.push(...(delta.orqestra_reasoning as unknown[]));
     const calls = Array.isArray(delta.tool_calls) ? (delta.tool_calls as Record<string, unknown>[]) : [];
     calls.forEach((c, i) => {
       const f = (c.function ?? {}) as Record<string, unknown>;

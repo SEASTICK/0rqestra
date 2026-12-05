@@ -37,7 +37,9 @@
     },
     "nsis": {
       "installerIcon": "assets/icon/icon.ico",
-      "uninstallerIcon": "assets/icon/icon.ico"
+      "uninstallerIcon": "assets/icon/icon.ico",
+      "shortcutName": "Orqestra Dev",
+      "uninstallDisplayName": "Orqestra Dev ${version}"
     },
     "mac": {
       "target": "dmg",

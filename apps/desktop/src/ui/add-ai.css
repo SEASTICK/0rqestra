@@ -179,3 +179,37 @@
 .billing-budget .shell-button{height:34px}
 .billing-note-top{margin:0 0 12px}
 .billing-card-head select{font:inherit;font-size:13px;border:1px solid var(--shell-line);border-radius:8px;padding:4px 8px;background:var(--shell-card);color:var(--shell-text)}
+
+/* Customer billing: a plan overview first, with technical details kept out of the main path. */
+.customer-billing-grid{display:grid;grid-template-columns:minmax(240px,.8fr) minmax(0,1.8fr);gap:14px;align-items:stretch}
+.customer-billing-grid .billing-card{padding:20px;border-radius:18px;background:var(--shell-card)}
+.customer-current-plan{display:flex;flex-direction:column;gap:14px;background:linear-gradient(145deg,light-dark(#f5f2ff,#292337),var(--shell-card))!important}
+.customer-current-plan .billing-card-head{margin-bottom:0}
+.customer-current-plan .billing-empty{margin:0}
+.customer-plan-name{font-size:30px;line-height:1.15;letter-spacing:-.03em;color:var(--shell-text)}
+.customer-usage-balance{display:flex;flex-direction:column;gap:4px}
+.customer-usage-balance span{font-size:16px;font-weight:600;color:var(--shell-text)}
+.customer-usage-balance small{font-size:12px;color:var(--shell-muted)}
+.customer-plan-chooser{grid-column:2;grid-row:1 / span 2}
+.customer-plan-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.customer-plan-option{display:flex;flex-direction:column;align-items:flex-start;gap:9px;min-width:0;padding:16px;border:1px solid var(--shell-line);border-radius:14px;background:var(--shell-bg,var(--shell-card))}
+.customer-plan-option.is-current{border-color:light-dark(#8f72e8,#9274ed);box-shadow:inset 0 0 0 1px light-dark(#8f72e8,#9274ed)}
+.customer-plan-option h3{margin:0;font-size:17px;font-weight:650;color:var(--shell-text)}
+.customer-plan-option>p{margin:0;font-size:12px;color:var(--shell-muted)}
+.customer-plan-price{min-height:34px;display:flex;align-items:center;font-size:12px;font-weight:600;color:var(--shell-text)}
+.customer-plan-option ul{list-style:none;display:flex;flex-direction:column;gap:8px;margin:2px 0 8px;padding:0;color:var(--shell-text);font-size:12px;line-height:1.45}
+.customer-plan-option li::before{content:'✓';margin-right:7px;color:light-dark(#7552d5,#b29bff)}
+.customer-plan-option .button{width:100%;margin-top:auto}
+.customer-plan-option .button:disabled{opacity:.7;cursor:default}
+.customer-plan-chooser>.billing-note-line{margin-top:14px}
+.customer-routing{grid-column:1;grid-row:2;align-self:start}
+.customer-routing .billing-card-head{margin-bottom:8px}
+.customer-routing .billing-empty{font-size:12px}
+.customer-advanced{grid-column:1/-1}
+.customer-advanced>summary,.customer-usage-details>summary{cursor:pointer;color:var(--shell-text);font-size:14px;font-weight:600;list-style-position:inside}
+.customer-advanced[open]>summary{margin-bottom:12px}
+.customer-advanced>section{margin-top:12px}
+.customer-usage-details{margin-top:14px;padding-top:12px;border-top:1px solid var(--shell-line)}
+.customer-usage-details[open]>summary{margin-bottom:12px}
+@media(max-width:900px){.customer-billing-grid{grid-template-columns:1fr}.customer-plan-chooser,.customer-routing{grid-column:1;grid-row:auto}}
+@media(max-width:640px){.customer-billing-grid .billing-card{padding:16px}.customer-plan-grid{grid-template-columns:1fr}.customer-plan-price{min-height:0}}

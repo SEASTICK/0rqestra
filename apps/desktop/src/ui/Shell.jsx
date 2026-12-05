@@ -27,7 +27,7 @@ const THEME_LABEL = { light: 'Light', dark: 'Dark', system: 'System' };
 const THEME_ICON = { light: 'sun', dark: 'moon', system: 'monitor' };
 
 export function updateLabel(updates) {
-  if (!updates.enabled) return 'Installed app only';
+  if (!updates.enabled) return updates.reason === 'unavailable' ? 'Not available' : 'Installed app only';
   const status = updates.snapshot?.status;
   if (status === 'ready') return 'Update ready';
   if (status === 'downloading') return 'Downloading…';
@@ -126,10 +126,11 @@ function NotificationSettings() {
 export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, name, onName, updates, appInfo, profile, usage, onAccounts }) {
   const ref = useRef(null);
   useEffect(() => {
-    const onKey = (event) => { if (event.key === 'Escape') onClose(); };
+    // Escape closes only the top window: while the update dialog is open over Settings, it closes that.
+    const onKey = (event) => { if (event.key === 'Escape' && !updates.open) onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, updates.open]);
   const version = appInfo?.appVersion || updates.snapshot?.currentVersion;
   const status = updateLabel(updates);
   return (
@@ -164,8 +165,9 @@ export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, name, onNa
             {tab === 'updates' && <>
               <h3>Updates</h3>
               <div className="settings-row"><span><strong>Current version</strong><small>{version ? `${appInfo?.flavorName || 'Orqestra Dev'} ${version}` : 'Interface preview (not the installed app)'}</small></span>{status && <span className={`settings-pill ${updates.snapshot?.status === 'ready' ? 'is-ready' : ''}`}>{status}</span>}</div>
-              <div className="settings-row"><span><strong>Automatic updates</strong></span></div>
-              <div className="settings-actions"><button className="shell-button primary" disabled={!updates.enabled} onClick={() => { onClose(); updates.check(); }}><ShellIcon name="refresh" size={14}/> Check for updates</button></div>
+              <label className="settings-row"><span><strong>Automatic updates</strong><small>{!updates.enabled ? (updates.reason === 'unavailable' ? 'This version cannot update itself. Download the latest version from the download page and install it over this one: your projects and settings are kept.' : 'Available in the installed app.') : updates.automatic ? 'Checks for new versions at start and every 30 minutes, downloads them in the background, and asks before restarting.' : 'Off. New versions are found only when you check.'}</small></span><input type="checkbox" role="switch" aria-label="Automatic updates" checked={updates.enabled && updates.automatic !== false} disabled={!updates.enabled} onChange={(e) => updates.setAutomatic?.(e.target.checked)}/></label>
+              {/* Settings stays open behind the update dialog; closing that dialog comes back here. */}
+              <div className="settings-actions"><button className="shell-button primary" disabled={!updates.enabled} onClick={() => updates.check()}><ShellIcon name="refresh" size={14}/> Check for updates</button></div>
             </>}
             {tab === 'about' && <>
               <h3>About</h3>
