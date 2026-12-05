@@ -8,7 +8,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { BILLING_TEXT, agentsUsing, aiTiles, draftFor, draftProblem, removeQuestion, roleChips, savePayload, testLine, useTargets } from './add-ai-ui.mjs';
 import { AccountDetail, useAccounts } from './AccountsSetup.jsx';
 import { colorFor, logoFor } from './ai-logos.mjs';
-import { budgetMicros, budgetText, orqestraAIView, projectBudgetView, ROUTING_MODES, toggleAI, usageSummary } from './ai-settings.mjs';
+import { budgetMicros, budgetText, CUSTOMER_PLAN_PREVIEW, orqestraAIView, projectBudgetView, ROUTING_MODES, toggleAI, usageSummary } from './ai-settings.mjs';
 import { TOOL_NAMES } from './live-chat.mjs';
 
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -223,6 +223,40 @@ function OrqestraAICard({ commercial, refreshKey, onChanged }) {
     return () => { live = false; };
   }, [commercial, refreshKey]);
   const v = orqestraAIView(answer);
+  if (commercial) {
+    const activePlan = v.credits?.plan?.toLowerCase() || null;
+    return (
+      <div className="customer-billing-grid">
+        <section className="billing-card customer-current-plan" aria-label="Your current plan">
+          <div className="billing-card-head"><h2>Your current plan</h2><span className={`ai-pill ${v.tone}`}>{v.pill}</span></div>
+          <strong className="customer-plan-name">{activePlan ? v.credits.plan : answer?.state === 'checking' ? 'Checking…' : 'Plan unavailable'}</strong>
+          {v.credits && !v.credits.test
+            ? <div className="customer-usage-balance"><span>{v.credits.left} usage remaining</span><small>{v.credits.used} used this month · resets monthly</small></div>
+            : <p className="billing-empty">Plan allowances and pricing are being prepared. Test billing values are hidden and payments are not enabled.</p>}
+          {v.credits && <BudgetForm label="Personal monthly usage budget (USD)" hint="Optional spending cap for Orqestra AI. Empty means no personal cap." current={answer?.billing?.budgetMicros ?? null} save={(micros) => api.setBudget(micros)} onSaved={onChanged}/>}
+        </section>
+        <section className="billing-card customer-plan-chooser" aria-label="Choose your plan">
+          <div className="billing-card-head"><h2>Choose your plan</h2><span>Plan preview</span></div>
+          <div className="customer-plan-grid">
+            {CUSTOMER_PLAN_PREVIEW.map((plan) => (
+              <article className={`customer-plan-option${activePlan === plan.name.toLowerCase() ? ' is-current' : ''}`} key={plan.id}>
+                <h3>{plan.name}</h3><p>{plan.subtitle}</p><strong className="customer-plan-price">Pricing to be announced</strong>
+                <ul>{plan.features.map((feature) => <li key={feature}>{feature}</li>)}</ul>
+                <button type="button" className={`button${activePlan === plan.id ? ' primary-button' : ''}`} disabled>
+                  {activePlan === plan.id ? 'Current plan' : plan.id === 'free' ? 'Included in preview' : 'Coming soon'}
+                </button>
+              </article>
+            ))}
+          </div>
+          <p className="billing-note-line">Plan limits and prices are not configured. Plan changes and payments are disabled.</p>
+        </section>
+        <section className="billing-card customer-routing" aria-label="Intelligent model routing">
+          <div className="billing-card-head"><h2>Intelligent model routing</h2><span>Automatic</span></div>
+          <p className="billing-empty">Orqestra routes work automatically and matches model strength to each task. Project planning handles the team and parallel work. You can still choose a model manually in chat.</p>
+        </section>
+      </div>
+    );
+  }
   return (
     <section className="billing-card" aria-label="Orqestra AI">
       <div className="billing-card-head"><h2>Orqestra AI</h2><span className={`ai-pill ${v.tone}`}>{v.pill}</span></div>
@@ -306,20 +340,20 @@ function ProjectBudgetsCard({ commercial, sharedProjects }) {
   );
 }
 
-function UsageCard({ projects, now }) {
+function UsageCard({ projects, now, commercial = false }) {
   const monthKey = new Date(now).toISOString().slice(0, 7);
   const u = useMemo(() => usageSummary(projects, now), [projects, monthKey]);
   const month = new Date(u.from).toLocaleString('en', { month: 'long', year: 'numeric' });
   return (
     <section className="billing-card billing-usage" aria-label="Usage">
-      <div className="billing-card-head"><h2>Usage in {month}</h2><span>From this app's own records</span></div>
+      <div className="billing-card-head"><h2>{commercial ? `Usage & costs · ${month}` : `Usage in ${month}`}</h2><span>{commercial ? 'Request activity' : "From this app's own records"}</span></div>
       {!u.calls ? <p className="billing-empty">Nothing has run this month yet. When the Manager or the team answers, every request shows up here.</p> : <>
         <div className="billing-stats">
           <div><strong>{number(u.calls)}</strong><span>AI requests</span></div>
           <div><strong>{number(u.teamCalls)}</strong><span>by the team</span></div>
-          <div><strong>{number(u.inputTokens + u.outputTokens)}</strong><span>tokens reported{u.unreported ? ` (${u.unreported} without)` : ''}</span></div>
+          {!commercial && <div><strong>{number(u.inputTokens + u.outputTokens)}</strong><span>tokens reported{u.unreported ? ` (${u.unreported} without)` : ''}</span></div>}
         </div>
-        <ul className="billing-bars" aria-label="Requests per AI">
+        {commercial ? <details className="customer-usage-details"><summary>See AI usage details</summary><ul className="billing-bars" aria-label="Requests per AI">
           {u.tools.map((t) => (
             <li key={t.tool}>
               <span className="billing-bar-name">{logoFor(t.tool) && <AILogo id={t.tool} size={14}/>}{TOOL_NAMES[t.tool] || (t.tool.startsWith('conn_') ? 'Own AI connection' : t.tool)}</span>
@@ -327,9 +361,18 @@ function UsageCard({ projects, now }) {
               <em>{t.calls}</em>
             </li>
           ))}
-        </ul>
+        </ul></details> : <ul className="billing-bars" aria-label="Requests per AI">
+          {u.tools.map((t) => (
+            <li key={t.tool}>
+              <span className="billing-bar-name">{logoFor(t.tool) && <AILogo id={t.tool} size={14}/>}{TOOL_NAMES[t.tool] || (t.tool.startsWith('conn_') ? 'Own AI connection' : t.tool)}</span>
+              <i><b style={{ width: `${Math.max(2, Math.round(t.share * 100))}%`, background: colorFor(t.tool) || undefined }}/></i>
+              <em>{t.calls}</em>
+            </li>
+          ))}
+        </ul>}
         {u.projects.length > 0 && <p className="billing-projects">{u.projects.slice(0, 5).map((p) => `${p.name}: ${p.calls}`).join(' · ')}</p>}
       </>}
+      {commercial && <p className="billing-note-line">Costs will appear here when Orqestra plan pricing is configured.</p>}
     </section>
   );
 }
@@ -371,7 +414,7 @@ export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chat
           <button className={`button${backLabel ? ' primary-button' : ''}`} onClick={onBack}>{backLabel || 'Back'}</button>
         </div>
       </div>
-      <section className="billing-card" aria-label="How Orqestra chooses a model">
+      {!commercial && <section className="billing-card" aria-label="How Orqestra chooses a model">
         <div className="billing-card-head"><h2>How Orqestra chooses a model</h2><span>For team work</span></div>
         <div className="billing-modes" role="radiogroup" aria-label="Routing">
           {ROUTING_MODES.map((m) => (
@@ -380,20 +423,18 @@ export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chat
             </button>
           ))}
         </div>
-      </section>
+      </section>}
+      {commercial && <OrqestraAICard commercial refreshKey={checks} onChanged={() => setChecks((n) => n + 1)}/>}
       {!api && !accountsApi ? <p className="provider-line">Open the installed app to connect an AI.</p>
         : !tiles.length ? <p className="provider-line">Loading…</p>
         : <div className="billing-columns">
-          <section className="billing-card" aria-label="My subscriptions">
+          {!commercial && <section className="billing-card" aria-label="My subscriptions">
             <div className="billing-card-head"><h2>My subscriptions</h2><span>Team may use</span></div>
-            {commercial
-              ? <p className="billing-empty">Signing in with a Claude or ChatGPT subscription is not part of Orqestra yet. It comes for each AI company when they approve it. Until then Orqestra AI or your own API keys do the work.</p>
-              : <ul className="billing-list">{subs.map((t) => <SubRow key={t.id} tile={t} on={!aiSettings.off.includes(t.tool)} last={teamOn.length <= 1} onOpen={setOpen} onToggle={toggle}/>)}</ul>}
-            {!commercial && <p className="billing-note-line">Switched off: the AI still answers in the chat, but the team does not use it.</p>}
-          </section>
-          <OrqestraAICard commercial={commercial} refreshKey={checks} onChanged={() => setChecks((n) => n + 1)}/>
-          <ProjectBudgetsCard commercial={commercial} sharedProjects={sharedProjects}/>
-          <section className="billing-card" aria-label="My API keys">
+            <ul className="billing-list">{subs.map((t) => <SubRow key={t.id} tile={t} on={!aiSettings.off.includes(t.tool)} last={teamOn.length <= 1} onOpen={setOpen} onToggle={toggle}/>)}</ul>
+            <p className="billing-note-line">Switched off: the AI still answers in the chat, but the team does not use it.</p>
+          </section>}
+          {!commercial && <OrqestraAICard commercial={false} refreshKey={checks} onChanged={() => setChecks((n) => n + 1)}/>}
+          {!commercial && <section className="billing-card" aria-label="My API keys">
             <div className="billing-card-head"><h2>My API keys</h2><span>Billed by the AI company</span></div>
             <ul className="billing-list">{keyed.map((t) => (
               <li key={t.id} className="billing-row">
@@ -403,9 +444,20 @@ export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chat
                 {(() => { const n = connections.filter((c) => c.vendor === t.id).length; return <span className={`ai-pill ${n ? 'is-ready' : 'is-off'}`}>{n ? (n > 1 ? `${n} connected` : 'Connected') : 'Add key'}</span>; })()}
               </li>
             ))}</ul>
-          </section>
+          </section>}
+          {commercial && <details className="billing-card customer-advanced"><summary>Advanced · Bring your own API keys</summary><p className="billing-note-line">Connect a provider directly if you prefer. The provider may bill each API request separately.</p><section aria-label="My API keys">
+            <ul className="billing-list">{keyed.map((t) => (
+              <li key={t.id} className="billing-row">
+                <button type="button" className="billing-row-open" onClick={() => setOpen(t.id)} aria-label={`${t.name}: ${t.status}`}>
+                  <Mark tile={t} size={30}/><span><strong>{t.name}</strong><small>{t.product || t.by}</small></span>
+                </button>
+                {(() => { const n = connections.filter((c) => c.vendor === t.id).length; return <span className={`ai-pill ${n ? 'is-ready' : 'is-off'}`}>{n ? (n > 1 ? `${n} connected` : 'Connected') : 'Add key'}</span>; })()}
+              </li>
+            ))}</ul>
+          </section></details>}
         </div>}
-      <UsageCard projects={projects} now={now}/>
+      {commercial && <ProjectBudgetsCard commercial sharedProjects={sharedProjects}/>}
+      <UsageCard projects={projects} now={now} commercial={commercial}/>
       {tile && <AiSheet tile={tile} vendor={catalog.find((v) => v.id === tile.id)} account={tile.tool ? accounts.find((a) => a.provider === tile.tool) : null} accountsApi={accountsApi} now={now} refresh={check} use={{ managerProvider, agents, onUseForManager, onUseForAgent }} connections={connections} api={api} notify={notify} nodes={nodes} projects={projects} chatTool={chatTool} onUseForManager={onUseForManager} onUseForAgent={onUseForAgent} changed={changed} onClose={() => setOpen(null)}/>}
     </section>
   );

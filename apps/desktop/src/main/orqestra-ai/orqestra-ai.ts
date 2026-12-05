@@ -4,6 +4,7 @@ import { cleanError, MODEL_ID, promptFor, usageOf, type FetchLike } from "../con
 import { openAIClient } from "../tool-engine/clients";
 import { directWork } from "../tool-engine/direct";
 import { approve } from "../tool-engine/approvals";
+import { customerPlanId } from "./customer-plans";
 import { EventQueue, type ChatEvent, type ChatHandle, type ChatRequest, type ConnectionAdapters, type ConnectionId, type FailureReason, type ProviderAdapter, type ProviderStatus, type Usage } from "../providers/types";
 
 // Orqestra AI in the customer app: AI paid from the person's Orqestra credits, through Orqestra's gateway (the Edge
@@ -103,7 +104,9 @@ export function parseBilling(raw: unknown): AIBilling | null {
   const v = raw as Record<string, unknown>;
   if (typeof v.plan !== "string") return null;
   return {
-    plan: v.plan,
+    // Future plan ids are recognized by the desktop backend; unknown/legacy server values stay visible
+    // to the caller, but this layer still has no plan-change or payment operation.
+    plan: customerPlanId(v.plan) ?? v.plan,
     planMicros: n(v.plan_micros),
     balanceMicros: n(v.balance_micros),
     spentMicros: n(v.spent_micros),

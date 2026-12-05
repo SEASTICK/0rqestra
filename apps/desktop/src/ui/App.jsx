@@ -215,6 +215,7 @@ function App() {
   const [appInfo,setAppInfo]=useState(null);
   // Orqestra Dev or the customer app Orqestra (flavor-ui.mjs).
   const flavor=flavorOf(appInfo);
+  useEffect(()=>{if(flavor.commercial&&aiSettings.mode!=='automatic'){const next={...aiSettings,mode:'automatic'};setAISettings(next);saveAISettings(localStorage,next);}},[flavor.commercial,aiSettings]);
   useEffect(()=>{document.title=flavor.name;},[flavor.name]);
   const [launch,setLaunch]=useState(null);
   const [bootDone,setBootDone]=useState(false);
@@ -692,7 +693,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [pinnedOpen,setPinnedOpen
     // The team for this work: the agents the plan names are added, ones the app made earlier and this work does not need go.
     const shaped=teamForPlan(graph,plan,forTeam(chatProviders,aiSettings));const runGraph={...shaped.graph,nodes:shaped.graph.nodes.map(n=>shaped.added.includes(n.id)?withAgentKey(n,projectId):n)};const runPlan=shaped.plan;
     if(shaped.added.length||shaped.removed.length){const at=arrangeTree(runGraph);const placed={...runGraph,nodes:runGraph.nodes.map(n=>at[n.id]?{...n,...at[n.id]}:n)};saveProfileEdits(graph,placed);const change=teamChangeText(graph,placed,runPlan);const info=change?{id:id(),kind:'teamInfo',infoType:'team',text:change}:null;setProjects(ps=>ps.map(p=>{if(p.id!==projectId)return p;const at=p.messages.findIndex(m=>m.id===messageId);const messages=info&&at>=0?[...p.messages.slice(0,at),info,...p.messages.slice(at)]:p.messages;return {...p,graph:placed,teamBuilt:true,messages};}));setFitKey(k=>k+1);}
-    team.start({runId,projectId,plan:runPlan,agents:teamAgents(runGraph,chatProviders),panelTools:readyProviders(forTeam(chatProviders,aiSettings)).map(s=>s.provider),routing:aiSettings.mode,toolModels:Object.fromEntries(readyProviders(chatProviders).map(s=>[s.provider,(s.models||[]).map(m=>({id:m.id,efforts:m.efforts||[]}))]))}).then(result=>{if(result&&result.ok===false){notStarted(`${result.message} (Nothing was started; press Start on the plan to try again.)`);if(linkedTeam)checkCoordination(projectId,assistantId,runPlan);}}).catch(error=>notStarted(String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')));
+    team.start({runId,projectId,plan:runPlan,agents:teamAgents(runGraph,chatProviders),panelTools:readyProviders(forTeam(chatProviders,aiSettings)).map(s=>s.provider),routing:flavor.commercial?'automatic':aiSettings.mode,toolModels:Object.fromEntries(readyProviders(chatProviders).map(s=>[s.provider,(s.models||[]).map(m=>({id:m.id,efforts:m.efforts||[]}))]))}).then(result=>{if(result&&result.ok===false){notStarted(`${result.message} (Nothing was started; press Start on the plan to try again.)`);if(linkedTeam)checkCoordination(projectId,assistantId,runPlan);}}).catch(error=>notStarted(String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')));
   }
   const runningTeam=[...project.messages].reverse().find(m=>m.kind==='team'&&m.run?.status==='running');
   const planningNow=project.messages.find(m=>m.planning?.status==='running');

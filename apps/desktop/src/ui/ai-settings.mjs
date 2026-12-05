@@ -9,12 +9,18 @@ export const ROUTING_MODES = [
   { id: 'performance', name: 'Performance', text: 'The strongest model for every task that writes or decides. Uses your limits faster.' },
 ];
 export const DEFAULT_AI_SETTINGS = { off: [], mode: 'balanced' };
+// Commercial plans use automatic routing; no pricing, credit allowance or capacity is activated here.
+export const CUSTOMER_PLAN_PREVIEW = [
+  { id: 'free', name: 'Free', subtitle: 'Discover Orqestra', features: ['Automatic AI routing', 'Basic AI allowance', 'Shared projects', 'Limited agent capacity'] },
+  { id: 'plus', name: 'Plus', subtitle: 'For everyday work', features: ['Everything in Free', 'More AI credits', 'Larger agent teams', 'Higher usage limits'] },
+  { id: 'pro', name: 'Pro', subtitle: 'For ambitious projects', features: ['Everything in Plus', 'Much more AI usage', 'Larger autonomous projects', 'Higher parallel capacity'] },
+];
 const TOOLS = ['claude', 'codex', 'gemini', 'copilot', 'kimi'];
 
 export function cleanAISettings(raw) {
   const v = raw && typeof raw === 'object' ? raw : {};
   const off = Array.isArray(v.off) ? [...new Set(v.off.filter((t) => TOOLS.includes(t)))] : [];
-  const mode = ROUTING_MODES.some((m) => m.id === v.mode) ? v.mode : DEFAULT_AI_SETTINGS.mode;
+  const mode = v.mode === 'automatic' || ROUTING_MODES.some((m) => m.id === v.mode) ? v.mode : DEFAULT_AI_SETTINGS.mode;
   return { off, mode };
 }
 
@@ -75,7 +81,7 @@ export function dollars(micros) {
   return `$${(m / 1_000_000).toFixed(2)}`;
 }
 
-const PLAN_NAMES = { free: 'Free', pro: 'Pro', team: 'Team' };
+const PLAN_NAMES = { free: 'Free', plus: 'Plus', pro: 'Pro', team: 'Team' };
 
 const AI_STATES = {
   off: { pill: 'Not on yet', tone: 'is-off', text: 'Built-in AI without your own account: Orqestra sends the work through its own server and counts it against your plan\'s credits. It is part of the customer app Orqestra.' },

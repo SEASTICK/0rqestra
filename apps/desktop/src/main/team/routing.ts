@@ -7,9 +7,10 @@
 import type { PlanTask } from "./plan";
 import type { CallKind } from "./usage-ledger";
 
-export type RoutingMode = "economy" | "balanced" | "performance";
-export const ROUTING_MODES: RoutingMode[] = ["economy", "balanced", "performance"];
+export type RoutingMode = "automatic" | "economy" | "balanced" | "performance";
+export const ROUTING_MODES: RoutingMode[] = ["automatic", "economy", "balanced", "performance"];
 export const isRoutingMode = (v: unknown): v is RoutingMode => ROUTING_MODES.includes(v as RoutingMode);
+type RoutingTask = Pick<PlanTask, "role"> & Partial<Pick<PlanTask, "discovery" | "panel" | "title" | "goal" | "deliverables" | "dependsOn" | "requires" | "review">>;
 
 // One model an AI offers, with its thinking levels (Codex: low, medium, high, ...).
 export interface ToolModel { id: string; efforts: string[] }
@@ -28,8 +29,22 @@ export const modelTier = (id: string): Need => (LIGHT.test(id) ? "light" : STRON
 export const isHardTask = (task: Pick<PlanTask, "role"> & Partial<Pick<PlanTask, "discovery" | "panel">>): boolean =>
   HARD_ROLES.has(task.role) || Boolean(task.discovery) || Boolean(task.panel);
 
-export function routingNeed(mode: RoutingMode, task: Parameters<typeof isHardTask>[0], kind: CallKind): Need {
+export function routingNeed(mode: RoutingMode, task: RoutingTask, kind: CallKind): Need {
   const hard = isHardTask(task);
+  if (mode === "automatic") {
+    const detail = `${task.title ?? ""} ${task.goal ?? ""} ${(task.deliverables ?? []).join(" ")}`;
+    const sensitive = /\b(security|privacy|authentication|authorization|payment|billing|migration|data loss|encryption|compliance|safety|säkerhet|integritet|betalning|migrering)\b/i.test(detail);
+    const substantial = Boolean(task.panel)
+      || Boolean(task.review?.includes("security-review"))
+      || Boolean(task.requires?.some((capability) => ["database", "debug", "test"].includes(capability)))
+      || (task.deliverables?.length ?? 0) >= 3
+      || (task.dependsOn?.length ?? 0) >= 2
+      || detail.length >= 1_200;
+    if (hard || sensitive || substantial) return "strong";
+    if (kind === "review") return "standard";
+    if (["Writer", "Researcher"].includes(task.role) && detail.length < 500) return "light";
+    return "standard";
+  }
   if (mode === "performance") return "strong";
   if (mode === "economy") return kind === "review" ? "light" : hard ? "standard" : "light";
   // Balanced: hard work and its review strong, simple work light, a simple task's review on the default.
