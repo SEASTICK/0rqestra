@@ -8,7 +8,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { BILLING_TEXT, agentsUsing, aiTiles, draftFor, draftProblem, removeQuestion, roleChips, savePayload, testLine, useTargets } from './add-ai-ui.mjs';
 import { AccountDetail, useAccounts } from './AccountsSetup.jsx';
 import { colorFor, logoFor } from './ai-logos.mjs';
-import { budgetMicros, budgetText, CUSTOMER_PLAN_PREVIEW, orqestraAIView, projectBudgetView, ROUTING_MODES, toggleAI, usageSummary } from './ai-settings.mjs';
+import { budgetMicros, budgetText, CUSTOMER_PLAN_PREVIEW, dollars, orqestraAIView, projectBudgetView, ROUTING_MODES, toggleAI, usageSummary } from './ai-settings.mjs';
 import { TOOL_NAMES } from './live-chat.mjs';
 
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -354,6 +354,7 @@ function UsageCard({ projects, now, commercial = false }) {
           <div><strong>{number(u.calls)}</strong><span>AI requests</span></div>
           <div><strong>{number(u.teamCalls)}</strong><span>by the team</span></div>
           {!commercial && <div><strong>{number(u.inputTokens + u.outputTokens)}</strong><span>tokens reported{u.unreported ? ` (${u.unreported} without)` : ''}</span></div>}
+          {commercial && <div><strong>{dollars(u.chargedMicros)}</strong><span>charged by Orqestra AI{u.charged < u.calls ? ` (${u.calls - u.charged} via your own keys or without a reported cost)` : ''}</span></div>}
         </div>
         {commercial ? <details className="customer-usage-details"><summary>See AI usage details</summary><ul className="billing-bars" aria-label="Requests per AI">
           {u.tools.map((t) => (
@@ -374,7 +375,7 @@ function UsageCard({ projects, now, commercial = false }) {
         </ul>}
         {u.projects.length > 0 && <p className="billing-projects">{u.projects.slice(0, 5).map((p) => `${p.name}: ${p.calls}`).join(' · ')}</p>}
       </>}
-      {commercial && <p className="billing-note-line">Costs will appear here when Orqestra plan pricing is configured.</p>}
+      {commercial && <p className="billing-note-line">Test period: these are the real amounts Orqestra's server reported for each answer on this computer. Your balance and the total for your account, from every device, are under Your current plan. Prices are not final and no payment is taken.</p>}
     </section>
   );
 }

@@ -165,15 +165,21 @@ describe("commands", () => {
 
 describe("choosing a model per subtask", () => {
   it("picks only models with tools: strong for hard work, light for light work, another model for a review", () => {
-    expect(chooseModel(MODELS, "strong")).toEqual({ model: "claude-opus-x", reasoning: "high" });
-    expect(chooseModel(MODELS, "light")).toEqual({ model: "claude-haiku-x", reasoning: "low" });
-    expect(chooseModel(MODELS, "standard")).toEqual({ model: "gpt-x", reasoning: null });
+    expect(chooseModel(MODELS, "strong")).toMatchObject({ model: "claude-opus-x", reasoning: "high" });
+    expect(chooseModel(MODELS, "light")).toMatchObject({ model: "claude-haiku-x", reasoning: "low" });
+    expect(chooseModel(MODELS, "standard")).toMatchObject({ model: "gpt-x", reasoning: null });
     expect(chooseModel(MODELS, "standard", { avoid: "gpt-x" })?.model).not.toBe("gpt-x");
     // The writers' models are avoided; when they are all there is, a review still gets a model.
     expect(chooseModel(MODELS, "strong", { avoid: ["claude-opus-x", "claude-haiku-x"] })?.model).toBe("gpt-x");
     expect(chooseModel([MODELS[0]!], "strong", { avoid: [MODELS[0]!.id] })?.model).toBe(MODELS[0]!.id);
     expect(chooseModel([MODELS[3]!], "light")).toBeNull();
-    expect(chooseModel([{ id: "a", abilities: ABLE, outputPrice: 1 }, { id: "b", abilities: ABLE, outputPrice: 5 }, { id: "c", abilities: ABLE, outputPrice: 30 }], "strong")?.model).toBe("c");
+    // Price is not quality: among models nothing is known about, the dearest is not assumed to be better.
+    expect(chooseModel([{ id: "a", abilities: ABLE, outputPrice: 1 }, { id: "b", abilities: ABLE, outputPrice: 5 }, { id: "c", abilities: ABLE, outputPrice: 30 }], "strong")?.model).toBe("a");
+    // Medium stays medium: the level the router picks is sent as it is.
+    expect(chooseModel([{ id: "gpt-6-luna", abilities: { ...ABLE, efforts: ["none", "low", "medium", "high"] }, inputPrice: 0.1, outputPrice: 0.5 }], "light", { minEffort: "medium" })?.reasoning).toBe("medium");
+    // An escalation changes something: more reasoning on the same model when it is the only one.
+    expect(chooseModel([{ id: "gpt-6-luna", abilities: { ...ABLE, efforts: ["low", "medium", "high"] }, outputPrice: 0.5 }], "standard", { escalateFrom: { model: "gpt-6-luna", effort: "medium" } })?.reasoning).toBe("high");
+    expect(chooseModel([{ id: "gpt-6-luna", abilities: { ...ABLE, efforts: ["low", "medium", "high"] }, outputPrice: 0.5 }], "standard", { escalateFrom: { model: "gpt-6-luna", effort: "high" } })).toBeNull();
   });
 });
 
@@ -241,7 +247,7 @@ describe("the tool standard", () => {
     };
     const req: TurnRequest = { model: "gpt-6-x", system: "S", messages: [
       { role: "user", content: "hi" },
-      { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "list_files", arguments: "{}" }], carry: [item] },
+      { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "list_files", arguments: "{}" }], carry: [item], carryModel: "gpt-6-x" },
       { role: "tool", toolCallId: "c1", name: "list_files", content: "a" },
     ], tools: [], reasoning: null, maxTokens: 100, metadata: {}, signal: new AbortController().signal };
     const gateway = openAIClient({ name: "Orqestra AI", url: "https://gw/chat/completions", headers: async () => ({}), metadata: true, fetch });
@@ -250,6 +256,10 @@ describe("the tool standard", () => {
     // A person's own OpenAI-compatible connection never gets it.
     await openAIClient({ name: "Egen", url: "https://api.example/chat/completions", headers: async () => ({}), fetch }).turn(req);
     expect(JSON.stringify(sent[1])).not.toContain("orqestra_reasoning");
+    // After a switch to another model, the reasoning that the first model wrote stays behind: it is encrypted for that
+    // model only.
+    await gateway.turn({ ...req, model: "claude-sonnet-x" });
+    expect(JSON.stringify(sent[2])).not.toContain("orqestra_reasoning");
   });
   it("the engine keeps the reasoning on the agent's answer for its next step", async () => {
     const seen: TurnRequest[] = [];
@@ -261,7 +271,7 @@ describe("the tool standard", () => {
     const engine = new ToolEngine({ folder: dir, goal: "Look", client, models: MODELS, commands: false, browse: false, approve: async () => true, sleep: async () => {} });
     await engine.run();
     const second = seen.find((r) => kindOf(r) === "lead" && r.messages.some((m) => m.role === "tool"))!;
-    expect(second.messages.find((m) => m.role === "assistant")).toMatchObject({ carry: [item] });
+    expect(second.messages.find((m) => m.role === "assistant")).toMatchObject({ carry: [item], carryModel: second.model });
   });
   it("keeps a long conversation within reach by removing old tool output first", () => {
     const messages: EngineMessage[] = [{ role: "user", content: "goal" }];
@@ -319,14 +329,16 @@ describe("a run", () => {
     const result = await engine.run();
 
     expect(result.status).toBe("done");
-    expect(result.summary).toBe("Built the todo app. Review: APPROVED by Reviewer (gpt-x).");
+    expect(result.summary).toBe("Built the todo app. Review: APPROVED by Reviewer (claude-haiku-x).");
     expect(fs.readFileSync(path.join(dir, "src/api/server.js"), "utf8")).toBe("export const ok = true;\n");
     expect(fs.readFileSync(path.join(dir, "src/ui/index.html"), "utf8")).toBe("<h1>Todo</h1>\n");
     expect(fs.existsSync(path.join(dir, "src/ui/steal.js"))).toBe(false);
     expect(result.files.map((f) => `${f.path} by ${f.agent}`).sort()).toEqual(["package.json by Lead", "src/api/server.js by Builder 1", "src/ui/index.html by Designer 2"]);
-    // The lead on the strongest model, the light subtask on a light one, the reviewer on another model than the builders.
+    // The lead and the strong subtask on the strongest model. The page was asked for as light, but writing code in an
+    // area is more than a light model is expected to do well, so the router gives it the standard one: the lead's need
+    // is a floor, not a ceiling. The reviewer is on another model than both builders.
     const models = Object.fromEntries(events.filter((e): e is Extract<EngineEvent, { type: "agent" }> => e.type === "agent" && e.status === "working").map((e) => [e.name, e.model]));
-    expect(models).toEqual({ Lead: "claude-opus-x", "Builder 1": "claude-opus-x", "Designer 2": "claude-haiku-x", Reviewer: "gpt-x" });
+    expect(models).toEqual({ Lead: "claude-opus-x", "Builder 1": "claude-opus-x", "Designer 2": "gpt-x", Reviewer: "claude-haiku-x" });
     // The two subtasks worked at the same time; the clash was refused.
     const delegated = seen.find((r) => kindOf(r) === "lead" && lastTool(r)?.content.startsWith("Not started"));
     expect(lastTool(delegated!)!.content).toMatch(/overlaps the area of Builder 1/);
@@ -355,8 +367,10 @@ describe("a run", () => {
     const result = await new ToolEngine({ folder: dir, goal: "Say hello", client, models: [MODELS[0]!, MODELS[2]!], commands: true, browse: false, run: fakeRun([], () => ({ code: 1, output: "AssertionError: expected 1 to be 2" })), router, sleep: async () => {} }).run();
     expect(result.status).toBe("done");
     expect(seen.map((request) => request.model)).toEqual(["claude-haiku-x", "claude-opus-x"]);
-    expect(router.telemetry.profile("tool-engine", "claude-haiku-x", "chat")).toMatchObject({ samples: 1, passRate: 0, qualityRejections: 1, averageCostMicros: 2000 });
-    expect(router.telemetry.profile("tool-engine", "claude-opus-x", "chat")).toMatchObject({ samples: 1, passRate: 1, averageCostMicros: 2000 });
+    // The call worked (technical pass) but its tests failed (verified fail); the stronger model's work was not checked
+    // again, so it has no verified sample.
+    expect(router.telemetry.profile("tool-engine", "claude-haiku-x", "chat")).toMatchObject({ samples: 1, passRate: 1, verifiedSamples: 1, verifiedPassRate: 0, qualityRejections: 1, averageCostMicros: 2000 });
+    expect(router.telemetry.profile("tool-engine", "claude-opus-x", "chat")).toMatchObject({ samples: 1, passRate: 1, verifiedSamples: 0, averageCostMicros: 2000 });
   });
 
   it("does nothing the person did not approve, and runs no command when Run commands is off", async () => {

@@ -142,6 +142,11 @@ export interface ModelOption {
   label: string;
   efforts: string[];
   isDefault: boolean;
+  // Only for models the gateway lists (Orqestra AI): what each can take and costs (USD per million tokens), so
+  // automatic routing chooses from real prices and abilities.
+  abilities?: string[];
+  inputPrice?: number | null;
+  outputPrice?: number | null;
 }
 
 export interface ProviderStatus {

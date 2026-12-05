@@ -191,6 +191,26 @@ describe("Orqestra AI chat", () => {
     expect(pdf[0]).toMatchObject({ type: "failed", message: expect.stringContaining("PDFs") });
     expect(sent.filter((s) => s.url.endsWith("/chat/completions"))).toEqual([]);
   });
+  it("reads each model's reasoning levels, API and prices from the gateway, and sends the chosen level as it is", async () => {
+    const listed = { text: JSON.stringify({ object: "list", data: [
+      { id: "gpt-6-luna", orqestra: { tools: true, vision: true, pdf: true, reasoning: true, efforts: ["none", "low", "medium", "high", "<bad>"], api: "responses", input_per_million: 0.1, output_per_million: 0.5 } },
+      { id: "claude-haiku-x", orqestra: { tools: true, vision: true, pdf: true, reasoning: false, efforts: ["high"], api: "messages", input_per_million: 0.1, output_per_million: 0.5 } },
+    ] }) };
+    const { ai, sent } = make({ "/models": () => listed, "/chat/completions": () => ({ text: sse([chunk("4"), final, "[DONE]"]) }) });
+    await ai.refresh();
+    const models = ai.status().models;
+    expect(models[0]).toEqual({ id: "gpt-6-luna", label: "gpt-6-luna", efforts: ["none", "low", "medium", "high"], isDefault: true, abilities: ["tools", "vision", "pdf"], inputPrice: 0.1, outputPrice: 0.5 });
+    // A model that does not reason has no levels, whatever the list says.
+    expect(models[1]!.efforts).toEqual([]);
+    expect(ai.offered()[0]!.abilities).toMatchObject({ api: "responses", efforts: ["none", "low", "medium", "high"] });
+    await events(ai.chat(request({ model: "gpt-6-luna", effort: "medium" })));
+    await events(ai.chat(request({ model: "claude-haiku-x", effort: "medium" })));
+    await events(ai.chat(request({ model: "gpt-6-luna", effort: "turbo" })));
+    const bodies = sent.filter((x) => x.url.endsWith("/chat/completions")).map((x) => x.body!);
+    expect(bodies[0]!.reasoning_effort).toBe("medium");
+    expect(bodies[1]).not.toHaveProperty("reasoning_effort");
+    expect(bodies[2]).not.toHaveProperty("reasoning_effort");
+  });
   it("sends pictures and PDFs inline to a model that reads them, and knows what each model can do", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orqai-"));
     const png = path.join(dir, "a.png");

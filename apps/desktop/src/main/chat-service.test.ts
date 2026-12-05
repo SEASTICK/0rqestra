@@ -183,7 +183,8 @@ describe("Auto picks the model", () => {
     await service.providers(true);
     const done = new Promise<void>((resolve) => service.start({ ...valid, model: "auto", text: "Hej då" }, (_id, e) => { if (e.type === "completed") resolve(); }));
     await done;
-    expect(asked).toEqual([{ model: "haiku", effort: "low" }, { model: "sonnet", effort: "medium" }]);
+    // Planning needs more than Haiku; on Sonnet the lowest level expected to be enough is used (the cheapest).
+    expect(asked).toEqual([{ model: "haiku", effort: "low" }, { model: "sonnet", effort: "low" }]);
   });
 
   it("passes the project's memory on, within limits", async () => {

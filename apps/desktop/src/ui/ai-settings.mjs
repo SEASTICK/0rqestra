@@ -46,7 +46,7 @@ export function usageSummary(projects, at = Date.now()) {
   const inMonth = (t) => typeof t === 'number' && t >= from && t < to;
   const byTool = new Map();
   const byProject = [];
-  let calls = 0, inputTokens = 0, outputTokens = 0, unreported = 0, teamCalls = 0, chatCalls = 0;
+  let calls = 0, inputTokens = 0, outputTokens = 0, unreported = 0, teamCalls = 0, chatCalls = 0, chargedMicros = 0, charged = 0;
   const add = (tool, entry, kind) => {
     const key = String(tool || 'unknown');
     const row = byTool.get(key) || { tool: key, calls: 0, inputTokens: 0, outputTokens: 0 };
@@ -57,6 +57,8 @@ export function usageSummary(projects, at = Date.now()) {
       row.inputTokens += entry.inputTokens; row.outputTokens += entry.outputTokens;
       inputTokens += entry.inputTokens; outputTokens += entry.outputTokens;
     } else unreported += 1;
+    // What Orqestra AI charged for it, as its server reported it on the answer (never estimated here).
+    if (typeof entry?.chargedMicros === 'number' && Number.isFinite(entry.chargedMicros) && entry.chargedMicros >= 0) { chargedMicros += entry.chargedMicros; charged += 1; }
     byTool.set(key, row);
   };
   for (const p of projects || []) {
@@ -71,7 +73,7 @@ export function usageSummary(projects, at = Date.now()) {
     if (calls > before) byProject.push({ id: p.id, name: p.name, calls: calls - before });
   }
   const tools = [...byTool.values()].sort((a, b) => b.calls - a.calls).map((r) => ({ ...r, share: calls ? r.calls / calls : 0 }));
-  return { from, calls, teamCalls, chatCalls, inputTokens, outputTokens, unreported, tools, projects: byProject.sort((a, b) => b.calls - a.calls) };
+  return { from, calls, teamCalls, chatCalls, inputTokens, outputTokens, unreported, chargedMicros, charged, tools, projects: byProject.sort((a, b) => b.calls - a.calls) };
 }
 
 // Money from Orqestra AI is counted in micro-dollars (0.000001 USD). Shown in dollars, never rounded down to nothing.

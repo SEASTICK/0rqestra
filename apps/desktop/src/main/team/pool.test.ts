@@ -112,7 +112,7 @@ describe("team routing quality telemetry", () => {
     const router = new IntelligentRouter();
     const plan = parsePlan({ goal: "x", tasks: [{ id: "a", title: "A", role: "Builder", goal: "Write a.md.", dependsOn: [], deliverables: ["a.md"] }] }, ["Builder", "Code Reviewer"]);
     await new TeamRun({ plan, agents: team(), adapters: { codex, claude }, workspace: path.join(dir, "ws"), cwd: dir, emit: () => {}, router }).start();
-    expect(router.telemetry.profile("codex", "gpt-x", "writing")).toMatchObject({ samples: 2, passRate: 0.5, qualityRejections: 1, retries: 1 });
+    expect(router.telemetry.profile("codex", "gpt-x", "writing")).toMatchObject({ samples: 2, passRate: 1, verifiedSamples: 2, verifiedPassRate: 0.5, qualityRejections: 1, retries: 1 });
   });
 });
 
