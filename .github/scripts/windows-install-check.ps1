@@ -19,7 +19,12 @@ function Installs {
   Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue |
     ForEach-Object { Get-ItemProperty $_.PSPath } |
     Where-Object { $_.DisplayName -match "rqestra" } |
-    ForEach-Object { [pscustomobject]@{ Key = $_.PSChildName; Name = $_.DisplayName; Version = $_.DisplayVersion; Folder = $_.InstallLocation } }
+    ForEach-Object {
+      # electron-builder's per-user entry may leave out InstallLocation; the uninstaller sits in the install folder.
+      $folder = $_.InstallLocation
+      if (-not $folder -and $_.UninstallString) { $folder = Split-Path -Parent ([regex]::Match($_.UninstallString, '^"?([^"]+\.exe)').Groups[1].Value) }
+      [pscustomobject]@{ Key = $_.PSChildName; Name = $_.DisplayName; Version = $_.DisplayVersion; Folder = $folder; Uninstall = $_.UninstallString }
+    }
 }
 
 # What a build is, read from the files packed in its app.asar (they are stored uncompressed).
@@ -128,6 +133,7 @@ Say "Runner: $([Environment]::OSVersion.VersionString). Installers: $names."
 
 # 1. Orqestra Dev alone, as Philip has it today, with data that must survive.
 Install "dev_old.exe" $false
+Installs | Format-List | Out-String | Write-Host
 $dev = Find-Install "dev"
 Check ($null -ne $dev) "Orqestra Dev installs"
 $before = @(DataFolders)
