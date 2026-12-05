@@ -63,6 +63,16 @@ function Stop-App([string]$folder) {
   Start-Sleep -Seconds 3
 }
 
+# Closes the window the way a person does, so the app writes its storage to disk (a forced stop can lose it).
+function Close-App([string]$folder) {
+  foreach ($p in Running $folder) { if ($p.MainWindowHandle -ne 0) { $null = $p.CloseMainWindow() } }
+  $deadline = (Get-Date).AddSeconds(30)
+  while ((Running $folder).Count -gt 0 -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+  $left = (Running $folder).Count
+  Stop-App $folder
+  return $left -eq 0
+}
+
 function Start-App([string]$folder, [int]$port) {
   $null = Start-Process -FilePath (AppExe $folder) -ArgumentList "--remote-debugging-port=$port" -PassThru
 }
@@ -151,12 +161,22 @@ Install "dev_old.exe"
 Install "com_old.exe"
 $dev = Find-Install "dev"; $com = Find-Install "commercial"
 Check ($dev -and $com -and $dev.Folder -ne $com.Folder) "Both apps installed, in separate folders ($($dev.Version), $($com.Version))"
-foreach ($pair in @(@($dev, 9301), @($com, 9302))) {
-  Start-App $pair[0].Folder $pair[1]
-  $s = Drive $pair[1] "seed"
-  Say "Seeded $($pair[0].Name): $(Text $s.stored)"
-  Check ($s.stored.marker -and $s.stored.theme -eq "dark") "$($pair[0].Name): marker and theme saved"
-  Stop-App $pair[0].Folder
+# The feed is blocked while seeding, so no update is offered yet: closing an offer would put it off for a day.
+Block-Feed $true
+try {
+  foreach ($pair in @(@($dev, 9301), @($com, 9302))) {
+    Start-App $pair[0].Folder $pair[1]
+    $s = Drive $pair[1] "seed"
+    Say "Seeded $($pair[0].Name): $(Text $s.stored)"
+    Check ($s.stored.marker -and $s.stored.theme -eq "dark" -and -not $s.dialog) "$($pair[0].Name): marker and theme saved, no update offered while the feed is blocked"
+    Check (Close-App $pair[0].Folder) "$($pair[0].Name): closes normally"
+    Start-App $pair[0].Folder $pair[1]
+    $s = Drive $pair[1] "state"
+    Check ($s.stored.marker -and $s.stored.theme -eq "dark") "$($pair[0].Name): marker and theme are still there after a normal restart"
+    Stop-App $pair[0].Folder
+  }
+} finally {
+  Block-Feed $false
 }
 $cp = Packed $com.Folder
 Say "Customer app update config: channel $($cp.Channel), feed $($cp.Feed)"

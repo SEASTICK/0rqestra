@@ -118,8 +118,8 @@ const { page } = await connect();
 const result = { action };
 
 if (action === "seed") {
-  // Nothing is clicked or reloaded: the app's own check at start may already offer an update, and closing that offer
-  // (Later, Esc, or a reload) puts it off for a day. The choice "Continue without an account" (Orqestra Dev) is the
+  // Nothing is clicked or reloaded: closing an offered update (Later, Esc, or a reload) would put it off for a day.
+  // The choice "Continue without an account" (Orqestra Dev) is the
   // same stored value its button writes; the theme is read at the next start.
   await page.evaluate(([key, value]) => {
     localStorage.setItem(key, value);
@@ -177,8 +177,8 @@ if (action === "seed") {
   if (offer && /A new version is available/.test(offer.title)) {
     await page.locator(".update-dialog").getByRole("button", { name: "Restart now" }).click();
     result.clicked = true;
-    await page.waitForTimeout(1500);
-    result.installing = await dialog(page).catch(() => null);
+    // The app saves the projects and closes for the installer, so the page may already be gone.
+    result.installing = await page.waitForTimeout(1000).then(() => dialog(page)).catch(() => "closed");
   }
 }
 
