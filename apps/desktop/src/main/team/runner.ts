@@ -94,7 +94,8 @@ export type TeamEvent =
   | { type: "switch"; taskId: string; fromId: string; fromName: string; fromTool: ToolId; toId: string; toName: string; toTool: ToolId; reason: string; resetsAt: number | null; step: CheckpointStep }
   // What an agent writes, while it writes (done: false, the latest part) and when it is done (the whole
   // answer, cut to OUTPUT_CHARS). Shown when the user opens the agent in the tree.
-  | { type: "output"; taskId: string; agentId: string; kind: "work" | "review"; attempt: number; text: string; done: boolean; failed?: string; tool?: ToolId }
+  // model and effort: what this call really ran on (after routing), for the orchestra view.
+  | { type: "output"; taskId: string; agentId: string; kind: "work" | "review"; attempt: number; text: string; done: boolean; failed?: string; tool?: ToolId; model?: string | null; effort?: string | null }
   // usage: token sums over the requests that reported them; totals: the full breakdown (Stage 3).
   // decisions: the open decision points (fresh: raised for the first time, so the Manager has not been asked yet).
   // starts: how often tasks were started, for the measurements (a duplicate is a task started while it ran).
@@ -686,7 +687,7 @@ The user answered: ${q.answer}`);
     let text = "";
     let sentAt = 0;
     const startedAt = Date.now();
-    const output = (done: boolean, failed?: string) => this.o.emit({ type: "output", taskId: meta.taskId, agentId: agent.id, tool: agent.tool, kind: meta.kind === "review" ? "review" : "work", attempt: meta.attempt, done,
+    const output = (done: boolean, failed?: string) => this.o.emit({ type: "output", taskId: meta.taskId, agentId: agent.id, tool: agent.tool, model: model ?? null, effort: effort ?? null, kind: meta.kind === "review" ? "review" : "work", attempt: meta.attempt, done,
       text: done ? text.slice(0, OUTPUT_CHARS) : text.slice(-OUTPUT_CHARS), ...(failed ? { failed: failed.slice(0, 500) } : {}) });
     // At once, so the window shows the agent as thinking from the moment it got the task.
     output(false);

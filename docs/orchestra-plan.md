@@ -158,55 +158,66 @@ the interface stays the same. No new paid image service without Philip's approva
     in the app.
 - Copying text keeps the blocks as text.
 
-## 3. The orchestra view
+## 3. The orchestra view (built)
 
-**Information architecture.** The project pane gets three views of the same run data. Switching only changes the
-picture:
+The orchestra is the default view of the project panel on the right: the same panel as before, not a new workspace.
+A segmented control switches between three views of the same data, and the choice is remembered
+(`orqestra-panel-view`):
 
-1. **Row:** the models as cards on one row, then the jobs. A good overview while nothing is running.
-2. **Live network** (default for runs with more than one model, or more than one AI): models as nodes in a circle with
-   the Manager in the center.
-   - Lines between models show work being handed over: an assignment, a review, a handoff.
-   - The line glows while that handover is live.
-   - Active models get a soft pulse.
-3. **Classic tree:** today's editable tree, unchanged.
+1. **Circle** (default): Orqestra in the center as the conductor, every available model on a ring around it.
+2. **Row:** Orqestra on top, the models in rows below.
+3. **Tree:** the classic, editable agent tree, unchanged. It is where you configure your own agents.
 
-**A node** is a model, not a tool: "Claude Sonnet 5.5", "GPT-6.2 Sol", or "Claude Code" when the tool does not name
-its model. It has the provider's logo and the roles it has in the run (Manager, Writer, Reviewer, Researcher, Coder,
-Math). It shows only models that can work or have worked; a provider is shown only if it is connected.
+**A node** is a model, not a tool: "Claude Sonnet 5.5", "GPT-6.2 Sol", or "Claude Code" when a tool does not list its
+models. It has the provider's logo and name.
 
-**Clicking a node** opens the details:
+- Idle models are dimmed.
+- Active models get a soft pulse in the provider's colour and show their activity and time ("Writing · 4s").
+- The Lead carries a small badge. Roles are dynamic: they come from what each model really did in this project (Lead,
+  Planner, Builder, Reviewer...), never from a fixed Manager model.
 
-- the model's role or roles;
-- the agents that ran on it;
-- status (idle, working, reviewing, waiting, done, failed);
-- tokens, cost and response time, from `usageEntries`;
-- what it did last: the latest task title and kind, from `run.outputs`.
+**Lines are only drawn for real work moving:**
 
-**Data and events:**
+| Line | When |
+|---|---|
+| Orqestra → model | Orqestra has handed the model work: a chat reply or a team task in progress. |
+| Reviewer → author | A review in progress of another model's work. |
+| Old Lead → new Lead | A Lead handover, shown for two minutes. |
 
-- `orchestraModel(graph, run, tools)` is a pure function, like `aiActivity`, built from:
-  - `run.tasks`;
-  - `run.outputs`, for who is working and on what;
-  - `usageEntries`, with the new effort and cost fields;
-  - `run.planning`.
-- An edge is a real event: the Manager assigning a task, a review between an author and a reviewer, a handoff from a
-  dependency's author to the next task's agent.
-- Nothing animates unless the run is running.
+The ring in the circle view is where the models sit, not a connection. Nothing animates while nothing works, and
+`prefers-reduced-motion` turns the animation off.
 
-**Design:**
+**Clicking a node** shows its status, roles, agents, calls, tokens, cost, average response time and last action.
+These come from `usageEntries` and the calls under each reply. A fact that is not reported says so.
 
-- Calm surfaces, the providers' colors as thin accents, a soft glow along active lines.
-- `prefers-reduced-motion` turns the animation off.
-- It works in light and dark themes.
-- SVG for the lines and HTML for the cards, so it stays sharp at any zoom.
+**Data.** `orchestraModel({tools, messages, lead, leadLog, graph, now})` in `ui/orchestra.mjs` is a pure function of
+the project's real state:
+
+- the connected AIs' model lists;
+- the latest team run's tasks, outputs (now with model and effort), planning and usage entries;
+- the streaming reply's `working` event;
+- the stored Lead and the Lead log.
+
+### The chat's status line
+
+The chat no longer shows a Thinking/Writing block or a caret under a streaming reply. One small line shows who works
+and on what, for example "Claude Sonnet 5.5 · Writing · 12s". It changes with the model that really works:
+
+- The main process sends a `working` chat event when Orqestra assesses the task (no model yet, shown as
+  "Orqestra · Assessing the task").
+- It sends another every time a model attempt starts (`answering`, `planning`, `details`), with the provider, model
+  and level.
+- While a team run works, the orchestra's center shows "N models working".
+
+After the reply, only the model's name sits under it; the details (complexity, cost, tokens, why this model) open on
+click.
 
 ## Steps
 
 | Step | Content | PR |
 |---|---|---|
 | 1 | Transparency: data in the route, attempts and `UsageEntry`; `replyFacts`; label with logo; panel with sections. In chat and team runs, for Dev and Commercial. | 1 |
-| 2 | Orchestra view v1: `orchestraModel`, row and network views next to the classic tree, the detail panel, animation driven by real events. | 2 |
+| 2 | Orchestra view: `orchestraModel`, circle and row views next to the classic tree, the detail panel, animation driven by real events; the chat's status line. | Done |
 | 3 | Answer forms: `figure` and `chart` (renderer, cleaning, fallbacks, PDF), `VISUAL_FORMAT`, real tests on all five models. | 3 |
 | 4 | Interactive: `plot` with sliders, `plot3d`; the `visual` capability per model and the router's `visual` signal, set from real tests. | 4 |
 

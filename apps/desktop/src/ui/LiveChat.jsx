@@ -2,14 +2,13 @@
 // message box, and a reply from a real model while it is written and after.
 import React, { useEffect, useRef, useState } from 'react';
 import { GalleryImage } from './ImageGallery.jsx';
-import { Working } from './Activity.jsx';
 import { Markdown, MarkdownImages } from './Markdown.jsx';
 import { OpenAs, looksLikeDocument } from './OpenAs.jsx';
 import { stripNotes } from './markdown.mjs';
 import { changesLabel, liveLabel, splitSteps, stepImages, stepsLabel } from './work-steps.mjs';
 import { parseRemember, quotaNotice, withoutQuotaError } from './live-chat.mjs';
-import { chatFacts } from './reply-facts.mjs';
-import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
+import { chatFacts, liveStatus } from './reply-facts.mjs';
+import { LiveStatus, ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 import { answersFor, parsePlan, parsePlanRequest, parseQuestion, readyProviders, usageLine, visibleText } from './live-chat.mjs';
 
 // Who answers, as a menu like the model menus of Claude and ChatGPT: Auto or one tool, then the level
@@ -192,9 +191,8 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
           if (!segments.some((s) => s.kind !== 'text')) return <Markdown text={body} streaming={m.status === 'streaming'} />;
           return segments.map((s, i) => (s.kind === 'text' ? <Markdown key={i} text={s.text} streaming={m.status === 'streaming' && i === segments.length - 1} /> : s.kind === 'changes' ? <WorkChanges key={i} changes={s} projectId={projectId} /> : <WorkSteps key={i} steps={s.steps} projectId={projectId} />));
         })()}
-        {m.status === 'streaming' && body && splitSteps(body).at(-1)?.kind !== 'steps' && <span className="live-caret" aria-hidden="true"/>}
       </div>
-      {m.status === 'streaming' && <Working label={(() => { const last = splitSteps(body).at(-1); return last?.kind === 'steps' ? liveLabel(last.steps.at(-1)) : m.text ? 'Writing' : 'Thinking'; })()} since={m.startedAt} className="reply-working" />}
+      {m.status === 'streaming' && <LiveStatus status={liveStatus(m, (() => { const last = splitSteps(body).at(-1); return last?.kind === 'steps' ? liveLabel(last.steps.at(-1)) : null; })())} since={m.startedAt} />}
       {m.status === 'stopped' && <div className="live-note">Stopped.</div>}
       {quota && <QuotaCard notice={quota} Icon={Icon} onRetry={onRetry} onUsage={onUsage || onAccounts} busy={busy}/>}
       {m.status === 'failed' && !quota && (

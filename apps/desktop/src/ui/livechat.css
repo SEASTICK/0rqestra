@@ -1158,3 +1158,15 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .node-now-on{display:inline-flex;align-items:center}
 .addai-card header .ai-logo{margin-top:2px}
 .node-lead{display:inline-flex;align-items:center;color:light-dark(#1f1f1f, #e6e6e6);font-weight:550}
+
+/* While a reply is written: one quiet line with who works now, on what, and for how long (ReplyFacts.jsx LiveStatus). */
+.live-status{display:flex;align-items:center;gap:6px;margin:6px 0 2px 32px;font-size:12.5px;color:var(--shell-muted);min-width:0}
+.live-status-logo,.live-status-mark{flex-shrink:0;animation:live-status-breathe 2s ease-in-out infinite}
+.live-status-mark{width:12px;height:12px}
+.live-status-dot{width:7px;height:7px;border-radius:50%;background:var(--shell-muted);flex-shrink:0;animation:live-status-breathe 2s ease-in-out infinite}
+.live-status-name{color:var(--shell-text);font-weight:550;white-space:nowrap}
+.live-status-activity{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:linear-gradient(90deg,var(--shell-muted) 0%,var(--shell-muted) 40%,light-dark(#d4d4d4, #4a4a4a) 50%,var(--shell-muted) 60%,var(--shell-muted) 100%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:working-shimmer 2.4s linear infinite}
+.live-status-sep{opacity:.6}
+.live-status-time{font-variant-numeric:tabular-nums;white-space:nowrap}
+@keyframes live-status-breathe{0%,100%{opacity:1}50%{opacity:.45}}
+@media (prefers-reduced-motion:reduce){.live-status-logo,.live-status-mark,.live-status-dot,.live-status-activity{animation:none}.live-status-activity{background:none;color:var(--shell-muted)}}

@@ -132,6 +132,9 @@ export type ChatEvent =
   // "Auto" chose the tool and model for this message (sent once, before the reply).
   | { type: "routed"; provider: ToolId; model: string | null; reason: string; restart?: boolean }
   | { type: "delta"; text: string }
+  // A model call starts (or the quick check): who works now and on what, for the status line while the reply is
+  // written. model is null while Orqestra assesses the task (the check's model is known only from its answer).
+  | { type: "working"; activity: "assessing" | "answering" | "planning" | "details"; provider: ToolId; model: string | null; effort: string | null }
   // How the model was chosen, for the label under the reply (sent once the choice is final, before the reply).
   | { type: "route"; route: RouteDetails }
   // elapsedMs: from the message being sent to the finished reply, the quick check included.

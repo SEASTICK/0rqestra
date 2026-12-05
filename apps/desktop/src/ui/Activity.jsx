@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { elapsed, logLine, usageRows } from './live-chat.mjs';
 
-function useNow(active, every = 1000) {
+export function useNow(active, every = 1000) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!active) return undefined;
