@@ -204,3 +204,16 @@ describe("complexity assessment in any language and subject", () => {
     expect(router.choose(task, candidates, { assessment: advised })?.model).toBe("large");
   });
 });
+
+describe("the conversation's part in a chat assessment", () => {
+  const history = "Dimensionera axeln: beräkna böjspänning och vridspänning, härled säkerhetsfaktorn mot utmattning steg för steg.";
+  const chat = (message: string) => assessTask({ surface: "chat", text: `${history}\n${message}`, message });
+  it("judges a message that stands on its own by itself, so a quick question after hard work stays quick", () => {
+    expect(chat("Vad är 7 · 8?")).toMatchObject({ need: "light", requiredQuality: 2.5 });
+  });
+  it("judges a message that leans on the conversation with it", () => {
+    expect(chat("Fortsätt med nästa steg").need).toBe("strong");
+    expect(chat("Gör samma sak för den andra axeln").need).toBe("strong");
+    expect(chat("Varför?").need).toBe("strong");
+  });
+});

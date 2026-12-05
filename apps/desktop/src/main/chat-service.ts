@@ -302,17 +302,32 @@ export class ChatService {
       payload.direct = false;
     }
     // A project with a team and an Auto Manager: Orqestra chooses which model leads (lead.ts), among every model the
-    // connected AIs offer, and keeps the Lead while it suits the work. The Lead answers as the project's Manager.
+    // connected AIs offer, and keeps the Lead while it suits the work. Leading and answering are separate: the Lead
+    // answers work at its own level and plans; a simpler message goes to the cheapest model that is enough, and the
+    // Lead stays.
     const leadTools: ToolId[] = payload.provider === AUTO ? [...ready, ...(builtIn && !ready.includes(builtIn as ProviderId) ? [builtIn] : [])] : [payload.provider];
     const leadCandidates = strict && (payload.provider === AUTO || payload.model === AUTO) ? leadTools.flatMap((tool) => modelCandidates(tool, this.statusCache?.value ?? [])) : [];
     // The phase is the work this message asks for, not the earlier conversation's (continuity keeps a Lead that suits).
     const leadTask: RoutingTask = { ...chatTask(payload.text, attachments, []), discovery: true };
     const decideLead = (assessed?: RouteAssessment): LeadDecision | null => (leadCandidates.length ? chooseLead(this.router, leadTask, leadCandidates, payload.lead ?? null, this.now(), assessed) : null);
     let leadDecision = decideLead();
-    const routed: { provider: ToolId; reason: string } | null = leadDecision && payload.provider === AUTO ? { provider: leadDecision.lead.provider as ToolId, reason: leadDecision.why }
+    // Who answers this message: the router's cheapest sufficient model for it (with the conversation), unless it is the
+    // Lead's kind of work. `onTool` keeps a later re-decision on the tool the reply was already sent to.
+    const answerTask: RoutingTask = chatTask(payload.text, attachments, payload.history);
+    const answerFor = (decision: LeadDecision | null, assessed?: RouteAssessment, onTool?: ToolId): { choice: RoutingChoice; byLead: boolean } | null => {
+      if (!decision) return null;
+      const byLead = { choice: decision.choice, byLead: true };
+      if (decision.leadLevel && (!onTool || decision.lead.provider === onTool)) return byLead;
+      const pool = onTool ? leadCandidates.filter((c) => c.provider === onTool) : leadCandidates;
+      const choice = this.router.choose(answerTask, pool, assessed ? { assessment: assessed } : {});
+      if (!choice) return byLead;
+      return { choice, byLead: choice.provider === decision.lead.provider && choice.model === decision.lead.model };
+    };
+    let answering = answerFor(leadDecision);
+    const routed: { provider: ToolId; reason: string } | null = leadDecision && answering && payload.provider === AUTO ? { provider: answering.choice.provider as ToolId, reason: answering.byLead ? leadDecision.why : `${explainChoice(answering.choice)} ${leadDecision.why}` }
       : payload.provider === AUTO && !ready.length && builtIn ? { provider: builtIn, reason: "Orqestra AI answers." } : payload.provider === AUTO ? pickTool(payload.text, attachments, ready, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }, this.router, this.statusCache?.value ?? []) : null;
     const provider: ToolId = routed ? routed.provider : (payload.provider as ToolId);
-    const automaticChoice = leadDecision ? { model: leadDecision.choice.model, effort: leadDecision.choice.effort, choice: leadDecision.choice } : payload.model === AUTO || routed ? autoModelChoice(provider, payload, attachments, this.statusCache?.value ?? [], this.router) : null;
+    const automaticChoice = answering ? { model: answering.choice.model, effort: answering.choice.effort, choice: answering.choice } : payload.model === AUTO || routed ? autoModelChoice(provider, payload, attachments, this.statusCache?.value ?? [], this.router) : null;
     const model = automaticChoice ? automaticChoice.model : payload.model;
     let selectedEffort = automaticChoice ? automaticChoice.effort : payload.effort;
     const sentAt = this.now();
@@ -375,12 +390,14 @@ export class ChatService {
           if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); return; }
           const advised = adviseAssessment(checkFirst, advice);
           const nextLead = leadDecision ? decideLead({ ...advised, taskType: leadDecision.choice.taskType }) : null;
-          // The quick check may change the Lead's level, never the tool it was sent to.
+          // The quick check may change the Lead's level and who answers, never the tool the reply was sent to.
           if (nextLead && nextLead.lead.provider === provider) leadDecision = nextLead;
-          const again = leadDecision ? { model: leadDecision.choice.model, effort: leadDecision.choice.effort, choice: leadDecision.choice } : autoModelChoice(provider, payload, attachments, this.statusCache?.value ?? [], this.router, "reply", advised);
+          const nextAnswer = answerFor(leadDecision, advised, provider);
+          if (nextAnswer) answering = nextAnswer;
+          const again = answering ? { model: answering.choice.model, effort: answering.choice.effort, choice: answering.choice } : autoModelChoice(provider, payload, attachments, this.statusCache?.value ?? [], this.router, "reply", advised);
           if (again.model && again.choice) { selectedModel = again.model; selectedEffort = again.effort; routeChoice = again.choice; }
         }
-        if (routeChoice) emit(payload.requestId, { type: "route", route: { ...routeDetails(provider, routeChoice), ...(leadDecision ? { lead: leadInfo(leadDecision) } : {}) } });
+        if (routeChoice) emit(payload.requestId, { type: "route", route: { ...routeDetails(provider, routeChoice), ...(leadDecision ? { lead: { ...leadInfo(leadDecision), answeredBy: answering?.byLead === false ? "other" : "lead" } } : {}) } });
         else if (selectedModel && selectedModel !== "default" && selectedModel !== AUTO) emit(payload.requestId, { type: "route", route: chosenRoute(provider, selectedModel, selectedEffort ?? null) });
         while (true) {
           if (isProviderId(tool)) tried.add(tool);
@@ -432,9 +449,10 @@ export class ChatService {
             if (answer) { settle(detailAttempt, answer.usage); answer = { ...answer, usage: addUsage(before, answer.usage) }; }
           }
           if (answer) {
-            // With a team the Manager keeps the model it answered with: planning is its job, and a harder task is the
-            // specialists' work, so it is never moved to a stronger model for it.
-            const planChoice = strict || !(payload.model === AUTO || routed) ? { model: selectedModel, effort: selectedEffort } : autoModelChoice(tool, { text: payload.text, history: payload.history }, attachments, this.statusCache?.value ?? [], this.router, "planning");
+            // With a team, planning is the Lead's job: a plan asked of a cheaper model that answered goes to the Lead (on
+            // the same tool). A harder task is the specialists' work, so the plan is never moved to a stronger model.
+            const leadPlans = strict && leadDecision && answering && !answering.byLead && leadDecision.lead.provider === tool;
+            const planChoice = leadPlans ? { model: leadDecision!.choice.model, effort: leadDecision!.choice.effort } : strict || !(payload.model === AUTO || routed) ? { model: selectedModel, effort: selectedEffort } : autoModelChoice(tool, { text: payload.text, history: payload.history }, attachments, this.statusCache?.value ?? [], this.router, "planning");
             const planModel = planChoice.model ?? selectedModel;
             const planAttempt = beginModelAttempt(planModel, "plan", planChoice.effort ?? null);
             const second = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: planModel, effort: planChoice.effort, planMode: true });

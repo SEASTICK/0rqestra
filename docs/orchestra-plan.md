@@ -102,6 +102,17 @@ work. In short: central coordination, decentralised intelligence.
   - The Manager's card in the tree shows "Lead now: …".
   - In the network view (step 2), Orqestra is in the middle with every available model around it. The Lead is
     marked, and a handover shows as a line from the previous Lead to the new one.
+- **Leading and answering are separate roles.** The Lead coordinates and plans; it does not answer every message.
+  - Each message goes to the cheapest model that is enough for it, among all the connected AIs' models (the router as
+    usual).
+  - The Lead answers itself only work at its own level: the message needs at least `LEAD_QUALITY`, judged the same way
+    as the Lead decision.
+  - When a cheaper model answered and the work turns out to need a plan, the plan goes to the Lead.
+  - A simple step never moves the Lead or changes the project's phase. It is recorded as "kept", with that reason.
+  - The reply's details show both: why that model answered, and that the Lead stays.
+  - The router judges a message that stands on its own ("What is 7 · 8?") by itself. It reads the conversation only
+    for a message that leans on it ("continue", "the same for B", "why?"), so a quick question after hard work stays
+    quick.
 - **The person decides otherwise.** A Manager set to a fixed model, or a Planner with its own model, is the person's
   choice and is kept. Without a team, Auto picks per message as before.
 - **Not yet:**

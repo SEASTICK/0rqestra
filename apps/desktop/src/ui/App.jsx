@@ -278,6 +278,11 @@ const [searchOpen,setSearchOpen]=useState(false);const [pinnedOpen,setPinnedOpen
   function refreshProducts(projectId,changed){const team=window.orqestra?.team;if(!team?.products)return;team.products(projectId).then(info=>{if(!info||!Array.isArray(info.products))return;const stamp=info.products.map(p=>`${p.id}:${p.updatedAt}`).join('|');const before=productStamps.current[projectId];productStamps.current[projectId]=stamp;setProductsByProject(all=>({...all,[projectId]:{host:info.host,products:info.products}}));if(changed||(before!==undefined&&before!==stamp)){for(const p of info.products)if(p.kind==='app')team.appSync?.({projectId,productId:p.id}).catch(()=>{});setPreviewVersion(v=>v+1);setPreviewProblems(all=>({...all,[projectId]:[]}));}}).catch(()=>{});}
   async function refreshProviders(refresh){if(!window.orqestra?.chat)return;setProvidersLoading(true);try{const list=await window.orqestra.chat.providers(refresh===true);setChatProviders(Array.isArray(list)?list:[]);}catch{/* AI accounts shows the problem on the next check. */}finally{setProvidersLoading(false);}}
   useEffect(()=>{void refreshProviders(false);},[]);
+  // Signing in or out changes which AIs are ready (Orqestra AI needs the account): check again at once, so the models
+  // and the chat are there without reloading the window.
+  const accountKey=teamsView?.status==='signed_in'?`in:${teamsView.userId||''}`:teamsView?.status||null;
+  const lastAccountKey=useRef(undefined);
+  useEffect(()=>{if(lastAccountKey.current!==undefined&&lastAccountKey.current!==accountKey)void refreshProviders(true);lastAccountKey.current=accountKey;},[accountKey]);
   // Agents made while the app runs (Create the team, Set up the team) get their key at once, not only at the next start:
   // Computer access and skills are given per key.
   // Universal Workspace: every project has a workspace configuration in the main process, made the first

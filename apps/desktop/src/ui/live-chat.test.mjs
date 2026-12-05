@@ -1109,3 +1109,14 @@ describe('the project keeps its Lead (Orqestra owns it, not a model)', () => {
     expect(withLead(p3, { type: 'route', route: { model: 'x' } }, 50)).toBe(p3);
   });
 });
+
+import { quotaNotice } from './live-chat.mjs';
+describe('the card for a refused reply', () => {
+  it('says a budget is the limit, in Orqestra AI’s own words, not that the AI reached its usage limit', () => {
+    const error = 'What is left of your own monthly AI budget is not enough for this request. Raise the budget in AI & Billing, or ask something shorter.';
+    expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error, providerName: 'Orqestra AI' })).toEqual({ title: 'Budget limit reached', detail: error, resetsAt: null });
+  });
+  it('keeps the usage limit card for an AI’s own limit', () => {
+    expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error: 'limit', providerName: 'Claude Code' })).toMatchObject({ title: 'Usage limit reached', detail: 'Claude Code has reached its usage limit. You can try another AI.' });
+  });
+});

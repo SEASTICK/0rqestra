@@ -137,6 +137,22 @@ describe("the Lead in a team project", () => {
     expect(fourth.route?.lead).toMatchObject({ change: "handover", from: { model: "gpt-6.2-sol" }, lead: { model: "claude-sonnet-5-5", taskType: "writing" } });
   });
 
+  it("keeps leading and answering apart: a simple step goes to a cheaper model and the Lead stays", async () => {
+    const gateway = new Gateway();
+    const sonnet: Lead = { provider: ID, model: "claude-sonnet-5-5", effort: null, taskType: "writing", since: 7 };
+    const simple = await ask(gateway, "Vad är 7 · 8?", sonnet);
+    // The Lead and the project's phase stay exactly as they were.
+    expect(simple.route?.lead).toMatchObject({ change: "kept", lead: sonnet, answeredBy: "other", why: expect.stringMatching(/stays Lead: this step is simple/) });
+    expect(["claude-haiku-5-5", "gpt-6-luna"]).toContain(simple.request.model);
+    expect(simple.route?.model).toBe(simple.request.model);
+    // The reply keeps the whole project state and the coordinator role, whoever answers.
+    expect(simple.request).toMatchObject({ coordinatorOnly: true, history: HISTORY, memory: ["Budgettak 20 kr"] });
+    // Work at the Lead's level is the Lead's own.
+    const hard = await ask(gateway, REPORT, sonnet);
+    expect(hard.route?.lead).toMatchObject({ change: "kept", answeredBy: "lead" });
+    expect(hard.request.model).toBe("claude-sonnet-5-5");
+  });
+
   it("is not used without a team, or when the person chose the Manager's model", async () => {
     const gateway = new Gateway();
     const service = new ChatService({ claude: off("claude"), codex: off("codex"), connections: { adapter: (id: string) => (id === ID ? gateway : null), statuses: async () => [await gateway.status()] } } as never, () => "/tmp");
