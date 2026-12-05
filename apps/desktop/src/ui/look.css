@@ -674,6 +674,12 @@ ul.reply-facts-plain{gap:4px}
 .orch-node.is-active .orch-node-logo{box-shadow:0 0 0 1.5px var(--orch-accent),0 1px 2px rgba(0,0,0,.06);animation:orch-pulse 2.2s ease-in-out infinite}
 .orch-node.is-active .orch-node-line{color:var(--shell-text)}
 @keyframes orch-pulse{0%,100%{box-shadow:0 0 0 1.5px var(--orch-accent),0 0 0 0 transparent}50%{box-shadow:0 0 0 1.5px var(--orch-accent),0 0 0 8px color-mix(in srgb,var(--orch-accent) 16%,transparent)}}
+.orch-ring-outer{stroke-dasharray:2 5;opacity:.8}
+/* The wider network: models Orqestra can connect but this person has not. Smaller and quieter than connected ones. */
+.orch-node.is-network{width:84px;padding:5px 4px;gap:2px;opacity:.42;filter:saturate(.2)}
+.orch-node.is-network .orch-node-logo{width:28px;height:28px;box-shadow:0 0 0 1px light-dark(#ececec,#333)}
+.orch-node.is-network .orch-node-name{font-size:10.5px;font-weight:500;color:var(--shell-muted)}
+.orch-node.is-network:hover,.orch-node.is-network.is-picked{opacity:.8;filter:none}
 .orch-lead-badge{position:absolute;top:2px;right:20px;font-size:9.5px;font-weight:600;letter-spacing:.02em;padding:1px 5px;border-radius:6px;background:#8b5cf6;color:#fff}
 
 .orch-details{position:absolute;right:12px;bottom:12px;width:min(300px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;padding:12px 14px;border-radius:12px;background:light-dark(#fff,#242424);box-shadow:0 8px 24px rgba(0,0,0,.12),0 0 0 1px light-dark(#ececec,#333);font-size:12.5px}
@@ -688,5 +694,5 @@ ul.reply-facts-plain{gap:4px}
 .orch-details dl div{display:grid;grid-template-columns:96px 1fr;gap:8px}
 .orch-details dt{color:var(--shell-muted)}
 .orch-details dd{margin:0;overflow-wrap:anywhere}
-@media (max-width:640px){.orch-node{width:92px}.orch-node-logo{width:34px;height:34px}.orch-center{max-width:60%}}
+@media (max-width:640px){.orch-node.is-network{width:70px}.orch-node{width:92px}.orch-node-logo{width:34px;height:34px}.orch-center{max-width:60%}}
 @media (prefers-reduced-motion:reduce){.orch-edge,.orch-edge-handover,.orch-center.is-active .orch-center-mark,.orch-node.is-active .orch-node-logo{animation:none}.orch-node{transition:none}}

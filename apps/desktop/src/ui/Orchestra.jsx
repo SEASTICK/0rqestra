@@ -1,7 +1,7 @@
 // The orchestra view in the project panel: Orqestra in the middle, every available AI model around it, the models
 // that really work now lit up, and lines while work really moves between them (orchestra.mjs builds it all from real
 // events). A circle or rows; the classic agent tree stays one click away for people who build their own team.
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AILogo } from './AddAI.jsx';
 import { accentFor, nodeFacts, orchestraLayout, orchestraModel, workingSummary } from './orchestra.mjs';
 import { useNow } from './Activity.jsx';
@@ -14,21 +14,38 @@ function curve(a, b) {
   return `M ${a.x} ${a.y} Q ${cx} ${cy} ${b.x} ${b.y}`;
 }
 
+// The Add AI catalogue (the same list as AI & Billing), read once: the models Orqestra can connect, shown dimmed.
+let catalogOnce = null;
+function useCatalog() {
+  const [catalog, setCatalog] = useState([]);
+  useEffect(() => {
+    const api = typeof window !== 'undefined' ? window.orqestra?.capabilities?.connections : null;
+    if (!api?.catalog) return undefined;
+    let live = true;
+    catalogOnce ||= Promise.resolve(api.catalog()).then((r) => (Array.isArray(r?.catalog) ? r.catalog : [])).catch(() => { catalogOnce = null; return []; });
+    catalogOnce.then((c) => live && setCatalog(c));
+    return () => { live = false; };
+  }, []);
+  return catalog;
+}
+
 export function Orchestra({ tools, messages, lead, leadLog, graph, view = 'circle', Mark }) {
+  const catalog = useCatalog();
   const live = messages.some((m) => (m.kind === 'assistant' && m.status === 'streaming') || m.planning?.status === 'running' || (m.kind === 'team' && m.run?.status === 'running'));
   // The clock only runs while something works (for the time on active models and the two-minute handover line).
   const now = useNow(live || (leadLog || []).some((e) => Date.now() - e.at < 130_000));
-  const model = useMemo(() => orchestraModel({ tools, messages, lead, leadLog, graph, now }), [tools, messages, lead, leadLog, graph, now]);
+  const model = useMemo(() => orchestraModel({ tools, messages, lead, leadLog, graph, catalog, now }), [tools, messages, lead, leadLog, graph, catalog, now]);
   const [picked, setPicked] = useState(null);
-  const layout = orchestraLayout(model.nodes.length, view);
+  const layout = orchestraLayout(model.nodes.length, view, model.network.length);
   const at = (id) => (id === 'orqestra' ? layout.center : layout.nodes[model.nodes.findIndex((n) => n.id === id)]);
-  const chosen = model.nodes.find((n) => n.id === picked) || null;
+  const chosen = model.nodes.find((n) => n.id === picked) || model.network.find((n) => n.id === picked) || null;
   const summary = workingSummary(model);
   if (!model.nodes.length) return <div className="orchestra orchestra-empty"><p>No AI is connected yet. Connect one in AI &amp; Billing, and its models appear here.</p></div>;
   return (
     <div className={`orchestra orchestra-${view} ${model.working.length ? 'is-live' : ''}`} onClick={(e) => { if (e.target === e.currentTarget) setPicked(null); }}>
       <svg className="orchestra-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         {/* The ring the models sit on: a place, not a connection (lines only show real work moving). */}
+        {view === 'circle' && layout.outer && <ellipse className="orch-ring orch-ring-outer" cx={layout.center.x} cy={layout.center.y} rx={layout.outer} ry={layout.outer} vectorEffect="non-scaling-stroke"/>}
         {view === 'circle' && layout.radius && <ellipse className="orch-ring" cx={layout.center.x} cy={layout.center.y} rx={layout.radius} ry={layout.radius} vectorEffect="non-scaling-stroke"/>}
         {model.edges.map((e) => {
           const a = at(e.from), b = at(e.to);
@@ -50,6 +67,12 @@ export function Orchestra({ tools, messages, lead, leadLog, graph, view = 'circl
           <span className="orch-node-name">{n.name}</span>
           <span className="orch-node-line">{n.active ? <>{n.activity}{n.since ? ` · ${elapsed(Math.max(0, now - n.since))}` : ''}</> : n.lead ? 'Lead' : n.roles.length ? n.roles.slice(0, 2).join(' · ') : n.tool}</span>
           {n.lead && <span className="orch-lead-badge" aria-label="Leads the work now">Lead</span>}
+        </button>
+      ))}
+      {model.network.map((n, i) => (
+        <button type="button" key={n.id} className={`orch-node is-network ${picked === n.id ? 'is-picked' : ''}`} style={{ left: `${layout.network[i].x}%`, top: `${layout.network[i].y}%`, '--orch-accent': accentFor(n.vendor) }} aria-pressed={picked === n.id} title={`${n.name} · not connected`} onClick={() => setPicked(picked === n.id ? null : n.id)}>
+          <span className="orch-node-logo"><AILogo id={n.vendor} size={15}/></span>
+          <span className="orch-node-name">{n.name}</span>
         </button>
       ))}
       {chosen && (
