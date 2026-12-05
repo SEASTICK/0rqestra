@@ -1,3 +1,4 @@
+/* global document, window */
 // Reads what a running Orqestra window shows, through Chromium's debugging port (Windows install check).
 // Usage: node windows-probe.mjs <probe dir with playwright-core> <port>
 // Prints one JSON line: the window title, whether the Dev badge is shown, and what the app says it is.

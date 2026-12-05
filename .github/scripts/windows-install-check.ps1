@@ -90,11 +90,12 @@ function Describe([string]$step) {
   Say "|---|---|---|---|---|---|---|"
   foreach ($i in Installs) {
     $p = Packed $i.Folder
-    Say "| $($i.Name) ($($p.Flavor)) | $($i.Version) | ``$($i.Folder)`` | ``$(Split-Path -Leaf (AppExe $i.Folder))`` | ``$($i.Key)`` | $($p.Backend) | $($p.Feed) |"
+    $exeName = Split-Path -Leaf (AppExe $i.Folder)
+    Say "| $($i.Name) ($($p.Flavor)) | $($i.Version) | $($i.Folder) | $exeName | $($i.Key) | $($p.Backend) | $($p.Feed) |"
   }
   Say ""
   Say "Shortcuts:"
-  foreach ($s in Shortcuts) { Say "- ``$($s.Link)`` -> ``$($s.Target)``" }
+  foreach ($s in Shortcuts) { Say "- $($s.Link) -> $($s.Target)" }
   Say ""
 }
 
@@ -106,21 +107,24 @@ function Run-Both([string]$step) {
   $pc = Start-App (AppExe $com.Folder) 9302
   $d = Probe-App 9301
   $c = Probe-App 9302
-  Say "Orqestra Dev window: title ``$($d.title)``, Dev badge $($d.devBadge), app says ``$($d.info.flavor)`` / ``$($d.info.flavorName)`` $($d.info.appVersion)"
-  Say "Orqestra window: title ``$($c.title)``, Dev badge $($c.devBadge), app says ``$($c.info.flavor)`` / ``$($c.info.flavorName)`` $($c.info.appVersion)"
+  Say "Orqestra Dev window: title '$($d.title)', Dev badge $($d.devBadge), app says '$($d.info.flavor)' / '$($d.info.flavorName)' $($d.info.appVersion)"
+  Say "Orqestra window: title '$($c.title)', Dev badge $($c.devBadge), app says '$($c.info.flavor)' / '$($c.info.flavorName)' $($c.info.appVersion)"
   Check ($d.title -eq "Orqestra Dev" -and $d.devBadge -and $d.info.flavor -eq "dev") "$($step): Orqestra Dev is called Orqestra Dev and shows the Dev badge"
   Check ($c.title -eq "Orqestra" -and -not $c.devBadge -and $c.info.flavor -eq "commercial") "$($step): the customer app is called Orqestra, without the Dev badge"
   $running = @(Get-Process | Where-Object { $_.Path -and $_.Path -like "$env:LOCALAPPDATA\Programs\*" } | ForEach-Object { Split-Path -Parent $_.Path } | Sort-Object -Unique)
-  Check (($running -contains $dev.Folder.TrimEnd('\')) -and ($running -contains $com.Folder.TrimEnd('\'))) "$($step): both apps run at the same time, each from its own folder"
+  $devFolder = $dev.Folder.TrimEnd([char]92); $comFolder = $com.Folder.TrimEnd([char]92)
+  Check (($running -contains $devFolder) -and ($running -contains $comFolder)) "$($step): both apps run at the same time, each from its own folder"
   $after = @(DataFolders)
-  Say "Data folders: $(($after | ForEach-Object { "``$_``" }) -join ', ')"
+  $list = $after -join ", "
+  Say "Data folders: $list"
   Stop-Apps
   return $after
 }
 
 Say "## Windows install check"
 Say ""
-Say "Runner: $([Environment]::OSVersion.VersionString). Installers: $((Get-ChildItem $Downloads -Filter *.exe | ForEach-Object Name) -join ', ')."
+$names = (Get-ChildItem $Downloads -Filter *.exe | ForEach-Object Name) -join ", "
+Say "Runner: $([Environment]::OSVersion.VersionString). Installers: $names."
 
 # 1. Orqestra Dev alone, as Philip has it today, with data that must survive.
 Install "dev_old.exe" $false
@@ -154,7 +158,11 @@ $folders = Run-Both "Fresh install"
 $comData = @($folders | Where-Object { $_ -ne $devData })
 Check ($comData.Count -ge 1) "The customer app has its own data folder ($($comData -join ', '))"
 $shortcuts = @(Shortcuts)
-Check (@($shortcuts | Where-Object { $_.Target -like "$($dev.Folder.TrimEnd('\'))*" }).Count -ge 1 -and @($shortcuts | Where-Object { $_.Target -like "$($com.Folder.TrimEnd('\'))*" }).Count -ge 1) "Each app has its own shortcut, pointing to its own program"
+$devPattern = $dev.Folder.TrimEnd([char]92) + "*"
+$comPattern = $com.Folder.TrimEnd([char]92) + "*"
+$devLinks = @($shortcuts | Where-Object { $_.Target -like $devPattern }).Count
+$comLinks = @($shortcuts | Where-Object { $_.Target -like $comPattern }).Count
+Check ($devLinks -ge 1 -and $comLinks -ge 1) "Each app has its own shortcut, pointing to its own program"
 
 # 3. Orqestra Dev updates itself (the app runs the installer with --updated /S).
 Install "dev_new.exe" $true
