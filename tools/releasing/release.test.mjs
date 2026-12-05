@@ -158,6 +158,7 @@ describe("release scripts", () => {
     expect(after.name).not.toBe(before.name);
     expect(after.build.appId).toBe(`${before.build.appId}.updatertest`);
     expect(after.build.productName).toBe(`${before.build.productName} Updater Test`);
+    expect(after.build.nsis.shortcutName).toBe("Orqestra Dev Updater Test");
     expect(repo.read("update-config.json")).toEqual({ channel: "test", feedUrl: `${FEED}/test`, downloadBase: DOWNLOADS, publicKey: "key" });
   });
 
@@ -173,6 +174,8 @@ describe("release scripts", () => {
     expect(after.name).toBe(`${before.name}-commercial`);
     expect(after.build.appId).toBe("app.orqestra.desktop");
     expect(after.build.productName).toBe("Orqestra");
+    // Windows shortcuts and the uninstall entry: "Orqestra", never Orqestra Dev's name.
+    expect(after.build.nsis).toMatchObject({ shortcutName: "Orqestra", uninstallDisplayName: "Orqestra ${version}" });
     expect(repo.read("update-config.json")).toEqual({ channel: "commercial", feedUrl: `${FEED}/commercial`, downloadBase: DOWNLOADS, publicKey: "key" });
     expect(repo.read("app-flavor.json")).toEqual({ flavor: "commercial", name: "Orqestra", appUserModelId: "app.orqestra.desktop" });
   });

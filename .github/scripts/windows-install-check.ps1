@@ -1,7 +1,7 @@
 # Windows install check (see .github/workflows/windows-install-check.yml).
 # Installs Orqestra Dev and the customer app Orqestra from real installers, then updates each, and checks after every
 # step that the two apps stay apart and that Orqestra Dev's data is untouched. Writes report.md; fails on any FAIL.
-param([Parameter(Mandatory)] [string]$Downloads, [Parameter(Mandatory)] [string]$Probe)
+param([Parameter(Mandatory)] [string]$Downloads, [Parameter(Mandatory)] [string]$Probe, [string]$DevShortcut = "", [string]$ComShortcut = "")
 $ErrorActionPreference = "Stop"
 $Downloads = (Resolve-Path $Downloads).Path
 $Probe = (Resolve-Path $Probe).Path
@@ -187,6 +187,23 @@ Check ($dev3.Folder -eq $dev.Folder -and $dev3.Version -eq $dev2.Version -and (T
 Check (Test-Path $marker) "Orqestra Dev's data survives the customer app's update"
 Describe "4. The customer app updated"
 $null = Run-Both "After the customer app's update"
+
+# Shortcuts after both updates: each points to its own program, and none is left behind under an old name.
+$devPattern = $dev.Folder.TrimEnd([char]92) + "*"
+$comPattern = $com.Folder.TrimEnd([char]92) + "*"
+$all = @(Shortcuts)
+$devLinks = @($all | Where-Object { $_.Target -like $devPattern })
+$comLinks = @($all | Where-Object { $_.Target -like $comPattern })
+Check ($devLinks.Count -eq 2 -and $comLinks.Count -eq 2) "After both updates: one Start menu and one desktop shortcut per app ($($devLinks.Count) and $($comLinks.Count))"
+Check ($all.Count -eq $devLinks.Count + $comLinks.Count) "After both updates: no shortcut points anywhere else"
+if ($DevShortcut) {
+  $names = @($devLinks | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Link) } | Sort-Object -Unique)
+  Check ($names.Count -eq 1 -and $names[0] -eq $DevShortcut) "Orqestra Dev's shortcuts are called '$DevShortcut' (found: $($names -join ', '))"
+}
+if ($ComShortcut) {
+  $names = @($comLinks | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Link) } | Sort-Object -Unique)
+  Check ($names.Count -eq 1 -and $names[0] -eq $ComShortcut) "The customer app's shortcuts are called '$ComShortcut' (found: $($names -join ', '))"
+}
 
 Say ""
 Say "**$script:failures check(s) failed.**"

@@ -42,12 +42,15 @@ if (channel === "test") {
   pkg.name = `${pkg.name}-updatertest`;
   pkg.build.appId = `${pkg.build.appId}.updatertest`;
   pkg.build.productName = `${pkg.build.productName} Updater Test`;
+  pkg.build.nsis = { ...pkg.build.nsis, shortcutName: "Orqestra Dev Updater Test", uninstallDisplayName: "Orqestra Dev Updater Test ${version}" };
   config.feedUrl = `${config.feedUrl}/test`;
 }
 if (channel === "commercial") {
   pkg.name = `${pkg.name}-commercial`;
   pkg.build.appId = "app.orqestra.desktop";
   pkg.build.productName = "Orqestra";
+  // On Windows the shortcuts and the uninstall entry carry this name. Orqestra Dev's say "Orqestra Dev".
+  pkg.build.nsis = { ...pkg.build.nsis, shortcutName: "Orqestra", uninstallDisplayName: "Orqestra ${version}" };
   config.feedUrl = `${config.feedUrl}/commercial`;
   writeJson(flavorPath, { flavor: "commercial", name: "Orqestra", appUserModelId: pkg.build.appId });
   // The customer backend: the repository variables when set, otherwise tools/releasing/commercial-backend.json in the
