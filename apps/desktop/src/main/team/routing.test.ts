@@ -13,6 +13,10 @@ describe("routing", () => {
     expect(isHardTask({ role: "Writer", discovery: true })).toBe(true);
     expect(isHardTask({ role: "Writer" })).toBe(false);
   });
+  it("automatic mode assesses the task itself instead of treating Builder as a complexity tier", () => {
+    expect(routingNeed("automatic", { role: "Builder", title: "Change button color", goal: "Adjust one button color", deliverables: ["Button.jsx"] }, "worker")).toBe("light");
+    expect(routingNeed("automatic", { role: "Writer", title: "Migrate auth data", goal: "Migrate the database schema with encryption and auth checks", deliverables: ["schema.sql", "migration.py", "tests.py"], dependsOn: ["a", "b"], review: ["security-review"] }, "worker")).toBe("strong");
+  });
   it("needs a model per mode, task and kind of request", () => {
     const code = { role: "Builder" }, text = { role: "Writer" };
     expect(routingNeed("performance", text, "worker")).toBe("strong");

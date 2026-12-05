@@ -171,10 +171,10 @@ describe("Auto picks the model", () => {
   });
 
   it("asks the tool with the chosen model, and with the stronger one when it then has to plan", async () => {
-    const asked: (string | null)[] = [];
+    const asked: { model: string | null; effort: string | null }[] = [];
     const replies = ["<orqestra-plan-needed/>", "Plan."];
-    const adapter = { id: "claude", status: async () => ({ provider: "claude", name: "Claude Code", installed: true, version: "1", signedIn: true, plan: null, subscription: true, models: [{ id: "sonnet" }, { id: "haiku" }], limits: [], problem: null }), chat: (r: { model: string | null }) => {
-      asked.push(r.model);
+    const adapter = { id: "claude", status: async () => ({ provider: "claude", name: "Claude Code", installed: true, version: "1", signedIn: true, plan: null, subscription: true, models: [{ id: "sonnet", efforts: ["low", "medium", "high"] }, { id: "haiku", efforts: ["low", "medium"] }], limits: [], problem: null }), chat: (r: { model: string | null; effort: string | null }) => {
+      asked.push({ model: r.model, effort: r.effort });
       const text = replies.shift()!;
       return { events: (async function* () { yield { type: "completed", text, usage: null, limits: [] }; })(), stop() {} };
     } };
@@ -183,7 +183,7 @@ describe("Auto picks the model", () => {
     await service.providers(true);
     const done = new Promise<void>((resolve) => service.start({ ...valid, model: "auto", text: "Hej då" }, (_id, e) => { if (e.type === "completed") resolve(); }));
     await done;
-    expect(asked).toEqual(["haiku", "sonnet"]);
+    expect(asked).toEqual([{ model: "haiku", effort: "low" }, { model: "sonnet", effort: "medium" }]);
   });
 
   it("passes the project's memory on, within limits", async () => {
@@ -224,17 +224,17 @@ describe("Auto picks the tool", () => {
     expect(pickTool("Skriv en dikt", [], ["codex"]).provider).toBe("codex");
   });
 
-  it("gives Gemini quick everyday questions, very long texts in Ask anything, but not work in a project", async () => {
+  it("routes quick questions with the shared model ranker and preserves project/tool constraints", async () => {
     const { pickTool, LONG_TEXT_CHARS } = await import("./chat-service.js");
     const all = ["claude", "codex", "gemini"] as const;
-    expect(pickTool("Vad heter Frankrikes huvudstad?", [], [...all])).toEqual({ provider: "gemini", reason: "a quick question" });
+    expect(pickTool("Vad heter Frankrikes huvudstad?", [], [...all])).toMatchObject({ provider: "gemini", reason: expect.stringContaining("Orqestra chose gemini") });
     expect(pickTool("Hur långt är det till månen?", [], [...all]).provider).toBe("gemini");
     // Writing, code and planning keep their tools.
     expect(pickTool("Skriv ett mejl till min lärare", [], [...all]).provider).toBe("claude");
     expect(pickTool("Varför får jag TypeError i min funktion?", [], [...all]).provider).toBe("codex");
     expect(pickTool("Planera min studievecka", [], [...all]).provider).toBe("claude");
-    // Long input: Gemini (very long context).
-    expect(pickTool("Sammanfatta detta: " + "x".repeat(LONG_TEXT_CHARS + 1), [], [...all])).toEqual({ provider: "gemini", reason: "a very long text" });
+    // Prompt size alone does not force the most capable model or provider.
+    expect(pickTool("Sammanfatta detta: " + "x".repeat(LONG_TEXT_CHARS + 1), [], [...all]).provider).toBe("claude");
     // Gemini reads text only here, so PDFs always go to Claude.
     expect(pickTool("Sammanfatta kapitlet", [{ kind: "pdf" }], [...all]).provider).toBe("claude");
     expect(pickTool("Sammanfatta kapitlet", [{ kind: "pdf" }], ["claude", "codex"]).provider).toBe("claude");
@@ -254,7 +254,7 @@ describe("Auto picks the tool", () => {
     // Claude is out: writing goes to a tool that has usage left.
     expect(pickTool("Skriv ett mejl", [], [...all], false, [], { claude: 2, codex: 70, gemini: 90 }).provider).toBe("codex");
     // Claude is low and Codex has much more: plain work moves over, with the reason.
-    expect(pickTool("Skriv ett mejl", [], [...all], false, [], { claude: 15, codex: 80 })).toMatchObject({ provider: "codex", reason: expect.stringMatching(/Claude is running low \(15% left\); Codex has 80% left/) });
+    expect(pickTool("Skriv ett mejl", [], [...all], false, [], { claude: 15, codex: 80 })).toMatchObject({ provider: "codex", reason: expect.stringContaining("Orqestra chose codex") });
     // Not much better elsewhere: stay with the task's choice.
     expect(pickTool("Skriv ett mejl", [], [...all], false, [], { claude: 15, codex: 30 }).provider).toBe("claude");
     // Gemini is never used by Auto inside a project, whatever is left.
@@ -273,7 +273,7 @@ describe("Auto picks the tool", () => {
     const { autoModel } = await import("./chat-service.js");
     const statuses = [{ provider: "gemini", models: [{ id: "default", label: "Default" }, { id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" }, { id: "gemini-3-8-flash", label: "Gemini 3.8 Flash" }] }] as never;
     expect(autoModel("gemini", { text: "Hur många är 12 gånger 12?", history: [] }, false, statuses)).toBe("gemini-3-8-flash");
-    expect(autoModel("gemini", { text: "Bygg en app åt mig med inloggning och en databas", history: [] }, false, statuses)).toBeNull();
+    expect(autoModel("gemini", { text: "Bygg en app åt mig med inloggning och en databas", history: [] }, false, statuses)).toBe("gemini-4-neon-high");
     expect(autoModel("gemini", { text: "Hur många är 12 gånger 12?", history: [] }, false, [{ provider: "gemini", models: [{ id: "default", label: "Default" }] }] as never)).toBeNull();
   });
 
@@ -315,9 +315,9 @@ describe("Auto picks the tool", () => {
     await service.providers(true);
     const events: unknown[] = [];
     await new Promise<void>((resolve) => service.start({ ...valid, provider: "auto", model: "auto", text: "Varför kraschar min python-funktion?" }, (_id, e) => { events.push(e); if (e.type === "completed") resolve(); }));
-    // A short code question: Codex, with its light model.
-    expect(events[0]).toEqual({ type: "routed", provider: "codex", model: "gpt-6.2-mini", reason: "code" });
-    expect(used).toEqual(["codex:gpt-6.2-mini"]);
+    // A diagnostic question: Codex, with the strongest model this subscription offers.
+    expect(events[0]).toMatchObject({ type: "routed", provider: "codex", model: "gpt-6.2-sol", reason: expect.stringContaining("code work") });
+    expect(used).toEqual(["codex:gpt-6.2-sol"]);
   });
 
   it("uses Orqestra AI for Auto in the customer app when no subscription tool is connected", async () => {

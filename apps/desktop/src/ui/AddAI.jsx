@@ -230,10 +230,12 @@ function OrqestraAICard({ commercial, refreshKey, onChanged }) {
         <section className="billing-card customer-current-plan" aria-label="Your current plan">
           <div className="billing-card-head"><h2>Your current plan</h2><span className={`ai-pill ${v.tone}`}>{v.pill}</span></div>
           <strong className="customer-plan-name">{activePlan ? v.credits.plan : answer?.state === 'checking' ? 'Checking…' : 'Plan unavailable'}</strong>
-          {v.credits && !v.credits.test
-            ? <div className="customer-usage-balance"><span>{v.credits.left} usage remaining</span><small>{v.credits.used} used this month · resets monthly</small></div>
-            : <p className="billing-empty">Plan allowances and pricing are being prepared. Test billing values are hidden and payments are not enabled.</p>}
+          {v.credits
+            ? <div className="customer-usage-balance"><span>{v.credits.left} credit balance</span><small>{v.credits.used} used this period{v.credits.periodStart ? ` · since ${v.credits.periodStart}` : ''} · {v.credits.of} plan allowance</small></div>
+            : <p className="billing-empty">Your current balance and usage are unavailable. Check again when the service is online.</p>}
           {v.credits && <BudgetForm label="Personal monthly usage budget (USD)" hint="Optional spending cap for Orqestra AI. Empty means no personal cap." current={answer?.billing?.budgetMicros ?? null} save={(micros) => api.setBudget(micros)} onSaved={onChanged}/>}
+          {v.credits?.models.length > 0 && <ul className="billing-credit-models" aria-label="Actual AI usage by model">{v.credits.models.map((m) => <li key={`${m.provider}:${m.model}`}><span>{m.provider ? `${m.provider} · ` : ''}{m.model}</span><em>{m.requests} {m.requests === 1 ? 'request' : 'requests'} · {(m.inputTokens + m.outputTokens).toLocaleString()} tokens · {m.charged}</em></li>)}</ul>}
+          {v.credits?.test && <p className="billing-note-line">Test mode · These are actual recorded usage and credit values. No payment is taken.</p>}
         </section>
         <section className="billing-card customer-plan-chooser" aria-label="Choose your plan">
           <div className="billing-card-head"><h2>Choose your plan</h2><span>Plan preview</span></div>

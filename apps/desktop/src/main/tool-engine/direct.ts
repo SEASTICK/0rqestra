@@ -94,7 +94,7 @@ export function directWork(request: ChatRequest, o: DirectOptions): ChatHandle {
         sandbox: box.sandbox, sandboxPolicy: box.policy,
         folder, goal, client: o.client, models: o.models, leadModel: request.model && request.model !== "auto" && request.model !== "default" ? request.model : null,
         commands: Boolean(request.workCommands), browse: Boolean(request.workBrowser), approve: o.approve, projectId: o.projectId ?? null, ...(o.limits ? { limits: o.limits } : {}),
-        ...(request.memory?.length ? { memory: request.memory } : {}), onEvent, ...o.engine,
+        ...(request.memory?.length ? { memory: request.memory } : {}), ...(request.router ? { router: request.router } : {}), onEvent, ...o.engine,
       });
     } catch (error) {
       queue.push({ type: "failed", reason: "provider_error", message: error instanceof GuardError ? error.message : "The project folder could not be opened.", text: "" });

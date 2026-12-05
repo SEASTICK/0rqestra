@@ -5,6 +5,7 @@ import { WorkspaceGuard } from "./guard";
 import { commandsAllowed, type Sandbox, type SandboxPolicy } from "./isolation";
 import { denyAll, runCommand, sandboxedRunner, type Approver, type CommandRunner, type Permissions } from "./permissions";
 import { chooseModel, type Need, type OfferedModel, type Reasoning } from "./router";
+import { assessTask, IntelligentRouter, offeredModelTier, type RoutingTask } from "../intelligent-routing";
 import { ModelError, type EngineMessage, type ModelClient, type ModelErrorKind, type ModelTurn } from "./standard";
 import { runTool, toolsFor, type BrowseFetch, type TeamHooks, type ToolContext } from "./tools";
 
@@ -40,6 +41,7 @@ export interface EngineOptions {
   fetch?: BrowseFetch;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  router?: IntelligentRouter;
   onEvent?: (event: EngineEvent) => void;
 }
 
@@ -151,8 +153,10 @@ export class ToolEngine {
   private readonly commandsOff: string | null;
   // Sent with every Orqestra AI request of this run, so the gateway holds the run to its money limit too.
   private readonly runId = randomUUID();
+  private readonly router: IntelligentRouter;
 
   constructor(private readonly o: EngineOptions) {
+    this.router = o.router ?? new IntelligentRouter();
     this.guard = new WorkspaceGuard(o.folder);
     const allowed = commandsAllowed(o.sandboxPolicy ?? "preferred", o.sandbox ?? null);
     this.commandsOff = o.commands && !allowed.ok ? allowed.reason : null;
@@ -170,7 +174,9 @@ export class ToolEngine {
   }
 
   async run(): Promise<EngineResult> {
-    const lead = chooseModel(this.o.models, "strong");
+    const leadTask: RoutingTask = { surface: "tool-engine", text: this.o.goal };
+    const leadNeed = assessTask(leadTask).need;
+    const lead = chooseModel(this.o.models, leadNeed, { router: this.router, task: leadTask, budgetMicros: this.o.limits?.maxMicros ?? null });
     const model = this.o.leadModel && this.o.models.some((m) => m.id === this.o.leadModel && m.abilities.tools) ? this.o.leadModel : lead?.model;
     const result = (status: RunStatus, summary: string, failure?: AgentEnd["failure"]): EngineResult => ({
       status, summary, files: [...this.files.entries()].map(([path, f]) => ({ path, ...f })), usage: this.budget.usage(), totals: this.budget.totals(), ...(failure ? { failure } : {}),
@@ -208,7 +214,11 @@ export class ToolEngine {
     return {
       delegate: async (args) => {
         if (this.agents >= this.budget.limits.maxAgents) return `No more agents: the run's limit of ${this.budget.limits.maxAgents} is reached. Do the rest yourself.`;
-        const choice = chooseModel(this.o.models, args.need as Need);
+        const delegatedTask: RoutingTask = { surface: "tool-engine", text: `${args.title}\n${args.instructions}` };
+        const assessed = assessTask(delegatedTask).need;
+        const requested = args.need as Need;
+        const need = assessed === "standard" && requested !== "standard" ? requested : assessed;
+        const choice = chooseModel(this.o.models, need, { router: this.router, task: delegatedTask, budgetMicros: this.budget.limits.maxMicros === null ? null : Math.max(0, this.budget.limits.maxMicros - this.budget.micros) });
         if (!choice) return "No model with tools is available for a subtask.";
         const n = [...agent.children.keys()].length + 1;
         const child = this.makeAgent({ name: `${args.role} ${n}`, role: args.role, kind: "worker", taskId: `${agent.taskId === "main" ? "" : `${agent.taskId}.`}t${n}`, model: choice.model, reasoning: choice.reasoning, parent: agent, instructions: `${args.title}\n\n${args.instructions}\n\nYour area (the only files you may change): ${args.areas.map((a) => a || "the whole project").join(", ")}`, write: true, delegate: false });
@@ -237,7 +247,9 @@ export class ToolEngine {
       review: async (args) => {
         if (this.agents >= this.budget.limits.maxAgents) return "No more agents: the run's agent limit is reached. Check the work yourself.";
         // Not the model of whoever wrote the work: the agents it started, or else the agent itself.
-        const choice = chooseModel(this.o.models, "strong", { avoid: agent.delegatedModels.size ? [...agent.delegatedModels] : agent.model });
+        const reviewTask: RoutingTask = { surface: "tool-engine", text: `${args.summary}\n${args.files.join("\n")}`, review: true } as RoutingTask;
+        const reviewNeed = assessTask(reviewTask).need;
+        const choice = chooseModel(this.o.models, reviewNeed, { avoid: agent.delegatedModels.size ? [...agent.delegatedModels] : agent.model, router: this.router, task: reviewTask, budgetMicros: this.budget.limits.maxMicros === null ? null : Math.max(0, this.budget.limits.maxMicros - this.budget.micros) });
         if (!choice) return "No model with tools is available for a review.";
         const reviewer = this.makeAgent({ name: "Reviewer", role: "Reviewer", kind: "reviewer", taskId: `${agent.taskId}.review`, model: choice.model, reasoning: choice.reasoning, parent: agent, instructions: `Review this work.\n\nWhat was done: ${args.summary}\n\nFiles: ${args.files.join(", ") || "(see the project)"}`, write: false, delegate: false });
         await this.slots.take();
@@ -296,7 +308,18 @@ export class ToolEngine {
       team: agent.permissions.delegate ? this.hooks(agent) : null,
     };
     this.emit({ type: "agent", agentId: agent.id, name: agent.name, role: agent.role, kind: agent.kind, model: agent.model, status: "working" });
+    const modelStats = new Map<string, { elapsedMs: number; costMicros: number; costSamples: number; failedTests: number }>();
+    let failedTests = 0;
+    let metricsRecorded = false;
     const end = (e: AgentEnd): AgentEnd => {
+      if (!metricsRecorded) {
+        metricsRecorded = true;
+        for (const [model, stats] of modelStats) {
+          try {
+            this.router.record({ provider: "tool-engine", model, task: { surface: "tool-engine", text: agent.instructions, retryLevel: stats.failedTests }, passed: e.status === "done" && stats.failedTests === 0, qualityRejected: stats.failedTests > 0 || e.status !== "done", retryCount: stats.failedTests, costMicros: stats.costSamples ? stats.costMicros : null, elapsedMs: stats.elapsedMs });
+          } catch { /* routing telemetry is best effort */ }
+        }
+      }
       this.emit({ type: "agent", agentId: agent.id, name: agent.name, role: agent.role, kind: agent.kind, model: agent.model, status: e.status === "limit" ? "stopped" : e.status, summary: e.summary.slice(0, 2000) });
       return e;
     };
@@ -310,9 +333,14 @@ export class ToolEngine {
       const held = this.budget.reserve({ inputTokens: this.inputEstimate(system, messages, tools), maxOutput: MAX_TOKENS, inputPrice: price?.inputPrice ?? null, outputPrice: price?.outputPrice ?? null });
       if ("refused" in held) return end({ status: "limit", summary: `${held.refused}${lastText ? `\n\nWhere ${agent.name} was: ${lastText.slice(0, 1500)}` : ""}` });
       let turn: ModelTurn;
+      const modelUsed = agent.model;
+      const turnStartedAt = Date.now();
       try {
         turn = await this.turn(agent, system, messages, tools, held.maxOutput);
       } catch (error) {
+        const stats = modelStats.get(modelUsed) ?? { elapsedMs: 0, costMicros: 0, costSamples: 0, failedTests: 0 };
+        stats.elapsedMs += Date.now() - turnStartedAt;
+        modelStats.set(modelUsed, stats);
         const e = error as ModelError;
         this.budget.release(held, null);
         if (e.kind === "cancelled") return end({ status: "stopped", summary: "Stopped." });
@@ -321,6 +349,10 @@ export class ToolEngine {
         if (e.code === "run_budget") return end({ status: "limit", summary: `${e.message}${lastText ? `\n\nWhere ${agent.name} was: ${lastText.slice(0, 1500)}` : ""}` });
         return end({ status: "failed", summary: e.message, failure: { kind: e.kind, message: e.message } });
       }
+      const stats = modelStats.get(modelUsed) ?? { elapsedMs: 0, costMicros: 0, costSamples: 0, failedTests: 0 };
+      stats.elapsedMs += Date.now() - turnStartedAt;
+      if (typeof turn.usage?.chargedMicros === "number") { stats.costMicros += turn.usage.chargedMicros; stats.costSamples += 1; }
+      modelStats.set(modelUsed, stats);
       this.budget.release(held, turn.usage);
       this.budget.record(agent, agent.model, turn.usage);
       if (turn.text.trim()) lastText = turn.text.trim();
@@ -341,6 +373,19 @@ export class ToolEngine {
         const out = await runTool(tools, call.name, call.arguments, ctx);
         const content = out.content.length > TOOL_OUTPUT ? `${out.content.slice(0, TOOL_OUTPUT)}\n[... cut: ${out.content.length - TOOL_OUTPUT} more characters ...]` : out.content;
         messages.push({ role: "tool", toolCallId: call.id, name: call.name, content });
+        if (call.name === "run_tests" && /^Result: FAILED/m.test(content)) {
+          failedTests += 1;
+          const stats = modelStats.get(modelUsed);
+          if (stats) stats.failedTests += 1;
+          const task: RoutingTask = { surface: "tool-engine", text: agent.instructions, retryLevel: failedTests };
+          const escalated = chooseModel(this.o.models, "strong", { router: this.router, task, retryLevel: failedTests, avoid: agent.model, budgetMicros: this.budget.limits.maxMicros === null ? null : Math.max(0, this.budget.limits.maxMicros - this.budget.micros) });
+          if (escalated && offeredModelTier({ model: escalated.model, outputPrice: this.o.models.find((m) => m.id === escalated.model)?.outputPrice ?? null }, this.o.models.map((m) => ({ model: m.id, outputPrice: m.outputPrice ?? null }))) === "strong") {
+            agent.model = escalated.model;
+            agent.reasoning = escalated.reasoning;
+            this.emit({ type: "agent", agentId: agent.id, name: agent.name, role: agent.role, kind: agent.kind, model: agent.model, status: "working" });
+            this.emit({ type: "step", agentId: agent.id, name: agent.name, text: `A test failed, so the next attempt is using the stronger ${agent.model} model.` });
+          }
+        }
         if (out.finish) finished = { status: out.finish.status, summary: out.finish.summary, ...(out.finish.approved !== undefined ? { approved: out.finish.approved } : {}), ...(out.finish.problems ? { problems: out.finish.problems } : {}) };
       }
       if (finished) {

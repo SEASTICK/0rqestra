@@ -107,10 +107,11 @@ export function orqestraAIView(answer) {
     left: dollars(b.balanceMicros),
     of: dollars(b.planMicros),
     used: dollars(b.spentMicros),
+    periodStart: typeof b.periodStart === 'string' ? b.periodStart : null,
     share: b.planMicros > 0 ? Math.max(0, Math.min(1, b.balanceMicros / b.planMicros)) : 0,
     budget: b.budgetMicros === null || b.budgetMicros === undefined ? null : dollars(b.budgetMicros),
     test: b.paymentsMode !== 'live',
-    models: (b.models || []).map((m) => ({ model: m.model, requests: m.requests, charged: dollars(m.chargedMicros) })),
+    models: (b.models || []).map((m) => ({ provider: m.provider || '', model: m.model, requests: m.requests, inputTokens: m.inputTokens || 0, outputTokens: m.outputTokens || 0, charged: dollars(m.chargedMicros) })),
   };
   return { ...base, state, models, credits };
 }

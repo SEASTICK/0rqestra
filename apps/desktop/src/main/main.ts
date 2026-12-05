@@ -16,6 +16,7 @@ import { OrqestraAI, withOrqestraAI } from "./orqestra-ai/orqestra-ai";
 import { registerOrqestraAIIpc } from "./orqestra-ai/orqestra-ai-ipc";
 import { setApprover } from "./tool-engine/approvals";
 import { setCommandSandbox } from "./tool-engine/command-sandbox";
+import { IntelligentRouter, RoutingTelemetry } from "./intelligent-routing";
 import { findDocker } from "./sandbox/docker-cli";
 import type { ApprovalRequest } from "./tool-engine/permissions";
 import { DEV_BACKEND_HOSTS } from "./teams/teams-config";
@@ -155,10 +156,13 @@ const connections = createConnectionService();
 let teamsWiring: TeamsWiring | null = null;
 const orqestraAI = FLAVOR.flavor === "commercial" ? new OrqestraAI({ backend: () => teamsWiring?.backend() ?? null, token: async () => (await teamsWiring?.service.accessToken()) ?? null }) : null;
 const providerAdapters = { ...(orqestraAI ? customerAdapters(createAdapters()) : createAdapters()), connections: orqestraAI ? withOrqestraAI(connections, orqestraAI) : connections };
+// One local, aggregate-only outcome store feeds routing in chat, Teams and Tool Engine. It stores no prompts,
+// file contents, credentials or provider responses.
+const intelligentRouter = new IntelligentRouter(new RoutingTelemetry(path.join(app.getPath("userData"), "routing-outcomes.json")));
 registerCapabilitiesIpc(isFromMainWindow, () => mainWindow);
 // Teams is registered after chat; the Manager reads "Team right now" through this late binding.
 let teamNow: (projectId: string) => string | null = () => null;
-const chatService = registerChatIpc(isFromMainWindow, () => mainWindow, providerAdapters, (projectId) => teamNow(projectId), replyNotifications);
+const chatService = registerChatIpc(isFromMainWindow, () => mainWindow, providerAdapters, (projectId) => teamNow(projectId), replyNotifications, intelligentRouter);
 registerConnectionsIpc(isFromMainWindow, connections, () => chatService.invalidate());
 registerAccountsIpc(isFromMainWindow, () => mainWindow, providerAdapters, () => chatService.invalidate());
 const teams = registerTeamsIpc(isFromMainWindow, () => mainWindow, { refuseHosts: FLAVOR.flavor === "commercial" ? DEV_BACKEND_HOSTS : [] });
@@ -215,7 +219,7 @@ registerDocsIpc(isFromMainWindow, () => mainWindow, (id) => {
   const r = workspaces.resolver.resolve(id, "direct");
   return r.source === "app" ? null : r.dir;
 });
-registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId));
+registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter);
 
 if (!smoke) {
   app.on("window-all-closed", () => app.quit());

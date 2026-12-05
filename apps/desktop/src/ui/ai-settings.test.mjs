@@ -73,7 +73,7 @@ describe('Orqestra AI card', () => {
     expect(orqestraAIView({ state: 'ready', billing: null, models: ['claude-x'] })).toMatchObject({ pill: 'On', credits: null, note: expect.stringContaining('could not be read'), models: ['claude-x'] });
   });
   it('shows what is left, what was used and per model, from the server', () => {
-    const v = orqestraAIView({ state: 'ready', models: ['claude-x'], billing: { plan: 'free', planMicros: 1_000_000, balanceMicros: 250_000, spentMicros: 750_000, budgetMicros: null, paymentsMode: 'test', models: [{ model: 'claude-x', requests: 3, chargedMicros: 750_000 }] } });
-    expect(v.credits).toEqual({ plan: 'Free', left: '$0.25', of: '$1.00', used: '$0.75', share: 0.25, budget: null, test: true, models: [{ model: 'claude-x', requests: 3, charged: '$0.75' }] });
+    const v = orqestraAIView({ state: 'ready', models: ['claude-x'], billing: { plan: 'free', planMicros: 1_000_000, balanceMicros: 250_000, spentMicros: 750_000, budgetMicros: null, periodStart: '2026-12-01', paymentsMode: 'test', models: [{ provider: 'anthropic', model: 'claude-x', requests: 3, inputTokens: 1200, outputTokens: 300, chargedMicros: 750_000 }] } });
+    expect(v.credits).toEqual({ plan: 'Free', left: '$0.25', of: '$1.00', used: '$0.75', periodStart: '2026-12-01', share: 0.25, budget: null, test: true, models: [{ provider: 'anthropic', model: 'claude-x', requests: 3, inputTokens: 1200, outputTokens: 300, charged: '$0.75' }] });
   });
 });

@@ -63,6 +63,8 @@ export interface ChatRequest {
   // the task details it asked for (from the same results, no model call).
   coordination?: import("../manager-context").Coordination;
   detail?: string;
+  // Shared router injected by the trusted main process; never accepted from renderer IPC.
+  router?: import("../intelligent-routing").IntelligentRouter;
 }
 
 export interface ManagerSkills {

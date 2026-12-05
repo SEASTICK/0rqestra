@@ -19,6 +19,7 @@ import { pruneHistory, RunSnapshot, undoRun } from "./history";
 import type { CheckpointStore, RunState } from "./checkpoint";
 import { accessService } from "../access/registry";
 import { cliGraph } from "./graph";
+import type { IntelligentRouter } from "../intelligent-routing";
 
 // Graphify for discovery tasks, when it is installed and the project has a graph (graph.ts).
 const CODE_GRAPH = cliGraph();
@@ -152,6 +153,7 @@ export class TeamService {
     private readonly teamNow: (projectId: string) => string | null = () => null,
     // Task checkpoints on this computer, so a backup agent or a restarted app continues a run.
     private readonly checkpoints: CheckpointStore | null = null,
+    private readonly router?: IntelligentRouter,
   ) {}
 
   // Validates a start request without starting anything (so a reservation can be made first).
@@ -235,7 +237,7 @@ export class TeamService {
     const computer = accessService()?.gateFor(projectId, runId);
     const store = this.checkpoints;
     const checkpoints = store ? { save: (state: RunState) => store.save({ version: 1, runId, projectId, plan, savedAt: new Date().toISOString(), ...state }) } : undefined;
-    return new TeamRun({ plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
+    return new TeamRun({ plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(this.router ? { router: this.router } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
       kept.emit?.(runId, event);
       // The run's review (Manager chat → Review changes) shows what the app saw: outcomes per task.
       try {

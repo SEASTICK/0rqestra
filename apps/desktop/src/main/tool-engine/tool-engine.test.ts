@@ -11,6 +11,7 @@ import { classifyCommand, commandEnv, type ApprovalRequest, type CommandRunner }
 import { chooseModel, type OfferedModel } from "./router";
 import { anthropicMessages, AnthropicStream, OpenAIStream, type EngineMessage, type ModelClient, type ModelTurn, type ToolCall, type TurnRequest } from "./standard";
 import { detectTests, testSummary } from "./tools";
+import { IntelligentRouter } from "../intelligent-routing";
 
 // Everything here is local: a temporary folder, a scripted fake AI and a fake command runner. No real model, no
 // network, no keys.
@@ -341,6 +342,21 @@ describe("a run", () => {
     const lines = Object.fromEntries(result.usage.map((l) => [`${l.agentName}/${l.taskId}`, l.turns]));
     expect(lines).toEqual({ "Lead/main": 8, "Builder 1/t1": 3, "Designer 2/t2": 2, "Reviewer/main.review": 4 });
     expect(result.totals).toMatchObject({ chargedMicros: 17 * 2000, inputTokens: 17_000, incomplete: false });
+  });
+
+  it("escalates after a failed test and records per-model outcomes, cost and elapsed time", async () => {
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+    const seen: TurnRequest[] = [];
+    const router = new IntelligentRouter();
+    const client = scripted({ lead: [
+      () => turn([call("run_tests", { command: "npm test" })]),
+      () => turn([call("finish", { status: "done", summary: "Fixed after test failure." })]),
+    ] }, seen);
+    const result = await new ToolEngine({ folder: dir, goal: "Say hello", client, models: [MODELS[0]!, MODELS[2]!], commands: true, browse: false, run: fakeRun([], () => ({ code: 1, output: "AssertionError: expected 1 to be 2" })), router, sleep: async () => {} }).run();
+    expect(result.status).toBe("done");
+    expect(seen.map((request) => request.model)).toEqual(["claude-haiku-x", "claude-opus-x"]);
+    expect(router.telemetry.profile("tool-engine", "claude-haiku-x", "chat")).toMatchObject({ samples: 1, passRate: 0, qualityRejections: 1, averageCostMicros: 2000 });
+    expect(router.telemetry.profile("tool-engine", "claude-opus-x", "chat")).toMatchObject({ samples: 1, passRate: 1, averageCostMicros: 2000 });
   });
 
   it("does nothing the person did not approve, and runs no command when Run commands is off", async () => {
