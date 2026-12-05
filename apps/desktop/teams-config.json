@@ -1,4 +1,5 @@
 {
   "supabaseUrl": "https://wlwspolislzdkdqukdfd.supabase.co",
-  "publishableKey": "sb_publishable_bEQI3AWPKFpXuV14Mb_RjQ_Jfupwcbe"
+  "publishableKey": "sb_publishable_bEQI3AWPKFpXuV14Mb_RjQ_Jfupwcbe",
+  "liveUrl": "wss://201-79-3-175.sslip.io"
 }
