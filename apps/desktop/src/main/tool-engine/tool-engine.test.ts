@@ -168,6 +168,9 @@ describe("choosing a model per subtask", () => {
     expect(chooseModel(MODELS, "light")).toEqual({ model: "claude-haiku-x", reasoning: "low" });
     expect(chooseModel(MODELS, "standard")).toEqual({ model: "gpt-x", reasoning: null });
     expect(chooseModel(MODELS, "standard", { avoid: "gpt-x" })?.model).not.toBe("gpt-x");
+    // The writers' models are avoided; when they are all there is, a review still gets a model.
+    expect(chooseModel(MODELS, "strong", { avoid: ["claude-opus-x", "claude-haiku-x"] })?.model).toBe("gpt-x");
+    expect(chooseModel([MODELS[0]!], "strong", { avoid: [MODELS[0]!.id] })?.model).toBe(MODELS[0]!.id);
     expect(chooseModel([MODELS[3]!], "light")).toBeNull();
     expect(chooseModel([{ id: "a", abilities: ABLE, outputPrice: 1 }, { id: "b", abilities: ABLE, outputPrice: 5 }, { id: "c", abilities: ABLE, outputPrice: 30 }], "strong")?.model).toBe("c");
   });
@@ -283,7 +286,7 @@ describe("a run", () => {
     expect(fs.readFileSync(path.join(dir, "src/ui/index.html"), "utf8")).toBe("<h1>Todo</h1>\n");
     expect(fs.existsSync(path.join(dir, "src/ui/steal.js"))).toBe(false);
     expect(result.files.map((f) => `${f.path} by ${f.agent}`).sort()).toEqual(["package.json by Lead", "src/api/server.js by Builder 1", "src/ui/index.html by Designer 2"]);
-    // The lead on the strongest model, the light subtask on a light one, the reviewer on another model than the lead.
+    // The lead on the strongest model, the light subtask on a light one, the reviewer on another model than the builders.
     const models = Object.fromEntries(events.filter((e): e is Extract<EngineEvent, { type: "agent" }> => e.type === "agent" && e.status === "working").map((e) => [e.name, e.model]));
     expect(models).toEqual({ Lead: "claude-opus-x", "Builder 1": "claude-opus-x", "Designer 2": "claude-haiku-x", Reviewer: "gpt-x" });
     // The two subtasks worked at the same time; the clash was refused.

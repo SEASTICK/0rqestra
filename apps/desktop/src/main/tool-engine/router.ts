@@ -19,11 +19,13 @@ export type Reasoning = "low" | "medium" | "high";
 
 const RANK: Record<Need, number> = { light: 0, standard: 1, strong: 2 };
 
-export function chooseModel(offered: OfferedModel[], need: Need, opts: { vision?: boolean; avoid?: string | null } = {}): { model: string; reasoning: Reasoning | null } | null {
+export function chooseModel(offered: OfferedModel[], need: Need, opts: { vision?: boolean; avoid?: string | string[] | null } = {}): { model: string; reasoning: Reasoning | null } | null {
   let usable = offered.filter((m) => m.abilities.tools && (!opts.vision || m.abilities.vision));
   if (!usable.length) return null;
-  // A reviewer on another model when there is one: a model tends to miss its own mistakes.
-  if (opts.avoid && usable.length > 1) usable = usable.filter((m) => m.id !== opts.avoid);
+  // A reviewer on another model than the ones that wrote the work, when there is one: a model tends to miss its own
+  // mistakes.
+  const avoid = new Set([opts.avoid ?? []].flat());
+  if (usable.some((m) => !avoid.has(m.id))) usable = usable.filter((m) => !avoid.has(m.id));
   const priced = usable.filter((m) => typeof m.outputPrice === "number");
   const sorted = [...priced].sort((a, b) => a.outputPrice! - b.outputPrice!);
   // Strength by name, and where the names say nothing, by price (the cheapest light, the dearest strong).

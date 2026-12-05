@@ -82,6 +82,8 @@ interface Agent {
   instructions: string;
   permissions: Permissions;
   children: Map<string, Promise<AgentEnd>>;
+  // The models of the agents this one started: they wrote the work it hands in for review.
+  delegatedModels: Set<string>;
 }
 
 interface AgentEnd {
@@ -197,7 +199,7 @@ export class ToolEngine {
   private makeAgent(a: { name: string; role: string; kind: AgentKind; taskId: string; model: string; reasoning: Reasoning | null; parent: Agent | null; instructions: string; write: boolean; delegate: boolean }): Agent {
     this.agents += 1;
     return {
-      id: `a${this.agents}`, name: a.name, role: a.role, kind: a.kind, taskId: a.taskId, model: a.model, reasoning: a.reasoning, parent: a.parent, instructions: a.instructions, children: new Map(),
+      id: `a${this.agents}`, name: a.name, role: a.role, kind: a.kind, taskId: a.taskId, model: a.model, reasoning: a.reasoning, parent: a.parent, instructions: a.instructions, children: new Map(), delegatedModels: new Set(),
       permissions: { write: a.write, commands: this.o.commands && !this.commandsOff, browse: this.o.browse, allowedHosts: this.o.allowedHosts ?? DEFAULT_HOSTS, delegate: a.delegate },
     };
   }
@@ -222,6 +224,7 @@ export class ToolEngine {
           }
         })();
         agent.children.set(child.id, done);
+        agent.delegatedModels.add(child.model);
         return `Started ${child.name} (id ${child.id}, model ${child.model}) on "${args.title}". Its area: ${args.areas.map((a) => a || "the whole project").join(", ")}. Collect its result with wait_for_agents.`;
       },
       wait: async (ids) => {
@@ -233,7 +236,8 @@ export class ToolEngine {
       },
       review: async (args) => {
         if (this.agents >= this.budget.limits.maxAgents) return "No more agents: the run's agent limit is reached. Check the work yourself.";
-        const choice = chooseModel(this.o.models, "strong", { avoid: agent.model });
+        // Not the model of whoever wrote the work: the agents it started, or else the agent itself.
+        const choice = chooseModel(this.o.models, "strong", { avoid: agent.delegatedModels.size ? [...agent.delegatedModels] : agent.model });
         if (!choice) return "No model with tools is available for a review.";
         const reviewer = this.makeAgent({ name: "Reviewer", role: "Reviewer", kind: "reviewer", taskId: `${agent.taskId}.review`, model: choice.model, reasoning: choice.reasoning, parent: agent, instructions: `Review this work.\n\nWhat was done: ${args.summary}\n\nFiles: ${args.files.join(", ") || "(see the project)"}`, write: false, delegate: false });
         await this.slots.take();
