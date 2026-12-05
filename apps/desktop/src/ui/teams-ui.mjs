@@ -208,6 +208,33 @@ export const BRIEF_STATUS_TEXT = { in_progress: 'In progress', blocked: 'Blocked
 export const REGISTRY_STATUS_TEXT = { planned: 'Planned', waiting: 'Waiting', active: 'Working' };
 
 // Universal Workspace phase 5: a shared task's status line in the Team Bridge (who holds it).
+// Phase 8.8: the Team Bridge's coordination line, from the shared task registry only (no AI, no private data):
+// who works, what waits for another team, what is blocked, what is under review or done. stale: the connection to
+// the project is not live, so this is the last known state, not the current one.
+export function bridgeCoordination(view, project) {
+  const tasks = project?.sharedTasks?.tasks || [];
+  const byKey = new Map(tasks.map((t) => [t.key, t]));
+  const others = (t) => (t.blockedBy || []).some((b) => { const d = byKey.get(b.key); return !d || !d.mine; });
+  const counts = {
+    working: tasks.filter((t) => t.status === 'claimed' && !(t.blockedBy || []).length && t.verification !== 'blocked').length,
+    waitingOnOthers: tasks.filter((t) => (t.status === 'open' || t.status === 'claimed') && t.mine && others(t)).length,
+    blocked: tasks.filter((t) => t.verification === 'blocked' || (t.status !== 'done' && t.status !== 'cancelled' && (t.blockers || []).length)).length,
+    failed: tasks.filter((t) => t.verification === 'failed').length,
+    done: tasks.filter((t) => t.status === 'done').length,
+    verified: tasks.filter((t) => t.status === 'done' && t.verification === 'passed').length,
+  };
+  const connection = view?.presence?.[project?.id]?.connection || 'connecting';
+  const stale = connection !== 'live';
+  const parts = [];
+  if (counts.working) parts.push(`${counts.working} working`);
+  if (counts.waitingOnOthers) parts.push(`${counts.waitingOnOthers} waiting for another team`);
+  if (counts.blocked) parts.push(`${counts.blocked} blocked`);
+  if (counts.failed) parts.push(`${counts.failed} failed checks`);
+  if (counts.done) parts.push(`${counts.done} done${counts.verified < counts.done ? ` (${counts.verified} verified)` : ''}`);
+  const line = parts.length ? parts.join(' · ') : 'No shared tasks right now';
+  return { ...counts, stale, line: stale && tasks.length ? `${line} · last known, not live` : line };
+}
+
 export function sharedTaskStatus(t) {
   if (t.status === 'claimed') return t.mine ? 'Yours' : `Held by ${t.owner || 'a teammate'}`;
   if (t.status === 'expired') return `${t.owner || 'A teammate'}'s claim ran out`;

@@ -7,7 +7,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pic } from './Avatars.jsx';
 import { LiveTestSection } from './LiveTest.jsx';
 import { LiveAgentBadge, LiveWorkSection } from './LiveWork.jsx';
-import { BRIEF_STATUS_TEXT, REGISTRY_STATUS_TEXT, sharedTaskStatus, NODE_H, NODE_W, STATUS_TEXT, ago, briefsNotice, unsyncedBriefs, bridgeSummary, displayName, memberLabel, memberStatus, personBoxes, repoName, bridgeBackend, checklistProgress, teamCanvasLayout } from './teams-ui.mjs';
+import { BRIEF_STATUS_TEXT, REGISTRY_STATUS_TEXT, sharedTaskStatus, NODE_H, NODE_W, STATUS_TEXT, ago, briefsNotice, unsyncedBriefs, bridgeSummary, displayName, memberLabel, memberStatus, personBoxes, repoName, bridgeBackend, checklistProgress, teamCanvasLayout, bridgeCoordination } from './teams-ui.mjs';
 
 // The teammates whose trees are drawn: everyone in the project but me, with their tree from the server (null
 // until they have one), plus the earlier shared tree when it is shown as a reference.
@@ -100,6 +100,7 @@ export function TeamOverlay({ graph, linked, view, onOpen, onPerson, managerAt, 
         {...grab('bridge', bridge)} onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') open(e); }}>
         <div className="node-heading"><span className="node-avatar team-bridge-avatar"><Icon name="link" size={19}/></span><div><span className="node-role">Team Bridge</span><strong>{linked.project.name}</strong></div></div>
         <div className="node-model">{linked.project.repo ? `github.com/${repoName(linked.project.repo)}` : 'Shared project'}{linked.project.briefs?.length ? ` · ${linked.project.briefs.length} active` : ''}</div>
+        {(() => { const c = bridgeCoordination(view, linked.project); return <div className={`node-model team-coordination ${c.stale ? 'is-stale' : ''}`} title="Shared tasks across every team in this project (read-only)">{c.line}</div>; })()}
         {unread > 0 && <div className="team-unread" aria-label={`${unread} new team ${unread === 1 ? 'message' : 'messages'}`}>{unread} new {unread === 1 ? 'message' : 'messages'}</div>}
         <div className="node-bottom"><span><span className={`status-dot team-dot-${view.presence?.[linked.project.id]?.connection || 'connecting'}`}/>{bridgeSummary(view, linked.team, linked.project)}</span><span className="node-bottom-actions"><span>Open</span></span></div>
       </div>

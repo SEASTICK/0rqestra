@@ -191,6 +191,32 @@ describe("workspace sync between two independent clients", () => {
     expect([quiet.downloaded, quiet.uploaded, quiet.removed, quiet.conflicts].flat()).toEqual([]);
   });
 
+  it("a file another person has reserved is refused by the server and kept here, while other files go out (phase 8)", async () => {
+    const ws = new MemoryWorkspace();
+    const ann = client(ws, "ann");
+    const bob = client(ws, "bob");
+    ann.write("src/api.ts", "v1");
+    await ann.sync.sync();
+    await bob.sync.sync();
+    // Ann holds a reservation on src/api.ts: the database refuses Bob's write of it ("path_reserved").
+    ws.fault = (stage, info) => {
+      if (stage === "put:before" && info.rel === "src/api.ts") throw new Error('{"message":"path_reserved"}');
+    };
+    bob.write("src/api.ts", "bob's change");
+    bob.write("src/ui.ts", "ui");
+    const r = await bob.sync.sync();
+    expect(r.reserved).toEqual(["src/api.ts"]);
+    expect(r.uploaded).toEqual(["src/ui.ts"]);
+    expect(bob.read("src/api.ts")).toBe("bob's change");
+    expect(bob.state().pending).toEqual([]);
+    expect(bob.sync.current().phase).toBe("idle");
+    // The reservation ends: the kept change goes out on the next cycle.
+    ws.fault = null;
+    expect((await bob.sync.sync()).uploaded).toEqual(["src/api.ts"]);
+    await ann.sync.sync();
+    expect(ann.read("src/api.ts")).toBe("bob's change");
+  });
+
   it("concurrent edits of the same file keep both versions and surface a conflict to resolve", async () => {
     const ws = new MemoryWorkspace();
     const ann = client(ws, "ann");

@@ -29,6 +29,11 @@
 //   activity           { action, runId, taskId?, agentName?, title }
 //                      a task started, finished, failed or was blocked, or a run finished
 //   checklist.changed  { itemId, version }                       re-read that checklist item from Supabase
+//   bridge.message     { type, to, taskKey?, ref?, version, title, digest?, chain? }
+//                      phase 8: a structured message between the agent teams of the project's members
+//                      (status request, dependency, partial result, API contract, schema, shared types,
+//                      decision, review result, conflict, handoff or review request). Delivered only to the
+//                      members in "to" (never to the whole channel); never contents, chat or logs.
 //
 // The token is sent in the first frame, never in the URL, so it cannot end up in proxy or access logs.
 
@@ -79,7 +84,17 @@ export interface ChecklistChangedEvent {
   id: string;
   payload: { itemId: string; version: number };
 }
-export type LiveEvent = TestEvent | AgentStatusEvent | ActivityEvent | ChecklistChangedEvent;
+// Phase 8: structured cross-team messages (apps/desktop/src/main/teams/multiplayer/messages.ts).
+export const BRIDGE_TYPES = ["status_request", "dependency", "partial_result", "api_contract", "schema", "shared_types", "decision", "review_result", "conflict", "handoff_request", "review_request"] as const;
+export type BridgeType = (typeof BRIDGE_TYPES)[number];
+export const MAX_BRIDGE_RECIPIENTS = 16;
+export const MAX_BRIDGE_CHAIN = 3;
+export interface BridgeMessageEvent {
+  kind: "bridge.message";
+  id: string;
+  payload: { type: BridgeType; to: string[]; taskKey?: string; ref?: string; version: number; title: string; digest?: string; chain?: string[] };
+}
+export type LiveEvent = TestEvent | AgentStatusEvent | ActivityEvent | ChecklistChangedEvent | BridgeMessageEvent;
 export type LiveEventKind = LiveEvent["kind"];
 
 export interface Since {
@@ -115,6 +130,8 @@ function fail(reason: string, ref?: string): ParseResult {
 
 // Run, task and agent ids are the app's own short ids (letters, digits, "_" and "-").
 const SHORT_ID = /^[A-Za-z0-9_-]{1,80}$/;
+// A shared task's key (shared_tasks.key).
+const TASK_KEY = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
 
 type FieldResult<T> = { value: T } | { reason: string };
 
@@ -200,6 +217,28 @@ function parsePayload(kind: string, id: string, p: Obj): Parsed {
       if ("reason" in v) return v;
       return { event: { kind, id, payload: { itemId: p.itemId, version: v.value } } };
     }
+    case "bridge.message": {
+      if (!onlyKeys(p, ["type", "to", "taskKey", "ref", "version", "title", "digest", "chain"])) return { reason: "bridge.message has unknown fields" };
+      if (!(BRIDGE_TYPES as readonly unknown[]).includes(p.type)) return { reason: "type is not a bridge message type" };
+      if (!Array.isArray(p.to) || p.to.length < 1 || p.to.length > MAX_BRIDGE_RECIPIENTS || !p.to.every(isUuid) || new Set(p.to).size !== p.to.length) return { reason: "to must list 1 to 16 member ids" };
+      const r = fields<{ version: number; title: string }>({ version: int(p.version, "version", 0, 2_147_483_647), title: text(p.title, "title", MAX_TITLE_CHARS, true) });
+      if ("reason" in r) return r;
+      const payload: BridgeMessageEvent["payload"] = { type: p.type as BridgeType, to: [...(p.to as string[])], ...r.value };
+      for (const k of ["taskKey", "ref"] as const) {
+        if (p[k] === undefined) continue;
+        if (typeof p[k] !== "string" || !TASK_KEY.test(p[k])) return { reason: `${k} is not a task key` };
+        payload[k] = p[k];
+      }
+      if (p.digest !== undefined) {
+        if (typeof p.digest !== "string" || !/^[0-9a-f]{16,64}$/.test(p.digest)) return { reason: "digest must be a hex digest" };
+        payload.digest = p.digest;
+      }
+      if (p.chain !== undefined) {
+        if (!Array.isArray(p.chain) || p.chain.length > MAX_BRIDGE_CHAIN || !p.chain.every(isUuid)) return { reason: "chain must list at most 3 member ids" };
+        payload.chain = [...(p.chain as string[])];
+      }
+      return { event: { kind, id, payload } };
+    }
     default:
       return { reason: "unknown event kind" };
   }
@@ -264,12 +303,20 @@ export function parseClientMessage(raw: string): ParseResult {
 // Which roles may publish which event kinds. Everyone in the project (owner, editor, viewer) may
 // receive. Publishing follows the existing model (supabase/migrations/…_project_roles.sql): a viewer
 // sees the project but cannot change it, so live work events are for owners and editors only.
-export function canPublish(role: Role, kind: LiveEventKind): boolean {
+// A viewer may only ask other teams for their status (phase 8); everything else is for owners and editors.
+export function canPublish(role: Role, kind: LiveEventKind, bridgeType?: BridgeType): boolean {
   switch (kind) {
     case "live.test":
     case "agent.status":
     case "activity":
     case "checklist.changed":
       return role === "owner" || role === "member";
+    case "bridge.message":
+      return role === "owner" || role === "member" || bridgeType === "status_request";
   }
+}
+
+// Who receives an event: everyone in the channel, except phase 8 bridge messages, which only their addressees get.
+export function visibleTo(event: LiveEvent, userId: string): boolean {
+  return event.kind !== "bridge.message" || event.payload.to.includes(userId);
 }

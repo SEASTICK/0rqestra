@@ -488,3 +488,67 @@ describe("Live Event Server, phase 2 work state", () => {
     expect((await again.next((f) => f.type === "state")).agents).toEqual([]);
   });
 });
+
+describe("Live Event Server, phase 8 bridge messages", () => {
+  const bridge = (to: string[], extra: Record<string, unknown> = {}, id: string = crypto.randomUUID()) => ({
+    id,
+    frame: { type: "publish", projectId: P1, event: { kind: "bridge.message", id, payload: { type: "api_contract", to, taskKey: "ui", ref: "users-api", version: 2, title: "Users API v2 approved", digest: "0123456789abcdef", ...extra } } },
+  });
+
+  it("delivers an addressed message only to its addressees, also on replay after a reconnect", async () => {
+    supa.setMember(T1, CAROL, "member");
+    await start();
+    const alice = await connect(ALICE, [P1]);
+    const bob = await connect(BOB, [P1]);
+    const carol = await connect(CAROL, [P1]);
+    const m = bridge([BOB]);
+    alice.send(m.frame);
+    expect(await alice.next((f) => f.type === "ack" && f.ref === m.id)).toMatchObject({ seq: 1 });
+    expect(await bob.next((f) => f.type === "event")).toMatchObject({ event: { kind: "bridge.message", payload: { type: "api_contract", to: [BOB] }, sender: { userId: ALICE } } });
+    await carol.none((f) => f.type === "event");
+    // Carol rejoins from before the message: the replay skips what was not addressed to her.
+    const joined = await carol.join(P1, { epoch: (await alice.join(P1)).epoch as string, seq: 0 });
+    expect(joined.type).toBe("joined");
+    await carol.none((f) => f.type === "event");
+    // Bob rejoins from before it: he gets it again (de-duplicated by id in the app).
+    const again = await bob.join(P1, { epoch: joined.epoch as string, seq: 0 });
+    expect(again.type).toBe("joined");
+    expect(await bob.next((f) => f.type === "event")).toMatchObject({ event: { id: m.id } });
+  });
+
+  it("refuses unknown fields, unknown types, bad recipients, messages to oneself and work requests from viewers", async () => {
+    await start();
+    const alice = await connect(ALICE, [P1]);
+    const vera = await connect(VERA, [P1]);
+    const reply = (c: TestClient, id: string) => c.next((f) => (f.type === "ack" || f.type === "error") && f.ref === id);
+    for (const [extra, code] of [[{ permissions: ["write"] }, "invalid"], [{ type: "run_shell" }, "invalid"], [{ to: ["not-a-uuid"] }, "invalid"], [{ title: "two\nlines" }, "invalid"], [{ chain: [ALICE, BOB, VERA, DAVE] }, "invalid"]] as const) {
+      const m = bridge([BOB], extra);
+      alice.send(m.frame);
+      expect((await reply(alice, m.id)).type).toBe("error");
+      void code;
+    }
+    const self = bridge([ALICE]);
+    alice.send(self.frame);
+    expect(await reply(alice, self.id)).toMatchObject({ type: "error", code: "invalid_event" });
+    const viewerWork = bridge([ALICE], { type: "handoff_request" });
+    vera.send(viewerWork.frame);
+    expect(await reply(vera, viewerWork.id)).toMatchObject({ type: "error", code: "forbidden" });
+    const viewerAsk = bridge([ALICE], { type: "status_request" });
+    vera.send(viewerAsk.frame);
+    expect((await reply(vera, viewerAsk.id)).type).toBe("ack");
+    expect(logs.some((l) => l.includes("bridge message refused"))).toBe(true);
+  });
+
+  it("a duplicated message (same id) is acknowledged again but delivered once", async () => {
+    await start();
+    const alice = await connect(ALICE, [P1]);
+    const bob = await connect(BOB, [P1]);
+    const m = bridge([BOB], { type: "handoff_request", chain: [ALICE] });
+    alice.send(m.frame);
+    alice.send(m.frame);
+    await alice.next((f) => f.type === "ack" && f.ref === m.id);
+    await alice.next((f) => f.type === "ack" && f.ref === m.id);
+    await bob.next((f) => f.type === "event");
+    await bob.none((f) => f.type === "event");
+  });
+});

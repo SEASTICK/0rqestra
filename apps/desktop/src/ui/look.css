@@ -299,6 +299,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .team-chat-form textarea{width:100%;font:inherit;font-size:13.5px;padding:8px 10px;border-radius:10px;border:1px solid var(--shell-line);background:var(--shell-card);color:var(--shell-text);resize:vertical}
 .team-chat-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
 .team-unread{margin:0 14px 6px;font-size:10.5px;font-weight:600;color:#fff;background:var(--look-accent);border-radius:999px;padding:2px 8px;align-self:flex-start;display:inline-block}
+.team-coordination{font-size:11px}
+.team-coordination.is-stale{opacity:.65;font-style:italic}
 
 .environment-strip{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;padding:0 28px 10px;font-size:12px;min-width:0}
 .environment-label{font-weight:600;color:light-dark(#545454,#a5a5a5)}

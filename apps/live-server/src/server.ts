@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import http from "node:http";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import { silentLogger, type Logger } from "./log.js";
-import { CLOSE, LIVE_PATH, MAX_FRAME_BYTES, PROTOCOL_VERSION, canPublish, parseClientMessage, type ClientMessage, type LiveEvent, type Role } from "./protocol.js";
+import { CLOSE, LIVE_PATH, MAX_FRAME_BYTES, PROTOCOL_VERSION, canPublish, parseClientMessage, visibleTo, type ClientMessage, type LiveEvent, type Role } from "./protocol.js";
 import { ReplayBuffer } from "./replay.js";
 import { AuthError, type Verifier } from "./supabase-auth.js";
 
@@ -244,7 +244,7 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
   };
 
   const deliver = async (projectId: string, stored: { seq: number; event: StoredEvent }, sender: Conn) => {
-    const recipients = [...(channels.get(projectId) ?? [])].filter((c) => c !== sender && !c.closed);
+    const recipients = [...(channels.get(projectId) ?? [])].filter((c) => c !== sender && !c.closed && c.userId !== null && visibleTo(stored.event, c.userId));
     await Promise.all(
       recipients.map(async (c) => {
         try {
@@ -306,8 +306,10 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
       if (!set) channels.set(projectId, (set = new Set()));
       set.add(conn);
       const result = since ? (since.epoch === epoch ? buffer.since(projectId, since.seq) : { kind: "resync" as const }) : { kind: "replay" as const, events: [] };
-      send(conn, { type: "joined", projectId, role, epoch, seq: buffer.currentSeq(projectId), replayed: result.kind === "replay" ? result.events.length : 0 });
-      if (result.kind === "replay") for (const s of result.events) send(conn, eventFrame(projectId, s));
+      // Phase 8: an addressed bridge message is replayed only to its addressees.
+      const replay = result.kind === "replay" ? result.events.filter((e) => visibleTo(e.event, conn.userId!)) : [];
+      send(conn, { type: "joined", projectId, role, epoch, seq: buffer.currentSeq(projectId), replayed: replay.length });
+      if (result.kind === "replay") for (const s of replay) send(conn, eventFrame(projectId, s));
       else send(conn, { type: "resync", projectId });
       // The current work in the project, after the replay (phase 2). Delivered only after the
       // membership check above, like any event.
@@ -335,7 +337,12 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
       evict(conn, projectId);
       return error(conn, "forbidden", "You are no longer a member of this project.", { ref, projectId });
     }
-    if (!canPublish(role, event.kind)) return error(conn, "forbidden", "Your access to this project is read-only.", { ref, projectId });
+    if (!canPublish(role, event.kind, event.kind === "bridge.message" ? event.payload.type : undefined)) return error(conn, "forbidden", "Your access to this project is read-only.", { ref, projectId });
+    // Phase 8: a bridge message goes to other members only, never back to the sender.
+    if (event.kind === "bridge.message" && event.payload.to.includes(conn.userId!)) {
+      log("warn", "bridge message refused", { conn: conn.id, user: conn.userId, project: projectId, reason: "addressed to sender" });
+      return error(conn, "invalid_event", "A bridge message must be addressed to other members.", { ref, projectId });
+    }
     await onProject(projectId, async () => {
       if (conn.closed) return;
       // A retried event (same id) is acknowledged again but not sent twice.

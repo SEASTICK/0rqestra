@@ -441,3 +441,25 @@ describe('logbookEntries', () => {
     expect(logbookEntries(null)).toEqual([]);
   });
 });
+
+describe('bridgeCoordination (phase 8.8)', () => {
+  const project = (tasks, id = 'p1') => ({ id, sharedTasks: { tasks } });
+  const live = { presence: { p1: { connection: 'live', online: [], away: [] } } };
+  it('counts work across teams from the shared registry and says when it is not live', async () => {
+    const { bridgeCoordination } = await import('./teams-ui.mjs');
+    const tasks = [
+      { key: 'api', status: 'claimed', mine: false, blockedBy: [], verification: 'not_run' },
+      { key: 'ui', status: 'open', mine: true, blockedBy: [{ key: 'api' }], verification: 'not_run' },
+      { key: 'db', status: 'claimed', mine: false, blockedBy: [], verification: 'blocked', blockers: ['needs schema decision'] },
+      { key: 'docs', status: 'done', mine: true, blockedBy: [], verification: 'passed' },
+      { key: 'css', status: 'done', mine: false, blockedBy: [], verification: 'not_run' },
+    ];
+    const c = bridgeCoordination(live, project(tasks));
+    expect(c).toMatchObject({ working: 1, waitingOnOthers: 1, blocked: 1, done: 2, verified: 1, stale: false });
+    expect(c.line).toBe('1 working · 1 waiting for another team · 1 blocked · 2 done (1 verified)');
+    const off = bridgeCoordination({ presence: { p1: { connection: 'reconnecting' } } }, project(tasks));
+    expect(off.stale).toBe(true);
+    expect(off.line).toMatch(/last known, not live$/);
+    expect(bridgeCoordination(live, project([])).line).toBe('No shared tasks right now');
+  });
+});

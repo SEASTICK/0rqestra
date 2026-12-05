@@ -121,6 +121,10 @@ export interface CycleReport {
   // Files left for a later cycle because they were still being written (the controller checks again
   // shortly, so an edit goes out about a second after the last keystroke rather than at the next poll).
   settling?: number;
+  // Phase 8: files the shared project refused because another person holds a reservation on them
+  // ("path_reserved", decided by the server). They stay as they are on this computer and are offered again
+  // in a later cycle; nothing is lost and nothing else waits for them.
+  reserved?: string[];
 }
 
 export type SyncPhase = "idle" | "syncing" | "offline" | "host_unavailable" | "denied" | "error";
@@ -680,6 +684,14 @@ export class WorkspaceSync {
           s.pending = s.pending.filter((p) => p.opId !== op.opId);
           this.save(s);
           conflicted = true;
+          continue;
+        }
+        // Phase 8: a teammate holds a reservation on this path. The server is the authority on who may write it:
+        // keep the change here (not pending, so it is planned again next cycle) and go on with the other files.
+        if (/path_reserved/.test(String((error as Error)?.message ?? ""))) {
+          s.pending = s.pending.filter((p) => p.opId !== op.opId);
+          this.save(s);
+          report.reserved = [...(report.reserved ?? []), op.kind === "rename" ? op.from! : op.path];
           continue;
         }
         if (error instanceof RemoteWorkspaceError && error.code === "quota") {

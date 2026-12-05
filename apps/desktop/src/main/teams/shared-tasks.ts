@@ -31,6 +31,13 @@ export interface SharedTask {
   runId: string | null;
   expiresAt: string | null;
   blockedBy: { key: string; title: string; status: string; owner: string | null }[];
+  // Phase 8 (…_multiplayer_coordination.sql): what the holder reports about its mission. Never a prompt or output.
+  agentName?: string | null;
+  agentRole?: string | null;
+  goal?: string;
+  areas?: string[];
+  verification?: "passed" | "failed" | "blocked" | "not_run";
+  blockers?: string[];
   version: number;
   updatedAt: string;
 }
@@ -106,6 +113,12 @@ export function parseTask(raw: unknown): SharedTask | null {
     runId: typeof t.run_id === "string" ? t.run_id : null,
     expiresAt: typeof t.expires_at === "string" ? t.expires_at : null,
     blockedBy: (Array.isArray(t.blocked_by) ? t.blocked_by : []).map((b: Record<string, unknown>) => ({ key: String(b.key ?? ""), title: str(b.title), status: String(b.status ?? ""), owner: typeof b.owner === "string" ? str(b.owner, 80) : null })),
+    agentName: typeof t.agent_name === "string" ? str(t.agent_name, 48) : null,
+    agentRole: typeof t.agent_role === "string" ? str(t.agent_role, 40) : null,
+    goal: str(t.goal, 300),
+    areas: Array.isArray(t.areas) ? t.areas.filter((a): a is string => typeof a === "string").slice(0, 20) : [],
+    verification: ["passed", "failed", "blocked", "not_run"].includes(String(t.verification)) ? (t.verification as NonNullable<SharedTask["verification"]>) : "not_run",
+    blockers: Array.isArray(t.blockers) ? t.blockers.filter((b): b is string => typeof b === "string").slice(0, 5).map((b) => str(b, 160)) : [],
     version: Number(t.version ?? 0),
     updatedAt: String(t.updated_at ?? ""),
   };
@@ -134,6 +147,8 @@ interface Claim {
   validUntil: number;
   state: "valid" | "paused" | "lost" | "finished";
   lostTo: string | null;
+  // Phase 8: the task's registry version this run last saw (for update_shared_task_state).
+  version?: number;
 }
 
 // The claims of one run, renewed together. authorize() is the write check: every claim must be
@@ -149,8 +164,8 @@ export class RunClaims {
     return this;
   }
 
-  add(taskId: string, key: string, token: string, expiresAt: string, serverNow: string): void {
-    this.claims.set(key, { key, taskId, token, validUntil: this.deadline(expiresAt, serverNow), state: "valid", lostTo: null });
+  add(taskId: string, key: string, token: string, expiresAt: string, serverNow: string, version?: number): void {
+    this.claims.set(key, { key, taskId, token, validUntil: this.deadline(expiresAt, serverNow), state: "valid", lostTo: null, ...(version !== undefined ? { version } : {}) });
   }
 
   keyOf(taskId: string): string | null {
@@ -253,6 +268,29 @@ export class RunClaims {
     if (this.lease) await this.lease.authorize(paths);
   }
 
+  // Phase 8: report the task's agent, goal, areas, verification and blockers to the shared registry. Only this run's
+  // valid claim can (the database checks the token and the version). Best effort: a refused or failed report changes
+  // nothing locally, and the next report carries the current state anyway.
+  async report(taskId: string, state: Record<string, unknown>): Promise<"updated" | "stale" | "not_holder" | "failed"> {
+    const claim = [...this.claims.values()].find((c) => c.taskId === taskId);
+    if (!claim || claim.state !== "valid") return "not_holder";
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const r = (await this.c.rpc("update_shared_task_state", { p_project_id: this.projectId, p_key: claim.key, p_claim_token: claim.token, p_base_version: claim.version ?? 0, p_state: state })) as Record<string, unknown>;
+        const task = parseTask(r.task);
+        if (task) claim.version = task.version;
+        const status = String(r.status);
+        // Stale: someone (our own earlier report) moved the version; once more on the current one.
+        if (status === "stale" && attempt === 0) continue;
+        if (status === "updated") this.c.changed();
+        return status === "updated" || status === "stale" || status === "not_holder" ? status : "failed";
+      } catch {
+        return "failed";
+      }
+    }
+    return "stale";
+  }
+
   // A task finished: done lets teammates' dependent tasks start; released opens it again for anyone.
   async finish(taskId: string, outcome: "done" | "released"): Promise<void> {
     const claim = [...this.claims.values()].find((c) => c.taskId === taskId);
@@ -335,7 +373,8 @@ export class SharedTaskCoordinator {
         const key = keys.get(t.id)!;
         const r = (await this.rpc("claim_shared_task", { p_project_id: link.sharedProjectId, p_key: key, p_run_id: info.runId, p_ttl_seconds: this.ttlSeconds })) as Record<string, unknown>;
         if (r.status === "claimed") {
-          run.add(t.id, key, String(r.claim_token), String(r.expires_at), String(r.server_now));
+          const claimed = parseTask(r.task);
+          run.add(t.id, key, String(r.claim_token), String(r.expires_at), String(r.server_now), claimed?.version);
           continue;
         }
         await this.undo(run, link.sharedProjectId, publish.map((x) => x.key));
@@ -374,9 +413,20 @@ export class SharedTaskCoordinator {
     if (published.length) await this.rpc("withdraw_shared_tasks", { p_project_id: projectId, p_keys: published }).catch(() => undefined);
   }
 
-  // A task of a run changed status (the runner's events): done finishes its claim at once.
-  async onTask(runId: string, taskId: string, status: string): Promise<void> {
-    if (status === "done") await this.runs.get(runId)?.finish(taskId, "done");
+  // A task of a run changed status (the runner's events): done finishes its claim at once. Phase 8: the task's
+  // verification state and blocker go to the shared registry first (deterministic, no model call), so the other
+  // teams see who works on what, what is verified and what is blocked.
+  async onTask(runId: string, taskId: string, status: string, extra: { agentName?: string | null; blocker?: string | null } = {}): Promise<void> {
+    const run = this.runs.get(runId);
+    const verification = ({ done: "passed", failed: "failed", blocked: "blocked", unverified: "not_run" } as Record<string, string>)[status];
+    if (run && (verification || status === "working")) {
+      await run.report(taskId, {
+        ...(extra.agentName !== undefined ? { agent_name: extra.agentName } : {}),
+        verification: verification ?? "not_run",
+        blockers: status === "blocked" && extra.blocker ? [extra.blocker.slice(0, 160)] : [],
+      });
+    }
+    if (status === "done") await run?.finish(taskId, "done");
   }
 
   async onRunFinished(runId: string): Promise<void> {

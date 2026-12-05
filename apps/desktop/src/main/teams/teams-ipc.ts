@@ -27,6 +27,7 @@ import { gitSpawner } from "./shared-checkout";
 import { reposFolder } from "../github/repos-folder";
 import { GithubClient } from "../github/github";
 import { JoinStore } from "./project-join";
+import { BridgeLive } from "./multiplayer/bridge-live";
 
 // Electron wiring for Teams. Every request is accepted only from the app's own window. The window
 // never sends a folder path: folders are chosen in the app's folder menu (main lists them, the window sends an id), and the window
@@ -169,6 +170,17 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   // only if the change is newer than what is shown. Re-reading never publishes anything.
   const checklistVersion = (projectId: string, itemId: string): number | null =>
     service.view().checklist?.[projectId]?.items.find((i) => i.id === itemId)?.version ?? null;
+  // Phase 8.9: structured cross-team messages (multiplayer/bridge-live.ts), checked against the project's membership.
+  const bridgeLive = new BridgeLive({
+    me: () => service.currentUserId(),
+    membership: (projectId) => {
+      const team = service.view().teams.find((t) => t.projects.some((p) => p.id === projectId));
+      return team ? { projectId, members: new Map(team.members.map((m) => [m.userId, m.role])) } : null;
+    },
+    myTasks: (projectId) => new Set((service.view().teams.flatMap((t) => t.projects).find((p) => p.id === projectId)?.sharedTasks?.tasks ?? []).filter((t) => t.mine).map((t) => t.key)),
+    callsLeft: () => 1,
+    onChange: (projectId) => sendToWindow("teams:bridge", { projectId, messages: bridgeLive.view(projectId).map((e) => ({ ...e.message, disposition: e.disposition, at: e.at })) }),
+  });
   const live: LiveSyncClient | null = liveUrl
     ? new LiveSyncClient({
         url: liveUrl,
@@ -176,6 +188,8 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
         getToken: () => service.accessToken(),
         onEvent: (event) => {
           if (event.kind === "live.test") return sendToWindow("teams:live", { type: "event", event });
+          // Phase 8: a structured message from another member's team, checked and kept; never acted on by an AI.
+          if (event.kind === "bridge.message") return void bridgeLive.receive(event);
           if (event.kind === "checklist.changed") {
             const itemId = typeof event.payload.itemId === "string" ? event.payload.itemId : "";
             const version = typeof event.payload.version === "number" ? event.payload.version : 0;
@@ -191,7 +205,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
           for (const [projectId, p] of Object.entries(state.projects)) {
             workStore.setLive(projectId, state.connection === "live" && p === "live");
             // Access ended: nothing of the project's live work stays shown.
-            if (p === "forbidden") workStore.forget(projectId);
+            if (p === "forbidden") { workStore.forget(projectId); bridgeLive.forget(projectId); }
           }
         },
         // Joined again after a connection loss: read the current checklist and briefs, and send this
@@ -839,7 +853,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
         void sharedTasks.onRunFinished(info.runId);
       }
       // A task done finishes its shared-task claim at once, so teammates' tasks that need it may start.
-      if (event.type === "task") void sharedTasks.onTask(info.runId, event.taskId, event.status);
+      if (event.type === "task") void sharedTasks.onTask(info.runId, event.taskId, event.status, { blocker: event.reason?.title ?? null });
       // Live Sync phase 2: agent status and activity for teammates (never output: see team-service.ts).
       try {
         workPublisher.onRunEvent(info, event);

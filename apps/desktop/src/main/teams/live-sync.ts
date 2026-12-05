@@ -62,7 +62,17 @@ export interface ReceivedWorkEvent {
   senderId: string;
   sentAt: string;
 }
-export type ReceivedEvent = ReceivedTestEvent | ReceivedWorkEvent;
+// Phase 8: a structured cross-team message, addressed to this person (multiplayer/bridge-live.ts checks it).
+export interface ReceivedBridgeEvent {
+  projectId: string;
+  seq: number;
+  kind: "bridge.message";
+  id: string;
+  payload: Record<string, unknown>;
+  senderId: string;
+  sentAt: string;
+}
+export type ReceivedEvent = ReceivedTestEvent | ReceivedWorkEvent | ReceivedBridgeEvent;
 
 // The project's work state, sent by the server after every join.
 export interface WorkSnapshot {
@@ -171,7 +181,7 @@ export class LiveSyncClient {
 
   // Sends one event to everyone else in the project. id: a stable id, so a retry or a republish of
   // the same event is not delivered twice (the server acknowledges it again).
-  publish(projectId: string, kind: "live.test" | WorkKind, payload: Record<string, unknown>, stableId?: string): Promise<{ seq: number }> {
+  publish(projectId: string, kind: "live.test" | WorkKind | "bridge.message", payload: Record<string, unknown>, stableId?: string): Promise<{ seq: number }> {
     if (!this.isLive(projectId)) return Promise.reject(new Error("not_connected"));
     const id = stableId && UUID.test(stableId) ? stableId : this.opts.newId ? this.opts.newId() : crypto.randomUUID();
     if (this.pending.has(id)) return Promise.reject(new Error("already_sending"));
@@ -447,6 +457,7 @@ export class LiveSyncClient {
       return message ? { ...base, kind: "live.test", message: message.slice(0, MAX_TEST_MESSAGE_CHARS) } : null;
     }
     if ((WORK_KINDS as readonly unknown[]).includes(e.kind)) return { ...base, kind: e.kind as WorkKind, payload };
+    if (e.kind === "bridge.message") return { ...base, kind: "bridge.message", payload };
     return null;
   }
 
@@ -454,7 +465,7 @@ export class LiveSyncClient {
   // which the receiver orders by rev and de-duplicates by id itself.
   private snapshot(projectId: string, frame: Frame): void {
     if (!this.wanted.has(projectId) || this.projects.get(projectId) !== "live") return;
-    const list = (v: unknown) => (Array.isArray(v) ? v.slice(0, 500) : []).map((raw) => this.parse(projectId, 0, raw)).filter((e): e is ReceivedWorkEvent => !!e && e.kind !== "live.test");
+    const list = (v: unknown) => (Array.isArray(v) ? v.slice(0, 500) : []).map((raw) => this.parse(projectId, 0, raw)).filter((e): e is ReceivedWorkEvent => !!e && e.kind !== "live.test" && e.kind !== "bridge.message");
     this.opts.onSnapshot?.({ projectId, agents: list(frame.agents), activity: list(frame.activity) });
   }
 
