@@ -1,0 +1,227 @@
+// The Row view: the project's living tree (docs/project-view-plan.md). People on top, Orqestra under them, the twelve
+// AI families on a rail, and below them one box per model or agent that really works now, with the products they
+// make. project-tree.mjs builds and places it all from real records; this file only draws it.
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AILogo } from './AddAI.jsx';
+import { Pic } from './Avatars.jsx';
+import { useNow } from './Activity.jsx';
+import { elapsed } from './live-chat.mjs';
+import { useLiveWork } from './LiveWork.jsx';
+import { FAMILIES, projectTree, treeLayout, WORLD } from './project-tree.mjs';
+
+const LEAVE_MS = 650;
+const VENDOR = Object.fromEntries(FAMILIES.map((f) => [f.id, f.vendor]));
+
+// The Add AI catalogue, read once (the same list as AI & Billing): which families could be connected there.
+let catalogOnce = null;
+function useCatalog() {
+  const [catalog, setCatalog] = useState([]);
+  useEffect(() => {
+    const api = typeof window !== 'undefined' ? window.orqestra?.capabilities?.connections : null;
+    if (!api?.catalog) return undefined;
+    let live = true;
+    catalogOnce ||= Promise.resolve(api.catalog()).then((r) => (Array.isArray(r?.catalog) ? r.catalog : [])).catch(() => { catalogOnce = null; return []; });
+    catalogOnce.then((c) => live && setCatalog(c));
+    return () => { live = false; };
+  }, []);
+  return catalog;
+}
+
+// Boxes that just left stay a moment with a fading class, so folding away is soft instead of instant.
+function useLeaving(items) {
+  const last = useRef(new Map());
+  const [leaving, setLeaving] = useState([]);
+  useEffect(() => {
+    const ids = new Set(items.map((i) => i.id));
+    const gone = [...last.current.values()].filter((i) => !ids.has(i.id));
+    last.current = new Map(items.map((i) => [i.id, i]));
+    if (!gone.length) return undefined;
+    setLeaving((l) => [...l.filter((x) => !ids.has(x.id) && !gone.some((g) => g.id === x.id)), ...gone]);
+    const t = setTimeout(() => setLeaving((l) => l.filter((x) => !gone.some((g) => g.id === x.id))), LEAVE_MS);
+    return () => clearTimeout(t);
+  }, [items]);
+  return leaving.filter((x) => !items.some((i) => i.id === x.id));
+}
+
+const ProductIcon = ({ kind }) => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+    {kind === 'Document'
+      ? <><path d="M4 1.5h5.5L12.5 4.5v10h-8.5z"/><path d="M9.5 1.5v3h3M6 8h4.5M6 10.5h4.5"/></>
+      : <><rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M1.5 5.5h13M4 4h.01M6 4h.01"/></>}
+  </svg>
+);
+
+const initial = (name) => String(name || '?').trim().charAt(0).toUpperCase() || '?';
+
+// The facts shown when a box is clicked.
+function factsFor(item, tree, now) {
+  if (!item) return [];
+  if (item.kind === 'person') return [{ label: 'Status', value: item.data.line }, ...(item.data.you ? [{ label: 'Who', value: 'You' }] : [])];
+  if (item.kind === 'orq') {
+    const lead = tree.families.find((f) => f.line.startsWith('Lead · '));
+    return [
+      { label: 'Now', value: tree.orq.line },
+      { label: 'Role', value: 'Conducts the work: chooses the models, gives out tasks and checks the results. No model is a permanent Manager.' },
+      ...(lead ? [{ label: 'Lead', value: `${lead.line.slice(7)} (${lead.name})` }] : []),
+    ];
+  }
+  if (item.kind === 'fam') {
+    const f = item.data;
+    if (!f.connected) return [{ label: 'Status', value: 'Not connected' }, { label: 'To use it', value: f.available ? 'Connect it in AI & Billing, and Orqestra can give it work.' : 'Not available in Orqestra yet.' }];
+    return [
+      { label: 'Status', value: f.working ? `${f.working} working now` : 'Connected' },
+      { label: 'Models', value: 'Each model shows as its own box while it works.' },
+      { label: 'Earlier', value: f.earlier ? `${f.earlier} finished in this chat` : 'Nothing yet in this chat' },
+    ];
+  }
+  if (item.kind === 'agent') {
+    const w = item.data;
+    const parent = w.parent ? tree.work.find((x) => x.id === w.parent) : null;
+    return [
+      { label: 'Model', value: `${w.name}${w.model && w.model !== w.name ? ` (${w.model})` : ''}` },
+      ...(w.agentName ? [{ label: 'Agent', value: w.agentName }] : []),
+      { label: w.state === 'past' ? 'Did' : 'Now', value: w.line },
+      ...(w.state !== 'past' && w.since ? [{ label: 'Time', value: elapsed(Math.max(0, now - w.since)) }] : []),
+      ...(parent ? [{ label: 'Started by', value: parent.agentName || parent.name }] : []),
+      ...(w.lead ? [{ label: 'Lead', value: 'Leads the work now' }] : []),
+      ...(w.source === 'partner' ? [{ label: 'Runs for', value: tree.people.find((p) => p.personId === w.userId)?.name || 'A teammate' }] : []),
+    ];
+  }
+  const p = item.data;
+  return [
+    { label: 'Type', value: p.kind },
+    { label: 'Status', value: p.state },
+    { label: 'Made by', value: p.facts.madeBy.length ? p.facts.madeBy.join(', ') : 'Not recorded' },
+    ...(p.facts.builtBy.length ? [{ label: 'Built on by', value: p.facts.builtBy.join(', ') }] : []),
+    ...(p.facts.reviewedBy.length ? [{ label: 'Reviewed by', value: p.facts.reviewedBy.join(', ') }] : []),
+  ];
+}
+
+export function ProjectTree({ tools, messages, graph, lead, people, products, liveProjectId = null, selfId = null, Mark, onOpenProduct }) {
+  const catalog = useCatalog();
+  // Teammates' agents from Live Sync (only in a shared project with a Live Event Server; otherwise none).
+  const { work: liveWork, connection } = useLiveWork(liveProjectId);
+  const partners = useMemo(() => (liveProjectId && connection !== 'off' ? (liveWork?.agents || []).filter((a) => a.userId !== selfId) : []), [liveProjectId, connection, liveWork, selfId]);
+  const [open, setOpen] = useState({});
+  const [picked, setPicked] = useState(null);
+  const tree = useMemo(() => projectTree({ tools, catalog, messages, graph, lead, people, products, partners, open }), [tools, catalog, messages, graph, lead, people, products, partners, open]);
+  // Compact families when the panel is narrow; decided by the panel's width only, never by the work shown.
+  const [compact, setCompact] = useState(false);
+  const layout = useMemo(() => treeLayout(tree, { compact }), [tree, compact]);
+  const now = useNow(tree.counts.working > 0);
+
+  // The camera: the tree is fitted to the panel when it opens and when the panel changes size.
+  const stage = useRef(null);
+  const [camera, setCamera] = useState({ x: 0, y: 0, z: 1 });
+  const bounds = useRef(layout.bounds);
+  const treeRef = useRef(tree);
+  treeRef.current = tree;
+  bounds.current = layout.bounds;
+  useLayoutEffect(() => {
+    const el = stage.current;
+    if (!el) return undefined;
+    const fit = () => {
+      const w = el.clientWidth, h = el.clientHeight;
+      if (!w || !h) return;
+      const small = w < 1100;
+      setCompact(small);
+      const b = small ? treeLayout(treeRef.current, { compact: true }).bounds : bounds.current;
+      const z = Math.max(0.3, Math.min(w / b.w, h / b.h, 1.15));
+      setCamera({ z, x: w / 2 - (b.x + b.w / 2) * z, y: 12 - b.y * z });
+    };
+    fit();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Every box, in drawing order.
+  const items = useMemo(() => [
+    ...tree.people.map((p) => ({ id: p.id, kind: 'person', data: p })),
+    { id: 'orq', kind: 'orq', data: tree.orq },
+    ...tree.families.map((f) => ({ id: `fam:${f.id}`, kind: 'fam', data: f })),
+    ...tree.work.map((w) => ({ id: w.id, kind: 'agent', data: w })),
+    ...tree.products.map((p) => ({ id: p.id, kind: 'prod', data: p })),
+  ], [tree]);
+  const leaving = useLeaving(items);
+  const last = useRef({});
+  for (const i of items) if (layout.pos[i.id]) last.current[i.id] = layout.pos[i.id];
+  const chosen = items.find((i) => i.id === picked) || null;
+
+  const box = (item, gone = false) => {
+    const at = layout.pos[item.id] || last.current[item.id];
+    if (!at) return null;
+    const d = item.data;
+    let cls = `pt-box pt-${item.kind}`;
+    let icon = null;
+    let name = '';
+    let line = '';
+    let extra = null;
+    if (item.kind === 'person') {
+      cls += ` is-${d.presence}`;
+      icon = <Pic userId={d.avatarId} text={initial(d.name)} className="pt-ic pt-avatar"><i className="pt-presence"/></Pic>;
+      name = d.name;
+      line = d.line;
+    } else if (item.kind === 'orq') {
+      cls += d.busy ? ' is-busy' : '';
+      icon = <span className="pt-ic pt-mark">{Mark ? <Mark size={30}/> : 'O'}</span>;
+      name = 'Orqestra';
+      line = d.line;
+    } else if (item.kind === 'fam') {
+      cls += `${d.connected ? '' : ' is-off'}${d.working ? ' is-used' : ''}`;
+      icon = <span className="pt-ic"><AILogo id={d.vendor} size={17}/></span>;
+      name = d.name;
+      line = d.line;
+    } else if (item.kind === 'agent') {
+      cls += ` is-${d.state}`;
+      icon = <span className="pt-ic"><AILogo id={VENDOR[d.family]} size={17}/></span>;
+      name = d.name;
+      line = d.state === 'past' ? `Done · ${d.line}` : d.line;
+      if (d.lead && d.state !== 'past') extra = <span className="pt-lead">Lead</span>;
+    } else {
+      cls += d.building ? ' is-building' : '';
+      icon = <span className="pt-ic pt-prod-ic"><ProductIcon kind={d.kind}/></span>;
+      name = d.name;
+      line = d.line;
+    }
+    if (gone) cls += ' is-leaving';
+    if (picked === item.id) cls += ' is-picked';
+    const off = item.kind === 'fam' && !d.connected;
+    return (
+      <div key={item.id} className="pt-node" style={{ left: at.x, top: at.y }} data-id={item.id}>
+        <button type="button" className={cls} aria-pressed={picked === item.id} title={`${name} · ${line}`} tabIndex={gone ? -1 : 0} onClick={(e) => { e.stopPropagation(); setPicked(picked === item.id ? null : item.id); }} aria-disabled={off || undefined}>
+          {icon}
+          <span className="pt-text"><span className="pt-name">{name}</span><span className="pt-line">{line}</span></span>
+          {extra}
+        </button>
+        {item.kind === 'fam' && d.earlier > 0 && !gone && (
+          <button type="button" className="pt-hist" aria-expanded={d.open} title={d.open ? 'Hide the earlier work' : `Show ${d.earlier} earlier`} onClick={(e) => { e.stopPropagation(); setOpen((o) => ({ ...o, [d.id]: !o[d.id] })); }}>
+            {d.open ? 'Hide' : `${d.earlier} earlier`}
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className={`project-tree ${compact ? 'is-compact' : ''}`} ref={stage} onClick={() => setPicked(null)}>
+      <div className="pt-world" style={{ width: WORLD.width, transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.z})` }}>
+        <svg className="pt-edges" width={WORLD.width} height="2000" aria-hidden="true">
+          {layout.edges.map((e) => <path key={e.id} className={`pt-edge ${e.kind}`} d={e.d} style={{ d: `path('${e.d}')` }} pathLength="100"/>)}
+        </svg>
+        {items.map((i) => box(i))}
+        {leaving.map((i) => box(i, true))}
+      </div>
+      {chosen && (
+        <div className="pt-details" role="dialog" aria-label={`${chosen.data.name || 'Orqestra'}: details`} onClick={(e) => e.stopPropagation()}>
+          <div className="pt-details-head"><strong>{chosen.kind === 'orq' ? 'Orqestra' : chosen.data.name}</strong><button type="button" aria-label="Close" onClick={() => setPicked(null)}>×</button></div>
+          <dl>{factsFor(chosen, tree, now).map((r) => <div key={r.label}><dt>{r.label}</dt><dd>{r.value}</dd></div>)}</dl>
+          {chosen.kind === 'fam' && chosen.data.earlier > 0 && <button type="button" className="pt-action" onClick={() => setOpen((o) => ({ ...o, [chosen.data.id]: !o[chosen.data.id] }))}>{chosen.data.open ? 'Hide earlier work' : `Show ${chosen.data.earlier} earlier`}</button>}
+          {chosen.kind === 'prod' && onOpenProduct && <button type="button" className="pt-action" onClick={() => onOpenProduct(chosen.data.productId)}>Open</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
