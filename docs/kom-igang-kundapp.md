@@ -37,8 +37,22 @@ Riktiga tester (4 december 2026, som testanvändare via gatewayen):
 | Helhetstest 1 (flera agenter bygger en att-göra-app) | Klart på 1,4 min för 0,32 USD. 1 av 7 dolda acceptanstester föll: tom text kastade ett fel i stället för att ignoreras. |
 | Helhetstest 2, med prompt-cache för Anthropic | Klart på 2,1 min för 0,30 USD. 7 av 7 acceptanstester gick igenom. Utan cache hade samma arbete kostat cirka 0,58 USD. |
 
-I båda helhetstesterna leddes arbetet av GPT-5.6 Terra (OpenAI). Byggarna och granskaren var Claude Sonnet 5.5
-(Anthropic). Alla AI-anrop hittills har tillsammans kostat cirka 0,63 USD av taket på 5 USD.
+Modellerna i båda helhetstesterna, enligt gatewayens logg (`ai_usage`):
+
+| Agent | Modell | Anrop, test 1 | Anrop, test 2 |
+|---|---|---|---|
+| Lead (planerar, delar ut och sammanställer) | GPT-5.6 Terra (OpenAI) | 12 | 13 |
+| Builder 1 | Claude Sonnet 5.5 (Anthropic) | 6 | 5 |
+| Builder 2 | Claude Sonnet 5.5 | 6 | 15 |
+| Reviewer | Claude Sonnet 5.5 | 3 | 6 |
+
+Körloggen nämner inte Lead vid namn, därför stod det först att alla agenter körde Sonnet. Granskaren körde samma
+modell som byggarna, eftersom regeln jämförde med Lead och inte med dem som skrev koden. Det är rättat: granskaren
+väljer nu en annan modell än byggarnas. Det är inte provat i en ny riktig körning än.
+
+Alla AI-anrop hittills har tillsammans kostat cirka 0,63 USD av taket på 5 USD. Test 2 gjorde mer arbete än test 1
+(39 anrop mot 27). Därför blev den verkliga skillnaden mellan körningarna bara 6 %. Utan cache hade test 2 kostat
+cirka 0,58 USD.
 
 Fel som hittades och rättades under testerna:
 

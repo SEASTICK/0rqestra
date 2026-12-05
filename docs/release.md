@@ -50,14 +50,24 @@ Decided by Philip (2026-12-03): one repository, two apps that can be installed a
 |---|---|---|
 | Built by | `stable` (and `test`) | `commercial` |
 | App id | `dev.orqestra.desktop` (unchanged) | `app.orqestra.desktop` |
-| Data folder | the one the app always had, so projects, settings and sign-ins stay | its own (`Orqestra`) |
+| Install folder (Windows) | `%LOCALAPPDATA%\Programs\@0rqestradesktop` (from the package name) | `%LOCALAPPDATA%\Programs\@0rqestradesktop-commercial` |
+| Program (Windows) | `0rqestra.exe` | `Orqestra.exe` |
+| Shortcuts and uninstall entry (Windows) | "Orqestra Dev" (from 0.1.50; earlier "0rqestra") | "Orqestra" |
+| Data folder | the one the app always had (`%APPDATA%\@0rqestra\desktop`), so projects, settings and sign-ins stay | its own (`%APPDATA%\@0rqestra\desktop-commercial`) |
 | Updates | root of the update site (`/test` for test) | `/commercial` |
 | `app-flavor.json` | `dev` (what the repository ships) | `commercial` (written by `prepare-release.mjs`) |
 | Backend | `teams-config.json` | its own Supabase project, from the repository variables `COMMERCIAL_SUPABASE_URL` and `COMMERCIAL_SUPABASE_PUBLISHABLE_KEY`, or else `tools/releasing/commercial-backend.json` (now orqestra-commercial). **Never Dev's**: without them, or with Dev's project, the build stops, and the installed app refuses Dev's project from any setting |
 | In the window | "Orqestra" with an orange **Dev** mark | "Orqestra" |
 
-The installed Dev app keeps its name on the desktop and in the install folder ("0rqestra"): changing those would move
-its data folder. Only the window says Orqestra Dev.
+The install folder, program and data folder come from the package name and the product name, so Orqestra Dev keeps
+them ("0rqestra"): changing those would move its data. Only the shortcuts, the uninstall entry and the window say
+Orqestra Dev; the installer renames the old "0rqestra" shortcuts when it updates.
+
+**Check it on Windows:** the workflow **Windows install check** (Actions → Run workflow) installs real installers on a
+clean Windows machine: Orqestra Dev, then the customer app next to it, then an update of each. After every step it
+checks the install folders, uninstall entries, programs, shortcuts, data folders, backends and update feeds, starts both
+apps at once and reads each window's name and Dev mark, and checks that a file in Orqestra Dev's data folder is still
+there. Each input is a release tag, or `run:<id>` for the installer a release run built before it is published.
 
 **Build the customer app:** first set the repository variables `COMMERCIAL_SUPABASE_URL` and
 `COMMERCIAL_SUPABASE_PUBLISHABLE_KEY` to the customer app's own Supabase project (Settings → Secrets and variables →
