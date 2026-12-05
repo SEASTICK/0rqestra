@@ -146,7 +146,10 @@ export function chatFacts(m) {
     if (route.chosenBy === 'you') about.push({ label: 'Model choice', value: 'You chose this model.' });
     else {
       if (Number.isFinite(level) && level >= 1 && level <= 5) about.push({ label: 'Estimated complexity', value: `${Math.round(level)}/5 · ${COMPLEXITY_WORDS[Math.round(level) - 1]}` });
-      if (route.why) about.push({ label: 'Why this model', value: String(route.why) });
+      // In a team project Orqestra chose the Lead: why it leads (chosen, kept or taken over) says more than the router's
+      // reason for one reply.
+      if (route.lead && route.lead.why) about.push({ label: route.lead.change === 'handover' ? 'Lead handover' : 'Lead', value: String(route.lead.why) });
+      else if (route.why) about.push({ label: 'Why this model', value: String(route.why) });
     }
   }
   const all = [...(check ? [{ provider: 'conn_orqestraai', inputTokens: check.inputTokens ?? null, outputTokens: check.outputTokens ?? null, costMicros: check.costMicros ?? null }] : []), ...calls.filter((c) => c.outcome !== 'cancelled' || c.inputTokens != null)];

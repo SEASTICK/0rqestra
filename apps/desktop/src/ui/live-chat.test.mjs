@@ -1089,3 +1089,23 @@ describe('how a reply was made (behind "Orqestra AI")', () => {
     expect(TOOL_NAMES.conn_orqestraai).toBe('Orqestra AI');
   });
 });
+
+describe('the project keeps its Lead (Orqestra owns it, not a model)', () => {
+  const route = (change, model, from = null) => ({ type: 'route', route: { provider: 'conn_orqestraai', model, lead: { change, lead: { provider: 'conn_orqestraai', model, effort: 'medium', taskType: 'analysis', since: 50 }, from, why: `${model} ${change}` } } });
+  it('records who leads and every handover, and only updates the level when the Lead is kept', async () => {
+    const { withLead } = await import('./live-chat.mjs');
+    const p0 = { id: 'p', messages: [] };
+    const p1 = withLead(p0, route('chosen', 'claude-sonnet-5-5'), 10);
+    expect(p1.lead).toMatchObject({ model: 'claude-sonnet-5-5' });
+    expect(p1.leadLog).toEqual([{ at: 10, change: 'chosen', provider: 'conn_orqestraai', model: 'claude-sonnet-5-5', from: null, why: 'claude-sonnet-5-5 chosen', taskType: 'analysis' }]);
+    const p2 = withLead(p1, route('handover', 'gpt-6.2-sol', { provider: 'conn_orqestraai', model: 'claude-sonnet-5-5', modelName: 'Claude Sonnet 5.5' }), 20);
+    expect(p2.leadLog.map((e) => [e.change, e.model, e.from?.model ?? null])).toEqual([['chosen', 'claude-sonnet-5-5', null], ['handover', 'gpt-6.2-sol', 'claude-sonnet-5-5']]);
+    const p3 = withLead(p2, route('kept', 'gpt-6.2-sol'), 30);
+    expect(p3.leadLog).toHaveLength(2);
+    expect(p3.lead.model).toBe('gpt-6.2-sol');
+    // Messages, memory and everything else in the project stay as they were.
+    expect(withLead({ ...p3, memory: [{ text: 'x' }] }, route('handover', 'claude-sonnet-5-5'), 40).memory).toEqual([{ text: 'x' }]);
+    expect(withLead(p3, { type: 'delta', text: 'x' }, 50)).toBe(p3);
+    expect(withLead(p3, { type: 'route', route: { model: 'x' } }, 50)).toBe(p3);
+  });
+});

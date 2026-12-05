@@ -204,7 +204,8 @@ describe("ChatService with a team", () => {
   it("keeps the Manager's model for the re-ask with planning instructions (no upgrade for a harder task)", async () => {
     const claude = new Fake("claude", (r) => (r.planMode ? [{ type: "completed", text: "Plan.", usage: null, limits: [] }] : [{ type: "completed", text: PLAN_NEEDED, usage: null, limits: [] }]));
     await send({ claude, codex: new Fake("codex") }, { model: "auto", text: "Hur ser det ut?", team: TEAM });
-    expect(claude.requests.map((r) => [r.model, Boolean(r.planMode), r.coordinatorOnly])).toEqual([["haiku", false, true], ["haiku", true, true]]);
+    // The Lead Orqestra chose (leading needs at least ordinary quality, so not the small model) also writes the plan.
+    expect(claude.requests.map((r) => [r.model, Boolean(r.planMode), r.coordinatorOnly])).toEqual([["sonnet", false, true], ["sonnet", true, true]]);
   });
 
   it("keeps the role after a usage limit moves the Manager to another tool (fallback path)", async () => {
