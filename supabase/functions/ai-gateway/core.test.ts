@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anthropicMessages, chargeFor, configFrom, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
+import { anthropicMessages, chargeFor, configFrom, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, responsesInput, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
 
 // A fake AI company and a fake database: no real requests, no real keys. Rates are made-up test numbers, in USD per
 // million tokens.
@@ -127,7 +127,7 @@ describe("rates and requests", () => {
   it("lists only models whose AI company has a key, with what they can do and cost, and none while switched off", () => {
     const list = modelList(config({ markup: 2 })).data as Record<string, unknown>[];
     expect(list.map((m) => m.id)).toEqual(["claude-x", "gpt-x", "tiny-x", "plain-x", "think-x"]);
-    expect(list[0]).toEqual({ id: "claude-x", object: "model", owned_by: "anthropic", orqestra: { tools: true, vision: true, pdf: true, reasoning: false, input_per_million: 6, output_per_million: 30 } });
+    expect(list[0]).toEqual({ id: "claude-x", object: "model", owned_by: "anthropic", orqestra: { tools: true, vision: true, pdf: true, reasoning: false, api: "messages", input_per_million: 6, output_per_million: 30 } });
     expect(list[3]).toMatchObject({ orqestra: { tools: false, vision: false, pdf: false } });
     expect((modelList(config({ keys: { anthropic: "test-a" } })).data as unknown[]).length).toBe(1);
     expect(modelList(config({ enabled: false })).data).toEqual([]);
@@ -384,7 +384,7 @@ describe("tool calls", () => {
     if ("error" in r) throw new Error(r.error);
     expect(r.tools).toEqual([{ name: "read_file", description: "Read a file in the project.", parameters: TOOLS[0]!.function.parameters }]);
     expect(r.toolChoice).toEqual({ name: "read_file" });
-    expect(r.messages[1]).toEqual({ role: "assistant", content: "I will look.", toolCalls: [{ id: "call_1", name: "read_file", arguments: "{\"path\":\"a.txt\"}" }] });
+    expect(r.messages[1]).toEqual({ role: "assistant", content: "I will look.", toolCalls: [{ id: "call_1", name: "read_file", arguments: "{\"path\":\"a.txt\"}" }], reasoning: [] });
     expect(r.messages[2]).toEqual({ role: "tool", toolCallId: "call_1", content: "hello" });
   });
   it("refuses broken tools, tool calls and a tool choice for a tool that is not offered", () => {
@@ -524,5 +524,214 @@ describe("incomplete token counts", () => {
     const { db, settled } = fakeDb();
     await handle("u1", ask, { config: config(), db, fetch: fakeAI({ events: anthropicStream(["Hej"], { input: 10, output: 1 }) }).fetch, sleep: noSleep });
     expect(settled[0]).toMatchObject({ usage: { input: 10, output: 1 }, info: { estimated: false } });
+  });
+});
+
+// ---- The Responses API (GPT-6 models) --------------------------------------------------------------------------
+// Made-up test numbers shaped like the GPT-6 price list: a long price above 272K input tokens.
+const RESP_RATES = JSON.stringify({
+  "resp-x": { provider: "openai", api: "responses", input: 2, output: 10, cache_read: 0.1, cache_write: 2.5, reasoning: true, efforts: ["low", "medium", "high", "xhigh", "max"], long: { above: 272000, input: 4, output: 15, cache_read: 0.2, cache_write: 5 } },
+  "resp-small": { provider: "openai", api: "responses", input: 0.1, output: 0.5, reasoning: true },
+  "chat-x": { provider: "openai", input: 1, output: 2, reasoning: true },
+  "claude-x": { provider: "anthropic", input: 3, output: 15 },
+});
+const respConfig = () => config({}, { GATEWAY_RATES: RESP_RATES });
+const respAsk = { model: "resp-x", system: "Be brief.", messages: [{ role: "user", content: "Hej" }], max_tokens: 1000, project_id: "p1" };
+const ENC = "gAAAAB" + "x".repeat(60);
+
+const responsesStream = (o: { text?: string[]; calls?: { id: string; name: string; args: string[] }[]; reasoning?: string[]; usage?: Record<string, unknown>; end?: "completed" | "incomplete" | "failed"; reason?: string }) => {
+  const events: unknown[] = [{ type: "response.created", response: { id: "resp_1" } }];
+  let i = 0;
+  for (const r of o.reasoning ?? []) {
+    events.push({ type: "response.output_item.added", output_index: i, item: { type: "reasoning", id: `rs_${i}` } });
+    events.push({ type: "response.output_item.done", output_index: i, item: { type: "reasoning", id: `rs_${i}`, encrypted_content: r, summary: [] } });
+    i++;
+  }
+  if (o.text) {
+    events.push({ type: "response.output_item.added", output_index: i, item: { type: "message", id: "msg_1" } });
+    for (const t of o.text) events.push({ type: "response.output_text.delta", output_index: i, delta: t });
+    i++;
+  }
+  for (const c of o.calls ?? []) {
+    events.push({ type: "response.output_item.added", output_index: i, item: { type: "function_call", id: `fc_${i}`, call_id: c.id, name: c.name, arguments: "" } });
+    for (const a of c.args) events.push({ type: "response.function_call_arguments.delta", output_index: i, delta: a });
+    events.push({ type: "response.output_item.done", output_index: i, item: { type: "function_call", call_id: c.id, name: c.name, arguments: c.args.join("") } });
+    i++;
+  }
+  const end = o.end ?? "completed";
+  events.push({ type: `response.${end}`, response: { status: end, usage: o.usage, ...(end === "incomplete" ? { incomplete_details: { reason: o.reason ?? "max_output_tokens" } } : {}) } });
+  return events;
+};
+const respUsage = (input: number, output: number, cached = 0, written = 0) => ({ input_tokens: input, output_tokens: output, input_tokens_details: { cached_tokens: cached, cache_write_tokens: written }, output_tokens_details: { reasoning_tokens: 0 } });
+
+describe("the Responses API", () => {
+  it("reads api and reasoning levels from the rates; other models stay on Chat Completions and Messages", () => {
+    const rates = parseRates(RESP_RATES);
+    expect(rates["resp-x"]).toMatchObject({ api: "responses", efforts: ["low", "medium", "high", "xhigh", "max"] });
+    expect(rates["resp-small"]).toMatchObject({ api: "responses", efforts: ["none", "low", "medium", "high", "xhigh"], cacheRead: 0.1 });
+    expect(rates["chat-x"]).toMatchObject({ api: "chat", efforts: ["low", "medium", "high"] });
+    expect(rates["claude-x"]!.api).toBe("chat");
+    expect(wireOf(rates["resp-x"]!)).toBe("responses");
+    expect(wireOf(rates["chat-x"]!)).toBe("openai");
+    expect(wireOf(rates["claude-x"]!)).toBe("anthropic");
+    const listed = (modelList(respConfig()).data as { id: string; orqestra: Record<string, unknown> }[]);
+    expect(listed.find((m) => m.id === "resp-x")!.orqestra).toMatchObject({ api: "responses", efforts: ["low", "medium", "high", "xhigh", "max"] });
+    expect(listed.find((m) => m.id === "claude-x")!.orqestra).toMatchObject({ api: "messages" });
+  });
+  it("takes the reasoning levels the model takes and leaves out the others", () => {
+    const c = respConfig();
+    const level = (model: string, effort: string) => (parseRequest({ ...respAsk, model, reasoning_effort: effort }, c) as { reasoning: string | null }).reasoning;
+    expect(level("resp-x", "xhigh")).toBe("xhigh");
+    expect(level("resp-x", "max")).toBe("max");
+    expect(level("resp-x", "none")).toBeNull();
+    expect(level("resp-small", "none")).toBe("none");
+    expect(level("resp-small", "max")).toBeNull();
+    expect(level("chat-x", "xhigh")).toBeNull();
+    expect(level("chat-x", "high")).toBe("high");
+  });
+  it("builds a Responses request: no storing, encrypted reasoning, flat tools, reasoning level, cache key and a one-way user id", async () => {
+    const { db } = fakeDb();
+    const ai = fakeAI({ events: responsesStream({ text: ["Hej"], usage: respUsage(20, 3) }) });
+    const run = "0f0e0d0c-0b0a-4908-8706-050403020100";
+    await handle("u1", { ...respAsk, reasoning_effort: "high", tools: TOOLS, tool_choice: { type: "function", function: { name: "read_file" } }, metadata: { run_id: run, run_budget_micros: 100_000 } }, { config: respConfig(), db, fetch: ai.fetch, sleep: noSleep });
+    const sent = ai.sent[0]!;
+    expect(sent.url).toBe("https://api.openai.com/v1/responses");
+    expect(sent.headers.authorization).toBe("Bearer test-o");
+    expect(sent.body).toMatchObject({
+      model: "resp-x", max_output_tokens: 1000, stream: true, store: false, include: ["reasoning.encrypted_content"], instructions: "Be brief.",
+      input: [{ role: "user", content: [{ type: "input_text", text: "Hej" }] }],
+      tools: [{ type: "function", name: "read_file", description: "Read a file in the project.", parameters: TOOLS[0]!.function.parameters, strict: false }],
+      tool_choice: { type: "function", name: "read_file" }, reasoning: { effort: "high" }, prompt_cache_key: `run-${run}`,
+    });
+    expect(sent.body.safety_identifier).toBe(await safetyIdOf("u1"));
+    expect(String(sent.body.safety_identifier)).toMatch(/^orq-[0-9a-f]{32}$/);
+    expect(String(sent.body.safety_identifier)).not.toContain("u1");
+    expect(sent.body).not.toHaveProperty("messages");
+    expect(sent.body).not.toHaveProperty("max_completion_tokens");
+  });
+  it("turns a conversation with pictures, a PDF, tool calls, tool results and reasoning into input items", () => {
+    const c = respConfig();
+    const r = parseRequest({ ...respAsk, tools: TOOLS, messages: [
+      { role: "user", content: [{ type: "text", text: "Se här" }, { type: "image_url", image_url: { url: `data:image/png;base64,${PNG}` } }, { type: "file", file: { filename: "a.pdf", file_data: `data:application/pdf;base64,${PDF}` } }] },
+      { role: "assistant", content: "Jag tittar.", tool_calls: [{ id: "call_1", type: "function", function: { name: "read_file", arguments: "{\"path\":\"a.txt\"}" } }], orqestra_reasoning: [{ type: "reasoning", id: "rs_1", encrypted_content: ENC }] },
+      { role: "tool", tool_call_id: "call_1", content: "innehåll" },
+    ] }, c);
+    if ("error" in r) throw new Error(r.error);
+    expect(responsesInput(r.messages)).toEqual([
+      { role: "user", content: [{ type: "input_text", text: "Se här" }, { type: "input_image", image_url: `data:image/png;base64,${PNG}` }, { type: "input_file", filename: "a.pdf", file_data: `data:application/pdf;base64,${PDF}` }] },
+      { type: "reasoning", id: "rs_1", encrypted_content: ENC, summary: [] },
+      { role: "assistant", content: "Jag tittar." },
+      { type: "function_call", call_id: "call_1", name: "read_file", arguments: "{\"path\":\"a.txt\"}" },
+      { type: "function_call_output", call_id: "call_1", output: "innehåll" },
+    ]);
+  });
+  it("checks reasoning handed back, and only Responses models get it", () => {
+    const c = respConfig();
+    const turn = (model: string, reasoning: unknown) => parseRequest({ ...respAsk, model, messages: [{ role: "user", content: "a" }, { role: "assistant", content: "b", orqestra_reasoning: reasoning }, { role: "user", content: "c" }] }, c);
+    expect(turn("resp-x", [{ type: "summary", encrypted_content: ENC }])).toEqual({ error: "invalid_reasoning" });
+    expect(turn("resp-x", [{ type: "reasoning", encrypted_content: "<script>" }])).toEqual({ error: "invalid_reasoning" });
+    expect(turn("resp-x", [{ type: "reasoning", id: "bad id", encrypted_content: ENC }])).toEqual({ error: "invalid_reasoning" });
+    expect(turn("resp-x", "x")).toEqual({ error: "invalid_reasoning" });
+    expect(turn("resp-x", Array.from({ length: 257 }, () => ({ type: "reasoning", encrypted_content: ENC })))).toEqual({ error: "invalid_reasoning" });
+    const ok = turn("resp-x", [{ type: "reasoning", encrypted_content: ENC }]);
+    if ("error" in ok) throw new Error(ok.error);
+    expect(ok.messages[1]).toMatchObject({ reasoning: [{ id: null, encrypted: ENC }] });
+    // Another company's model never gets OpenAI's encrypted reasoning.
+    for (const model of ["claude-x", "chat-x"]) {
+      const other = turn(model, [{ type: "reasoning", encrypted_content: ENC }]);
+      if ("error" in other) throw new Error(other.error);
+      expect(other.messages[1]).toMatchObject({ reasoning: [] });
+    }
+    // Reasoning handed back counts toward what the request can cost.
+    const without = turn("resp-x", null);
+    if ("error" in without || "error" in ok) throw new Error("bad");
+    expect(inputBound(ok)).toBe(inputBound(without) + ENC.length);
+  });
+  it("too much reasoning handed back in all is refused as too long", () => {
+    const big = "A".repeat(1_000_001);
+    const msgs: unknown[] = [{ role: "user", content: "a" }];
+    for (let i = 0; i < 4; i++) msgs.push({ role: "assistant", content: "b", orqestra_reasoning: [{ type: "reasoning", encrypted_content: big }] }, { role: "user", content: "c" });
+    expect(parseRequest({ ...respAsk, messages: msgs }, respConfig())).toEqual({ error: "too_long" });
+  });
+  it("streams text, then hands the reasoning back and charges by the Responses usage (cache reads and writes)", async () => {
+    const { db, settled } = fakeDb();
+    const ai = fakeAI({ events: responsesStream({ reasoning: [ENC], text: ["Hej", " då"], usage: respUsage(50, 500, 30, 10) }) });
+    const got = await chunks(await handle("u1", { ...respAsk, stream: true }, { config: respConfig(), db, fetch: ai.fetch, sleep: noSleep }));
+    expect(got.slice(0, 2).map((c) => (c.choices as { delta: { content: string } }[])[0]!.delta.content)).toEqual(["Hej", " då"]);
+    expect(got[2]).toMatchObject({ choices: [{ delta: { orqestra_reasoning: [{ type: "reasoning", id: "rs_0", encrypted_content: ENC }] } }] });
+    // input_tokens counts the cached and written tokens: 10 at the normal price, 30 read, 10 written.
+    const cost = Math.ceil(10 * 2 + 30 * 0.1 + 10 * 2.5 + 500 * 10);
+    expect(got[3]).toMatchObject({ choices: [{ finish_reason: "stop" }], usage: { prompt_tokens: 50, completion_tokens: 500, prompt_tokens_details: { cached_tokens: 30 } }, orqestra: { charged_micros: cost } });
+    expect(settled[0]).toMatchObject({ outcome: "ok", usage: { input: 10, cacheRead: 30, cacheWrite: 10, output: 500 }, cost, info: { estimated: false } });
+  });
+  it("streams tool calls in Chat Completions' format and stops with tool_calls; not streamed gives the same answer", async () => {
+    const events = responsesStream({ reasoning: [ENC], calls: [{ id: "call_a", name: "read_file", args: ["{\"pa", "th\":\"a.txt\"}"] }, { id: "call_b", name: "read_file", args: ["{}"] }], usage: respUsage(100, 40) });
+    const s = fakeDb();
+    const got = await chunks(await handle("u1", { ...respAsk, tools: TOOLS, stream: true }, { config: respConfig(), db: s.db, fetch: fakeAI({ events }).fetch, sleep: noSleep }));
+    const deltas = got.map((c) => (c.choices as { delta: Record<string, unknown> }[])[0]!.delta);
+    expect(deltas[0]).toEqual({ tool_calls: [{ index: 0, id: "call_a", type: "function", function: { name: "read_file", arguments: "" } }] });
+    expect(deltas[1]).toEqual({ tool_calls: [{ index: 0, function: { arguments: "{\"pa" } }] });
+    expect(deltas[3]).toEqual({ tool_calls: [{ index: 1, id: "call_b", type: "function", function: { name: "read_file", arguments: "" } }] });
+    expect(got.at(-1)).toMatchObject({ choices: [{ finish_reason: "tool_calls" }] });
+    const n = fakeDb();
+    const r = await handle("u1", { ...respAsk, tools: TOOLS }, { config: respConfig(), db: n.db, fetch: fakeAI({ events }).fetch, sleep: noSleep });
+    expect(bodyOf(r).choices[0]).toEqual({ index: 0, finish_reason: "tool_calls", message: { role: "assistant", content: null,
+      tool_calls: [{ id: "call_a", type: "function", function: { name: "read_file", arguments: "{\"path\":\"a.txt\"}" } }, { id: "call_b", type: "function", function: { name: "read_file", arguments: "{}" } }],
+      orqestra_reasoning: [{ type: "reasoning", id: "rs_0", encrypted_content: ENC }] } });
+  });
+  it("an answer cut short by the token limit ends with length and is charged", async () => {
+    const { db, settled } = fakeDb();
+    const r = await handle("u1", respAsk, { config: respConfig(), db, fetch: fakeAI({ events: responsesStream({ text: ["Hej"], usage: respUsage(20, 1000), end: "incomplete" }) }).fetch, sleep: noSleep });
+    expect(bodyOf(r).choices[0].finish_reason).toBe("length");
+    expect(settled[0]).toMatchObject({ outcome: "ok", cost: Math.ceil(20 * 2 + 1000 * 10) });
+  });
+  it("a failed response is not charged", async () => {
+    const { db, settled, left } = fakeDb();
+    const r = await handle("u1", respAsk, { config: respConfig(), db, fetch: fakeAI({ events: responsesStream({ text: ["Hej"], end: "failed" }) }).fetch, sleep: noSleep });
+    expect(r.status).toBe(502);
+    expect(settled[0]).toMatchObject({ outcome: "unknown", charged: 0 });
+    expect(left()).toBe(1_000_000);
+  });
+  it("long input (above 272K tokens) is charged at the long price for the whole request", async () => {
+    const { db, settled } = fakeDb(100_000_000);
+    await handle("u1", respAsk, { config: respConfig(), db, fetch: fakeAI({ events: responsesStream({ text: ["Hej"], usage: respUsage(300_000, 100, 200_000, 0) }) }).fetch, sleep: noSleep });
+    expect(settled[0]!.cost).toBe(Math.ceil(100_000 * 4 + 200_000 * 0.2 + 100 * 15));
+    const { db: db2, settled: s2 } = fakeDb(100_000_000);
+    await handle("u1", respAsk, { config: respConfig(), db: db2, fetch: fakeAI({ events: responsesStream({ text: ["Hej"], usage: respUsage(272_000, 100) }) }).fetch, sleep: noSleep });
+    expect(s2[0]!.cost).toBe(Math.ceil(272_000 * 2 + 100 * 10));
+  });
+  it("stopped by the person while it reasons: the hidden reasoning is estimated from the time it ran", async () => {
+    const { db, settled } = fakeDb();
+    let clock = 1_000_000;
+    const signal = new AbortController();
+    const fetch: Fetch = async (_url, init) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: "response.created", response: { id: "r" } })}\n\n`));
+          init.signal!.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
+        },
+      });
+      return { ok: true, status: 200, body };
+    };
+    const r = handle("u1", respAsk, { config: respConfig(), db, fetch, sleep: noSleep, signal: signal.signal, now: () => clock });
+    await new Promise((done) => setTimeout(done, 10));
+    clock += 3000;
+    signal.abort();
+    await r;
+    // Three seconds at 200 tokens a second: 600 reasoning tokens; the input is estimated from the request.
+    expect(settled[0]).toMatchObject({ outcome: "cancelled", usage: { output: 600 }, info: { estimated: true } });
+    expect(settled[0]!.charged).toBeGreaterThan(600 * 10 - 1);
+  });
+  it("the reasoning estimate never goes over the token limit", async () => {
+    const { db, settled } = fakeDb();
+    let clock = 0;
+    const signal = new AbortController();
+    const fetch: Fetch = async (_url, init) => ({ ok: true, status: 200, body: new ReadableStream<Uint8Array>({ start(c) { init.signal!.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError"))); } }) });
+    const r = handle("u1", respAsk, { config: respConfig(), db, fetch, sleep: noSleep, signal: signal.signal, now: () => clock });
+    await new Promise((done) => setTimeout(done, 10));
+    clock += 3_600_000;
+    signal.abort();
+    await r;
+    expect(settled[0]!.usage.output).toBe(1000);
   });
 });

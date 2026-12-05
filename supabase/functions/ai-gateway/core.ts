@@ -1,7 +1,8 @@
 // Orqestra AI gateway: the logic of the Edge Function (index.ts), without Deno, so it is unit-tested with a fake AI
 // company and a fake database. It speaks the OpenAI Chat Completions format (POST /chat/completions, GET /models), so
 // the desktop app talks to it like to any OpenAI-compatible server: streamed or not, with tool calls, pictures and PDFs.
-// For an Anthropic model the request and the answer are translated to and from the Messages API.
+// For an Anthropic model the request and the answer are translated to and from the Messages API, and for an OpenAI
+// model whose rate says "api":"responses" (the GPT-6 models, which call tools only there) to and from the Responses API.
 //
 // One request: who asks (their verified Orqestra sign-in), which model, the messages. The gateway holds the most the
 // request can cost (one hold per request, with its own id), streams it from the AI company with Orqestra's own key,
@@ -21,6 +22,9 @@ export type Provider = "anthropic" | "openai";
 // only call functions through Chat Completions with reasoning off, such as GPT-5.6 Terra).
 // long: the prices when a request's input (all of it, cached or not) is more than `above` tokens, for models whose
 // price list has a higher price for long input (OpenAI above 272K, Claude Haiku 5.5 above 100K).
+// api: for OpenAI, "chat" (Chat Completions, the default) or "responses" (the Responses API).
+// efforts: for a Responses model, the reasoning levels it takes (GPT-6.2 Sol and Astra refuse "none"); by default
+// none, low, medium, high and xhigh. A level the model does not take is left out, and the model uses its default.
 export interface Prices {
   input: number;
   output: number;
@@ -38,9 +42,16 @@ export interface Rate {
   vision: boolean;
   pdf: boolean;
   reasoning: boolean;
-  effort: "none" | "low" | "medium" | "high" | null;
+  effort: Effort | null;
   long: (Prices & { above: number }) | null;
+  api: "chat" | "responses";
+  // The reasoning levels the app may ask for (Responses models only; the others take low, medium and high).
+  efforts: Effort[];
 }
+
+export type Effort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+const EFFORT_LIST: Effort[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+const EFFORTS = new Set<unknown>(EFFORT_LIST);
 
 export interface GatewayConfig {
   enabled: boolean;
@@ -58,9 +69,16 @@ export interface ToolCall {
   // JSON text, as the model wrote it.
   arguments: string;
 }
+// A reasoning item the Responses API returned with an answer (its reasoning, encrypted by OpenAI; Orqestra cannot
+// read it). The app hands it back with that answer, so the model keeps its reasoning between tool calls without
+// OpenAI storing the conversation (store: false).
+export interface ReasoningItem {
+  id: string | null;
+  encrypted: string;
+}
 export type ChatMessage =
   | { role: "user"; content: Part[] }
-  | { role: "assistant"; content: string; toolCalls: ToolCall[] }
+  | { role: "assistant"; content: string; toolCalls: ToolCall[]; reasoning: ReasoningItem[] }
   | { role: "tool"; toolCallId: string; content: string };
 export interface ToolSpec {
   name: string;
@@ -75,7 +93,7 @@ export interface GatewayRequest {
   messages: ChatMessage[];
   tools: ToolSpec[];
   toolChoice: ToolChoice;
-  reasoning: "low" | "medium" | "high" | null;
+  reasoning: Effort | null;
   maxTokens: number;
   stream: boolean;
   projectId: string | null;
@@ -127,6 +145,11 @@ const MAX_MESSAGES = 400;
 const MAX_TOOLS = 64;
 const MAX_FILES = 20;
 const MAX_FILE_BYTES = 20_000_000;
+// Reasoning handed back: at most this many items and bytes in one request.
+const MAX_REASONING_ITEMS = 256;
+const MAX_REASONING_BYTES = 4_000_000;
+const REASONING_ID = /^[A-Za-z0-9_-]{1,200}$/;
+const ENCRYPTED = /^[A-Za-z0-9+/=_.:-]+$/;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 // The most tokens a picture can count as with either AI company (they scale big pictures down first).
 const IMAGE_TOKENS = 6000;
@@ -172,10 +195,14 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
       vision: flag(x.vision, true),
       pdf: flag(x.pdf, true),
       reasoning: flag(x.reasoning, false),
-      effort: x.provider === "openai" && (x.effort === "none" || x.effort === "low" || x.effort === "medium" || x.effort === "high") ? x.effort : null,
+      effort: x.provider === "openai" && EFFORTS.has(x.effort) ? (x.effort as Effort) : null,
       long: l && above !== null && longInput !== null && longOutput !== null
         ? { above, input: longInput, output: longOutput, cacheRead: cacheRead(longInput, l.cache_read), cacheWrite: cacheWrite(longInput, l.cache_write) }
         : null,
+      api: x.provider === "openai" && x.api === "responses" ? "responses" : "chat",
+      efforts: x.provider === "openai" && x.api === "responses"
+        ? (Array.isArray(x.efforts) ? EFFORT_LIST.filter((e) => (x.efforts as unknown[]).includes(e)) : ["none", "low", "medium", "high", "xhigh"])
+        : ["low", "medium", "high"],
     };
   }
   return out;
@@ -199,7 +226,7 @@ export function modelList(config: GatewayConfig): Record<string, unknown> {
   const data = config.enabled
     ? Object.entries(config.rates).filter(([, r]) => config.keys[r.provider]).map(([id, r]) => ({
         id, object: "model", owned_by: r.provider,
-        orqestra: { tools: r.tools, vision: r.vision, pdf: r.pdf, reasoning: r.reasoning, input_per_million: round6(r.input * config.markup), output_per_million: round6(r.output * config.markup) },
+        orqestra: { tools: r.tools, vision: r.vision, pdf: r.pdf, reasoning: r.reasoning, ...(r.reasoning ? { efforts: r.efforts } : {}), api: r.provider === "anthropic" ? "messages" : r.api, input_per_million: round6(r.input * config.markup), output_per_million: round6(r.output * config.markup) },
       }))
     : [];
   return { object: "list", data };
@@ -253,6 +280,21 @@ function toolCallsOf(raw: unknown): ToolCall[] | string {
   return out;
 }
 
+// The reasoning items an assistant message carries back (the gateway's own field, orqestra_reasoning). Only kept for
+// a Responses model; any other model ignores them.
+function reasoningOf(raw: unknown): ReasoningItem[] | string {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > MAX_REASONING_ITEMS) return "invalid_reasoning";
+  const out: ReasoningItem[] = [];
+  for (const r of raw) {
+    const x = (r ?? {}) as Record<string, unknown>;
+    if (x.type !== "reasoning" || typeof x.encrypted_content !== "string" || !x.encrypted_content || !ENCRYPTED.test(x.encrypted_content)) return "invalid_reasoning";
+    if (x.id !== undefined && x.id !== null && (typeof x.id !== "string" || !REASONING_ID.test(x.id))) return "invalid_reasoning";
+    out.push({ id: typeof x.id === "string" ? x.id : null, encrypted: x.encrypted_content });
+  }
+  return out;
+}
+
 function toolsOf(raw: unknown): ToolSpec[] | string {
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw) || raw.length > MAX_TOOLS) return "invalid_tools";
@@ -286,6 +328,8 @@ export function parseRequest(body: unknown, config: GatewayConfig): GatewayReque
   const system: string[] = typeof v.system === "string" && v.system ? [v.system] : [];
   let size = system.join("").length;
   let files = 0;
+  let reasoningBytes = 0;
+  let reasoningItems = 0;
   for (const m of v.messages) {
     const x = (m ?? {}) as Record<string, unknown>;
     if (x.role === "system" || x.role === "developer") {
@@ -304,9 +348,14 @@ export function parseRequest(body: unknown, config: GatewayConfig): GatewayReque
       const calls = toolCallsOf(x.tool_calls);
       if (typeof calls === "string") return { error: calls };
       const text = typeof x.content === "string" ? x.content : "";
-      if (!text && !calls.length) return { error: "invalid_messages" };
+      const carried = reasoningOf(x.orqestra_reasoning);
+      if (typeof carried === "string") return { error: carried };
+      const reasoning = rate.api === "responses" ? carried : [];
+      if (!text && !calls.length && !reasoning.length) return { error: "invalid_messages" };
       size += text.length + calls.reduce((n, c) => n + c.arguments.length, 0);
-      messages.push({ role: "assistant", content: text, toolCalls: calls });
+      reasoningItems += reasoning.length;
+      reasoningBytes += reasoning.reduce((n, r) => n + r.encrypted.length, 0);
+      messages.push({ role: "assistant", content: text, toolCalls: calls, reasoning });
     } else if (x.role === "tool") {
       if (typeof x.tool_call_id !== "string" || !CALL_ID.test(x.tool_call_id) || typeof x.content !== "string") return { error: "invalid_messages" };
       size += x.content.length;
@@ -316,6 +365,7 @@ export function parseRequest(body: unknown, config: GatewayConfig): GatewayReque
   const end = messages[messages.length - 1];
   if (!end || end.role === "assistant") return { error: "invalid_messages" };
   if (size > MAX_TEXT) return { error: "too_long" };
+  if (reasoningItems > MAX_REASONING_ITEMS || reasoningBytes > MAX_REASONING_BYTES) return { error: "too_long" };
   if (files > MAX_FILES) return { error: "too_many_files" };
   const hasImage = messages.some((m) => m.role === "user" && m.content.some((p) => p.type === "image"));
   const hasPdf = messages.some((m) => m.role === "user" && m.content.some((p) => p.type === "pdf"));
@@ -330,7 +380,7 @@ export function parseRequest(body: unknown, config: GatewayConfig): GatewayReque
   const asked = v.max_completion_tokens ?? v.max_tokens ?? config.maxOutputTokens;
   if (typeof asked !== "number" || !Number.isInteger(asked) || asked < 1) return { error: "invalid_max_tokens" };
   const effort = v.reasoning_effort;
-  const reasoning = rate.reasoning && (effort === "low" || effort === "medium" || effort === "high") ? effort : null;
+  const reasoning = rate.reasoning && rate.efforts.includes(effort as Effort) ? (effort as Effort) : null;
   const meta = (v.metadata ?? {}) as Record<string, unknown>;
   const project = typeof v.project_id === "string" ? v.project_id : typeof meta.project_id === "string" ? meta.project_id : null;
   const agent = typeof meta.agent === "string" && AGENT.test(meta.agent) ? meta.agent : null;
@@ -380,7 +430,11 @@ export function inputBound(req: GatewayRequest): number {
     n += 8;
     if (m.role === "user") {
       for (const p of m.content) n += p.type === "text" ? bytes(p.text) : p.type === "image" ? IMAGE_TOKENS : Math.max(decodedSize(p.data), pdfPages(p.data) * PDF_PAGE_TOKENS);
-    } else if (m.role === "assistant") n += bytes(m.content) + m.toolCalls.reduce((t, c) => t + bytes(c.name) + bytes(c.arguments) + 16, 0);
+    } else if (m.role === "assistant") {
+      n += bytes(m.content) + m.toolCalls.reduce((t, c) => t + bytes(c.name) + bytes(c.arguments) + 16, 0);
+      // Reasoning handed back counts as input; its encrypted form is never smaller than its tokens.
+      n += m.reasoning.reduce((t, r) => t + r.encrypted.length, 0);
+    }
     else n += bytes(m.content) + 16;
   }
   return n;
@@ -395,9 +449,10 @@ export function maxProviderMicros(rate: Rate, req: GatewayRequest): number {
   return Math.max(0, Math.ceil(bound * Math.max(p.input, p.cacheWrite) + req.maxTokens * p.output - 1e-9));
 }
 
-// What the AI company sends while it answers, the same for both.
+// What the AI company sends while it answers, the same for all.
 type Piece =
   | { text: string }
+  | { reasoning: ReasoningItem }
   | { toolStart: { key: number; id: string; name: string } }
   | { toolArgs: { key: number; text: string } }
   | { usage: Partial<Usage> }
@@ -428,11 +483,56 @@ async function* lines(body: ReadableStream<Uint8Array>): AsyncGenerator<string> 
 // Anthropic's stop reasons in OpenAI's words.
 const STOPS: Record<string, string> = { end_turn: "stop", stop_sequence: "stop", max_tokens: "length", tool_use: "tool_calls", refusal: "content_filter", pause_turn: "stop" };
 
-export async function* providerPieces(provider: Provider, body: ReadableStream<Uint8Array>): AsyncGenerator<Piece> {
+// The Responses API's usage: input_tokens counts cached tokens and tokens written to the cache too; output_tokens
+// counts the reasoning tokens, which are billed as output.
+function responsesUsage(raw: unknown): Partial<Usage> {
+  const u = (raw ?? {}) as Record<string, unknown>;
+  const details = (u.input_tokens_details ?? {}) as Record<string, unknown>;
+  const cached = num(details.cached_tokens);
+  const written = Math.min(num(details.cache_write_tokens), Math.max(0, num(u.input_tokens) - cached));
+  return { input: Math.max(0, num(u.input_tokens) - cached - written), cacheRead: cached, cacheWrite: written, output: num(u.output_tokens) };
+}
+
+// Why a Responses answer stopped early, in Chat Completions' words.
+const INCOMPLETE: Record<string, string> = { max_output_tokens: "length", content_filter: "content_filter" };
+
+export type Wire = Provider | "responses";
+export const wireOf = (rate: Rate): Wire => (rate.provider === "openai" && rate.api === "responses" ? "responses" : rate.provider);
+
+export async function* providerPieces(wire: Wire, body: ReadableStream<Uint8Array>): AsyncGenerator<Piece> {
+  // Responses: function calls by output index, and whether the answer called any.
+  let called = false;
   for await (const data of lines(body)) {
     if (!data || data === "[DONE]") continue;
     const json = JSON.parse(data) as Record<string, unknown>;
-    if (provider === "anthropic") {
+    if (wire === "responses") {
+      const type = json.type;
+      if (type === "response.output_text.delta") {
+        if (typeof json.delta === "string" && json.delta) yield { text: json.delta };
+      } else if (type === "response.output_item.added") {
+        const item = (json.item ?? {}) as Record<string, unknown>;
+        if (item.type === "function_call" && typeof item.call_id === "string" && typeof item.name === "string") {
+          called = true;
+          yield { toolStart: { key: num(json.output_index), id: item.call_id, name: item.name } };
+        }
+      } else if (type === "response.function_call_arguments.delta") {
+        if (typeof json.delta === "string" && json.delta) yield { toolArgs: { key: num(json.output_index), text: json.delta } };
+      } else if (type === "response.output_item.done") {
+        const item = (json.item ?? {}) as Record<string, unknown>;
+        if (item.type === "reasoning" && typeof item.encrypted_content === "string" && item.encrypted_content && ENCRYPTED.test(item.encrypted_content)) {
+          yield { reasoning: { id: typeof item.id === "string" && REASONING_ID.test(item.id) ? item.id : null, encrypted: item.encrypted_content } };
+        }
+      } else if (type === "response.completed" || type === "response.incomplete") {
+        const response = (json.response ?? {}) as Record<string, unknown>;
+        yield { usage: responsesUsage(response.usage) };
+        const reason = String(((response.incomplete_details ?? {}) as Record<string, unknown>).reason ?? "");
+        yield { stop: type === "response.completed" ? (called ? "tool_calls" : "stop") : (INCOMPLETE[reason] ?? "length") };
+      } else if (type === "response.failed" || type === "error") {
+        const response = (json.response ?? {}) as Record<string, unknown>;
+        if (response.usage) yield { usage: responsesUsage(response.usage) };
+        yield { error: "provider_error" };
+      }
+    } else if (wire === "anthropic") {
       if (json.type === "message_start") {
         const u = ((json.message as Record<string, unknown> | undefined)?.usage ?? {}) as Record<string, unknown>;
         yield { usage: { input: num(u.input_tokens), cacheRead: num(u.cache_read_input_tokens), cacheWrite: num(u.cache_creation_input_tokens) } };
@@ -520,7 +620,26 @@ function openaiMessages(req: GatewayRequest): Record<string, unknown>[] {
   return out;
 }
 
-export function providerRequest(rate: Rate, key: string, req: GatewayRequest): { url: string; headers: Record<string, string>; body: string } {
+// The conversation as Responses API input items: the system text goes in `instructions`; an assistant message gives
+// its reasoning items first (as OpenAI returned them), then its text, then its function calls; a tool result is a
+// function_call_output.
+export function responsesInput(messages: ChatMessage[]): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  for (const m of messages) {
+    if (m.role === "user") {
+      out.push({ role: "user", content: m.content.map((p) => (p.type === "text" ? { type: "input_text", text: p.text } : p.type === "image" ? { type: "input_image", image_url: `data:${p.mediaType};base64,${p.data}` } : { type: "input_file", filename: p.name, file_data: `data:application/pdf;base64,${p.data}` })) });
+    } else if (m.role === "assistant") {
+      for (const r of m.reasoning) out.push({ type: "reasoning", ...(r.id ? { id: r.id } : {}), encrypted_content: r.encrypted, summary: [] });
+      if (m.content) out.push({ role: "assistant", content: m.content });
+      for (const c of m.toolCalls) out.push({ type: "function_call", call_id: c.id, name: c.name, arguments: c.arguments || "{}" });
+    } else out.push({ type: "function_call_output", call_id: m.toolCallId, output: m.content || "(no output)" });
+  }
+  return out;
+}
+
+// extra.safetyId: a stable, one-way id for the person (never their account id), which OpenAI asks for so that
+// misuse is traced to one user and not to Orqestra as a whole.
+export function providerRequest(rate: Rate, key: string, req: GatewayRequest, extra: { safetyId?: string } = {}): { url: string; headers: Record<string, string>; body: string } {
   if (rate.provider === "anthropic") {
     const choice = req.toolChoice === "auto" ? { type: "auto" } : req.toolChoice === "none" ? { type: "none" } : req.toolChoice === "required" ? { type: "any" } : { type: "tool", name: req.toolChoice.name };
     return {
@@ -532,6 +651,27 @@ export function providerRequest(rate: Rate, key: string, req: GatewayRequest): {
         // read back at a tenth of the input price. Writes cost a quarter more, which the rate's cache_write covers.
         cache_control: { type: "ephemeral" },
         ...(req.tools.length ? { tools: req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })), tool_choice: choice } : {}),
+      }),
+    };
+  }
+  if (rate.api === "responses") {
+    const effort = rate.effort ?? req.reasoning;
+    return {
+      url: "https://api.openai.com/v1/responses",
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model: req.model, max_output_tokens: req.maxTokens, stream: true,
+        // Nothing is kept at OpenAI: the app sends the conversation each time, with the reasoning handed back.
+        store: false, include: ["reasoning.encrypted_content"],
+        ...(req.system ? { instructions: req.system } : {}),
+        input: responsesInput(req.messages),
+        ...(req.tools.length
+          ? { tools: req.tools.map((t) => ({ type: "function", name: t.name, description: t.description, parameters: t.parameters, strict: false })), tool_choice: typeof req.toolChoice === "string" ? req.toolChoice : { type: "function", name: req.toolChoice.name } }
+          : {}),
+        ...(effort ? { reasoning: { effort } } : {}),
+        // Requests of one run share a cache key, so OpenAI routes them to the same cache.
+        ...(req.runId ? { prompt_cache_key: `run-${req.runId}` } : {}),
+        ...(extra.safetyId ? { safety_identifier: extra.safetyId } : {}),
       }),
     };
   }
@@ -571,6 +711,7 @@ const BAD_REQUEST: Record<string, string> = {
   file_too_large: "A picture or file is too large.",
   invalid_image: "Pictures must be PNG, JPEG, GIF or WebP, sent inline.",
   invalid_file: "Files must be PDFs, sent inline.",
+  invalid_reasoning: "The reasoning handed back could not be read.",
 };
 const error = (status: number, code: string, message: string): Reply => ({ status, body: { error: { message, type: "orqestra_error", code } } });
 
@@ -586,7 +727,20 @@ export interface Deps {
   fetch: Fetch;
   signal?: AbortSignal;
   sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
 }
+
+// A stable one-way id for a person, for OpenAI's safety_identifier: their account id is never sent.
+export async function safetyIdOf(user: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`orqestra-safety:${user}`));
+  return `orq-${[...new Uint8Array(digest)].slice(0, 16).map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+// A reasoning model thinks before it writes, and the stream shows none of that thinking. When the person stops such an
+// answer, OpenAI bills the reasoning tokens made so far, which nothing reports: they are estimated from the time it
+// ran, at this many tokens a second (generous, so a stopped answer is not charged less than it cost; never more than
+// was held).
+export const REASONING_TOKENS_PER_SECOND = 200;
 
 // One request from a signed-in person (`user` is their verified id).
 export async function handle(user: string, body: unknown, deps: Deps): Promise<Reply> {
@@ -623,7 +777,10 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
 
   const abort = new AbortController();
   deps.signal?.addEventListener("abort", () => abort.abort(), { once: true });
-  const call = providerRequest(rate, key, req);
+  const wire = wireOf(rate);
+  const call = providerRequest(rate, key, req, wire === "responses" ? { safetyId: await safetyIdOf(user) } : {});
+  const now = deps.now ?? Date.now;
+  const started = now();
   let res: Awaited<ReturnType<Fetch>>;
   try {
     res = await deps.fetch(call.url, { method: "POST", headers: call.headers, body: call.body, signal: abort.signal });
@@ -644,13 +801,15 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
   let text = "";
   let pieces = 0;
   let stop: string | null = null;
+  const reasoning: ReasoningItem[] = [];
   // Tool calls by the provider's own key (Anthropic: the content block index), numbered from 0 for the app.
   const calls = new Map<number, { index: number; id: string; name: string; arguments: string }>();
   type On = { text(t: string): void; toolStart(index: number, id: string, name: string): void; toolArgs(index: number, t: string): void };
   const read = async (on: On): Promise<Outcome> => {
     try {
-      for await (const p of providerPieces(rate.provider, res.body!)) {
+      for await (const p of providerPieces(wire, res.body!)) {
         if ("text" in p) { text += p.text; pieces++; on.text(p.text); }
+        else if ("reasoning" in p) reasoning.push(p.reasoning);
         else if ("toolStart" in p) {
           if (!calls.has(p.toolStart.key)) {
             const c = { index: calls.size, id: p.toolStart.id, name: p.toolStart.name, arguments: "" };
@@ -680,7 +839,9 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
     let estimated = outcome === "cancelled";
     const written = bytes(text) + [...calls.values()].reduce((n, c) => n + bytes(c.name) + bytes(c.arguments), 0);
     if (!reported.output || outcome === "cancelled") {
-      const guess = Math.max(pieces, Math.ceil(written / 4));
+      // Stopped on a Responses model: hidden reasoning tokens, estimated from the time it ran.
+      const thinking = wire === "responses" && !reported.output ? Math.min(req.maxTokens, Math.ceil(((now() - started) / 1000) * REASONING_TOKENS_PER_SECOND)) : 0;
+      const guess = Math.max(pieces, Math.ceil(written / 4), thinking);
       if (!reported.output || guess > usage.output) { usage.output = Math.max(usage.output, guess); estimated = true; }
     }
     if (!reported.input && usage.input + usage.cacheRead + usage.cacheWrite === 0) {
@@ -696,12 +857,14 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
     return { charged_micros: outcome === "ok" || outcome === "cancelled" ? Math.min(most, chargeFor(config, cost)) : 0, ...(settled?.balance_micros !== undefined ? { balance_micros: settled.balance_micros } : {}), ...(estimated ? { estimated: true } : {}) };
   };
   const toolCalls = () => [...calls.values()].map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments } }));
+  // The reasoning items for the app to hand back with this answer (see ReasoningItem).
+  const carried = () => reasoning.map((r) => ({ type: "reasoning", ...(r.id ? { id: r.id } : {}), encrypted_content: r.encrypted }));
 
   if (!req.stream) {
     const outcome = await read({ text: () => {}, toolStart: () => {}, toolArgs: () => {} });
     const orqestra = await finish(outcome);
     if (outcome !== "ok") return error(502, "provider_error", "The answer broke off. Nothing was charged.");
-    return { status: 200, body: { object: "chat.completion", model: req.model, choices: [{ index: 0, message: { role: "assistant", content: text || null, ...(calls.size ? { tool_calls: toolCalls() } : {}) }, finish_reason: stop }], usage: tokens(), orqestra } };
+    return { status: 200, body: { object: "chat.completion", model: req.model, choices: [{ index: 0, message: { role: "assistant", content: text || null, ...(calls.size ? { tool_calls: toolCalls() } : {}), ...(reasoning.length ? { orqestra_reasoning: carried() } : {}) }, finish_reason: stop }], usage: tokens(), orqestra } };
   }
 
   const encoder = new TextEncoder();
@@ -715,6 +878,7 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
         toolArgs: (index, t) => chunk({ tool_calls: [{ index, function: { arguments: t } }] }),
       });
       const orqestra = await finish(outcome);
+      if (outcome === "ok" && reasoning.length) chunk({ orqestra_reasoning: carried() });
       if (outcome === "ok") chunk({}, stop, { usage: tokens(), orqestra });
       else if (outcome === "unknown") send({ error: { message: "The answer broke off. Nothing was charged.", type: "orqestra_error", code: "provider_error" } });
       try { controller.enqueue(encoder.encode("data: [DONE]\n\n")); controller.close(); } catch { /* closed */ }
