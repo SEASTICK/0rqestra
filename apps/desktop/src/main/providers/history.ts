@@ -1,4 +1,5 @@
 import { TOOL_DISPLAY, type ChatTurn, type ManagerSkills, type TeamMember } from "./types";
+import { MATH_FORMAT } from "./math-format";
 import { isSpecialistWork } from "../manager-role";
 import { compactHistory, DETAIL_OPEN, planningTeamExtras, statusSection, teamLines, type Coordination } from "../manager-context";
 
@@ -16,7 +17,9 @@ const PREAMBLE = [
   "Do not claim to have run tools, read files, or contacted other agents.",
   "Write for someone who is not a programmer: short, plain sentences, like a friendly colleague. Do not think aloud and do not",
   "show your working. In what the user reads, leave out file names, task ids, JSON, code-like notation, arrows and symbols",
-  "unless the user asks for them. Keep replies short: a few sentences, or a short list when it truly helps.",
+  "unless the user asks for them (math is not code: write it as below). Keep replies short: a few sentences, or a short list",
+  "when it truly helps; a question that needs a derivation or a calculation gets the steps it needs.",
+  MATH_FORMAT,
   "",
   "Before the team builds something new (an app, a page, a product), ask what you need to know first, like a short form:",
   "2 to 4 multiple-choice questions in one reply, about what changes the plan most (who it is for, the main features,",
@@ -72,7 +75,6 @@ export const DOCUMENT_RULES = [
   "(<!-- -->), no placeholders or markers (such as json:, tabell:, TODO, [fyll i]) and no notes to other writers. Headings with #.",
   "A figure is one line ![Figur 1. What it shows](figurer/name.png) with a relative path; its caption is the alt text, so do not",
   "repeat it below. A table has a caption paragraph above it (Tabell 1. What it shows), then a normal Markdown table.",
-  "Equations in $...$ (inline) or on their own between $$ lines, with ordinary LaTeX (\\frac, \\cdot, _{} and ^{}).",
 ].join("\n");
 
 export const TEAM_ROLES = ["Developer", "Researcher", "Reviewer", "Database", "Builder", "Tester", "Debugger", "Code Reviewer", "Security Reviewer"];
@@ -299,6 +301,7 @@ export const DIRECT_HELP = [
 const STRICT_CORE = [
   "You are the Manager in 0rqestra and lead an agent team. Reply in the user's language, in short plain sentences for a",
   "non-programmer; leave out file names, task ids, JSON and code unless asked, and do not think aloud.",
+  MATH_FORMAT,
   STRICT_RULE,
   "When work is blocked (no qualified agent, a missing permission, or a decision only the user can make), say what blocks it",
   "and ask the user what to do; never do the work yourself. Websites, portals and the user's own folder: tell the user to turn",

@@ -39,7 +39,8 @@ export function texParts(src, level = '') {
     if (last && (last.s || '') === (s || '')) last.t += t;
     else out.push(s ? { t, s } : { t });
   };
-  const s = String(src);
+  // Environments (matrices, systems, aligned rows) as plain rows: no \begin or \end words.
+  const s = String(src).replace(/\\(?:begin|end)\{[A-Za-z*]+\}(?:\{[^}]*\})?/g, '').replace(/\\\\(?:\[[^\]]*\])?/g, '; ').replace(/&/g, ' ');
   let i = 0;
   while (i < s.length) {
     const c = s[i];

@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Working } from './Activity.jsx';
 import { CapabilitiesTab } from './Capabilities.jsx';
 import { agentWork, elapsed, textParts } from './live-chat.mjs';
+import { Markdown } from './Markdown.jsx';
 
 const STATE_LABEL = { working: 'Working', reviewing: 'Reviewing', planning: 'Planning', queued: 'Waiting for its turn', completed: 'Done', blocked: 'Blocked', interrupted: 'Stopped', idle: 'Idle' };
 const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -12,7 +13,7 @@ function Answer({ text, live = false, Icon }) {
   const parts = textParts(text);
   if (!parts.length) return <p className="agent-text agent-muted">{live ? 'Waiting for the first words…' : 'No text.'}</p>;
   return <div className="agent-answer">{parts.map((p, i) => p.type === 'text'
-    ? <p key={i} className="agent-text">{p.text}</p>
+    ? <div key={i} className="agent-text md-body"><Markdown text={p.text} streaming={live && i === parts.length - 1} /></div>
     : p.type === 'file'
       ? <div key={i} className="agent-file"><Icon name="code" size={14} /><code>{p.path}</code><span>{p.lines} {p.lines === 1 ? 'line' : 'lines'}{p.done ? '' : ' · writing…'}</span></div>
       : <div key={i} className={`agent-verdict ${p.approved ? 'is-ok' : 'is-changes'}`}><strong>{p.approved ? 'Approved' : 'Changes needed'}</strong>{p.problems.length > 0 && <ul>{p.problems.map((x, j) => <li key={j}>{x}</li>)}</ul>}</div>)}</div>;

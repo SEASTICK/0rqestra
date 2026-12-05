@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { MATH_FORMAT } from "../providers/math-format";
 import { WorkAreas } from "./areas";
 import { DEFAULT_LIMITS, RunBudget, type RunLimits, type UsageLine } from "./budget";
 import { WorkspaceGuard } from "./guard";
@@ -103,7 +104,8 @@ const RULES = `Rules:
 - Never read, write or ask for keys, passwords or tokens, and never put one in a file. Use placeholders and tell the person.
 - Check your work for real: run the tests or the program when you can. Never claim something works without having checked it.
 - In finish, say plainly what you did, what you checked and how, and what is not done or not checked.
-- If a tool refuses, read why and adapt; do not repeat the same call.`;
+- If a tool refuses, read why and adapt; do not repeat the same call.
+${MATH_FORMAT}`;
 
 function systemPrompt(agent: Agent, opts: EngineOptions, commandsOff: string | null, agentCap = Infinity): string {
   const commands = agent.permissions.commands

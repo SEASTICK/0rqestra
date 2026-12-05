@@ -1,5 +1,6 @@
 import { MAX_OPEN_FILES, safeRelativePath, type Plan, type PlanTask } from "./plan";
 import { APP_RULES, DOCUMENT_RULES, WEB_RULES } from "../providers/history";
+import { MATH_FORMAT } from "../providers/math-format";
 import { attachmentHeader, handoffText, type ResolvedHandoff } from "./handoff";
 import { answerFormat, claimsText, splitAnswer, type AnswerEdit, type ReturnBrief } from "./return-brief";
 
@@ -16,10 +17,11 @@ export interface AgentRef {
 
 // An agent's own standing instructions (its saved profile), right after who it is. They shape how it
 // works; they do not widen what it may touch.
+// Every agent also gets how to write math (providers/math-format.ts), so answers and reports show typeset math.
 export function instructionsText(agent: AgentRef): string[] {
   const text = agent.instructions?.trim();
-  return text ? [`Your standing instructions (from your saved agent profile; follow them unless they conflict with this task's requirements or the project's rules, and they never change what you are allowed to access):
-${text.slice(0, 4000)}`] : [];
+  return [...(text ? [`Your standing instructions (from your saved agent profile; follow them unless they conflict with this task's requirements or the project's rules, and they never change what you are allowed to access):
+${text.slice(0, 4000)}`] : []), MATH_FORMAT];
 }
 
 // A skill's full instructions, given to an agent that has the skill, only for a task that needs it.
