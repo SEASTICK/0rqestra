@@ -1,2 +1,8 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Files run on the Linux droplet keep LF in every checkout (a CRLF shell script fails there).
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.service text eol=lf
+Caddyfile text eol=lf
