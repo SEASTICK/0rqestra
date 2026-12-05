@@ -21,6 +21,8 @@ export type RoutingTaskType = "chat" | "writing" | "research" | "analysis" | "co
 export interface RoutingTask {
   surface: RoutingSurface;
   text?: string;
+  // The person's message alone, when text also carries earlier turns for context (the chat).
+  message?: string;
   role?: string;
   deliverables?: number;
   dependencies?: number;
@@ -45,6 +47,22 @@ export interface RouteAssessment {
   // The quality (1-5, see model-profiles.ts) a model must be expected to reach for this task.
   requiredQuality: number;
   reasons: string[];
+  // How sure the rules are: "clear" (obviously simple, or several independent signs of hard work) or "uncertain"
+  // (a cheap model may be asked to judge it, see adviseAssessment).
+  certainty?: "clear" | "uncertain";
+  // Complexity on a 1-5 scale, for the person (from the score, or the advisor's rating when it judged).
+  complexity?: number;
+  // Set when a cheap model judged an uncertain task: its rating and short reason.
+  advice?: ComplexityAdvice | null;
+}
+
+// A cheap model's judgement of a task the rules were unsure about (see adviseAssessment).
+export interface ComplexityAdvice {
+  // 1 trivial, 2 simple, 3 moderate, 4 hard (multi-step expert reasoning), 5 very hard.
+  level: number;
+  why: string;
+  model?: string | null;
+  costMicros?: number | null;
 }
 
 export interface RoutingCandidate {
@@ -113,6 +131,24 @@ const TIERS: RoutingNeed[] = ["light", "standard", "strong"];
 const tierValue = (need: RoutingNeed): number => TIERS.indexOf(need);
 // Whole words only ("gemini" is not "mini"); å, ä and ö are letters too.
 const word = (value: string, names: string): boolean => new RegExp("(?:^|[^a-zåäö])(?:" + names + ")(?:[^a-zåäö]|$)", "i").test(value);
+// Words that start with a stem, in any form: "härled" finds härled, härleda, härledningen.
+const stem = (value: string, names: string): boolean => new RegExp("(?:^|[^a-zåäö])(?:" + names + ")", "i").test(value);
+// A stem anywhere in a word. Swedish (and German, Dutch, Danish) writes compounds as one word, so "ekvation" must
+// also be found in "differentialekvationen" and "formel" in "knäckningsformel". Only for stems too long and specific
+// to turn up inside unrelated words.
+const within = (value: string, names: string): boolean => new RegExp("(?:" + names + ")", "i").test(value);
+
+// General vocabulary of mathematics, science and engineering, found inside compounds too. These name kinds of
+// reasoning (an equation, a proof, a derivative), not topics: no person, formula or field is listed by name.
+const TECHNICAL_STEMS = "ekvation|equation|formel|formul|derivat|integral|differential|matris|matrix|matrices|vektor|vector|eigen|egenvärde|egenvektor|sannolikhet|probabilit|statisti|teorem|theorem|lemma|axiom|algoritm|algorithm|polynom|logaritm|logarithm|koefficient|coefficient|gränsvärde|asymptot|konvergen|convergen|optimering|optimi[sz]ation|hypotes|hypothes|regression|varians|variance|kovarians|covarian|tensor|topolog|kvantmekan|quantum|termodynam|thermodynam|elasticitet|elasticity|hållfasthet|tröghetsmoment|inertia|kinemat|termodynamik";
+// Asking for reasoning rather than a fact: derive, prove, explain why, justify, analyse, evaluate, compare, solve.
+const REASONING_STEMS = "härled|derive|deriv|bevis|prove|proof|demonstrate|visa att|show that|förklara varför|explain why|motivera|justify|resonera|reason (?:about|through)|analy[sz]|utvärder|evaluat|jämför|compare|lös |solve|beräkna|calculat|compute|optimer|optimi[sz]|uppskatta|estimate|modellera|model the|design an? |architect";
+// Asking for completeness: every step, all variables, in detail.
+const THOROUGH = /(?:^|[^a-zåäö])(?:varje|varenda|samtliga|alla|every|each|all(?: the)?)\s+(?:[a-zåäö]+\s+)?(?:steg|step|variab|antagande|assumption|fall|case|detalj|detail|term|led|del|part|moment)|steg för steg|step[- ]by[- ]step|i detalj|in detail|utförlig|thorough|rigorous|stringent|noggrant/i;
+// Mathematical notation: an equation, an operator between numbers or letters, powers, sums, roots, LaTeX.
+const NOTATION = /[=∫∑∏√≤≥±∂∞πλσθ]|\\(?:frac|int|sum|partial|sqrt)|\b[a-z]\s*\^\s*\d|\d\s*[*/^]\s*\d|\bd[a-z]\s*\/\s*d[a-z]\b/i;
+// Small talk that needs no thought: greetings, thanks, a yes or no.
+const SMALL_TALK = /^\s*(?:hej|hejsan|hallå|tja|tjena|god (?:morgon|kväll|dag)|hi|hello|hey|tack(?: så mycket)?|thanks?(?: you)?|thx|ok(?:ej|ay)?|ja|nej|yes|no|bra|good|great|perfekt|perfect)[\s!.?,:)]*$/i;
 
 // Strength by name, for models without a profile (a subscription's own model names).
 export function modelTier(model: string): RoutingNeed {
@@ -144,6 +180,8 @@ function taskTypeOf(text: string): RoutingTaskType {
   if (word(text, "code|coding|bug|bugg[a-z]*|debug|stacktrace|typeerror|exception|error|function|script|api|compile|refactor|typescript|javascript|python|rust|kod|programmera|funktion|implement|```")) return "code";
   if (word(text, "build (a |an )?(web |desktop |mobile )?app|develop an app|bygg (en )?app|utveckla en app")) return "code";
   if (word(text, "calculate|compute|math|mathematics|proof|prove|equation|integral|derivative|probability|statistics|logic puzzle|analy[sz]e|analysis|räkna|räkna ut|beräkna|matematik|bevisa|bevis|ekvation|derivata|sannolikhet|statistik|analysera|analys")) return "analysis";
+  // Compounds and inflections: "differentialekvationen", "härledningen", "sannolikhetsfördelning".
+  if (within(text, TECHNICAL_STEMS) || stem(text, "härled|derive|bevis|prove") || NOTATION.test(text)) return "analysis";
   if (word(text, "research|investigate|compare|sources|undersök|jämför|källor")) return "research";
   if (word(text, "write|rewrite|draft|essay|email|summarize|translate|story|poem|plan|study|skriv|mejl|uppsats|sammanfatta|översätt|planera|studievecka|studera")) return "writing";
   if (!text.trim()) return "other";
@@ -167,7 +205,7 @@ export function assessTask(task: RoutingTask): RouteAssessment {
     if (taskType === "test") { score += 1; reasons.push("verification work"); }
     if (taskType === "analysis") { score += 1; reasons.push("calculation or analysis"); }
     if (taskType === "writing" || taskType === "research") { score += 1; reasons.push("substantive writing or research"); }
-    if (taskType === "analysis" && word(lower, "proof|prove|bevisa|bevis|derive|härled|optimi[sz]e|optimera|step by step|steg för steg")) { score += 1; reasons.push("multi-step reasoning"); }
+    if (taskType === "analysis" && (word(lower, "proof|prove|bevisa|bevis|derive|härled|optimi[sz]e|optimera|step by step|steg för steg") || stem(lower, "härled|derive|deriv|bevis|prove|proof|visa att|show that"))) { score += 1; reasons.push("multi-step reasoning"); }
     if (taskType === "code") {
       score += 1;
       reasons.push("code change");
@@ -185,12 +223,51 @@ export function assessTask(task: RoutingTask): RouteAssessment {
     if (task.panel) { score += 2; reasons.push("independent panel review"); }
     if (task.discovery) { score += 1; reasons.push("repository or domain discovery"); }
     if (task.requiredAbilities?.includes("vision") || task.attachments?.some((a) => a === "image" || a === "pdf")) { score += 1; reasons.push("attached visual or document context"); }
+    // General signs of how much thinking the request asks for, in any subject (see the patterns above).
+    const ask = task.message ?? text;
+    const technical = within(ask, TECHNICAL_STEMS) || NOTATION.test(ask);
+    const reasoning = stem(ask, REASONING_STEMS);
+    if (reasoning && technical && !reasons.includes("multi-step reasoning")) { score += 1; reasons.push("multi-step reasoning"); }
+    else if (technical && taskType !== "analysis") { score += 1; reasons.push("technical subject"); }
+    if (THOROUGH.test(ask)) { score += 1; reasons.push("a complete, step-by-step answer asked for"); }
+    if (parts(ask) >= 3) { score += 1; reasons.push("several questions or instructions"); }
     // Prompt size alone does not raise model strength.
   }
   const retryLevel = Math.max(0, Math.min(3, Math.floor(task.retryLevel ?? 0)));
   if (retryLevel) { score += retryLevel; reasons.push(retryLevel === 1 ? "the last attempt did not hold up" : `${retryLevel} attempts did not hold up`); }
   const need: RoutingNeed = score <= 0 ? "light" : score >= 2 ? "strong" : "standard";
-  return { need, taskType, score, requiredQuality: qualityForScore(score), reasons };
+  return { need, taskType, score, requiredQuality: qualityForScore(score), reasons, certainty: certaintyOf(task, score, reasons), complexity: complexityOf(score) };
+}
+
+// Sentences, questions and instructions in a request.
+const parts = (text: string) => text.split(/[.?!;]+(?:\s|$)|\n+/).filter((part) => part.trim().split(/\s+/).length >= 3).length;
+const complexityOf = (score: number) => Math.max(1, Math.min(5, Math.round(score) + 1));
+
+// Clear: small talk, a short message with no sign of work, or three independent signs of hard work. Anything
+// else is uncertain: the words alone do not settle it, and a cheap model may be asked (adviseAssessment).
+function certaintyOf(task: RoutingTask, score: number, reasons: string[]): "clear" | "uncertain" {
+  if (task.explicitNeed || task.surface !== "chat") return "clear";
+  const ask = (task.message ?? task.text ?? "").trim();
+  if (!ask || SMALL_TALK.test(ask)) return "clear";
+  if (score >= 3 && reasons.length >= 3) return "clear";
+  const words = ask.split(/\s+/).length;
+  if (score <= 0 && words <= 8) return "clear";
+  return "uncertain";
+}
+
+// Hybrid assessment: the rules settle clear cases; for an uncertain one a cheap model rates the complexity (1-5) and
+// the rating sets the quality needed. It may raise the need as far as it judges, and lower it by at most one step
+// below the rules (so one doubtful sign does not buy a dearer model, but the rules are never ignored outright).
+// No advice (no advisor, an error, a timeout): the rules alone.
+export function adviseAssessment(rules: RouteAssessment, advice: ComplexityAdvice | null): RouteAssessment {
+  if (!advice || !Number.isFinite(advice.level)) return { ...rules, advice: null };
+  const level = Math.max(1, Math.min(5, Math.round(advice.level)));
+  // 1 → 0, 2 → 0.5, 3 → 1.5, 4 → 2.5, 5 → 3 (quality 2.5, 2.9, 3.7, 4.5, 4.6).
+  const advised = [0, 0.5, 1.5, 2.5, 3][level - 1]!;
+  const score = Math.max(advised, rules.score - 1);
+  const need: RoutingNeed = score <= 0 ? "light" : score >= 2 ? "strong" : "standard";
+  const judged = `judged ${["trivial", "simple", "moderate", "hard", "very hard"][level - 1]} by a quick check`;
+  return { ...rules, score, need, requiredQuality: qualityForScore(score), reasons: [...rules.reasons, judged], complexity: level, advice: { ...advice, level } };
 }
 
 // ---- Reasoning levels ------------------------------------------------------------------------------------------
@@ -363,6 +440,8 @@ export class RoutingTelemetry {
 }
 
 export interface ChooseOptions {
+  // An assessment made already (adviseAssessment); otherwise the task is assessed by the rules.
+  assessment?: RouteAssessment;
   // The most the call may cost (micro-dollars); a choice estimated above it is left out.
   budgetMicros?: number | null;
   avoid?: string[];
@@ -378,7 +457,7 @@ export class IntelligentRouter {
 
   // Every option with its expected quality and cost, best first (for choose and for a report).
   rank(task: RoutingTask, candidates: RoutingCandidate[], options: ChooseOptions = {}): (RoutingChoice & { rank: number })[] {
-    const assessment = assessTask(task);
+    const assessment = options.assessment ?? assessTask(task);
     const avoid = new Set(options.avoid ?? []);
     const required = new Set([...(task.requiredAbilities ?? []), ...(options.requiredAbilities ?? [])]);
     const minAt = options.minEffort ? EFFORT_ORDER.indexOf(options.minEffort) : -1;

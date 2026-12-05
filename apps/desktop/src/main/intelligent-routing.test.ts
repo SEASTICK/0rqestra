@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { assessTask, explainChoice, IntelligentRouter, RoutingTelemetry, type RoutingCandidate } from "./intelligent-routing.js";
+import { adviseAssessment, assessTask, explainChoice, IntelligentRouter, RoutingTelemetry, type RoutingCandidate } from "./intelligent-routing.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -136,5 +136,71 @@ describe("shared intelligent router", () => {
     const file = path.join(dir, "routing.json");
     fs.writeFileSync(file, JSON.stringify({ version: 1, entries: [{ provider: "p", model: "m", taskType: "chat", need: "light", calls: 4, passed: 2, failed: 2, qualityRejected: 2, retryCount: 0, costMicros: 0, costSamples: 0, elapsedMs: 0, elapsedSamples: 0, updatedAt: 1 }] }));
     expect(new RoutingTelemetry(file).profile("p", "m", "chat")).toMatchObject({ samples: 4, passRate: 0.5, verifiedSamples: 0, verifiedPassRate: null });
+  });
+});
+
+describe("complexity assessment in any language and subject", () => {
+  const chat = (text: string) => assessTask({ surface: "chat", text, message: text });
+
+  it("reads Swedish compounds and inflections as well as the same request in English", () => {
+    const sv = chat("Härled Eulers knäckningsformel från differentialekvationen för en balk. Förklara varje steg och samtliga variabler.");
+    const en = chat("Derive the Euler buckling load from the beam differential equation. Explain every step and all variables.");
+    for (const a of [sv, en]) {
+      expect(a.taskType).toBe("analysis");
+      expect(a.need).toBe("strong");
+      expect(a.certainty).toBe("clear");
+      expect(a.reasons).toContain("a complete, step-by-step answer asked for");
+    }
+    expect(sv.score).toBe(en.score);
+  });
+
+  it("finds the kind of reasoning, not named topics: another subject scores the same way", () => {
+    const other = chat("Beräkna tröghetsmomentet för ett rektangulärt tvärsnitt med bredd b och höjd h och förklara varje steg.");
+    expect(other.need).toBe("strong");
+    expect(chat("Vilken sannolikhetsfördelning beskriver antalet kunder per minut?").taskType).toBe("analysis");
+  });
+
+  it("keeps small talk and simple questions light, and sure of it", () => {
+    for (const text of ["Hej.", "Tack så mycket!", "Vad är huvudstaden i Australien?", "Ge mig ett recept på pannkakor."]) {
+      expect(chat(text)).toMatchObject({ need: "light", certainty: "clear", complexity: 1 });
+    }
+    // A percentage is light work for a small model: one word for calculating does not count twice.
+    expect(chat("Beräkna hur mycket 17 % av 2 340 kr är.").need).not.toBe("strong");
+  });
+
+  it("is unsure where the words do not settle it, so a quick check may judge", () => {
+    expect(chat("Hur fungerar en hashtabell och vad är tidskomplexiteten för uppslag?").certainty).toBe("uncertain");
+    expect(chat("Lös ekvationen x^2 - 5x + 6 = 0.").certainty).toBe("uncertain");
+  });
+
+  it("only the message itself counts, not earlier turns given for context", () => {
+    const a = assessTask({ surface: "chat", text: "Härled formeln steg för steg.\nTack!", message: "Tack!" });
+    expect(a.certainty).toBe("clear");
+    expect(a.reasons).not.toContain("a complete, step-by-step answer asked for");
+  });
+
+  it("uses a quick check's rating for an uncertain task: up as far as it judges, down at most one step", () => {
+    const rules = chat("Hur fungerar en hashtabell och vad är tidskomplexiteten för uppslag?");
+    const hard = adviseAssessment(rules, { level: 4, why: "algorithm analysis", model: "claude-haiku-5-5", costMicros: 40 });
+    expect(hard).toMatchObject({ need: "strong", complexity: 4, advice: { level: 4, why: "algorithm analysis" } });
+    expect(hard.reasons.at(-1)).toBe("judged hard by a quick check");
+    const quadratic = chat("Lös ekvationen x^2 - 5x + 6 = 0.");
+    const easy = adviseAssessment(quadratic, { level: 2, why: "a standard quadratic" });
+    expect(easy.score).toBe(quadratic.score - 1);
+    expect(easy.need).toBe("standard");
+    // No advice: the rules alone.
+    expect(adviseAssessment(rules, null)).toMatchObject({ score: rules.score, need: rules.need, advice: null });
+  });
+
+  it("chooses with an assessment made already", () => {
+    const router = new IntelligentRouter();
+    const candidates: RoutingCandidate[] = [
+      { provider: "p", model: "small", tier: "light", inputPrice: 1, outputPrice: 5 },
+      { provider: "p", model: "large", tier: "strong", inputPrice: 3, outputPrice: 15 },
+    ];
+    const task = { surface: "chat" as const, text: "Hur fungerar en hashtabell?", message: "Hur fungerar en hashtabell?" };
+    expect(router.choose(task, candidates)?.model).toBe("small");
+    const advised = adviseAssessment(assessTask(task), { level: 5, why: "very hard" });
+    expect(router.choose(task, candidates, { assessment: advised })?.model).toBe("large");
   });
 });

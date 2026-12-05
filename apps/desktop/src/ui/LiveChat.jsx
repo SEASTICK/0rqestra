@@ -7,7 +7,7 @@ import { Markdown, MarkdownImages } from './Markdown.jsx';
 import { OpenAs, looksLikeDocument } from './OpenAs.jsx';
 import { stripNotes } from './markdown.mjs';
 import { changesLabel, liveLabel, splitSteps, stepImages, stepsLabel } from './work-steps.mjs';
-import { parseRemember, quotaNotice, withoutQuotaError } from './live-chat.mjs';
+import { parseRemember, quotaNotice, routeInfo, withoutQuotaError } from './live-chat.mjs';
 import { answersFor, parsePlan, parsePlanRequest, parseQuestion, readyProviders, usageLine, visibleText } from './live-chat.mjs';
 
 // Who answers, as a menu like the model menus of Claude and ChatGPT: Auto or one tool, then the level
@@ -176,6 +176,9 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
   const questions = question ? asked.questions : [];
   const plan = m.readOnly ? null : planned.plan;
   const brief = m.readOnly ? null : requested.brief;
+  // "Orqestra AI" under the reply opens how its model was chosen and what it cost (routeInfo).
+  const [showRoute, setShowRoute] = useState(false);
+  const route = m.status !== 'streaming' ? routeInfo(m) : [];
   return (
     <MarkdownImages.Provider value={projectId ? { projectId, base: '' } : null}>
     <div className={`message message-manager message-live message-${m.status}`}>
@@ -204,14 +207,15 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
       {question && m.answered && <div className="question-answered-list">{(m.answered.items || [{ question: question.question, answer: m.answered.kind === 'skip' ? 'Skipped — the Manager decides' : m.answered.label }]).map((item, i) => <div key={i} className="question-answered"><span>{item.question}</span><strong>{item.answer}</strong></div>)}</div>}
       {remembered.facts.length > 0 && <div className="memory-saved" title={remembered.facts.join('\n')}><Icon name="spark" size={13}/> Remembered</div>}
       {direct && m.status === 'done' && onContinueTeam && <button type="button" className="continue-team" onClick={onContinueTeam} title="The team writes the result from the files in the project folder, and every connected AI reviews it until all approve">Continue with the team</button>}
-      {m.status !== 'streaming' && <MessageActions text={body} usage={[who, label, usage].filter(Boolean).join(' · ')} label={m.providerName || ''} onRetry={quota ? null : onRetry} onShare={onShare} Icon={Icon} notify={notify} document={projectId && m.status === 'done' && looksLikeDocument(body) ? { projectId, text: body } : null} />}
+      {m.status !== 'streaming' && <MessageActions text={body} usage={[who, label, usage].filter(Boolean).join(' · ')} label={m.providerName || ''} onRetry={quota ? null : onRetry} onShare={onShare} Icon={Icon} notify={notify} document={projectId && m.status === 'done' && looksLikeDocument(body) ? { projectId, text: body } : null} details={route.length ? { open: showRoute, toggle: () => setShowRoute((v) => !v) } : null} />}
+      {showRoute && route.length > 0 && <dl className="route-info" aria-label="How this reply was made">{route.map((row) => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}</dl>}
     </div>
     </MarkdownImages.Provider>
   );
 }
 
 // Under a reply, like Claude and ChatGPT: copy the answer, try it again, and who answered with which model.
-export function MessageActions({ text, usage, label, onRetry, Icon, onEdit, onShare, document: doc = null, notify }) {
+export function MessageActions({ text, usage, label, onRetry, Icon, onEdit, onShare, document: doc = null, notify, details = null }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     const done = () => { setCopied(true); setTimeout(() => setCopied(false), 1500); };
@@ -225,7 +229,9 @@ export function MessageActions({ text, usage, label, onRetry, Icon, onEdit, onSh
     {onRetry && <button type="button" className="action-button" title="Retry: ask again for a new answer" aria-label="Retry" onClick={onRetry}><Icon name="retry" size={15} /></button>}
     {onShare && <button type="button" className="action-button" title="Share with the team: post this answer in the team chat as a Manager summary" aria-label="Share with team" onClick={onShare}><Icon name="link" size={15} /></button>}
     {doc && <OpenAs source={doc} notify={notify} compact />}
-    {label && <span className="message-who" title={usage || undefined}>{label}</span>}
+    {label && (details
+      ? <button type="button" className="message-who message-who-button" aria-expanded={details.open} title="How this reply was made: model, complexity, cost and time" onClick={details.toggle}>{label}</button>
+      : <span className="message-who" title={usage || undefined}>{label}</span>)}
   </div>;
 }
 

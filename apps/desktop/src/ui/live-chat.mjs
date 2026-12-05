@@ -38,7 +38,8 @@ export function saveTarget(storage, target) {
 
 // What will actually answer: the chosen tool if it is ready, with the chosen model if it still
 // exists (otherwise the tool's default), and the chosen effort only if that model supports it.
-export const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', kimi: 'Kimi' };
+// conn_orqestraai is Orqestra AI, paid from the person's Orqestra credits: never "Own AI connection".
+export const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', kimi: 'Kimi', conn_orqestraai: 'Orqestra AI' };
 
 export function effectiveTarget(target, statuses) {
   const ready = readyProviders(statuses);
@@ -159,7 +160,9 @@ export function applyChatEvent(message, event) {
     // Auto chose the chatbot and level for this message.
     case 'routed': return { ...message, ...(event.restart ? { text: '', status: 'streaming', error: null, reason: null } : {}), routed: true, provider: event.provider, providerName: TOOL_NAMES[event.provider] || event.provider, model: event.restart ? event.model || null : event.model || message.model, routedReason: event.reason || null };
     case 'delta': return { ...message, text: message.text + event.text };
-    case 'completed': return { ...message, text: event.text || message.text, status: 'done', usage: event.usage || null, limits: event.limits || [] };
+    // How Auto chose the model, shown behind "Orqestra AI" under the reply (routeInfo).
+    case 'route': return { ...message, route: event.route && typeof event.route === 'object' ? event.route : null };
+    case 'completed': return { ...message, text: event.text || message.text, status: 'done', usage: event.usage || null, limits: event.limits || [], ...(Number.isFinite(event.elapsedMs) && event.elapsedMs >= 0 ? { elapsedMs: event.elapsedMs } : {}) };
     case 'cancelled': return { ...message, text: event.text || message.text, status: 'stopped' };
     case 'failed': return { ...message, text: event.text || message.text, status: 'failed', error: event.message, reason: event.reason, resetsAt: Number.isFinite(event.resetsAt) && event.resetsAt > 0 ? event.resetsAt : null };
     default: return message;
@@ -200,6 +203,39 @@ export function usageLine(message) {
   if (u && (u.inputTokens || u.outputTokens)) parts.push(`${u.inputTokens ?? 0} in · ${u.outputTokens ?? 0} out tokens`);
   for (const limit of message.limits || []) parts.push(`${limit.label} ${Math.round(limit.usedPercent)}% used`);
   return parts.join(' · ');
+}
+
+// Behind "Orqestra AI" under a reply: how the model was chosen and what the reply cost. Only what was reported is
+// shown; a value that is not known is left out, never guessed.
+const COMPLEXITY_WORDS = ['Trivial', 'Simple', 'Moderate', 'Hard', 'Very hard'];
+function usd(micros) {
+  const value = micros / 1_000_000;
+  if (value >= 1) return `$${value.toFixed(2)}`;
+  if (value >= 0.01) return `$${value.toFixed(4)}`;
+  return `$${Number(value.toPrecision(2))}`;
+}
+export function routeInfo(message) {
+  const route = message?.route;
+  if (!route || typeof route !== 'object') return [];
+  const rows = [];
+  const add = (label, value) => { if (value) rows.push({ label, value }); };
+  add('Model', String(route.modelName || route.model || ''));
+  add('Reasoning level', route.effort ? String(route.effort) : 'Not used by this model');
+  const level = Number(route.complexity);
+  if (Number.isFinite(level) && level >= 1 && level <= 5) add('Estimated complexity', `${Math.round(level)}/5 · ${COMPLEXITY_WORDS[Math.round(level) - 1]}`);
+  const check = route.check && Number.isFinite(Number(route.check.level)) ? route.check : null;
+  add('Why this model', [String(route.why || ''), check ? `A quick check rated the task ${Math.round(check.level)}/5${check.why ? `: ${check.why}` : ''}.` : ''].filter(Boolean).join(' '));
+  const u = message.usage;
+  if (u && Number.isFinite(u.chargedMicros)) {
+    const checkCost = check && Number.isFinite(check.costMicros) ? check.costMicros : 0;
+    add('Actual cost', `${usd(u.chargedMicros)}${checkCost ? ` (the quick check ${usd(checkCost)})` : ''}`);
+  } else if (message.status === 'done') add('Actual cost', 'Not reported');
+  if (u && (Number.isFinite(u.inputTokens) || Number.isFinite(u.outputTokens))) {
+    const n = (v) => (v || 0).toLocaleString('en-US');
+    add('Tokens', `${n((u.inputTokens || 0) + (u.outputTokens || 0))} (${n(u.inputTokens)} in, ${n(u.outputTokens)} out${u.cachedInputTokens ? `, ${n(u.cachedInputTokens)} cached` : ''})`);
+  }
+  if (Number.isFinite(message.elapsedMs)) add('Response time', `${(message.elapsedMs / 1000).toFixed(1)} s`);
+  return rows;
 }
 
 export const FAILURE_HELP = {
