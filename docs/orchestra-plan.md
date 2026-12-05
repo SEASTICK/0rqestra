@@ -204,6 +204,9 @@ Fenced blocks in the answer:
 
 ## 3. The orchestra view (built)
 
+Next: the Row view becomes the project's living tree (people, Orqestra, AI families, growing branches and products).
+The plan and its phases are in [project-view-plan.md](project-view-plan.md).
+
 The orchestra is the default view of the project panel on the right: the same panel as before, not a new workspace.
 A segmented control switches between three views of the same data, and the choice is remembered
 (`orqestra-panel-view`):
