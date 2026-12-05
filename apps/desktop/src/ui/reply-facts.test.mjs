@@ -71,6 +71,11 @@ describe('a chat reply', () => {
     expect(f.about.map((r) => r.label)).not.toContain('Why this model');
   });
 
+  it('when a cheaper model answered a simple step, it says why that model answered and that the Lead stays', () => {
+    const f = chatFacts({ kind: 'assistant', status: 'done', route: { ...route, why: 'The cheapest model that is enough for this question.', lead: { change: 'kept', answeredBy: 'other', why: 'Claude Sonnet 5.5 stays Lead: this step is simple enough for a cheaper model, so leadership does not move.' } }, calls: [call()] });
+    expect(f.about.map((r) => r.label)).toEqual(expect.arrayContaining(['Why this model', 'Lead']));
+  });
+
   it('an older reply without calls uses what the message says, and never invents a cost', () => {
     const f = chatFacts({ kind: 'assistant', status: 'done', provider: 'conn_x', providerName: 'My API', model: 'mistral-large', usage: { inputTokens: 10, outputTokens: 5 } });
     expect(f.label).toEqual({ text: 'Mistral Large', vendor: 'mistral', multi: false });

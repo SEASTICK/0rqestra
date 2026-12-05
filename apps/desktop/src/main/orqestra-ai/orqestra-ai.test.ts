@@ -149,7 +149,7 @@ describe("Orqestra AI chat", () => {
   it("turns the gateway's refusals into plain words", async () => {
     const cases: [number, string, string, string][] = [
       [402, "no_credits", "usage_limit", "used up"],
-      [402, "budget", "usage_limit", "Raise it in AI & Billing"],
+      [402, "budget", "usage_limit", "not enough for this request. Raise the budget in AI & Billing"],
       [429, "rate_limited", "usage_limit", "Wait a moment"],
       [403, "unconfirmed", "not_signed_in", "Confirm your email"],
       [503, "service_cap", "usage_limit", "It is not your plan"],

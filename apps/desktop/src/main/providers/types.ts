@@ -162,7 +162,7 @@ export interface RouteDetails {
   // The quick check, when the rules were unsure and a cheap model judged the task.
   check: { level: number; why: string; model: string | null; costMicros: number | null; effort?: string | null; inputTokens?: number | null; outputTokens?: number | null; elapsedMs?: number | null } | null;
   // In a team project with an Auto Manager: which model leads now, and whether it took over from another.
-  lead?: { change: "chosen" | "kept" | "handover"; lead: { provider: string; model: string; effort: string | null; taskType: string; since: number }; from: { provider: string; model: string; modelName: string } | null; why: string };
+  lead?: { change: "chosen" | "kept" | "handover"; lead: { provider: string; model: string; effort: string | null; taskType: string; since: number }; from: { provider: string; model: string; modelName: string } | null; why: string; answeredBy?: "lead" | "other" };
 }
 
 // One model call behind a reply, as it really happened. purpose: "answer" wrote the reply, "detail" answered again with

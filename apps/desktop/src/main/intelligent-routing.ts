@@ -199,8 +199,17 @@ function taskTypeOf(text: string): RoutingTaskType {
 // Quality needed for a task's score: 0 (a quick question) needs 2.5, each point 0.8 more, at most 4.6.
 const qualityForScore = (score: number) => Math.min(4.6, 2.5 + 0.8 * Math.max(0, score));
 
+// A message that leans on the conversation ("continue", "do the same for B", "why?") is judged with it; a message that
+// stands on its own ("What is 7 · 8?") is judged by itself, so a quick question after hard work stays quick.
+const LEANS_ON_CONTEXT = /\b(fortsätt|fortsatt|gör det|gör samma|samma sak|samma för|igen|ovan|ovanför|tidigare|förra|föregående|det där|detta|den här|det här|dessa|nästa steg|varför|hur då|och sen|sen då|continue|go on|do it|same for|the same|again|above|previous|earlier|that one|this one|these|those|next step|why|how so|and then)\b/i;
+export function leansOnContext(message: string): boolean {
+  const words = message.trim().split(/\s+/).filter(Boolean);
+  return words.length <= 2 || LEANS_ON_CONTEXT.test(message);
+}
+
 export function assessTask(task: RoutingTask): RouteAssessment {
-  const text = task.text ?? "";
+  const alone = task.message !== undefined && task.message.trim() !== "" && !leansOnContext(task.message);
+  const text = alone ? task.message! : task.text ?? "";
   const lower = text.toLowerCase();
   const taskType = taskTypeOf(text);
   const reasons: string[] = [];

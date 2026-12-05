@@ -49,7 +49,9 @@ const PROBLEMS: Record<AIState, string> = {
 // What the person sees when the gateway refuses, by its error code (supabase/functions/ai-gateway/core.ts).
 const REFUSALS: Record<string, { reason: FailureReason; message: string }> = {
   no_credits: { reason: "usage_limit", message: "Your Orqestra AI for this month is used up. It fills up again next month." },
-  budget: { reason: "usage_limit", message: "Your own monthly AI budget is reached. Raise it in AI & Billing." },
+  // The gateway holds the most a request could cost before it starts: what is left of the budget may be enough for a
+  // short question but not for a long one.
+  budget: { reason: "usage_limit", message: "What is left of your own monthly AI budget is not enough for this request. Raise the budget in AI & Billing, or ask something shorter." },
   project_budget: { reason: "usage_limit", message: "This project's shared AI budget is used up for this month. The team owner can raise it." },
   rate_limited: { reason: "usage_limit", message: "Too many requests in a minute. Wait a moment and try again." },
   too_many_open: { reason: "usage_limit", message: "Too many requests at the same time for your plan. Wait for one to finish." },

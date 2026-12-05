@@ -179,11 +179,13 @@ export function quotaNotice(message) {
   if (message.status !== 'failed' || message.reason !== 'usage_limit') return null;
   const error = String(message.error || '').trim();
   const window = /\b(\d+)[ -](hour|day|week)\b/i.exec(error);
-  const title = window ? `${window[1]}-${window[2].toLowerCase()} limit reached` : 'Usage limit reached';
+  // A budget (the person's own, a project's or a run's) is not a usage limit of the AI: say which, in Orqestra's words.
+  const budget = /\bbudget\b/i.test(error);
+  const title = budget ? 'Budget limit reached' : window ? `${window[1]}-${window[2].toLowerCase()} limit reached` : 'Usage limit reached';
   const resetsAt = Number.isFinite(message.resetsAt) && message.resetsAt > 0 ? message.resetsAt * 1000 : null;
   // Äldre sparade svar har bara leverantörens text, ingen maskinläsbar tid. Visa den utan att gissa en timer.
   const reportedReset = /\bresets?\s+(.+)$/i.exec(error)?.[1]?.trim();
-  const detail = resetsAt
+  const detail = budget ? error : resetsAt
     ? `Resets ${new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(resetsAt)}`
     : reportedReset ? `Resets ${reportedReset}` : `${message.providerName || 'This AI'} has reached its usage limit. You can try another AI.`;
   return { title, detail, resetsAt };
