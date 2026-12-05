@@ -225,6 +225,43 @@ describe("the tool standard", () => {
     expect(errorFor(500, "x").kind).toBe("unreachable");
     await expect(openAIClient({ name: "x", url: "u", headers: async () => ({}), fetch: fakeFetch("{\"error\":{\"code\":\"no_credits\",\"message\":\"none\"}}", 402) }).turn(req)).rejects.toMatchObject({ kind: "budget" });
   });
+  it("keeps Orqestra AI's encrypted reasoning with the answer and hands it back only to Orqestra AI", async () => {
+    const item = { type: "reasoning", id: "rs_1", encrypted_content: "gAAAAB-secret" };
+    const o = new OpenAIStream();
+    o.add({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "list_files", arguments: "{}" } }] } }] });
+    o.add({ choices: [{ delta: { orqestra_reasoning: [item] } }] });
+    o.add({ choices: [{ delta: {}, finish_reason: "tool_calls" }] });
+    expect(o.carry).toEqual([item]);
+    const sent: Record<string, unknown>[] = [];
+    const answer = `data: ${JSON.stringify({ choices: [{ delta: { orqestra_reasoning: [item] } }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: { content: "Klart" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`;
+    const fetch = async (_url: string, init: { body?: string }) => {
+      sent.push(JSON.parse(init.body ?? "{}") as Record<string, unknown>);
+      return { ok: true, status: 200, headers: { get: () => null }, text: async () => answer, body: new Response(answer).body };
+    };
+    const req: TurnRequest = { model: "gpt-6-x", system: "S", messages: [
+      { role: "user", content: "hi" },
+      { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "list_files", arguments: "{}" }], carry: [item] },
+      { role: "tool", toolCallId: "c1", name: "list_files", content: "a" },
+    ], tools: [], reasoning: null, maxTokens: 100, metadata: {}, signal: new AbortController().signal };
+    const gateway = openAIClient({ name: "Orqestra AI", url: "https://gw/chat/completions", headers: async () => ({}), metadata: true, fetch });
+    expect(await gateway.turn(req)).toMatchObject({ text: "Klart", carry: [item] });
+    expect((sent[0]!.messages as Record<string, unknown>[])[2]).toEqual({ role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "list_files", arguments: "{}" } }], orqestra_reasoning: [item] });
+    // A person's own OpenAI-compatible connection never gets it.
+    await openAIClient({ name: "Egen", url: "https://api.example/chat/completions", headers: async () => ({}), fetch }).turn(req);
+    expect(JSON.stringify(sent[1])).not.toContain("orqestra_reasoning");
+  });
+  it("the engine keeps the reasoning on the agent's answer for its next step", async () => {
+    const seen: TurnRequest[] = [];
+    const item = { type: "reasoning", encrypted_content: "gAAAAB-step1" };
+    const client = scripted({ lead: [
+      () => ({ ...turn([call("list_files", {})]), carry: [item] }),
+      () => turn([call("finish", { status: "done", summary: "ok" })]),
+    ] }, seen);
+    const engine = new ToolEngine({ folder: dir, goal: "Look", client, models: MODELS, commands: false, browse: false, approve: async () => true, sleep: async () => {} });
+    await engine.run();
+    const second = seen.find((r) => kindOf(r) === "lead" && r.messages.some((m) => m.role === "tool"))!;
+    expect(second.messages.find((m) => m.role === "assistant")).toMatchObject({ carry: [item] });
+  });
   it("keeps a long conversation within reach by removing old tool output first", () => {
     const messages: EngineMessage[] = [{ role: "user", content: "goal" }];
     for (let i = 0; i < 20; i++) messages.push({ role: "assistant", content: "", toolCalls: [{ id: `c${i}`, name: "read_file", arguments: "{}" }] }, { role: "tool", toolCallId: `c${i}`, name: "read_file", content: "x".repeat(50_000) });

@@ -21,8 +21,9 @@ The gateway speaks the OpenAI Chat Completions format, so the app (or any OpenAI
 (`Authorization: Bearer <access token>`):
 
 - `GET …/models`: the models offered (only those with a rate and an AI-company key). Each has
-  `orqestra: { tools, vision, pdf, reasoning, input_per_million, output_per_million }`, what it can do and what it
-  costs the person in USD, so the app's router can choose a model per task.
+  `orqestra: { tools, vision, pdf, reasoning, efforts?, api, input_per_million, output_per_million }`, what it can do
+  and what it costs the person in USD, so the app's router can choose a model per task. `api` is the AI company's
+  API the gateway uses for it (`messages`, `chat` or `responses`), and `efforts` the reasoning levels it takes.
 - `POST …/chat/completions`: `{ model, messages, tools?, tool_choice?, reasoning_effort?, max_completion_tokens? |
   max_tokens?, stream?, metadata?: { project_id, agent, task } }`.
   - System and developer messages become the system text.
@@ -31,7 +32,10 @@ The gateway speaks the OpenAI Chat Completions format, so the app (or any OpenAI
     the app sees the same format for both companies. A model whose rate says `"tools": false` is refused.
   - **Pictures and PDFs** inline only: `image_url` with a `data:` URL (PNG, JPEG, GIF, WebP) and `file` with a PDF
     `data:` URL, at most 20 per request and 20 MB each. The gateway never fetches a link.
-  - `reasoning_effort` (low, medium, high) is passed on only to a model whose rate says `"reasoning": true`.
+  - `reasoning_effort` is passed on only to a model whose rate says `"reasoning": true`, and only a level it takes:
+    low, medium and high, and for a Responses model the levels in its rate's `efforts` (by default none, low,
+    medium, high and xhigh; GPT-6.2 Sol takes low to max, not none). Another level is left out, and the model uses
+    its own default.
   - `metadata.agent` and `metadata.task` are recorded with the usage (cost per agent and per task).
   - With `"stream": true` the answer comes back as `chat.completion.chunk` events as the AI company writes it (text in
     `delta.content`, tool calls in `delta.tool_calls`); the last chunk carries `usage` and
@@ -67,6 +71,37 @@ Orqestra AI is part of the customer app only (flavor `commercial`); Orqestra Dev
 - Until Philip deploys the gateway and sets `GATEWAY_ENABLED=true`, it shows "Not on yet" and is never called for a
   chat. A gateway that is not deployed answers 404 from Supabase, which the app treats the same way.
 
+## The Responses API (GPT-6)
+
+An OpenAI model whose rate says `"api":"responses"` goes through OpenAI's Responses API (`/v1/responses`) instead of
+Chat Completions. The app does not notice: it still talks Chat Completions to the gateway, and the gateway
+translates. Every other model, and Anthropic's Messages API, works as before.
+
+- Text, pictures and PDFs become `input_text`, `input_image` and `input_file`; the system text becomes
+  `instructions`. Tools are sent flat (`{type:"function", name, parameters}`); calls and results become
+  `function_call` and `function_call_output`, streamed or not.
+- **Nothing is stored at OpenAI** (`store: false`). OpenAI returns the model's reasoning encrypted
+  (`include: ["reasoning.encrypted_content"]`); the gateway passes it to the app as `orqestra_reasoning` on the answer
+  (a delta in the chunk just before the last one, or on the message when not streamed). The app keeps it on that
+  answer and hands it back with it, so the model can keep reasoning between tool calls. Orqestra cannot read it.
+  The gateway checks it (form, at most 256 items and 4 MB) and passes it on only to a Responses model; the app sends
+  it only to Orqestra AI, never to a person's own connection.
+- **Cost** comes from the Responses usage: `input_tokens` includes cached tokens and tokens written to the cache,
+  which are priced at `cache_read` and `cache_write`; `output_tokens` includes the hidden reasoning. Above 272K input
+  tokens, the rate's `long` prices apply to the whole request. Reasoning handed back counts toward the hold.
+- **Stopped by the person**: OpenAI sends no usage then, and the reasoning is hidden. The output is estimated as the
+  most of what was written and 200 reasoning tokens a second while it ran, never more than the token limit, and the
+  row is marked estimated.
+- `safety_identifier` is a one-way hash of the person (never their account id) and `prompt_cache_key` is the run, so
+  requests of one run share OpenAI's cache.
+- An answer cut off by the token limit ends with `length`; a `response.failed` is `unknown` and not charged.
+
+`"listed": false` on a rate keeps the model out of `GET /models`, so the app's router does not choose it, while the
+gateway still answers a request that names it (for testing a model before the router is ready for it).
+
+A rate for a GPT-6 model, from OpenAI's price list (USD per million tokens):
+`"gpt-6.2-sol":{"provider":"openai","api":"responses","reasoning":true,"efforts":["low","medium","high","xhigh","max"],"input":2,"output":10,"cache_read":0.1,"cache_write":2.5,"long":{"above":272000,"input":4,"output":15,"cache_read":0.2,"cache_write":5}}`.
+
 ## One request
 
 1. The function checks the sign-in and the request, and refuses a model without a rate.
@@ -74,7 +109,8 @@ Orqestra AI is part of the customer app only (flavor `commercial`); Orqestra Dev
    dearest input price (a cache write), plus the full answer. Each hold has its own id (`gateway_holds`). The checks,
    in order: confirmed email, requests in the last minute, open requests, credits, the person's own budget, then
    Orqestra's own monthly caps. A refusal comes before anything is sent.
-3. It streams the request from Anthropic (Messages API) or OpenAI (Chat Completions) with Orqestra's key.
+3. It streams the request from Anthropic (Messages API) or OpenAI (Chat Completions, or the Responses API for a rate
+   with `"api":"responses"`) with Orqestra's key.
 4. It **settles** that hold, once (`gateway_settle`), with one of these outcomes:
    - `ok`: the real cost from the AI company's token counts. **The cost is recorded as it is, also when it is more
      than was held** (the row is then listed for follow-up as `over_hold`); the person is never charged more than was
