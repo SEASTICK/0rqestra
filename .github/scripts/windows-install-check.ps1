@@ -164,8 +164,8 @@ $folders = Run-Both "Fresh install"
 $comData = @($folders | Where-Object { $_ -ne $devData })
 Check ($comData.Count -ge 1) "The customer app has its own data folder ($($comData -join ', '))"
 $shortcuts = @(Shortcuts)
-$devPattern = $dev.Folder.TrimEnd([char]92) + "*"
-$comPattern = $com.Folder.TrimEnd([char]92) + "*"
+$devPattern = $dev.Folder.TrimEnd([char]92) + "\*"
+$comPattern = $com.Folder.TrimEnd([char]92) + "\*"
 $devLinks = @($shortcuts | Where-Object { $_.Target -like $devPattern }).Count
 $comLinks = @($shortcuts | Where-Object { $_.Target -like $comPattern }).Count
 Check ($devLinks -ge 1 -and $comLinks -ge 1) "Each app has its own shortcut, pointing to its own program"
@@ -189,8 +189,8 @@ Describe "4. The customer app updated"
 $null = Run-Both "After the customer app's update"
 
 # Shortcuts after both updates: each points to its own program, and none is left behind under an old name.
-$devPattern = $dev.Folder.TrimEnd([char]92) + "*"
-$comPattern = $com.Folder.TrimEnd([char]92) + "*"
+$devPattern = $dev.Folder.TrimEnd([char]92) + "\*"
+$comPattern = $com.Folder.TrimEnd([char]92) + "\*"
 $all = @(Shortcuts)
 $devLinks = @($all | Where-Object { $_.Target -like $devPattern })
 $comLinks = @($all | Where-Object { $_.Target -like $comPattern })
