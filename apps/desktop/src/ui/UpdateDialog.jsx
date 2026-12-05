@@ -81,14 +81,15 @@ export function UpdateDialog({ updates, Icon }) {
   let title = 'Updates';
   let body = '';
   if (notice) {
-    title = notice.kind === 'error' ? 'Update not installed' : 'Updates';
+    // A check that failed before any new version was found is not an update that failed to install.
+    title = notice.kind !== 'error' ? 'Updates' : version ? 'Update not installed' : 'Update check failed';
     body = notice.message;
   } else if (installing) {
     title = `Installing v${version}`;
-    body = 'Your projects are saved. 0rqestra closes, installs the update, and starts again.';
+    body = 'Your projects are saved. The app closes, installs the update, and starts again.';
   } else if (ready && version) {
     title = `A new version is available: v${version}`;
-    body = `You are running v${snapshot.currentVersion}. The update is downloaded and verified. 0rqestra restarts when you install it.`;
+    body = `You are running v${snapshot.currentVersion}. The update is downloaded and verified. The app restarts when you install it.`;
   } else if (status === 'downloading') {
     title = version ? `Downloading v${version}` : 'Downloading the update';
     body = 'The update downloads in the background. You can keep working.';
