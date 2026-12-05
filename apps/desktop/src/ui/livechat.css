@@ -496,6 +496,9 @@
 .agent-panel-body h4{margin:0 0 8px;font-size:11px;letter-spacing:.9px;text-transform:uppercase;color:var(--shell-muted);font-weight:600}
 .agent-answer{display:flex;flex-direction:column;gap:6px;margin-top:8px}
 .agent-text{margin:0;font-size:13px;line-height:1.55;color:var(--shell-text);white-space:pre-wrap;overflow-wrap:anywhere}
+.agent-text.md-body{white-space:normal}
+.agent-text.md-body .md>:first-child{margin-top:0}
+.agent-text.md-body .md>:last-child{margin-bottom:0}
 .agent-muted{margin:0;font-size:13px;color:var(--shell-muted)}
 .agent-file{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--shell-line);border-radius:9px;font-size:12.5px;color:var(--shell-muted);background:light-dark(#fafafa, #2c2c2c)}
 .agent-file code{color:var(--shell-text);font-size:12.5px}
@@ -566,8 +569,16 @@
 .md blockquote{margin:0 0 .8em;padding:2px 0 2px 14px;border-left:3px solid var(--shell-line);color:var(--shell-muted)}
 .md hr{border:0;border-top:1px solid var(--shell-line);margin:1.2em 0}
 .md-inline-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;padding:1px 5px;border-radius:5px;background:light-dark(#f0efeb, #353535);color:light-dark(#9a3b26, #f0a58c)}
-.md-math{font-family:"Cambria Math","STIX Two Math","Times New Roman",serif;font-style:italic}
-.md-math-block{font-family:"Cambria Math","STIX Two Math","Times New Roman",serif;font-style:italic;text-align:center;margin:.6em 0 1em;white-space:pre-wrap}
+/* Math drawn by KaTeX (math.mjs). It takes the text color, so it follows the light and dark themes. A wide equation
+   scrolls on its own instead of widening the reply. */
+.md-math.md-katex .katex{font-size:1.08em}
+.md-math-block{display:block;text-align:center;margin:.6em 0 1em;max-width:100%;overflow-x:auto;overflow-y:hidden;padding:.1em 0}
+.md-math-block.md-katex .katex-display{margin:0}
+.md-math-block.md-katex .katex{font-size:1.12em}
+.md-math-pending{opacity:.55}
+/* What KaTeX could not draw, as readable text. */
+.md-math-text{font-family:"Cambria Math","STIX Two Math","Times New Roman",serif;font-style:italic}
+.md-math-block.md-math-text{white-space:pre-wrap}
 .md-link{color:light-dark(#2f5bd3, #8fb0ff);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
 .md-code{margin:.4em 0 1em;border:1px solid var(--shell-line);border-radius:10px;overflow:hidden;background:light-dark(#f7f6f3, #1f1f1f)}
 .md-code-head{display:flex;align-items:center;justify-content:space-between;padding:6px 10px 6px 14px;font-size:12px;color:var(--shell-muted);border-bottom:1px solid var(--shell-line);background:light-dark(#efeee9, #272727)}

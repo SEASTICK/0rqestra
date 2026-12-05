@@ -119,7 +119,7 @@ export function registerDocsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
       const result = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options);
       if (result.canceled || !result.filePath) return null;
       const ext = path.extname(result.filePath).toLowerCase();
-      const data = ext === ".pdf" ? await htmlToPdf(markdownToHtml(doc.text, doc.title, images), dir)
+      const data = ext === ".pdf" ? await htmlToPdf(markdownToHtml(doc.text, doc.title, images, "katex"), dir)
         : ext === ".md" ? Buffer.from(cleanMarkdown(doc.text), "utf8")
         : markdownToDocx(doc.text, doc.title, new Date(), images);
       fs.writeFileSync(result.filePath, data);
@@ -127,7 +127,7 @@ export function registerDocsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
       return { kind: "saved", path: result.filePath };
     }
     const file = format === "pdf"
-      ? writeFree(dir, fileNameFor(doc.title, "pdf"), await htmlToPdf(markdownToHtml(doc.text, doc.title, images), dir))
+      ? writeFree(dir, fileNameFor(doc.title, "pdf"), await htmlToPdf(markdownToHtml(doc.text, doc.title, images, "katex"), dir))
       : writeFree(dir, fileNameFor(doc.title, "docx"), markdownToDocx(doc.text, doc.title, new Date(), images));
     const problem = await shell.openPath(file);
     if (problem) {

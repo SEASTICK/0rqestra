@@ -282,6 +282,14 @@ describe("the tool standard", () => {
     const second = seen.find((r) => kindOf(r) === "lead" && r.messages.some((m) => m.role === "tool"))!;
     expect(second.messages.find((m) => m.role === "assistant")).toMatchObject({ carry: [item], carryModel: second.model });
   });
+  it("tells every agent to write math in LaTeX, which the app draws", async () => {
+    const { MATH_FORMAT } = await import("../providers/math-format.js");
+    const seen: TurnRequest[] = [];
+    const engine = new ToolEngine({ folder: dir, goal: "Look", client: scripted({}, seen), models: MODELS, commands: false, browse: false, approve: async () => true, sleep: async () => {} });
+    await engine.run();
+    expect(seen.length).toBeGreaterThan(0);
+    for (const r of seen) expect(r.system).toContain(MATH_FORMAT);
+  });
   it("keeps a long conversation within reach by removing old tool output first", () => {
     const messages: EngineMessage[] = [{ role: "user", content: "goal" }];
     for (let i = 0; i < 20; i++) messages.push({ role: "assistant", content: "", toolCalls: [{ id: `c${i}`, name: "read_file", arguments: "{}" }] }, { role: "tool", toolCallId: `c${i}`, name: "read_file", content: "x".repeat(50_000) });

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { MATH_FORMAT } from "./math-format";
 import { claudeUsage } from "./usage";
 import os from "node:os";
 import path from "node:path";
@@ -171,7 +172,8 @@ export function workPrompt(history: ChatTurn[], text: string, memory: string[], 
     "Never write secrets (keys, tokens, passwords) into files.",
     "Write everything the user reads in the user's language (Swedish when they write Swedish), also the short notes while you work. The app shows your steps by itself, so before a group of steps write at most one short, plain sentence about what you do next, like \"Nu kör jag testerna.\" No headings, no lists of plans, no code-like notation in these notes.",
     "To show the user how something looks, save a screenshot as a .png in the folder (for example under screenshots/) and read it with your Read tool: the app shows it in the chat.",
-    "When you write a report or other document, write it as finished text for the reader: no HTML comments (<!-- -->), template markers or notes to yourself; a figure is one line ![Figur 1. What it shows](path), and equations go in $...$.",
+    "When you write a report or other document, write it as finished text for the reader: no HTML comments (<!-- -->), template markers or notes to yourself; a figure is one line ![Figur 1. What it shows](path).",
+    MATH_FORMAT,
     "When you are done, answer in the user's language: a few short lines on what you changed and why, and anything you could not do or check.",
     ...(memory.length ? [`What you remember about this project:\n${memory.map((m) => `- ${m}`).join("\n")}`] : []),
     ...(earlier ? [`The conversation so far:\n${earlier}`] : []),

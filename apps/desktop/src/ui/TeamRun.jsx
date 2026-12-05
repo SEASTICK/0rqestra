@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { ActivityLog, Working } from './Activity.jsx';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, workingNow } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
+import { Markdown } from './Markdown.jsx';
 
 const STATUS_LABEL = {
   waiting: 'Waiting', queued: 'Queued (agent busy)', working: 'Working', waiting_context: 'Waiting for context', reviewing: 'In review', done: 'Done', unverified: 'Done, not reviewed',
@@ -285,7 +286,7 @@ function DirectReply({ run }) {
   const reply = directReply(run);
   if (!reply) return null;
   return <div className="direct-reply"><span className="direct-who">{run.direct.name}</span>
-    {textParts(reply).map((p, i) => p.type === 'text' ? <p key={i}>{p.text}</p> : p.type === 'file' ? <div key={i} className="agent-file"><code>{p.path}</code><span>{p.lines} {p.lines === 1 ? 'line' : 'lines'}</span></div> : null)}
+    {textParts(reply).map((p, i) => p.type === 'text' ? <div key={i} className="md-body"><Markdown text={p.text} /></div> : p.type === 'file' ? <div key={i} className="agent-file"><code>{p.path}</code><span>{p.lines} {p.lines === 1 ? 'line' : 'lines'}</span></div> : null)}
   </div>;
 }
 

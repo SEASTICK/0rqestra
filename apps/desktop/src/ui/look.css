@@ -487,7 +487,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 /* Document products: a page in the tree and in the preview, like a Word document on screen. */
 .product-doc-thumb{background:light-dark(#ececec,#1f1f1f);overflow:hidden;padding:8px 10px 0}
 .doc-thumb-page{background:#fff;color:#222;border-radius:3px 3px 0 0;padding:10px 12px;height:100%;overflow:hidden;font-size:6px;line-height:1.35;box-shadow:0 1px 4px #0002;pointer-events:none}
-.doc-thumb-page .md *{font-size:inherit!important;margin:0 0 3px!important;line-height:1.35!important}
+.doc-thumb-page .md :not(.katex,.katex *){font-size:inherit!important;margin:0 0 3px!important;line-height:1.35!important}
 .doc-thumb-page .md h1,.doc-thumb-page .md h2,.doc-thumb-page .md h3{font-weight:700}
 .doc-thumb-page .md h1{font-size:9px!important}
 .doc-preview .doc-stage{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;background:light-dark(#e9e9e9,#1d1d1d);padding:28px 20px}
