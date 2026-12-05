@@ -611,3 +611,25 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .confirm-dialog .dialog-description p:last-child{margin-bottom:0}
 .confirm-dialog .confirm-danger{background:var(--shell-danger,#b42318);border-color:var(--shell-danger,#b42318);color:#fff}
 .confirm-dialog .confirm-danger:hover{filter:brightness(1.08)}
+/* Who made a reply or run (ReplyFacts.jsx): the model and level with its logo, and the details behind it. */
+.who-label{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.who-label>span:last-child{overflow:hidden;text-overflow:ellipsis}
+.who-logo{flex:none}
+.who-multi{width:12px;height:12px;flex:none;border-radius:50%;background:conic-gradient(#d97757 0 33%,#10a37f 0 66%,#4c8df6 0)}
+.run-who{margin:8px 0 2px}
+.reply-facts{margin:6px 0 2px;padding:12px 14px;border:1px solid var(--shell-line);border-radius:12px;background:var(--shell-card);display:grid;gap:12px;font-size:12px;max-width:600px}
+.reply-facts dl{margin:0;display:grid;gap:5px}
+.reply-facts dl>div{display:grid;grid-template-columns:140px 1fr;gap:10px}
+.reply-facts dt{color:var(--shell-muted)}
+.reply-facts dd{margin:0;color:var(--shell-text);overflow-wrap:anywhere}
+.reply-facts-section h4{margin:0 0 6px;font-size:11px;font-weight:600;letter-spacing:.02em;text-transform:uppercase;color:var(--shell-muted)}
+.reply-facts-section ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.reply-facts-model{display:flex;align-items:center;gap:6px;color:var(--shell-text)}
+.reply-facts-model strong{font-weight:600}
+.reply-facts-effort{padding:1px 7px;border-radius:999px;background:light-dark(#f0f0f0,#333333);color:var(--shell-muted);font-size:11px}
+.reply-facts-task{margin:3px 0 0 20px;color:var(--shell-text)}
+.reply-facts-numbers{margin:2px 0 0 20px;color:var(--shell-muted)}
+.reply-facts-plain{margin:0;color:var(--shell-text)}
+ul.reply-facts-plain{gap:4px}
+.reply-facts-total{padding-top:10px;border-top:1px solid var(--shell-line)}
+@media (max-width:520px){.reply-facts dl>div{grid-template-columns:1fr;gap:2px}}

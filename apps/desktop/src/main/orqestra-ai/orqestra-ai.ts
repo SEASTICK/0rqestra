@@ -308,6 +308,7 @@ export class OrqestraAI {
     const model = pick.id;
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), ADVISOR_TIMEOUT_MS);
+    const startedAt = this.now();
     try {
       const res = await this.fetchImpl(`${gatewayUrl(backend)}/chat/completions`, {
         method: "POST",
@@ -316,14 +317,16 @@ export class OrqestraAI {
         signal: abort.signal,
       });
       if (!res.ok) return null;
-      const json = JSON.parse(await res.text()) as { choices?: { message?: { content?: unknown } }[]; orqestra?: { charged_micros?: unknown } };
+      const json = JSON.parse(await res.text()) as { choices?: { message?: { content?: unknown } }[]; orqestra?: { charged_micros?: unknown }; usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } };
       const content = json.choices?.[0]?.message?.content;
       const advice = typeof content === "string" ? parseAdvice(content) : null;
       const charged = json.orqestra?.charged_micros;
       const costMicros = typeof charged === "number" && Number.isFinite(charged) && charged >= 0 ? charged : null;
+      const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+      const call = { model, costMicros, effort: pick.effort, inputTokens: count(json.usage?.prompt_tokens), outputTokens: count(json.usage?.completion_tokens), elapsedMs: Math.max(0, this.now() - startedAt) };
       // Charged but unusable: no rating, but the cost is still reported.
-      if (!advice) return costMicros ? { level: Number.NaN, why: "", model, costMicros } : null;
-      return { ...advice, model, costMicros };
+      if (!advice) return costMicros ? { level: Number.NaN, why: "", ...call } : null;
+      return { ...advice, ...call };
     } catch {
       return null;
     } finally {

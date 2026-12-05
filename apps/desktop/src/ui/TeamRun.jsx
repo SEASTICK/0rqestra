@@ -1,6 +1,8 @@
 // The Manager's plan, and the team working on it, as cards in the chat.
 import React, { useEffect, useState } from 'react';
 import { ActivityLog, Working } from './Activity.jsx';
+import { runFacts } from './reply-facts.mjs';
+import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, workingNow } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 import { Markdown } from './Markdown.jsx';
@@ -95,6 +97,18 @@ function UsageDetails({ run }) {
 }
 
 const TOOL_NAME = TOOL_NAMES;
+
+// The run's models under its card, like a chat reply: "Orqestra AI · 3 models · 4 agents", which opens who planned,
+// worked and reviewed, from the runner's real calls.
+function RunWho({ run }) {
+  const [open, setOpen] = React.useState(false);
+  const facts = runFacts(run);
+  if (!facts?.label || !facts.sections.length) return null;
+  return <div className="run-who">
+    <button type="button" className="message-who message-who-button" aria-expanded={open} title="Who did this work: models, roles, levels, tokens, cost and time" onClick={() => setOpen((v) => !v)}><WhoLabel label={facts.label}/></button>
+    {open && <ReplyDetails facts={facts} title="Who did this work" />}
+  </div>;
+}
 
 const CHECK_LABEL = { passed: 'Passed', failed: 'Failed', blocked: 'Blocked', not_run: 'Not run' };
 
@@ -262,6 +276,7 @@ export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPre
       {!running && <IntegrationLine integration={run.integration} />}
       {!running && (run.capacity || []).map((c) => <p key={c.kind} className="team-integration check-blocked" role="status"><strong>{c.kind === 'provider' ? 'Provider limit' : c.kind === 'security-review' ? 'Security review' : 'Review capacity'}:</strong> {c.message}</p>)}
       {!running && run.slowCalls > 0 && <p className="team-integration" role="status">{run.slowCalls} request{run.slowCalls === 1 ? ' was' : 's were'} slow to answer (no output for over a minute). See the detailed log for the times.</p>}
+      <RunWho run={run} />
       <div className="run-more"><More label="Activity"><ActivityLog run={run} nameOf={nameOf} /><UsageDetails run={run}/></More>{onDetails && !run.direct && <RunDetails load={onDetails} nameOf={nameOf} />}</div>
 
       {!running && changes?.current > 0 && <p className="team-pending">Changes are ready to apply to your folder.</p>}

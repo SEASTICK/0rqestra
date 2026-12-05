@@ -154,6 +154,9 @@ export function newAssistant(id, target) {
   };
 }
 
+// Every model call behind a reply comes with its last event (reply-facts.mjs builds the label and details from them).
+const withCalls = (message, event) => (Array.isArray(event.calls) ? { ...message, calls: event.calls.slice(0, 20) } : message);
+
 export function applyChatEvent(message, event) {
   switch (event && event.type) {
     case 'started': return { ...message, model: event.model || message.model };
@@ -162,9 +165,9 @@ export function applyChatEvent(message, event) {
     case 'delta': return { ...message, text: message.text + event.text };
     // How Auto chose the model, shown behind "Orqestra AI" under the reply (routeInfo).
     case 'route': return { ...message, route: event.route && typeof event.route === 'object' ? event.route : null };
-    case 'completed': return { ...message, text: event.text || message.text, status: 'done', usage: event.usage || null, limits: event.limits || [], ...(Number.isFinite(event.elapsedMs) && event.elapsedMs >= 0 ? { elapsedMs: event.elapsedMs } : {}) };
-    case 'cancelled': return { ...message, text: event.text || message.text, status: 'stopped' };
-    case 'failed': return { ...message, text: event.text || message.text, status: 'failed', error: event.message, reason: event.reason, resetsAt: Number.isFinite(event.resetsAt) && event.resetsAt > 0 ? event.resetsAt : null };
+    case 'completed': return { ...withCalls(message, event), text: event.text || message.text, status: 'done', usage: event.usage || null, limits: event.limits || [], ...(Number.isFinite(event.elapsedMs) && event.elapsedMs >= 0 ? { elapsedMs: event.elapsedMs } : {}) };
+    case 'cancelled': return { ...withCalls(message, event), text: event.text || message.text, status: 'stopped' };
+    case 'failed': return { ...withCalls(message, event), text: event.text || message.text, status: 'failed', error: event.message, reason: event.reason, resetsAt: Number.isFinite(event.resetsAt) && event.resetsAt > 0 ? event.resetsAt : null };
     default: return message;
   }
 }
@@ -530,8 +533,10 @@ export function planTools(assignments) {
 // plan. Only numbers are kept.
 export function planningUsage(message) {
   if (!message) return null;
-  if (message.planning?.status === 'done') return { by: 'Planner', name: message.planning.plannerName || 'Planner', usage: message.planning.usage || null };
-  return { by: 'Manager', name: message.providerName || 'Manager', usage: message.usage || null };
+  const p = message.planning;
+  if (p?.status === 'done') return { by: 'Planner', name: p.plannerName || 'Planner', usage: p.usage || null, tool: p.tool || null, model: p.model || null, effort: p.effort || null, elapsedMs: Number.isFinite(p.elapsedMs) ? p.elapsedMs : null };
+  const model = message.route?.model || (message.model && message.model !== 'auto' && message.model !== 'default' ? message.model : null);
+  return { by: 'Manager', name: message.providerName || 'Manager', usage: message.usage || null, tool: message.provider || null, model, effort: message.route?.effort ?? message.effort ?? null, elapsedMs: Number.isFinite(message.elapsedMs) ? message.elapsedMs : null };
 }
 
 export function newTeamRun(id, plan, now = Date.now(), direct = null, planning = null) {

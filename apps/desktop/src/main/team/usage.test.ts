@@ -142,3 +142,12 @@ describe("what reviewers and retries receive", () => {
     expect(outputProblems([{ path: "a.js", content: "process.exit(1)" }])).toEqual([]); // compiled, never run
   });
 });
+
+describe("each call's level and cost (reply details)", () => {
+  it("keeps the reasoning level and what Orqestra AI charged, and an unreported cost as null", () => {
+    const ledger = new UsageLedger();
+    const meta = { taskId: "t1", agentId: "a1", agentName: "Ada", role: "Builder", tool: "conn_orqestraai", model: "gpt-6.2-sol", effort: "medium", kind: "worker" as const, attempt: 1, outcome: "completed" as const };
+    expect(ledger.record(ledger.open(), meta, { inputTokens: 10, outputTokens: 5, chargedMicros: 340 })).toMatchObject({ effort: "medium", costMicros: 340 });
+    expect(ledger.record(ledger.open(), { ...meta, tool: "claude", effort: null }, { inputTokens: 10, outputTokens: 5 })).toMatchObject({ effort: null, costMicros: null });
+  });
+});

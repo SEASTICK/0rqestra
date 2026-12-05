@@ -58,7 +58,8 @@ async function send(adapters: Record<string, Fake>, payload: Record<string, unkn
   const events: ChatEvent[] = [];
   await new Promise<void>((resolve) => {
     service.start({ ...base, requestId: `req-${Math.random().toString(36).slice(2, 12)}`, ...payload }, (_id, e) => {
-      events.push(e);
+      // How the model was chosen is reported apart (reply details); not checked here.
+      if (e.type !== "route") events.push(e);
       if (e.type === "completed" || e.type === "failed" || e.type === "cancelled") resolve();
     });
   });

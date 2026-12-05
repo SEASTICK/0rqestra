@@ -261,13 +261,15 @@ describe("the quick check of the hybrid assessment", () => {
     { id: "claude-haiku-x", orqestra: { input_per_million: 1, output_per_million: 5 } },
     { id: "gpt-luna-x", orqestra: { reasoning: true, efforts: ["none", "low"], input_per_million: 1, output_per_million: 5 } },
   ] }) };
-  const reply = (content: string, charged: number | null = 120) => ({ text: JSON.stringify({ object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content } }], ...(charged === null ? {} : { orqestra: { charged_micros: charged } }) }) });
+  const reply = (content: string, charged: number | null = 120, usage: Record<string, number> | null = null) => ({ text: JSON.stringify({ object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content } }], ...(charged === null ? {} : { orqestra: { charged_micros: charged } }), ...(usage ? { usage } : {}) }) });
+  // The call's own facts for the reply details: no reasoning level here, tokens as reported, a measured time.
+  const call = (over: Record<string, unknown> = {}) => ({ model: "claude-haiku-x", costMicros: 120, effort: null, inputTokens: null, outputTokens: null, elapsedMs: expect.any(Number), ...over });
 
   it("asks the cheapest model briefly, without streaming, and returns its rating and real cost", async () => {
-    const { ai, sent } = make({ "/models": () => listed, "/chat/completions": () => reply('{"level": 4, "why": "a derivation with several steps"}') });
+    const { ai, sent } = make({ "/models": () => listed, "/chat/completions": () => reply('{"level": 4, "why": "a derivation with several steps"}', 120, { prompt_tokens: 310, completion_tokens: 14 }) });
     await ai.refresh();
     const advice = await ai.judgeComplexity("Härled formeln", { sharedProjectId: "proj-1" });
-    expect(advice).toEqual({ level: 4, why: "a derivation with several steps", model: "claude-haiku-x", costMicros: 120 });
+    expect(advice).toEqual({ level: 4, why: "a derivation with several steps", ...call({ inputTokens: 310, outputTokens: 14 }) });
     const body = sent.find((x) => x.url.endsWith("/chat/completions"))!.body!;
     expect(body).toMatchObject({ model: "claude-haiku-x", stream: false, max_tokens: 200, metadata: { project_id: "proj-1" } });
     expect(body).not.toHaveProperty("reasoning_effort");
@@ -288,7 +290,7 @@ describe("the quick check of the hybrid assessment", () => {
     for (const content of ["I think it is hard", '{"level": 9}', '{"why": "cut off']) {
       const { ai } = make({ "/models": () => listed, "/chat/completions": () => reply(content) });
       await ai.refresh();
-      expect(await ai.judgeComplexity("Hej")).toEqual({ level: Number.NaN, why: "", model: "claude-haiku-x", costMicros: 120 });
+      expect(await ai.judgeComplexity("Hej")).toEqual({ level: Number.NaN, why: "", ...call() });
     }
     for (const route of [() => reply("I think it is hard", null), () => ({ status: 402, text: "{}" }), () => new Error("offline"), () => ({ text: "not json" })]) {
       const { ai } = make({ "/models": () => listed, "/chat/completions": route as Route });
@@ -304,6 +306,6 @@ describe("the quick check of the hybrid assessment", () => {
   it("reads the rating from a reply with extra words, and an unknown cost as unknown", async () => {
     const { ai } = make({ "/models": () => listed, "/chat/completions": () => reply('Sure: {"level": "2", "why": "  short\\n explanation "}', null) });
     await ai.refresh();
-    expect(await ai.judgeComplexity("Vad är en vektor?")).toEqual({ level: 2, why: "short explanation", model: "claude-haiku-x", costMicros: null });
+    expect(await ai.judgeComplexity("Vad är en vektor?")).toEqual({ level: 2, why: "short explanation", ...call({ costMicros: null }) });
   });
 });
