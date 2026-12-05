@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld("orqestra", {
       return ipcRenderer.invoke("update:subscribe");
     },
     check: () => ipcRenderer.invoke("update:check"),
+    setAutomatic: (on: boolean) => ipcRenderer.invoke("update:set-automatic", on === true),
     respond: (choice: string) => ipcRenderer.invoke("update:respond", choice === "restart" ? "restart" : "later"),
   },
   // The chat (main/chat-ipc.ts). The page can ask which tools are ready, send one message with its

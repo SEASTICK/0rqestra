@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { parseManifest } from "../../apps/desktop/src/main/update/manifest.ts";
+import { parseManifest, parseUpdateConfig } from "../../apps/desktop/src/main/update/manifest.ts";
 import { verifyUpdateSignature } from "../../apps/desktop/src/main/update/signature.ts";
 import { buildManifest } from "./build-manifest.mjs";
 import { loadPrivateKey, publicKeyBase64, releaseFileNames, sha512File, signDigest } from "./lib.mjs";
@@ -160,6 +160,7 @@ describe("release scripts", () => {
     expect(after.build.productName).toBe(`${before.build.productName} Updater Test`);
     expect(after.build.nsis.shortcutName).toBe("Orqestra Dev Updater Test");
     expect(repo.read("update-config.json")).toEqual({ channel: "test", feedUrl: `${FEED}/test`, downloadBase: DOWNLOADS, publicKey: "key" });
+    expect(parseUpdateConfig(JSON.stringify(repo.read("update-config.json")))).not.toBeNull();
   });
 
   it("prepare-release makes the customer app Orqestra with its own identity, data and updates", () => {
@@ -177,6 +178,8 @@ describe("release scripts", () => {
     // Windows shortcuts and the uninstall entry: "Orqestra", never Orqestra Dev's name.
     expect(after.build.nsis).toMatchObject({ shortcutName: "Orqestra", uninstallDisplayName: "Orqestra ${version}" });
     expect(repo.read("update-config.json")).toEqual({ channel: "commercial", feedUrl: `${FEED}/commercial`, downloadBase: DOWNLOADS, publicKey: "key" });
+    // The installed app must accept what the release wrote, or it never checks for updates ("Installed app only").
+    expect(parseUpdateConfig(JSON.stringify(repo.read("update-config.json")))).toEqual(repo.read("update-config.json"));
     expect(repo.read("app-flavor.json")).toEqual({ flavor: "commercial", name: "Orqestra", appUserModelId: "app.orqestra.desktop" });
   });
 
