@@ -532,6 +532,7 @@ describe("incomplete token counts", () => {
 const RESP_RATES = JSON.stringify({
   "resp-x": { provider: "openai", api: "responses", input: 2, output: 10, cache_read: 0.1, cache_write: 2.5, reasoning: true, efforts: ["low", "medium", "high", "xhigh", "max"], long: { above: 272000, input: 4, output: 15, cache_read: 0.2, cache_write: 5 } },
   "resp-small": { provider: "openai", api: "responses", input: 0.1, output: 0.5, reasoning: true },
+  "hidden-x": { provider: "openai", api: "responses", input: 1, output: 1, listed: false },
   "chat-x": { provider: "openai", input: 1, output: 2, reasoning: true },
   "claude-x": { provider: "anthropic", input: 3, output: 15 },
 });
@@ -577,6 +578,9 @@ describe("the Responses API", () => {
     const listed = (modelList(respConfig()).data as { id: string; orqestra: Record<string, unknown> }[]);
     expect(listed.find((m) => m.id === "resp-x")!.orqestra).toMatchObject({ api: "responses", efforts: ["low", "medium", "high", "xhigh", "max"] });
     expect(listed.find((m) => m.id === "claude-x")!.orqestra).toMatchObject({ api: "messages" });
+    // Not listed for the router, but answered when named.
+    expect(listed.map((m) => m.id)).not.toContain("hidden-x");
+    expect(parseRequest({ ...respAsk, model: "hidden-x" }, respConfig())).toMatchObject({ model: "hidden-x" });
   });
   it("takes the reasoning levels the model takes and leaves out the others", () => {
     const c = respConfig();

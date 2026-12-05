@@ -25,6 +25,8 @@ export type Provider = "anthropic" | "openai";
 // api: for OpenAI, "chat" (Chat Completions, the default) or "responses" (the Responses API).
 // efforts: for a Responses model, the reasoning levels it takes (GPT-6.2 Sol and Astra refuse "none"); by default
 // none, low, medium, high and xhigh. A level the model does not take is left out, and the model uses its default.
+// listed: false keeps a model out of GET /models (so the app's router does not choose it yet) while it still answers
+// a request that names it.
 export interface Prices {
   input: number;
   output: number;
@@ -47,6 +49,8 @@ export interface Rate {
   api: "chat" | "responses";
   // The reasoning levels the app may ask for (Responses models only; the others take low, medium and high).
   efforts: Effort[];
+  // Listed in GET /models, where the app's router picks from. false: answered when asked for by name, not offered.
+  listed: boolean;
 }
 
 export type Effort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -203,6 +207,7 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
       efforts: x.provider === "openai" && x.api === "responses"
         ? (Array.isArray(x.efforts) ? EFFORT_LIST.filter((e) => (x.efforts as unknown[]).includes(e)) : ["none", "low", "medium", "high", "xhigh"])
         : ["low", "medium", "high"],
+      listed: flag(x.listed, true),
     };
   }
   return out;
@@ -224,7 +229,7 @@ export function configFrom(env: (name: string) => string | undefined): GatewayCo
 // charged to the person), so the app's router can choose per task.
 export function modelList(config: GatewayConfig): Record<string, unknown> {
   const data = config.enabled
-    ? Object.entries(config.rates).filter(([, r]) => config.keys[r.provider]).map(([id, r]) => ({
+    ? Object.entries(config.rates).filter(([, r]) => r.listed && config.keys[r.provider]).map(([id, r]) => ({
         id, object: "model", owned_by: r.provider,
         orqestra: { tools: r.tools, vision: r.vision, pdf: r.pdf, reasoning: r.reasoning, ...(r.reasoning ? { efforts: r.efforts } : {}), api: r.provider === "anthropic" ? "messages" : r.api, input_per_million: round6(r.input * config.markup), output_per_million: round6(r.output * config.markup) },
       }))
