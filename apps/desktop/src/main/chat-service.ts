@@ -369,6 +369,7 @@ export class ChatService {
       try {
         let routeChoice = automaticChoice?.choice ?? null;
         if (checkFirst && this.advisor) {
+          emit(payload.requestId, { type: "working", activity: "assessing", provider, model: null, effort: null });
           const advice = await this.advisor(payload.text, payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}).catch(() => null);
           checkCost = advice?.costMicros ?? 0;
           if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); return; }
@@ -389,6 +390,7 @@ export class ChatService {
             const item = { provider: tool, model: attemptModel, effort: attemptEffort, purpose, startedAt: Date.now(), finishedAt: null as number | null, usage: null as Usage | null, completed: false, failed: false, cancelled: false, limit: false };
             modelAttempts.push(item);
             allAttempts.push(item);
+            emit(payload.requestId, { type: "working", activity: purpose === "plan" ? "planning" : purpose === "detail" ? "details" : "answering", provider: tool, model: attemptModel && attemptModel !== "default" && attemptModel !== AUTO ? attemptModel : null, effort: attemptEffort });
             return item;
           };
           const relay = (sent: ChatEvent, modelAttempt: typeof modelAttempts[number], rawUsage: Usage | null = sent.type === "completed" ? sent.usage : null) => {

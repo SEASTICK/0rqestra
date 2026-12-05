@@ -213,3 +213,19 @@ export function runFacts(run) {
   const agents = new Set(entries.map((e) => e.agentId)).size + (plan?.by === 'Planner' ? 1 : 0);
   return { label: labelFor(writers, agents, null), about: [], sections, changes, review, total };
 }
+
+// The status line while a reply is written: which model works now (from the real `working` event, else the route or
+// the tool's answer), what it does and, for work directly, its current step. Orqestra itself while it assesses the
+// task. { name, vendor, activity, orqestra }.
+export function liveStatus(m, step = null) {
+  const w = m && m.working ? m.working : null;
+  if (w && w.activity === 'assessing' && !m.text) return { name: 'Orqestra', vendor: null, activity: 'Assessing the task', orqestra: true };
+  const routeModel = m?.route?.model || null;
+  const model = (w && w.model) || routeModel || (m?.model && m.model !== 'auto' && m.model !== 'default' ? m.model : null);
+  const provider = (w && w.provider) || m?.route?.provider || m?.provider || null;
+  const name = modelLabel(model) || m?.providerName || TOOL_NAMES[provider] || null;
+  const activity = step || (w && w.activity === 'planning' ? (m.text ? 'Writing the plan' : 'Planning')
+    : w && w.activity === 'details' ? 'Reading task details'
+      : m?.text ? 'Writing' : 'Thinking');
+  return { name, vendor: vendorOf(model, provider), activity, orqestra: false };
+}

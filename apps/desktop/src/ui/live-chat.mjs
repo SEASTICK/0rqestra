@@ -163,6 +163,8 @@ export function applyChatEvent(message, event) {
     // Auto chose the chatbot and level for this message.
     case 'routed': return { ...message, ...(event.restart ? { text: '', status: 'streaming', error: null, reason: null } : {}), routed: true, provider: event.provider, providerName: TOOL_NAMES[event.provider] || event.provider, model: event.restart ? event.model || null : event.model || message.model, routedReason: event.reason || null };
     case 'delta': return { ...message, text: message.text + event.text };
+    // Who works on the reply now (a model call or the quick check starts), for the status line.
+    case 'working': return { ...message, working: { activity: String(event.activity || 'answering'), provider: event.provider || null, model: event.model || null, effort: event.effort || null } };
     // How Auto chose the model, shown behind "Orqestra AI" under the reply (routeInfo).
     case 'route': return { ...message, route: event.route && typeof event.route === 'object' ? event.route : null };
     case 'completed': return { ...withCalls(message, event), text: event.text || message.text, status: 'done', usage: event.usage || null, limits: event.limits || [], ...(Number.isFinite(event.elapsedMs) && event.elapsedMs >= 0 ? { elapsedMs: event.elapsedMs } : {}) };
@@ -1106,7 +1108,8 @@ export function addOutput(list, event, now = Date.now()) {
   const entry = {
     taskId: String(event.taskId), agentId: String(event.agentId), kind: event.kind === 'review' ? 'review' : 'work', attempt: Number(event.attempt) || 1,
     text: event.done ? text.slice(0, OUTPUT_KEEP) : text.slice(-OUTPUT_KEEP), done: Boolean(event.done),
-    ...(event.failed ? { failed: String(event.failed).slice(0, 500) } : {}), ...(typeof event.tool === 'string' ? { tool: event.tool.slice(0, 80) } : {}), at: now,
+    ...(event.failed ? { failed: String(event.failed).slice(0, 500) } : {}), ...(typeof event.tool === 'string' ? { tool: event.tool.slice(0, 80) } : {}),
+    ...(typeof event.model === 'string' && event.model ? { model: event.model.slice(0, 120) } : {}), ...(typeof event.effort === 'string' && event.effort ? { effort: event.effort.slice(0, 20) } : {}), at: now,
   };
   const same = (o) => o.taskId === entry.taskId && o.agentId === entry.agentId && o.kind === entry.kind && o.attempt === entry.attempt;
   const old = (list || []).find(same);

@@ -3,6 +3,20 @@
 // level, tokens, cost and time, and any switch on the way. Built by reply-facts.mjs from real calls only.
 import React from 'react';
 import { AILogo } from './AddAI.jsx';
+import { useNow } from './Activity.jsx';
+import { elapsed } from './live-chat.mjs';
+
+// While a reply is written: the model's logo and name, what it does now and the time so far, on one quiet line.
+export function LiveStatus({ status, since }) {
+  const now = useNow(true);
+  if (!status) return null;
+  return <span className="live-status" role="status" aria-live="polite">
+    {status.orqestra ? <span className="who-multi live-status-mark" aria-hidden="true"/> : status.vendor ? <AILogo id={status.vendor} size={13} className="live-status-logo"/> : <span className="live-status-dot" aria-hidden="true"/>}
+    {status.name && <><span className="live-status-name">{status.name}</span><span className="live-status-sep">·</span></>}
+    <span className="live-status-activity">{status.activity}</span>
+    {since ? <><span className="live-status-sep">·</span><span className="live-status-time">{elapsed(Math.max(0, now - since))}</span></> : null}
+  </span>;
+}
 
 export function WhoLabel({ label }) {
   if (!label) return null;

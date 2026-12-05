@@ -54,7 +54,7 @@ function setup() {
   // How the model was chosen and the calls behind a reply (for its details) are kept apart, so the reply's own events
   // read as before; they have their own tests.
   const details: [string, ChatEvent][] = [];
-  const emit = (id: string, event: ChatEvent) => void (event.type === "route" ? details : emitted).push([id, event]);
+  const emit = (id: string, event: ChatEvent) => void (event.type === "route" || event.type === "working" ? details : emitted).push([id, event]);
   return { claude, codex, service, emitted, details, emit, advance: (ms: number) => (now += ms) };
 }
 
@@ -71,6 +71,8 @@ describe("ChatService", () => {
     expect(emitted.map(([id, e]) => [id, e.type])).toEqual([["req-00001", "delta"], ["req-00001", "completed"]]);
     // The person chose the model: the label names it, and the one call behind the reply is reported as it happened.
     expect(details[0]?.[1]).toMatchObject({ type: "route", route: { provider: "claude", model: "opus", chosenBy: "you", complexity: null, check: null } });
+    // The status line learns who works now from a real event when the call starts.
+    expect(details[1]?.[1]).toEqual({ type: "working", activity: "answering", provider: "claude", model: "opus", effort: null });
     expect(emitted.at(-1)?.[1]).toMatchObject({ type: "completed", calls: [{ purpose: "answer", provider: "claude", model: "opus", outcome: "completed", costMicros: null, inputTokens: null }] });
     expect(service.runningCount).toBe(0);
   });
