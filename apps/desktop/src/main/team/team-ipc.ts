@@ -18,6 +18,7 @@ import { safeRelativePath } from "./plan";
 import { findProducts } from "../preview/products";
 import { rememberPreviewHost } from "../preview/preview-protocol";
 import { CheckpointStore } from "./checkpoint";
+import { ProjectDecisions } from "./communication";
 
 // Electron wiring for team runs: start, stop, and open the project's folder. Requests are accepted
 // only from the app's own window.
@@ -42,7 +43,7 @@ export function registerTeamIpc(
     return dir;
   };
   // Team runs and direct requests write to the project's staging folder (workspace/resolver.ts, "team-run").
-  const service = new TeamService(adapters, (projectId) => workspaceDir(base(), projectId, "team-run"), cwd, observe, teamNow, new CheckpointStore(path.join(base(), "team-checkpoints")));
+  const service = new TeamService(adapters, (projectId) => workspaceDir(base(), projectId, "team-run"), cwd, observe, teamNow, new CheckpointStore(path.join(base(), "team-checkpoints")), new ProjectDecisions(path.join(base(), "team-decisions")));
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
   };
@@ -102,6 +103,42 @@ export function registerTeamIpc(
         if (window && !window.isDestroyed() && window.webContents === sender && !sender.isDestroyed()) sender.send("team:event", { runId: id, event: teamEvent });
       }, decision.kind === "granted" ? decision.guard : undefined);
       return { ok: true };
+    } catch (error) {
+      service.cancelRetry(prepared);
+      throw error;
+    }
+  });
+  // Phase 6: the questions specialists asked the person that are still open, and the person's answer to one. An answer
+  // reaches the tasks that asked it by code (no model call); a finished run is resumed like a Retry, after the same
+  // checks (tools, Teams reservations).
+  ipcMain.handle("team:questions", (event, projectId: unknown) => {
+    guard(event);
+    return service.questions(projectId);
+  });
+  ipcMain.handle("team:decisions", (event, projectId: unknown) => {
+    guard(event);
+    return service.decisionsOf(projectId);
+  });
+  ipcMain.handle("team:decision-change", (event, payload: unknown) => {
+    guard(event);
+    return service.changeDecision(payload);
+  });
+  ipcMain.handle("team:answer", async (event, payload: unknown) => {
+    guard(event);
+    const r = service.answer(payload);
+    if (r.status !== "retry") return r;
+    const prepared = r.prepared;
+    const sender = event.sender;
+    try {
+      const notReady = await service.retryReadiness(prepared);
+      if (notReady) { service.cancelRetry(prepared); return { status: "waiting", reason: notReady }; }
+      const decision = gate ? await gate({ runId: prepared.coordId, localProjectId: prepared.kept.projectId, plan: prepared.scope }) : { kind: "solo" as const };
+      if (decision.kind !== "solo" && decision.kind !== "granted") { service.cancelRetry(prepared); return { status: "waiting", reason: { kind: "reservation", title: "The answer was saved; the tasks wait until your team's files are free.", detail: decision.message } }; }
+      service.launchRetry(prepared, (id, teamEvent) => {
+        const window = getWindow();
+        if (window && !window.isDestroyed() && window.webContents === sender && !sender.isDestroyed()) sender.send("team:event", { runId: id, event: teamEvent });
+      }, decision.kind === "granted" ? decision.guard : undefined);
+      return { status: "resumed", ids: prepared.taskIds ?? [prepared.taskId] };
     } catch (error) {
       service.cancelRetry(prepared);
       throw error;

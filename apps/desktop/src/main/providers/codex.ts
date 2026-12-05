@@ -127,6 +127,15 @@ export function codexInput(prompt: string, attachments: Attachment[]): unknown[]
   ];
 }
 
+// Codex features a team agent never uses (phase 7.1, see CodexAdapter.textOnlyArgs).
+export const TEXT_ONLY_DISABLED = ["plugins", "apps", "multi_agent", "image_generation", "computer_use", "browser_use", "in_app_browser", "goals", "skill_search", "tool_suggest", "realtime_conversation", "shell_tool", "unified_exec", "view_image", "web_search_request"];
+
+// The --disable flags for the features `codex features list` shows (its first column), from TEXT_ONLY_DISABLED.
+export function textOnlyFlags(featuresList: string): string[] {
+  const known = new Set(featuresList.split(/\r?\n/).map((l) => l.trim().split(/\s+/)[0]).filter(Boolean));
+  return TEXT_ONLY_DISABLED.filter((f) => known.has(f)).flatMap((f) => ["--disable", f]);
+}
+
 export class CodexAdapter implements ProviderAdapter {
   readonly id = "codex" as const;
   private readonly find: () => ToolBinary | null;
@@ -140,8 +149,21 @@ export class CodexAdapter implements ProviderAdapter {
     return providerEnv(this.options.env ?? toolEnvironment.env());
   }
 
-  private server(bin: ToolBinary, cwd?: string): RpcProcess {
-    return new RpcProcess({ bin, prefixArgs: this.options.prefixArgs, args: ["app-server"], cwd, env: this.env() }, this.options.requestTimeoutMs ?? 30_000);
+  private server(bin: ToolBinary, cwd?: string, extra: string[] = []): RpcProcess {
+    return new RpcProcess({ bin, prefixArgs: [...(this.options.prefixArgs ?? []), ...extra], args: ["app-server"], cwd, env: this.env() }, this.options.requestTimeoutMs ?? 30_000);
+  }
+
+  // Phase 7.1: a team agent's request (raw text, no work folder) needs none of Codex's own tools. The features it would
+  // otherwise bring from the person's ~/.codex/config.toml (plugins, apps, sub-agents, image generation, computer and
+  // browser use, the shell) are turned off for that thread only, with Codex's own --disable flag: measured 19 088 -> 13 196
+  // input tokens for the same one-word reply (2026-12-05), and nothing such an agent may not use is offered to it. Only
+  // features the installed Codex lists are named (an unknown name would stop it); the list is read once.
+  private textOnly: Promise<string[]> | null = null;
+  private textOnlyArgs(bin: ToolBinary): Promise<string[]> {
+    this.textOnly ??= runShort({ bin, prefixArgs: this.options.prefixArgs, args: ["features", "list"], env: this.env() }, 15_000).then((r) => {
+      return r.error || r.code !== 0 ? [] : textOnlyFlags(r.stdout);
+    }).catch(() => []);
+    return this.textOnly;
   }
 
   async status(): Promise<ProviderStatus> {
@@ -237,7 +259,7 @@ export class CodexAdapter implements ProviderAdapter {
 
     let threadId: string | null = null;
     let turnId: string | null = null;
-    server = this.server(bin, request.cwd);
+    server = this.server(bin, request.cwd, request.raw && !request.workFolder && !request.coordinatorOnly ? await this.textOnlyArgs(bin) : []);
     const rpc = server;
     rpc.onExit = () => {
       if (control.stopped) finish({ type: "cancelled", text });

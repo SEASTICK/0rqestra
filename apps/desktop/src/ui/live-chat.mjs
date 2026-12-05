@@ -65,10 +65,13 @@ export function effectiveTarget(target, statuses) {
 // model wrote them.
 export function historyFor(messages, max = 40) {
   return (messages || [])
-    .filter((m) => m.kind === 'user' || (m.kind === 'assistant' && m.status === 'done' && m.text) || (m.kind === 'team' && m.run && m.run.status !== 'running'))
+    .filter((m) => m.kind === 'user' || (m.kind === 'assistant' && m.status === 'done' && m.text) || (m.kind === 'team' && m.run && m.run.status !== 'running') || (m.kind === 'agentQuestion' && m.answered))
     .slice(-max)
     .map((m) => (m.kind === 'team'
       ? { role: 'assistant', text: teamRunText(m.run) }
+      // Phase 6: a specialist's question the person answered in the chat, in one line (the decision, not a conversation).
+      : m.kind === 'agentQuestion'
+      ? { role: 'user', text: `(Answered a question from ${askersText(m.askers)}) ${String(m.question).slice(0, 300)} → ${String(m.answered.text).slice(0, 300)}` }
       // A request the user gave one agent directly is shown to the Manager as such, not as a request to it.
       // Attachments are sent once, with their message; later turns only say they were there.
       : { role: m.kind === 'user' ? 'user' : 'assistant', text: `${m.to ? `(To ${m.to}, not to you) ` : ''}${(m.kind === 'user' ? String(m.text) : parseRemember(m.text).text).slice(0, 20000)}${m.attachments?.length ? `\n[Attached earlier: ${m.attachments.map((a) => a.name).join(', ')}]` : ''}` }));
@@ -105,7 +108,10 @@ export function coordinationFor(messages, graph = null, maxRuns = 4) {
           ...(Array.isArray(b.findings) && b.findings.length ? { findings: b.findings.slice(0, 8).map((f) => `${f.id || ''} ${f.title || ''}`.trim()) } : {}),
           ...((b.verified || []).some((v) => v.source === 'runner') ? { verified: true } : {}),
           ...(Array.isArray(b.unresolved) && b.unresolved.length ? { unresolved: b.unresolved.slice(0, 5) } : {}),
-          ...(Array.isArray(t.files) && t.files.length ? { files: t.files.slice(0, 8).map((f) => f.path || String(f)) } : {}),
+          ...(Array.isArray(t.files) && t.files.length ? { files: t.files.slice(0, 8).map((f) => f.path || String(f)) } : t.result?.changed?.length ? { files: t.result.changed.slice(0, 8) } : {}),
+          // Phase 6: what was verified (passed, failed, not run), from the task's compact result.
+          ...(short(t.result?.line, 240) ? { check: short(t.result.line, 240) } : {}),
+          ...(t.origin?.taskId ? { origin: String(t.origin.taskId).slice(0, 24) } : {}),
         };
       }),
     })),
@@ -493,7 +499,7 @@ export function planningUsage(message) {
 }
 
 export function newTeamRun(id, plan, now = Date.now(), direct = null, planning = null) {
-  return { id, status: 'running', planning, startedAt: now, log: [], ...(direct ? { direct } : {}), goal: plan.goal, products: plan.products || [], tasks: plan.tasks.map((t) => ({ id: t.id, title: t.title, role: t.role, deliverables: t.deliverables, ...(t.product ? { product: t.product } : {}), status: 'waiting', agentId: null, attempt: 0, note: null, review: null, files: [] })), summary: null, files: [], calls: 0, usage: null };
+  return { id, status: 'running', planning, startedAt: now, log: [], ...(direct ? { direct } : {}), goal: plan.goal, products: plan.products || [], tasks: plan.tasks.map((t) => ({ id: t.id, title: t.title, role: t.role, deliverables: t.deliverables, ...(Array.isArray(t.dependsOn) && t.dependsOn.length ? { dependsOn: t.dependsOn } : {}), ...(t.product ? { product: t.product } : {}), status: 'waiting', agentId: null, attempt: 0, note: null, review: null, files: [] })), summary: null, files: [], calls: 0, usage: null };
 }
 
 function applyTeamEventCore(run, event) {
@@ -517,7 +523,20 @@ function applyTeamEventCore(run, event) {
     case 'usage': return { ...run, usageEntries: [...(run.usageEntries || []).filter((e) => e.seq !== event.entry.seq), event.entry] };
     // A backup agent took over after a usage limit, from the last checkpoint.
     case 'switch': return patch(event.taskId, (t) => ({ ...t, switches: [...(t.switches || []), { fromName: event.fromName, fromTool: event.fromTool, toName: event.toName, toTool: event.toTool, resetsAt: event.resetsAt ?? null }].slice(-5) }));
-    case 'run-finished': return { ...run, status: event.status, summary: event.summary, files: event.files, calls: event.calls, usage: event.usage, totals: event.totals || null };
+    // Phase 5: a decision point the rules could not settle (main/team/orchestration.ts), once per fingerprint.
+    // Phase 6 (main/team/mission.ts): a task's compact result, and a follow-up task the approved workflow admitted.
+    case 'result': return event.result && typeof event.result.taskId === 'string' ? patch(event.result.taskId, (t) => ({ ...t, result: compactResult(event.result) })) : run;
+    case 'task-added': return event.task && typeof event.task.id === 'string' && !run.tasks.some((t) => t.id === event.task.id) ? { ...run, tasks: [...run.tasks, { id: event.task.id, title: String(event.task.title || event.task.id), role: String(event.task.role || ''), deliverables: event.task.deliverables || [], dependsOn: event.task.dependsOn || [], origin: event.task.origin || null, status: 'waiting', agentId: null, attempt: 0, note: null, review: null, files: [] }] } : run;
+    // Phase 6 (main/team/communication.ts): a specialist's question for the person, and what specialists shared.
+    case 'question': return event.question && typeof event.question.key === 'string' ? { ...run, questions: [...(run.questions || []).filter((q) => q.key !== event.question.key), cardOf(event.question, run.id)].slice(-20) } : run;
+    case 'share': return event.share && typeof event.share.key === 'string' ? { ...run, shares: [...(run.shares || []).filter((s) => s.key !== event.share.key), { key: event.share.key, from: String(event.share.from), fromAgent: String(event.share.fromAgent || '').slice(0, 48), to: (event.share.to || []).slice(0, 8), topic: String(event.share.topic || 'note'), title: String(event.share.title || '').slice(0, 100) }].slice(-20) } : run;
+    case 'decision': return event.decision && typeof event.decision.key === 'string' ? { ...run, decisions: [...(run.decisions || []).filter((d) => d.key !== event.decision.key), { ...event.decision, fresh: true }] } : run;
+    // The run's end has the open decisions as the runner knows them (fresh: the Manager has not been asked yet).
+    case 'run-finished': return { ...run, status: event.status, summary: event.summary, files: event.files, calls: event.calls, usage: event.usage, totals: event.totals || null, ...(Array.isArray(event.decisions) ? { decisions: event.decisions } : event.status === 'stopped' ? { decisions: [] } : {}), ...(event.starts ? { starts: event.starts } : {}), ...(event.integration ? { integration: integrationOf(event.integration) } : {}), ...(event.parallel ? { parallel: event.parallel } : {}), ...(Array.isArray(event.capacity) ? { capacity: event.capacity.slice(0, 4).map((c) => ({ kind: String(c?.kind || ''), message: String(c?.message || '').slice(0, 400) })) } : {}), ...(event.reviews ? { reviews: event.reviews } : {}), ...(typeof event.slowCalls === 'number' ? { slowCalls: event.slowCalls } : {}) };
+    // Phase 7: the run's changes checked together (main/team/execution.ts), shown on the run card.
+    case 'integration': return event.result ? { ...run, integration: integrationOf(event.result) } : run;
+    // Phase 7.1: a provider request with no output yet (still working when it started); the latest per task and kind.
+    case 'slow': return typeof event.taskId === 'string' ? { ...run, slow: [...(run.slow || []).filter((x) => !(x.taskId === event.taskId && x.kind === event.kind)), { taskId: event.taskId, kind: event.kind === 'review' ? 'review' : 'work', agentId: String(event.agentId || ''), agentName: String(event.agentName || '').slice(0, 48), tool: String(event.tool || ''), model: event.model ? String(event.model).slice(0, 64) : null, afterMs: Number(event.afterMs) || 0, started: event.started === true }].slice(-12) } : run;
     default: return run;
   }
 }
@@ -662,6 +681,97 @@ export function replanMessage(run) {
     'Tasks:', ...tasks,
     `Files already in the project folder: ${files.length ? files.join(', ') : 'none'}.`,
     'Make a new plan for what is left. Build on the files that exist, and change them only where needed. Fit the team to what went wrong (for example a Debugger after failed reviews, a Tester after bugs). Reply in the language I used earlier in this conversation.',
+  ].join('\n');
+}
+
+// ---- Decision points (Lightweight Manager phase 5, Deterministic Orchestration) -------------------------
+// Routine transitions (the queue, dependencies, reservations, retries, backups) are handled by the runner in code and
+// never reach the Manager. A blocker the rules cannot settle becomes a decision point. When the run has nothing else it
+// can do, the window asks the Manager once about all new decision points together, with the compact project status
+// (coordinationFor) it sends with every message. A decision point is asked about once: the same unresolved blocker
+// (same fingerprint), after a retry, a reconnect or a restart, never asks again. New information gives a new
+// fingerprint; the person can always ask again with "Re-plan" on the run card.
+// alreadyAsked: fingerprints asked about in other runs of the project (a new plan that runs into the same blocker does
+// not ask again).
+// A result as the window keeps it: bounded, and only the structured fields (never an agent's answer).
+function compactResult(r) {
+  const strs = (v, n, max) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').map((x) => x.slice(0, max)).slice(0, n) : []);
+  return {
+    missionId: String(r.missionId || '').slice(0, 140), version: Number(r.version) || 0, status: String(r.status || ''), summary: String(r.summary || '').slice(0, 300),
+    changed: strs(r.changed, 20, 200), line: String(r.line || '').slice(0, 300), blockers: strs(r.blockers, 4, 240), followUps: strs(r.followUps, 4, 24),
+    verification: (Array.isArray(r.verification) ? r.verification : []).slice(0, 16).map((v) => ({ check: String(v?.check || '').slice(0, 200), state: ['passed', 'failed', 'blocked', 'not_run'].includes(v?.state) ? v.state : 'not_run', by: String(v?.by || '') })),
+  };
+}
+
+// ---- Centralized user communication (phase 6) --------------------------------------------------------------
+// A specialist's question for the person is a card in the Manager chat, without a model call: who asks (agent and task),
+// the question, why, the blocker and the options. The same question from several agents is one card. The answer goes
+// to the main process (team:answer), which gives it to every task that asked it.
+function cardOf(q, runId) {
+  const strs = (v, n, max) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').map((x) => x.slice(0, max)).slice(0, n) : []);
+  return {
+    key: String(q.key), runId: String(q.runId || runId || ''), question: String(q.question || '').slice(0, 400), why: String(q.why || '').slice(0, 300), blocker: String(q.blocker || '').slice(0, 240), options: strs(q.options, 6, 120),
+    askers: (Array.isArray(q.askers) ? q.askers : []).slice(0, 8).map((a) => ({ taskId: String(a?.taskId || ''), missionId: String(a?.missionId || '').slice(0, 140), agentId: String(a?.agentId || ''), agentName: String(a?.agentName || '').slice(0, 48) })),
+    status: q.status === 'answered' ? 'answered' : 'pending',
+  };
+}
+export function askersText(askers) {
+  return (askers || []).map((a) => `${a.agentName || a.agentId} (task ${a.taskId})`).join(', ') || 'a specialist';
+}
+
+// The cards to add or update in a project's chat: one message per question key, from the runs' questions (and, after a
+// restart, the main process's pending questions). Returns the new message list, or null when nothing changed.
+export function withQuestionCards(messages, pending = []) {
+  const list = [...(messages || [])];
+  const byKey = new Map(list.map((m, i) => [m.kind === 'agentQuestion' ? m.key : null, i]).filter(([k]) => k));
+  let changed = false;
+  const all = [...list.filter((m) => m.kind === 'team' && m.run).flatMap((m) => (m.run.questions || []).map((q) => ({ ...q, runId: q.runId || m.run.id }))), ...pending.map((q) => cardOf(q))];
+  for (const q of all) {
+    if (q.status !== 'pending') continue;
+    const at = byKey.get(q.key);
+    if (at === undefined) { list.push({ id: `q-${q.key}`, kind: 'agentQuestion', ...q }); byKey.set(q.key, list.length - 1); changed = true; continue; }
+    const card = list[at];
+    const more = q.askers.filter((a) => !card.askers.some((b) => b.missionId === a.missionId));
+    if (more.length && !card.answered) { list[at] = { ...card, askers: [...card.askers, ...more] }; changed = true; }
+  }
+  return changed ? list : null;
+}
+
+export function pendingDecisions(run, alreadyAsked = []) {
+  if (!run || !['done', 'failed'].includes(run.status)) return [];
+  const asked = new Set([...(run.askedDecisions || []), ...alreadyAsked]);
+  return (run.decisions || []).filter((d) => d && typeof d.key === 'string' && d.fresh !== false && !asked.has(d.key));
+}
+
+export const DECISION_PREFIX = 'The team needs your decision on';
+// Escalations are bounded: the Manager is asked automatically at most once per message from the person. When the last
+// message the person's side sent was itself an automatic decision request (its plan ran into a new blocker), the run
+// card shows the blocker and "Re-plan" instead, so plan → blocker → decision can never loop on its own.
+export function autoDecisionAllowed(messages) {
+  const last = [...(messages || [])].reverse().find((m) => m.kind === 'user');
+  return !last || !String(last.text || '').startsWith(DECISION_PREFIX);
+}
+
+export function markDecisionsAsked(run, keys) {
+  return { ...run, askedDecisions: [...new Set([...(run.askedDecisions || []), ...keys])].slice(-50) };
+}
+
+const clipText = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+// The Manager's question at a decision point: the task, the blocker, the decision needed and what waits for it. The
+// project status (every task's state) comes with the message as the compact context, so it is not repeated here.
+export function decisionMessage(run, decisions) {
+  const title = (id) => run.tasks.find((t) => t.id === id)?.title || id;
+  const lines = decisions.slice(0, 5).map((d) => [
+    `- Task ${d.taskId} “${clipText(d.title, 80)}” (${d.role}): ${clipText(d.blocker, 240)}`,
+    d.detail && !String(d.blocker || '').includes(d.detail) ? `  What the app saw: ${clipText(d.detail, 300)}` : '',
+    (d.tried || []).length ? `  Already tried: ${d.tried.map((x) => clipText(x, 120)).join('; ')}.` : '',
+    (d.waiting || []).length ? `  Waiting for it: ${d.waiting.map((w) => `“${clipText(title(w), 60)}”`).join(', ')}.` : '',
+    `  Decision needed: ${d.decision}`,
+  ].filter(Boolean).join('\n'));
+  return [
+    `${DECISION_PREFIX} “${clipText(run.goal, 120)}”. Tasks that did not depend on ${decisions.length === 1 ? 'this' : 'these'} continued; the project status below is current.`,
+    ...lines,
+    'Keep the existing plan: change only what this decision needs (a plan with only the changed or new tasks), or ask me one short question if only I can decide. Never do the work of a specialist yourself. Reply in the language I used earlier in this conversation.',
   ].join('\n');
 }
 
@@ -869,6 +979,21 @@ function logEntry(event) {
     case 'run-finished': return { type: 'run-finished', status: event.status, summary: event.summary ? String(event.summary).slice(0, 300) : null };
     default: return null;
   }
+}
+
+// Phase 7: the integration check's result as the run card keeps it (state, a short note, the first problems).
+// Phase 7.1: the slow-request line for a task that still works ("Codex has not answered for 2 min; still working").
+export function slowText(entry, now = Date.now(), since = null) {
+  if (!entry) return '';
+  const secs = Math.round((since ? Math.max(entry.afterMs, now - since) : entry.afterMs) / 1000);
+  const time = secs >= 120 ? `${Math.round(secs / 60)} min` : `${secs} s`;
+  const who = `${entry.agentName || 'The agent'} (${TOOL_NAMES[entry.tool] || entry.tool}${entry.model ? `, ${entry.model}` : ''})`;
+  return `${who} has not answered for ${time}${entry.started ? '; the provider is still working on it' : '; waiting for the provider to start'}.`;
+}
+
+export function integrationOf(r) {
+  const state = ['passed', 'failed', 'blocked', 'not_run'].includes(r?.state) ? r.state : 'not_run';
+  return { state, note: String(r?.note || '').slice(0, 300), problems: (Array.isArray(r?.problems) ? r.problems : []).slice(0, 5).map((p) => String(p?.text || '').slice(0, 300)) };
 }
 
 export function applyTeamEvent(run, event, now = Date.now()) {

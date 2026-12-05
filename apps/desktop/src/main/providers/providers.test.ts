@@ -263,6 +263,19 @@ describe("Codex adapter", () => {
     expect(log.apiKeyReached).toBe(false);
   });
 
+  // Phase 7.1: a team agent's thread gets none of Codex's own tools from the person's global config; the person's chat,
+  // Work directly (its own folder, commands and browser) and the Manager keep Codex as configured.
+  it("turns off Codex's own tools only for a team agent's text request, and only features this Codex lists", async () => {
+    await collect(codex({}).chat(request({ provider: "codex", raw: true })));
+    const team = readLog().argv as string[];
+    expect(team.filter((a, i) => team[i - 1] === "--disable").sort()).toEqual(["computer_use", "plugins", "shell_tool"]);
+    expect(team).not.toContain("not_a_text_feature");
+    for (const more of [{}, { workFolder: cwdDir }, { raw: true, workFolder: cwdDir }, { raw: true, coordinatorOnly: true }]) {
+      await collect(codex({}).chat(request({ provider: "codex", ...more })));
+      expect(readLog().argv).not.toContain("--disable");
+    }
+  });
+
   it("uses the final message when no partial text arrives", async () => {
     const events = await collect(codex({ FAKE_MODE: "final-only" }).chat(request({ provider: "codex" })));
     expect(events.at(-1)).toMatchObject({ type: "completed", text: "Only the final text" });

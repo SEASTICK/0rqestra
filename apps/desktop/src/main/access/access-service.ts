@@ -351,10 +351,31 @@ export class AccessService {
       this.ledger.task(projectId, runId, event.taskId, { status: event.status, ...(typeof event.note === "string" ? { note: event.note } : {}) });
     } else if (event.type === "review" && typeof event.taskId === "string") {
       this.ledger.task(projectId, runId, event.taskId, { approved: event.approved === true, problems: Array.isArray(event.problems) ? event.problems.filter((p): p is string => typeof p === "string").slice(0, 5) : [] });
+    } else if (event.type === "output" && event.done === true && typeof event.taskId === "string") {
+      // Phase 6: the detailed log, kept with the run and its mission (the answer cut to a few thousand characters).
+      this.ledger.detail(projectId, runId, { at: new Date().toISOString(), taskId: event.taskId, missionId: `${runId}:${event.taskId}`, kind: String(event.kind ?? "work"), agent: typeof event.agentId === "string" ? event.agentId : undefined, attempt: Number(event.attempt) || undefined, outcome: typeof event.failed === "string" ? `failed: ${event.failed}` : "answered", text: typeof event.text === "string" ? event.text : "" } as never);
+    } else if (event.type === "usage" && event.entry && typeof (event.entry as { taskId?: unknown }).taskId === "string") {
+      const e = event.entry as { taskId: string; kind?: string; agentName?: string; attempt?: number; outcome?: string; inputTokens?: number | null; outputTokens?: number | null; cachedInputTokens?: number | null; tool?: string; model?: string | null; timing?: { queueMs: number; firstOutputMs: number | null; durationMs: number } };
+      // Phase 7.1: which provider and model answered, and how long it took (queue, first output, total).
+      this.ledger.detail(projectId, runId, { at: new Date().toISOString(), taskId: e.taskId, missionId: `${runId}:${e.taskId}`, kind: `usage:${e.kind ?? "call"}`, agent: e.agentName, attempt: e.attempt, outcome: e.outcome, tokens: { input: e.inputTokens ?? null, output: e.outputTokens ?? null, cached: e.cachedInputTokens ?? null }, ...(e.tool ? { tool: e.tool } : {}), ...(e.model ? { model: e.model } : {}), ...(e.timing ? { timing: e.timing } : {}) } as never);
+    } else if (event.type === "integration" && event.result && typeof event.result === "object") {
+      // Phase 7: the run's changes checked together, kept with the run's results (shown in its detailed log).
+      this.ledger.result(projectId, runId, "integration", event.result);
+    } else if (event.type === "result" && event.result && typeof (event.result as { taskId?: unknown }).taskId === "string") {
+      this.ledger.result(projectId, runId, (event.result as { taskId: string }).taskId, event.result);
     } else if (event.type === "run-finished" && typeof event.status === "string") {
       this.ledger.finished(projectId, runId, event.status);
       this.onChanges(projectId);
     }
+  }
+
+  // Phase 6: a run's detailed log and compact results, for the person following up a result (this project's window
+  // only, through access:run-details). taskId narrows it to one task.
+  runDetails(projectId: string, runId: unknown, taskId?: unknown) {
+    if (typeof runId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(runId)) throw new Error("Unknown run.");
+    const record = this.ledger.runRecord(projectId, runId);
+    const only = typeof taskId === "string" ? taskId : null;
+    return { runId, results: Object.fromEntries(Object.entries(record.results ?? {}).filter(([id]) => !only || id === only)), details: (record.details ?? []).filter((d) => !only || d.taskId === only), checks: record.checks, finished: record.finished ?? null };
   }
 
   // Undo put the run's files back in the workspace, so none of them is waiting any more.

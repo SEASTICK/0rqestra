@@ -26,7 +26,12 @@ export interface ChangeEntry {
 
 export interface TaskOutcome { status: string; note?: string; approved?: boolean; problems?: string[] }
 export interface CheckRecord { commandId: string; label: string; command: string; cwd: string; agent: string; exitCode: number | null; ended: string | null; at: string }
-export interface RunRecord { tasks: Record<string, TaskOutcome>; checks: CheckRecord[]; finished?: string }
+// Phase 6: the run's detailed log, by task and mission: each agent request's answer (cut), its outcome and usage, and
+// each task's compact result. For a person following up a result; never sent to the Manager.
+export interface DetailEntry { at: string; taskId: string; missionId?: string; kind: string; agent?: string; attempt?: number; outcome?: string; text?: string; tokens?: { input: number | null; output: number | null; cached?: number | null }; tool?: string; model?: string; timing?: { queueMs: number; firstOutputMs: number | null; durationMs: number } }
+export interface RunRecord { tasks: Record<string, TaskOutcome>; checks: CheckRecord[]; finished?: string; details?: DetailEntry[]; results?: Record<string, unknown> }
+export const MAX_DETAILS = 300;
+export const DETAIL_TEXT = 4000;
 
 interface LedgerFile { version: 1; seq: number; files: ChangeEntry[]; runs: Record<string, RunRecord> }
 
@@ -109,6 +114,20 @@ export class ChangeLedger {
     const data = this.load(projectId);
     const r = this.run(data, runId);
     r.checks = [...r.checks, record].slice(-30);
+    this.save(projectId, data);
+  }
+
+  detail(projectId: string, runId: string, entry: DetailEntry): void {
+    const data = this.load(projectId);
+    const r = this.run(data, runId);
+    r.details = [...(r.details ?? []), { ...entry, ...(entry.text ? { text: entry.text.slice(0, DETAIL_TEXT) } : {}) }].slice(-MAX_DETAILS);
+    this.save(projectId, data);
+  }
+
+  result(projectId: string, runId: string, taskId: string, result: unknown): void {
+    const data = this.load(projectId);
+    const r = this.run(data, runId);
+    r.results = { ...(r.results ?? {}), [taskId]: result };
     this.save(projectId, data);
   }
 

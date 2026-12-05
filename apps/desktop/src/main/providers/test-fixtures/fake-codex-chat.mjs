@@ -14,6 +14,12 @@ if (args.includes("--version")) {
   console.log("codex-cli 9.9.9");
   process.exit(0);
 }
+// `codex features list` (phase 7.1): a few names, as the real CLI prints them (name, stage, enabled).
+if (args.includes("features") && args.includes("list")) {
+  console.log("plugins                                  stable             true\nshell_tool                               stable             true\ncomputer_use                             stable             true\nnot_a_text_feature                       stable             true");
+  process.exit(0);
+}
+record.argv = args;
 const mode = process.env.FAKE_MODE ?? "stream";
 const auth = process.env.FAKE_AUTH ?? "chatgpt";
 let timer = null;

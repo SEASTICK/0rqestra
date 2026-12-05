@@ -36,6 +36,8 @@ export type NeedKind = "file" | "finding" | "decision" | "question" | "computer"
 
 export interface ContextNeed {
   kind: NeedKind;
+  // For a decision or a question to the person: the choices the agent sees (phase 6), at most 4.
+  options?: string[];
   // A file path, a finding id (t1.f2), or the decision or question in a few words.
   ref: string;
   // For a question: the earlier task that should answer it.
@@ -148,7 +150,8 @@ export function parseNeeds(text: string): ContextNeed[] {
   return list.slice(0, 6).map((v: unknown) => {
     const n = (v ?? {}) as Record<string, unknown>;
     const kind = (["file", "finding", "decision", "question", "computer", "check", "search"] as const).find((k) => k === n.kind) ?? "question";
-    return { kind, ref: oneLine(n.ref, 300), task: typeof n.task === "string" && TASK_ID.test(n.task) ? n.task : null, why: oneLine(n.why, 300) };
+    const options = Array.isArray(n.options) ? n.options.map((o) => oneLine(o, 120)).filter(Boolean).slice(0, 4) : [];
+    return { kind, ref: oneLine(n.ref, 300), task: typeof n.task === "string" && TASK_ID.test(n.task) ? n.task : null, why: oneLine(n.why, 300), ...(options.length ? { options } : {}) };
   }).filter((n) => n.ref);
 }
 

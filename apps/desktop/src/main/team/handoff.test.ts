@@ -142,7 +142,9 @@ describe("task handoffs at the adapter boundary", () => {
     const { codex, events } = await run({ ...handoffPlan, tasks: [handoffPlan.tasks[0]] });
     expect(codex.requests).toHaveLength(0);
     const blocked = events.find((e) => e.type === "task" && e.status === "blocked") as Extract<TeamEvent, { type: "task" }>;
-    expect(blocked.note).toContain("Missing context: notes.md is not in the project folder.");
+    // Phase 6: the mission is validated before an agent is chosen, with every problem named.
+    expect(blocked.note).toContain("The mission is not valid: notes.md is not in the project folder.");
+    expect(blocked.reason).toMatchObject({ kind: "needs_context" });
   });
 
   it("refuses to start a plan that refers to a project file that is not there", () => {

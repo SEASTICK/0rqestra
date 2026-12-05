@@ -328,6 +328,8 @@ export const COMPACT_PLAN_RULES = [
   "step; a server or npm packages need a Node app (package.json with a dev script); a document is {\"kind\": \"document\"}, written",
   "as Markdown by several Developers (one file per part, then one task joins them with \"panel\": true).",
   "A task's \"model\" may only be one its agent's tool offers (strong for hard work, light for simple).",
+  "Size the plan to the work: a small change is one task with a short goal and its acceptance. Name only files you know exist",
+  "(from the conversation or the project status); never invent paths; keep every requirement, acceptance criterion and review.",
 ].join("\n");
 const STRICT_PLAN = [
   "When the user wants work done and you know enough, reply with one or two sentences and end with a plan, exactly in this",

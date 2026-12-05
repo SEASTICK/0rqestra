@@ -21,6 +21,12 @@ export interface UsageEntry {
   inputTokens: number | null;
   cachedInputTokens: number | null;
   outputTokens: number | null;
+  // Phase 7 (execution.ts sectionSizes): the prompt's size in characters, and where those characters went (mission,
+  // codebase, tool results, skills, retry, ...). Sizes only, never the text.
+  promptChars?: number;
+  sections?: Record<string, number>;
+  // Phase 7.1: time waiting in 0rqestra for the provider's limit, until the first output, and in all (ms).
+  timing?: { queueMs: number; firstOutputMs: number | null; durationMs: number };
 }
 
 export interface AgentUsage {
@@ -48,6 +54,10 @@ export interface UsageTotals {
   unavailableCalls: number;
   partial: boolean;
   byAgent: AgentUsage[];
+  // Phase 7: prompt characters in all, and by section; by provider and by kind of request (tokens as reported).
+  promptChars?: number;
+  sections?: Record<string, number>;
+  byTool?: Record<string, { calls: number; inputTokens: number; cachedInputTokens: number; outputTokens: number; promptChars: number }>;
 }
 
 export class UsageLedger {
@@ -101,5 +111,16 @@ export function summarize(entries: UsageEntry[], retries: number, contextRequest
   }
   t.partial = t.unavailableCalls > 0;
   t.byAgent = [...byAgent.values()];
+  const sections: Record<string, number> = {};
+  const byTool: NonNullable<UsageTotals["byTool"]> = {};
+  let promptChars = 0;
+  for (const e of entries) {
+    promptChars += e.promptChars ?? 0;
+    for (const [k, v] of Object.entries(e.sections ?? {})) sections[k] = (sections[k] ?? 0) + v;
+    const b = byTool[e.tool] ?? { calls: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, promptChars: 0 };
+    b.calls += 1; b.inputTokens += e.inputTokens ?? 0; b.cachedInputTokens += e.cachedInputTokens ?? 0; b.outputTokens += e.outputTokens ?? 0; b.promptChars += e.promptChars ?? 0;
+    byTool[e.tool] = b;
+  }
+  if (promptChars) { t.promptChars = promptChars; t.sections = sections; t.byTool = byTool; }
   return t;
 }

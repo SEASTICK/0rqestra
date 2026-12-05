@@ -12,6 +12,9 @@ const modelPattern = (tool: unknown) => (isConnectionId(tool) ? MODEL_ID : MODEL
 import { directPlan, missingProjectFiles, parsePlan, TEAM_ROLES, type Plan } from "./plan";
 import { needsOf, reviewerFor, TeamRun, withoutManager, type TeamAgent, type TeamEvent } from "./runner";
 import { isCapability, isPermission, missingText, qualified } from "./assignment";
+import { knownReferences } from "./mission";
+import { ProjectDecisions, type UserQuestion } from "./communication";
+import { fileVersions } from "./workspace";
 import { isRoutingMode, type RoutingMode, type ToolModel } from "./routing";
 import { toolLabel, type TaskReason } from "./recovery";
 import { MODEL_ID } from "../connections/openai-compatible";
@@ -131,7 +134,8 @@ export function parseToolModels(raw: unknown): ToolModels {
 }
 const KEEP_RUNS = 12;
 
-export type RetryPrepared = { kept: KeptRun; runId: string; taskId: string; agents: TeamAgent[]; coordId: string; scope: Plan; switchTo?: string };
+// taskIds: several tasks at once (the ones an answer from the person was waiting for, phase 6); taskId is the first.
+export type RetryPrepared = { kept: KeptRun; runId: string; taskId: string; taskIds?: string[]; agents: TeamAgent[]; coordId: string; scope: Plan; switchTo?: string };
 
 export class TeamService {
   private runs = new Map<string, { projectId: string; run: TeamRun }>();
@@ -152,6 +156,8 @@ export class TeamService {
     private readonly teamNow: (projectId: string) => string | null = () => null,
     // Task checkpoints on this computer, so a backup agent or a restarted app continues a run.
     private readonly checkpoints: CheckpointStore | null = null,
+    // Phase 6 (communication.ts): the person's decisions per project (pending questions and answers), on this computer.
+    readonly decisions: ProjectDecisions = new ProjectDecisions(null),
   ) {}
 
   // Validates a start request without starting anything (so a reservation can be made first).
@@ -163,9 +169,16 @@ export class TeamService {
     const plan = assignAgents(parsePlan(v.plan, [...new Set(agents.map((a) => a.role))]), agents);
     // A handoff that refers to a project file that is not there is refused now, before anything
     // starts, instead of sending the task without it.
-    const missing = missingProjectFiles(plan, listFiles(this.workspaceFor(v.projectId)));
+    const existing = listFiles(this.workspaceFor(v.projectId));
+    const missing = missingProjectFiles(plan, existing);
     if (missing.length) {
       throw new Error(`The plan refers to files that are not in the project folder: ${missing.map((m) => `${m.file} (task ${m.taskId})`).join(", ")}. Add them, or ask the Manager for a new plan.`);
+    }
+    // Phase 6: project files a task's own text names but its handoff does not list become references, so the
+    // specialist gets them with its mission instead of asking (only files that exist; never invented paths).
+    for (const t of plan.tasks) {
+      if (!t.handoff) continue;
+      for (const file of knownReferences(plan, t, existing)) t.handoff.references.push({ file, why: "Named in the task.", full: false });
     }
     const runId = v.runId;
     const projectId = v.projectId;
@@ -235,7 +248,7 @@ export class TeamService {
     const computer = accessService()?.gateFor(projectId, runId);
     const store = this.checkpoints;
     const checkpoints = store ? { save: (state: RunState) => store.save({ version: 1, runId, projectId, plan, savedAt: new Date().toISOString(), ...state }) } : undefined;
-    return new TeamRun({ plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
+    return new TeamRun({ runId, projectId, decisions: this.decisions, plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
       kept.emit?.(runId, event);
       // The run's review (Manager chat → Review changes) shows what the app saw: outcomes per task.
       try {
@@ -335,12 +348,70 @@ export class TeamService {
     kept.emit = emit;
     this.runs.set(runId, { projectId: kept.projectId, run: kept.run });
     this.liveAgents.set(kept.projectId, p.agents);
-    void kept.run.retry(p.taskId, p.agents, writeGuard, p.switchTo ? { switchTo: p.switchTo } : {}).catch((error: unknown) => {
+    void kept.run.retry(p.taskIds?.length ? p.taskIds : p.taskId, p.agents, writeGuard, p.switchTo ? { switchTo: p.switchTo } : {}).catch((error: unknown) => {
       emit(runId, { type: "run-finished", status: "failed", summary: error instanceof Error ? error.message : String(error), files: [], calls: 0, usage: { inputTokens: 0, outputTokens: 0 } });
     }).finally(() => {
       this.runs.delete(runId);
       this.retrying.delete(runId);
     });
+  }
+
+  // ---- Phase 6: the person's answers to specialists' questions (communication.ts) -------------------------------------
+
+  // The questions still waiting for the person in a project (the window shows them again after a restart).
+  questions(projectId: unknown): UserQuestion[] {
+    if (typeof projectId !== "string" || !ID.test(projectId)) throw new Error("Invalid project id.");
+    return this.decisions.pending(projectId);
+  }
+
+  // The person answered a question in the Manager chat. The answer is kept in the project's decisions and reaches every
+  // task that asked it, by code: a running run tries them again at once; a finished one is resumed like a Retry of
+  // those tasks (the caller checks tools and reservations, then launchRetry). A second answer to the same question
+  // starts nothing.
+  answer(raw: unknown): { status: "resumed"; ids: string[] } | { status: "already" | "nothing" } | { status: "retry"; prepared: RetryPrepared } {
+    const v = (raw ?? {}) as Record<string, unknown>;
+    if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
+    if (typeof v.key !== "string" || !/^[0-9a-f]{16}$/.test(v.key)) throw new Error("Unknown question.");
+    if (typeof v.answer !== "string" || !v.answer.trim() || v.answer.length > 2000) throw new Error("The answer is empty or too long.");
+    const projectId = v.projectId;
+    const q = this.decisions.get(projectId, v.key);
+    if (!q) throw new Error("Unknown question.");
+    const refs = Object.keys(q.basis);
+    const done = this.decisions.answer(projectId, v.key, v.answer.trim(), Object.fromEntries(fileVersions(this.workspaceFor(projectId), refs)));
+    // A repeated answer never starts a second run: it only resumes tasks still waiting for it (none, once resumed).
+    const repeat = !done?.fresh;
+    const live = this.runs.get(q.runId);
+    if (live && live.projectId === projectId && live.run.running) { const ids = live.run.answered(v.key); return repeat && !ids.length ? { status: "already" } : { status: "resumed", ids }; }
+    // The team as the window has it now (sent with the answer, like a Retry); after a restart nothing else knows it.
+    const sent = Array.isArray(v.agents) && v.agents.length ? parseAgents(v.agents) : null;
+    if (sent) this.liveAgents.set(projectId, sent);
+    const agents = sent ?? this.liveAgents.get(projectId);
+    const kept = this.kept.get(q.runId) ?? (agents ? this.restored(q.runId, projectId, agents) : null);
+    if (!kept || kept.projectId !== projectId || !agents?.length) return { status: repeat ? "already" : "nothing" };
+    const ids = kept.run.answered(v.key);
+    if (!ids.length || this.retrying.has(q.runId) || kept.run.running) return { status: repeat ? "already" : "nothing" };
+    if ([...this.runs.values()].some((r) => r.projectId === projectId)) return { status: "nothing" };
+    this.retrying.add(q.runId);
+    kept.retries += 1;
+    const coordId = `${q.runId}-retry${kept.retries}`.slice(0, 100);
+    const tasks = kept.plan.tasks.filter((t) => ids.includes(t.id) || t.dependsOn.some((d) => ids.includes(d)));
+    return { status: "retry", prepared: { kept, runId: q.runId, taskId: ids[0]!, taskIds: ids, agents, coordId, scope: { ...kept.plan, tasks } } };
+  }
+
+  // The person's saved decisions in a project, and a change to one: a new answer (replace) or taking it back (revoke).
+  decisionsOf(projectId: unknown): UserQuestion[] {
+    if (typeof projectId !== "string" || !ID.test(projectId)) throw new Error("Invalid project id.");
+    return this.decisions.decided(projectId);
+  }
+  changeDecision(raw: unknown): UserQuestion {
+    const v = (raw ?? {}) as Record<string, unknown>;
+    if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
+    if (typeof v.key !== "string" || !/^[0-9a-f]{16}$/.test(v.key)) throw new Error("Unknown decision.");
+    if (v.action === "revoke") return this.decisions.revoke(v.projectId, v.key) ?? (() => { throw new Error("That decision is not in effect."); })();
+    if (v.action !== "replace" || typeof v.answer !== "string" || !v.answer.trim() || v.answer.length > 2000) throw new Error("Give the new answer.");
+    const q = this.decisions.get(v.projectId, v.key);
+    const basis = q ? Object.fromEntries(fileVersions(this.workspaceFor(v.projectId), Object.keys(q.basis))) : {};
+    return this.decisions.replace(v.projectId, v.key, v.answer.trim(), basis) ?? (() => { throw new Error("That question has not been answered yet."); })();
   }
 
   // A retry that was refused before it started (tools not ready, reservation conflict).
@@ -363,6 +434,9 @@ export class TeamService {
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
     const agents = Array.isArray(v.agents) && v.agents.length === 0 ? [] : parseAgents(v.agents);
     this.liveAgents.set(v.projectId, agents);
+    // Phase 5: the change drives the queue. A running run checks its queued tasks again, and a task blocked because no
+    // agent could do it (or none could work) is tried again when one can now. The same team sent twice does nothing.
+    for (const r of this.runs.values()) if (r.projectId === v.projectId) r.run.agentsChanged();
     return agents.length;
   }
 

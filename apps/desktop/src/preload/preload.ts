@@ -61,6 +61,10 @@ contextBridge.exposeInMainWorld("orqestra", {
     retry: (payload: unknown) => ipcRenderer.invoke("team:retry", payload),
     // The team as it is now, while a run works (phase 3).
     agents: (payload: unknown) => ipcRenderer.invoke("team:agents", payload),
+    questions: (projectId: string) => ipcRenderer.invoke("team:questions", String(projectId)),
+    answer: (payload: unknown) => ipcRenderer.invoke("team:answer", payload),
+    decisions: (projectId: string) => ipcRenderer.invoke("team:decisions", String(projectId)),
+    changeDecision: (payload: unknown) => ipcRenderer.invoke("team:decision-change", payload),
     // Apps the team built, run in a locked container (main/sandbox).
     appDocker: () => ipcRenderer.invoke("team:app-docker"),
     appStatus: (projectId: string) => ipcRenderer.invoke("team:app-status", String(projectId)),
@@ -286,6 +290,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     previewApply: (projectId: string, folderId: string) => ipcRenderer.invoke("access:preview-apply", String(projectId), String(folderId)),
     apply: (projectId: string, previewId: string, paths: string[]) => ipcRenderer.invoke("access:apply", String(projectId), String(previewId), Array.isArray(paths) ? paths.map(String) : []),
     pendingByRun: (projectId: string) => ipcRenderer.invoke("access:pending-by-run", String(projectId)),
+    runDetails: (projectId: string, runId: string, taskId?: string) => ipcRenderer.invoke("access:run-details", String(projectId), String(runId), taskId ? String(taskId) : undefined),
     reviewRun: (projectId: string, runId: string, folderId?: string) => ipcRenderer.invoke("access:review-run", String(projectId), String(runId), folderId ? String(folderId) : ""),
     applyRun: (projectId: string, runId: string, previewId: string, paths: string[]) => ipcRenderer.invoke("access:apply-run", String(projectId), String(runId), String(previewId), Array.isArray(paths) ? paths.map(String) : []),
     forgetProject: (projectId: string) => ipcRenderer.invoke("access:forget-project", String(projectId)),

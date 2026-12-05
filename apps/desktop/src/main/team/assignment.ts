@@ -151,19 +151,33 @@ export class AgentLocks {
     if (next) {
       this.owners.set(agentId, new Set([...(this.owners.get(agentId) ?? []), next.owner]));
       next.resolve();
+    } else {
+      // Phase 7.1: a task waiting for any of several agents (reviewers) takes this one, first come first served.
+      const any = this.anyWaiting.find((w) => w.ids.includes(agentId));
+      if (any && this.claim(agentId, any.owner)) { this.anyWaiting.splice(this.anyWaiting.indexOf(any), 1); any.resolve(agentId); }
     }
     this.onRelease();
+  }
+  // Phase 7.1: the first of these agents that is free, in the order given (the caller's deterministic preference), or
+  // a wait for whichever of them is given back first. Resolves with the agent's id ("" when the run stopped).
+  private readonly anyWaiting: { ids: string[]; owner: string; resolve: (id: string) => void }[] = [];
+  acquireAny(ids: string[], owner: string): { now: string } | { wait: Promise<string> } {
+    const free = ids.find((id) => this.claim(id, owner));
+    if (free) return { now: free };
+    return { wait: new Promise((resolve) => this.anyWaiting.push({ ids, owner, resolve })) };
   }
   // A stopped run: everyone waiting in line stops waiting (each sees the stop and ends without the agent).
   abort(): void {
     const lines = [...this.waiting.values()].flat();
     this.waiting.clear();
     for (const w of lines) w.resolve();
+    for (const w of this.anyWaiting.splice(0)) w.resolve("");
     this.onRelease();
   }
   // Everything an owner holds or waits for (a stopped task), given back.
   releaseAll(owner: string): void {
     for (const [agent, line] of this.waiting) this.waiting.set(agent, line.filter((w) => w.owner !== owner));
+    for (let i = this.anyWaiting.length - 1; i >= 0; i -= 1) if (this.anyWaiting[i]!.owner === owner) this.anyWaiting.splice(i, 1);
     for (const [agent, who] of [...this.owners]) if (who.has(owner)) this.release(agent, owner);
   }
 }

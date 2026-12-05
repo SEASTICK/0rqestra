@@ -43,6 +43,17 @@ export interface RunState {
   outputs: Record<string, { title: string; role: string; summary: string; files: string[]; brief?: ReturnBrief }>;
   tasks: Record<string, TaskCheckpoint>;
   written: { path: string; bytes: number }[];
+  // Phase 5 (orchestration.ts): why each task was blocked (its own problem, an earlier task, the run halting), its
+  // reason's kind, and the fingerprints of the decision points the Manager was already asked about.
+  causes?: Record<string, string>;
+  reasons?: Record<string, string>;
+  decisions?: string[];
+  // Phase 6 (mission.ts): each task's result version, and the keys of the follow-ups already created in this run.
+  versions?: Record<string, number>;
+  followUps?: string[];
+  // Phase 6 (communication.ts): what specialists shared, and the questions each task asked the person (keys).
+  shares?: unknown[];
+  asks?: Record<string, string[]>;
 }
 
 export interface RunCheckpoint extends RunState {

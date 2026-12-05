@@ -232,6 +232,9 @@ Nytt i fas 4:
 10. Codex och Gemini som Manager med den kompakta prompten (bara Claude Code mättes).
 11. Långa projekt med många körningar: statusen tar med de två senaste körningarna i detalj och högst fyra totalt.
 
+> Fas 5 är klar ([rapport](manager-fas5-deterministisk-orkestrering.md)). Den uppdaterade färdplanen och listan över
+> återstående verifieringar finns där.
+
 ## Färdplan efter fas 4
 
 | Fas | Innehåll, uppdaterat efter verifierade resultat |

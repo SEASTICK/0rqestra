@@ -254,7 +254,10 @@ describe("coordinated writes (Teams phase 5)", () => {
     });
     await team.start();
     const finished = events.at(-1) as Extract<TeamEvent, { type: "run-finished" }>;
-    expect(asked).toEqual([["index.html"], ["css/style.css"]]);
+    // Phase 5: each task's files are confirmed before its agent is asked, and again right before writing. The refused
+    // task never reaches an agent (one worker request: index.html only).
+    expect(asked).toEqual([["index.html"], ["index.html"], ["css/style.css"]]);
+    expect(codex.prompts).toHaveLength(1);
     expect(fs.existsSync(path.join(dir, "index.html"))).toBe(true);
     expect(fs.existsSync(path.join(dir, "css", "style.css"))).toBe(false);
     expect(finished.status).toBe("failed");
@@ -276,15 +279,18 @@ describe("coordinated writes (Teams phase 5)", () => {
     const team = new TeamRun({ plan, agents: [builder, reviewer], adapters: { codex, claude }, workspace: dir, cwd: dir, emit: (e) => void events.push(e),
       writeGuard: { authorize: async (paths, taskId) => { asked.push({ paths, ...(taskId ? { taskId } : {}) }); } } });
     await team.start();
-    expect(fs.readFileSync(path.join(dir, "index.html"), "utf8")).toBe("<h1>Teammate's newer version</h1>");
-    const blocked = events.find((e) => e.type === "task" && e.taskId === "t1" && e.status === "blocked") as Extract<TeamEvent, { type: "task" }>;
-    expect(blocked.reason).toMatchObject({ kind: "stale_version", title: expect.stringMatching(/index\.html changed while the agent worked/) });
-    // The lease and the claim were checked first, for this task.
-    expect(asked[0]).toEqual({ paths: ["index.html"], taskId: "t1" });
-    // A retry redoes the task on the current file, and then publishes.
-    await team.retry("t1", [builder, reviewer]);
+    // The answer based on the old version was never written over the newer one: the runner redid the task on the
+    // current file as its next attempt (phase 5 Deterministic Orchestration: routine, no retry by the person, no
+    // Manager), and published that.
+    const writesBeforeRedo = events.filter((e) => e.type === "files");
+    expect(writesBeforeRedo).toHaveLength(2);
+    expect(codex.prompts[1] ?? "").toContain("Teammate's newer version");
+    expect(codex.prompts[1] ?? "").toMatch(/changed after .* Redo the task on the current version of index\.html/);
     expect(fs.readFileSync(path.join(dir, "index.html"), "utf8")).toBe("<h1>Log</h1>");
-    expect(codex.prompts.at(-2) ?? "").toContain("Teammate's newer version");
+    expect(events.some((e) => e.type === "task" && e.taskId === "t1" && e.status === "blocked")).toBe(false);
+    expect(events.some((e) => e.type === "decision")).toBe(false);
+    // The lease and the claim were checked first, for this task, before its agent was asked.
+    expect(asked[0]).toEqual({ paths: ["index.html"], taskId: "t1" });
   });
 
   it("never writes through a Windows junction or a link created inside the workspace", () => {

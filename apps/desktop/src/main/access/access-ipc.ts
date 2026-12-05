@@ -239,6 +239,11 @@ export function registerAccessIpc(
     guard(event);
     return service.pendingByRun(project(projectId));
   });
+  // Phase 6: a run's detailed log and compact results (by task and mission), for following up a result.
+  ipcMain.handle("access:run-details", (event, projectId: unknown, runId: unknown, taskId: unknown) => {
+    guard(event);
+    return service.runDetails(project(projectId), runId, taskId);
+  });
   ipcMain.handle("access:review-run", (event, projectId: unknown, runId: unknown, folderId: unknown) => {
     guard(event);
     return service.reviewRun(project(projectId), runId, typeof folderId === "string" && folderId ? folderId : undefined);

@@ -23,6 +23,9 @@ export interface CoordTask {
   verified?: boolean;
   unresolved?: string[];
   files?: string[];
+  // Phase 6: the result's verification in a line (passed, failed, not run), and the task a follow-up came from.
+  check?: string;
+  origin?: string;
 }
 export interface CoordRun { goal?: string; status: string; summary?: string; undone?: boolean; direct?: string; tasks: CoordTask[] }
 export interface Coordination { runs: CoordRun[] }
@@ -59,6 +62,8 @@ export function parseCoordination(raw: unknown): Coordination | undefined {
       if (x.verified === true) o.verified = true;
       set("unresolved", strs(x.unresolved, 5, 200));
       set("files", strs(x.files, 8, 120));
+      set("check", str(x.check, 240));
+      if (typeof x.origin === "string" && /^[A-Za-z0-9_-]{1,24}$/.test(x.origin)) o.origin = x.origin;
       return o;
     }).filter((t): t is CoordTask => Boolean(t));
     const run: CoordRun = { status, tasks };
@@ -91,6 +96,9 @@ export function statusSection(coordination: Coordination | undefined): string | 
       const bits = [`${n}.${t.id} ${cut(t.title, 60)} — ${t.role}${t.agent ? `, ${t.agent}` : ""}: ${t.status}${t.verified ? " (reviewed)" : ""}`];
       if (t.blocker) bits.push(`blocked by: ${cut(t.blocker, 140)}`);
       if (t.dependsOn?.length) bits.push(`needs ${t.dependsOn.join(", ")}`);
+      if (t.origin) bits.push(`follow-up of ${n}.${t.origin}`);
+      if (t.check && ["done", "unverified", "failed"].includes(t.status)) bits.push(`verification: ${cut(t.check, 160)}`);
+      if (t.files?.length && (t.status === "done" || t.status === "unverified")) bits.push(`changed ${t.files.slice(0, 4).join(", ")}${t.files.length > 4 ? ` (+${t.files.length - 4})` : ""}`);
       if (t.summary && (t.status === "done" || t.status === "unverified")) bits.push(cut(t.summary, 110));
       const more = [t.decisions?.length ? `${t.decisions.length} decisions` : "", t.findings?.length ? `${t.findings.length} findings` : "", t.unresolved?.length ? `${t.unresolved.length} open questions` : ""].filter(Boolean);
       if (more.length) bits.push(`details: ${more.join(", ")}`);

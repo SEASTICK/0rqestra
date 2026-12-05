@@ -1,7 +1,7 @@
 // The Manager's plan, and the team working on it, as cards in the chat.
 import React, { useEffect, useState } from 'react';
 import { ActivityLog, Working } from './Activity.jsx';
-import { directReply, elapsed, runUsage, TEAM_ROLES, textParts, TOOL_NAMES, workingNow } from './live-chat.mjs';
+import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, workingNow } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 
 const STATUS_LABEL = {
@@ -16,6 +16,9 @@ function More({ children, label = 'Show more' }) {
     {open && <div className="show-more-body">{children}</div>}
   </>;
 }
+
+// Phase 7.1: a review waiting for a free reviewer (the runner's note) is shown as queued, not as in review.
+const queuedReview = (t) => t.status === 'reviewing' && /^Review queued/.test(t.note || '');
 
 const RUN_LABEL = { running: 'The team is working', done: 'Finished', failed: 'Did not finish', stopped: 'Stopped' };
 
@@ -91,6 +94,53 @@ function UsageDetails({ run }) {
 }
 
 const TOOL_NAME = TOOL_NAMES;
+
+const CHECK_LABEL = { passed: 'Passed', failed: 'Failed', blocked: 'Blocked', not_run: 'Not run' };
+
+// Phase 7: the run's changes checked together (imports between the files), one line on the card.
+function IntegrationLine({ integration }) {
+  if (!integration || integration.state === 'not_run') return null;
+  return <p className={`team-integration check-${integration.state}`} role="status">
+    <strong>Integration check: {CHECK_LABEL[integration.state]}</strong> · {integration.note}
+    {integration.problems.length > 0 && <small className="team-problems"> {integration.problems.slice(0, 2).join(' · ')}</small>}
+  </p>;
+}
+
+// Phase 7: the run's detailed log (main/access ChangeLedger, through access:run-details), opened on request in this
+// project's window only. Each task's verification (passed, failed, blocked, not run), and every agent answer and
+// request with its tokens. It is shown here for the person; it is never sent to the Manager.
+export function RunDetails({ load, nameOf }) {
+  const [state, setState] = useState({ open: false, data: null, error: null });
+  const open = async () => {
+    if (state.open) { setState((s) => ({ ...s, open: false })); return; }
+    setState({ open: true, data: null, error: null });
+    try { setState({ open: true, data: await load(), error: null }); } catch (e) { setState({ open: true, data: null, error: String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') }); }
+  };
+  const results = Object.entries(state.data?.results || {}).filter(([id]) => id !== 'integration');
+  const answers = (state.data?.details || []).filter((d) => !String(d.kind).startsWith('usage:'));
+  const usage = (state.data?.details || []).filter((d) => String(d.kind).startsWith('usage:'));
+  return <div className="run-details">
+    <button type="button" className="show-more" aria-expanded={state.open} onClick={open}>{state.open ? 'Hide detailed log' : 'Detailed log'}</button>
+    {state.open && <div className="show-more-body run-details-body">
+      {!state.data && !state.error && <small>Loading…</small>}
+      {state.error && <small className="team-problems">{state.error}</small>}
+      {state.data && <>
+        {state.data.results?.integration && <p className="team-skills">Integration check: {CHECK_LABEL[state.data.results.integration.state] || state.data.results.integration.state} · {state.data.results.integration.note}</p>}
+        {results.map(([id, r]) => <div key={id} className="run-details-task">
+          <strong>{id} · {r.status}</strong>{r.summary ? <small> {r.summary}</small> : null}
+          <ul>{(r.verification || []).map((v, i) => <li key={i} className={`check-${v.state}`}><span className="run-details-state">{CHECK_LABEL[v.state] || v.state}</span> {v.check}</li>)}</ul>
+        </div>)}
+        {answers.length > 0 && <details><summary>{answers.length} agent answer{answers.length === 1 ? '' : 's'}</summary>
+          <ol className="run-details-log">{answers.map((d, i) => <li key={i}><small>{d.taskId} · {d.kind} · {nameOf ? nameOf(d.agent) || d.agent : d.agent}{d.attempt ? ` · attempt ${d.attempt}` : ''} · {d.outcome}</small><pre>{d.text}</pre></li>)}</ol>
+        </details>}
+        {usage.length > 0 && <details><summary>{usage.length} request{usage.length === 1 ? '' : 's'} with tokens</summary>
+          <ul className="run-details-log">{usage.map((d, i) => <li key={i}><small>{d.taskId} · {d.kind.slice(6)} · {d.agent}{d.tool ? ` · ${TOOL_NAME[d.tool] || d.tool}` : ''}{d.model ? ` · ${d.model}` : ''} · {d.outcome} · in {d.tokens?.input ?? '–'}{d.tokens?.cached != null ? ` (cached ${d.tokens.cached})` : ''} / out {d.tokens?.output ?? '–'}{d.timing ? ` · first output ${d.timing.firstOutputMs != null ? `${(d.timing.firstOutputMs / 1000).toFixed(1)} s` : '–'}, total ${(d.timing.durationMs / 1000).toFixed(1)} s${d.timing.queueMs ? `, queued ${(d.timing.queueMs / 1000).toFixed(1)} s` : ''}` : ''}</small></li>)}</ul>
+        </details>}
+        {!results.length && !answers.length && <small>Nothing logged for this run yet.</small>}
+      </>}
+    </div>}
+  </div>;
+}
 
 // Why a failed or blocked task stopped (main/team/recovery.ts). Runs saved before reasons existed
 // get one from the task's note, so they still show what the app saw and offer the Manager's help.
@@ -170,7 +220,7 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
 
 // `changes` is { pending, current } for this run (main/access): files it delivered that wait to be
 // applied, and how many of them this run's review could still apply.
-export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPreview, onUndo, onReview, changes, recovery, toolOf = () => null }) {
+export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, changes, recovery, toolOf = () => null }) {
   const running = run.status === 'running';
   const now = workingNow(run, toolOf);
   return (
@@ -186,7 +236,7 @@ export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPre
       <ul className="team-tasks">
         {run.tasks.map((t) => (
           <li key={t.id} className={`team-task task-${t.status}`}>
-            <span className={`team-chip chip-${t.status}`}>{STATUS_LABEL[t.status] || t.status}</span>
+            <span className={`team-chip chip-${t.status}${queuedReview(t) ? ' chip-queued' : ''}`}>{queuedReview(t) ? 'Review queued' : STATUS_LABEL[t.status] || t.status}</span>
             <div className="team-task-main">
               <strong>{t.title}</strong>
               {(t.agentId || t.plannedAgentId) && <span>{nameOf(t.agentId || t.plannedAgentId)}{((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId)) ? ` · ${TOOL_NAME[((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId))] || ((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId))}` : ''}</span>}
@@ -200,6 +250,7 @@ export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPre
               {t.files.length > 0 && <div className="plan-files">{t.files.map((f) => <code key={f.path}>{f.path}</code>)}</div>}
               {((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId)) && <small className="team-skills">Runs on {TOOL_NAME[((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId))] || ((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId))}{t.attempt > 1 ? ` · attempt ${t.attempt}` : ''}</small>}
               </More>}
+              {running && ['working', 'reviewing'].includes(t.status) && (run.slow || []).filter((x) => x.taskId === t.id && (x.kind === 'review') === (t.status === 'reviewing')).slice(-1).map((x) => <p key="slow" className="task-switch task-slow" role="status">{slowText(x)}</p>)}
               {(t.switches || []).map((sw, i) => <p key={`sw-${i}`} className="task-switch" role="status">{switchText(sw)}{resetText(sw.resetsAt) ? ` ${resetText(sw.resetsAt)}` : ''}</p>)}
               {!running && taskReason(t) && <TaskRecovery key={`${t.id}-${run.retriedAt || 0}`} run={run} task={t} reason={taskReason(t)} nameOf={nameOf} recovery={recovery} onReplan={onReplan}/>}
             </div>
@@ -207,7 +258,10 @@ export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPre
         ))}
       </ul>
       {run.summary && <p className="team-summary">{run.summary}</p>}
-      <div className="run-more"><More label="Activity"><ActivityLog run={run} nameOf={nameOf} /><UsageDetails run={run}/></More></div>
+      {!running && <IntegrationLine integration={run.integration} />}
+      {!running && (run.capacity || []).map((c) => <p key={c.kind} className="team-integration check-blocked" role="status"><strong>{c.kind === 'provider' ? 'Provider limit' : c.kind === 'security-review' ? 'Security review' : 'Review capacity'}:</strong> {c.message}</p>)}
+      {!running && run.slowCalls > 0 && <p className="team-integration" role="status">{run.slowCalls} request{run.slowCalls === 1 ? ' was' : 's were'} slow to answer (no output for over a minute). See the detailed log for the times.</p>}
+      <div className="run-more"><More label="Activity"><ActivityLog run={run} nameOf={nameOf} /><UsageDetails run={run}/></More>{onDetails && !run.direct && <RunDetails load={onDetails} nameOf={nameOf} />}</div>
 
       {!running && changes?.current > 0 && <p className="team-pending">Changes are ready to apply to your folder.</p>}
       {run.undone && <p className="team-undone">Changes undone.</p>}

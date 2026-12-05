@@ -74,6 +74,9 @@ export interface PlanTask {
   // qualified agent for each in code.
   requires?: Capability[];
   review?: Capability[];
+  // Phase 6 (mission.ts): set by the runner, never by a plan: the follow-up a specialist proposed after this task's
+  // origin passed review, with the result version it builds on and its de-duplication key.
+  origin?: { missionId: string; taskId: string; version: number; key: string; by: string; why: string };
 }
 
 // Something the user can see, such as a web page: it becomes a node in the tree as soon as the run starts.
