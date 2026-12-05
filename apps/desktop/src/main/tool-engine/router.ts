@@ -43,7 +43,10 @@ export function chooseModel(
   const retryLevel = opts.retryLevel ?? opts.task?.retryLevel ?? 0;
   const own: RoutingTask = { surface: "tool-engine", agentic: true, ...(opts.task ?? {}), retryLevel };
   const asked: RoutingTask = { ...own, explicitNeed: need };
-  const task = opts.task && assessTask(own).requiredQuality >= assessTask(asked).requiredQuality ? own : asked;
+  // The asked need is a floor only when it is a higher tier than the task's own assessment (a lead asking for strong
+  // work); the same tier keeps the task's own, finer score.
+  const rank = { light: 0, standard: 1, strong: 2 } as const;
+  const task = opts.task && rank[need] <= rank[assessTask(own).need] ? own : asked;
   const router = opts.router ?? shared;
   const options = { ...(opts.budgetMicros === undefined ? {} : { budgetMicros: opts.budgetMicros }), ...(opts.minEffort ? { minEffort: opts.minEffort } : {}) };
   let choice: RoutingChoice | null;
