@@ -4,6 +4,7 @@ import path from "node:path";
 import { CATALOG, findMethod, type CatalogMethod, type Wire } from "./catalog";
 import { checkBaseUrl, discoverModels, isLocalUrl, MODEL_ID, OpenAICompatibleAdapter, type Endpoint, type FetchLike } from "./openai-compatible";
 import { isConnectionId, PROVIDER_IDS, type ConnectionAdapters, type ConnectionId, type ConnectionRole, type ProviderAdapter, type ProviderId, type ProviderStatus } from "../providers/types";
+import { systemFetch } from "../net/system-fetch";
 
 // The connections the user added under Add AI, kept in the app's own folder on this computer.
 //
@@ -211,7 +212,7 @@ export class ConnectionService implements ConnectionAdapters {
 
   constructor(
     private readonly store: ConnectionStore,
-    private readonly fetchImpl: FetchLike = fetch as unknown as FetchLike,
+    private readonly fetchImpl: FetchLike = systemFetch,
     private readonly now: () => number = Date.now,
     private readonly newId: () => ConnectionId = () => `conn_${crypto.randomBytes(8).toString("hex")}`,
   ) {}

@@ -8,6 +8,7 @@ import { customerPlanId } from "./customer-plans";
 import { ADVISOR_MAX_TOKENS, ADVISOR_TIMEOUT_MS, advisorMessages, advisorModel, parseAdvice } from "./complexity-advisor";
 import type { ComplexityAdvice } from "../intelligent-routing";
 import { EventQueue, type ChatEvent, type ChatHandle, type ChatRequest, type ConnectionAdapters, type ConnectionId, type FailureReason, type ProviderAdapter, type ProviderStatus, type Usage } from "../providers/types";
+import { systemFetch } from "../net/system-fetch";
 
 // Orqestra AI in the customer app: AI paid from the person's Orqestra credits, through Orqestra's gateway (the Edge
 // Function supabase/functions/ai-gateway, docs/orqestra-ai.md). The gateway speaks the OpenAI format; the key is the
@@ -218,7 +219,7 @@ export class OrqestraAI {
   private readonly now: () => number;
 
   constructor(private readonly deps: OrqestraAIDeps) {
-    this.fetchImpl = deps.fetch ?? (fetch as unknown as FetchLike);
+    this.fetchImpl = deps.fetch ?? systemFetch;
     this.now = deps.now ?? Date.now;
   }
 

@@ -5,6 +5,7 @@ import type { Wire } from "./catalog";
 import { anthropicClient, openAIClient } from "../tool-engine/clients";
 import { directWork } from "../tool-engine/direct";
 import { approve } from "../tool-engine/approvals";
+import { systemFetch } from "../net/system-fetch";
 
 // One adapter for every provider that speaks the OpenAI API (Chat Completions, or Responses for Perplexity):
 // API providers and the user's own LLM. It sends one text request, the same prompt the CLI tools get, and
@@ -155,7 +156,7 @@ export function promptFor(request: ChatRequest): string {
 // The models an endpoint lists (GET {base}/models), when it lists them. Ollama, LM Studio, vLLM and most
 // providers do; an endpoint that does not simply returns none, and the model id is typed instead.
 // `unreachable` is set when nothing answered at all (as opposed to an answer without models).
-export async function discoverModels(endpoint: Endpoint, fetchImpl: FetchLike = fetch as unknown as FetchLike, timeoutMs = 15_000): Promise<{ models: string[]; problem: string | null; unreachable?: true; listed?: true }> {
+export async function discoverModels(endpoint: Endpoint, fetchImpl: FetchLike = systemFetch, timeoutMs = 15_000): Promise<{ models: string[]; problem: string | null; unreachable?: true; listed?: true }> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeoutMs);
   try {
@@ -219,7 +220,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     if (endpoint.wire !== "chat") return failed(`${status.name} cannot use tools here, so it cannot work directly in files. Turn off Work directly, or choose another AI.`);
     const models = status.models.filter((m) => MODEL_ID.test(m.id)).map((m) => ({ id: m.id, abilities: { tools: true, vision: false, pdf: false, reasoning: m.efforts.length > 0 }, outputPrice: null }));
     if (!models.length) return failed("This connection has no model. Choose one under Add AI.");
-    const fetchImpl = this.options.fetch ?? (fetch as unknown as FetchLike);
+    const fetchImpl = this.options.fetch ?? systemFetch;
     const anthropic = (() => { try { return new URL(endpoint.baseUrl).hostname === "api.anthropic.com"; } catch { return false; } })();
     const client = anthropic && endpoint.key
       ? anthropicClient({ key: async () => endpoint.key!, fetch: fetchImpl, url: `${endpoint.baseUrl.replace(/\/v1$/, "")}/v1/messages` })
@@ -255,7 +256,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     if (!status.signedIn) return fail("not_signed_in", status.problem ?? "This connection needs a key. Add it under Add AI.");
     if (!model || !MODEL_ID.test(model)) return fail("provider_error", "This connection has no model. Choose one under Add AI.");
     if ((request.attachments ?? []).some((a) => a.kind !== "text")) return fail("provider_error", `${status.name} cannot take pictures or PDFs here yet. Choose Claude Code for those.`);
-    const fetchImpl = this.options.fetch ?? (fetch as unknown as FetchLike);
+    const fetchImpl = this.options.fetch ?? systemFetch;
     const path = endpoint.wire === "responses" ? "/responses" : "/chat/completions";
     try {
       const res = await fetchImpl(`${endpoint.baseUrl}${path}`, { method: "POST", headers: headers(endpoint.key), body: JSON.stringify(requestBody(endpoint.wire, model, promptFor(request))), signal: abort.signal });

@@ -190,6 +190,21 @@ The plan sizes and limits in the migration are **test values**. Set the real one
 costs (see below). Every account starts with `payments_mode = 'test'`; real customer payments are not built and stay
 off until switched on explicitly.
 
+## Proxies and certificates
+
+The app makes every AI call through Electron's `net.fetch` (`apps/desktop/src/main/net/system-fetch.ts`). That
+includes the gateway (`/models`, `/chat/completions` with streaming) and the RPC calls. It also covers the Tool
+Engine's model clients and a person's own API connections, with their model lists.
+
+`net.fetch` uses Chromium's network stack, so it follows the computer's proxy settings: the system proxy, a PAC script
+or `--proxy-server`. It also trusts the system's certificates, just as sign-in and Teams already did. Node's built-in
+`fetch` ignores both. Behind a company proxy, a customer could sign in, but Orqestra AI said it "could not be
+reached".
+
+Outside Electron (unit tests), Node's `fetch` is used.
+
+Not changed: the browse tool (`redirect: "manual"`) and update downloads still use Node's `fetch`.
+
 ## The customer app never uses the Dev backend
 
 The gateway, its tables and its keys belong in a separate Supabase project for the customer app. The Dev project
