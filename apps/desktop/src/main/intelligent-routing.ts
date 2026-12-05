@@ -63,6 +63,11 @@ export interface ComplexityAdvice {
   why: string;
   model?: string | null;
   costMicros?: number | null;
+  // The quick check's own call, as reported: its level, tokens and time (shown with the reply).
+  effort?: string | null;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  elapsedMs?: number | null;
 }
 
 export interface RoutingCandidate {

@@ -598,7 +598,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [pinnedOpen,setPinnedOpen
     const requestId=id();
     patchMessage(projectId,messageId,m=>({...m,planning:{status:'running',startedAt:Date.now(),requestId,plannerId:planner.id,plannerName:planner.name}}));
     team.plan({requestId,projectId,brief,planner,agents:teamAgents(proj.graph,providersRef.current),team:teamMembers(proj.graph,providersRef.current)})
-      .then(result=>patchMessage(projectId,messageId,m=>({...m,planning:{status:'done',plannerId:planner.id,plannerName:planner.name,plan:result.plan,summary:result.summary,usage:result.usage||null,tool:planner.tool}})))
+      .then(result=>patchMessage(projectId,messageId,m=>({...m,planning:{status:'done',plannerId:planner.id,plannerName:planner.name,plan:result.plan,summary:result.summary,usage:result.usage||null,tool:result.tool||planner.tool,model:result.model||null,effort:result.effort||null,elapsedMs:Number.isFinite(result.elapsedMs)?result.elapsedMs:null}})))
       .catch(error=>patchMessage(projectId,messageId,m=>({...m,planning:{status:'failed',plannerName:planner.name,error:String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')}})))
       .finally(()=>void refreshProviders(false));
   }

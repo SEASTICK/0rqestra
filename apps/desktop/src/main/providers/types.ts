@@ -132,13 +132,14 @@ export type ChatEvent =
   // "Auto" chose the tool and model for this message (sent once, before the reply).
   | { type: "routed"; provider: ToolId; model: string | null; reason: string; restart?: boolean }
   | { type: "delta"; text: string }
-  // How Auto chose the model, for "Orqestra AI" under the reply (sent once the choice is final, before the reply).
+  // How the model was chosen, for the label under the reply (sent once the choice is final, before the reply).
   | { type: "route"; route: RouteDetails }
   // elapsedMs: from the message being sent to the finished reply, the quick check included.
-  | { type: "completed"; text: string; usage: Usage | null; limits: RateLimit[]; elapsedMs?: number }
-  | { type: "cancelled"; text: string }
+  // calls: every model call the reply made, as reported (chat replies only): who wrote it, and any switch on the way.
+  | { type: "completed"; text: string; usage: Usage | null; limits: RateLimit[]; elapsedMs?: number; calls?: ReplyCall[] }
+  | { type: "cancelled"; text: string; calls?: ReplyCall[] }
   // resetsAt: when a usage limit resets (seconds since the epoch), only when the provider reported it.
-  | { type: "failed"; reason: FailureReason; message: string; text: string; resetsAt?: number | null };
+  | { type: "failed"; reason: FailureReason; message: string; text: string; resetsAt?: number | null; calls?: ReplyCall[] };
 
 // How a reply's model was chosen (chat-service.ts routeDetails): shown behind a click under the reply.
 export interface RouteDetails {
@@ -146,15 +147,38 @@ export interface RouteDetails {
   model: string;
   modelName: string;
   effort: string | null;
-  // 1 (trivial) to 5 (very hard).
-  complexity: number;
+  // 1 (trivial) to 5 (very hard); null when the person chose the model (nothing was assessed).
+  complexity: number | null;
+  // "you": the person chose the model; "auto": Orqestra chose it.
+  chosenBy?: "auto" | "you";
   taskType: string;
   reasons: string[];
   // One sentence: why this model and level.
   why: string;
   estimatedCostMicros: number | null;
   // The quick check, when the rules were unsure and a cheap model judged the task.
-  check: { level: number; why: string; model: string | null; costMicros: number | null } | null;
+  check: { level: number; why: string; model: string | null; costMicros: number | null; effort?: string | null; inputTokens?: number | null; outputTokens?: number | null; elapsedMs?: number | null } | null;
+}
+
+// One model call behind a reply, as it really happened. purpose: "answer" wrote the reply, "detail" answered again with
+// a task's details, "plan" wrote the plan. Values a tool did not report are null, never estimated.
+export interface ReplyCall {
+  purpose: "answer" | "detail" | "plan";
+  provider: ToolId;
+  model: string | null;
+  modelName: string | null;
+  effort: string | null;
+  // Whether the model offers reasoning levels at all (null: not known). With levels and no effort sent, the
+  // provider's default level was used.
+  levels: boolean | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cachedInputTokens: number | null;
+  costMicros: number | null;
+  elapsedMs: number | null;
+  outcome: "completed" | "failed" | "cancelled" | "limit";
+  // Why the next call went to another AI (a usage limit), when it did.
+  switchedBecause?: string;
 }
 
 export interface ModelOption {

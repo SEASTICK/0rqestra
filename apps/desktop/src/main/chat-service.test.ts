@@ -51,13 +51,16 @@ function setup() {
   let now = 0;
   const service = new ChatService({ claude, codex }, () => "/tmp/chat", () => now);
   const emitted: [string, ChatEvent][] = [];
-  const emit = (id: string, event: ChatEvent) => void emitted.push([id, event]);
-  return { claude, codex, service, emitted, emit, advance: (ms: number) => (now += ms) };
+  // How the model was chosen and the calls behind a reply (for its details) are kept apart, so the reply's own events
+  // read as before; they have their own tests.
+  const details: [string, ChatEvent][] = [];
+  const emit = (id: string, event: ChatEvent) => void (event.type === "route" ? details : emitted).push([id, event]);
+  return { claude, codex, service, emitted, details, emit, advance: (ms: number) => (now += ms) };
 }
 
 describe("ChatService", () => {
   it("passes a validated request to the right tool, in the chat folder, and forwards its events", async () => {
-    const { claude, codex, service, emitted, emit } = setup();
+    const { claude, codex, service, emitted, details, emit } = setup();
     service.start(valid, emit);
     expect(codex.requests).toEqual([]);
     expect(claude.requests[0]).toMatchObject({ model: "opus", text: "Hej", cwd: "/tmp/chat" });
@@ -66,6 +69,9 @@ describe("ChatService", () => {
     claude.queues[0]!.end();
     await tick();
     expect(emitted.map(([id, e]) => [id, e.type])).toEqual([["req-00001", "delta"], ["req-00001", "completed"]]);
+    // The person chose the model: the label names it, and the one call behind the reply is reported as it happened.
+    expect(details[0]?.[1]).toMatchObject({ type: "route", route: { provider: "claude", model: "opus", chosenBy: "you", complexity: null, check: null } });
+    expect(emitted.at(-1)?.[1]).toMatchObject({ type: "completed", calls: [{ purpose: "answer", provider: "claude", model: "opus", outcome: "completed", costMicros: null, inputTokens: null }] });
     expect(service.runningCount).toBe(0);
   });
 
@@ -138,7 +144,8 @@ describe("light chat and the plan-needed fallback (Stage 3)", () => {
     await tick(); await tick();
     const events = emitted.map(([, e]) => e);
     expect(events.some((e) => e.type === "delta" && e.text.includes("plan-needed"))).toBe(false);
-    expect(events.at(-1)).toEqual({ type: "completed", text: "Here is a plan.", usage: { inputTokens: 1000, outputTokens: 65, cachedInputTokens: 780 }, limits: [], elapsedMs: 0 });
+    expect(events.at(-1)).toEqual({ type: "completed", text: "Here is a plan.", usage: { inputTokens: 1000, outputTokens: 65, cachedInputTokens: 780 }, limits: [], elapsedMs: 0,
+      calls: [expect.objectContaining({ purpose: "answer", outcome: "completed", inputTokens: 100 }), expect.objectContaining({ purpose: "plan", outcome: "completed", inputTokens: 900 })] });
   });
 
   it("passes an ordinary reply straight through, even one that starts like the marker", async () => {
@@ -463,6 +470,9 @@ describe("Auto byter AI när kvoten är slut", () => {
     expect(emitted.map(([,e]) => e)).toContainEqual(expect.objectContaining({ type: "routed", provider: "codex", restart: true }));
     expect(emitted.some(([,e]) => e.type === "failed")).toBe(false);
     expect(emitted.at(-1)?.[1]).toMatchObject({ type: "completed", text: "Ett färdigt brev" });
+    // The details show both AIs: Claude stopped at its limit, Codex wrote the reply.
+    const done = emitted.find(([, e]) => e.type === "completed")?.[1];
+    expect(done).toMatchObject({ type: "completed", calls: [{ provider: "claude", outcome: "limit", switchedBecause: "Usage limit reached" }, { provider: "codex", outcome: "completed" }] });
     expect(sharedLimits.left().claude).toBe(0);
     sharedLimits.record("claude", []);
   });

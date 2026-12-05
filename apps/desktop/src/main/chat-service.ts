@@ -6,7 +6,7 @@ import { MAX_PER_MESSAGE, type Attachment } from "./attachments";
 import { EFFORT_NAME, MODEL_NAME, providerEnv } from "./providers/process";
 import { parseTeamMembers } from "./team/team-service";
 import { instructionsFor, loadSkill, parseSkillRefs, profileStore, skillsFor } from "./capabilities/registry";
-import { adapterOf, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type RouteDetails, type TeamMember, type ToolId, type Usage } from "./providers/types";
+import { adapterOf, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type ReplyCall, type RouteDetails, type TeamMember, type ToolId, type Usage } from "./providers/types";
 import { MODEL_ID } from "./connections/openai-compatible";
 import { modelTier } from "./team/routing";
 import { adviseAssessment, explainChoice, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
@@ -151,8 +151,14 @@ export function routeDetails(provider: ToolId, choice: RoutingChoice): RouteDeta
     provider, model: choice.model, modelName: profileOf(choice.model)?.name ?? choice.model, effort: choice.effort,
     complexity: choice.complexity ?? Math.max(1, Math.min(5, Math.round(choice.score) + 1)), taskType: choice.taskType, reasons: choice.reasons,
     why: explainChoice(choice), estimatedCostMicros: choice.estimatedCostMicros,
-    check: advice ? { level: advice.level, why: advice.why, model: advice.model ?? null, costMicros: advice.costMicros ?? null } : null,
+    check: advice ? { level: advice.level, why: advice.why, model: advice.model ?? null, costMicros: advice.costMicros ?? null, effort: advice.effort ?? null, inputTokens: advice.inputTokens ?? null, outputTokens: advice.outputTokens ?? null, elapsedMs: advice.elapsedMs ?? null } : null,
+    chosenBy: "auto",
   };
+}
+
+// The person chose the model: nothing was assessed, and the label still names the model and level.
+export function chosenRoute(provider: ToolId, model: string, effort: string | null): RouteDetails {
+  return { provider, model, modelName: profileOf(model)?.name ?? model, effort, complexity: null, taskType: "", reasons: [], why: "You chose this model.", estimatedCostMicros: null, check: null, chosenBy: "you" };
 }
 
 export function autoModel(provider: ToolId, payload: { text: string; history: ChatTurn[] }, attachments: boolean | { kind: string }[], statuses: ProviderStatus[], router: IntelligentRouter = new IntelligentRouter(), purpose: "reply" | "planning" = "reply"): string | null {
@@ -318,6 +324,21 @@ export class ChatService {
     this.running.set(payload.requestId, { projectId: payload.projectId, handle });
     void (async () => {
       const tried = new Set<ProviderId>();
+      // Every call this reply made, for the label and details under it (sent once at the end).
+      const allAttempts: { provider: ToolId; model: string | null; effort: string | null; purpose: ReplyCall["purpose"]; startedAt: number; finishedAt: number | null; usage: Usage | null; completed: boolean; failed: boolean; cancelled: boolean; limit: boolean }[] = [];
+      // Sent with the reply's last event (completed, failed or stopped): the window stops listening after it.
+      const levelsOf = (p: ToolId, m: string | null): boolean | null => {
+        const listed = (this.statusCache?.value ?? []).find((s) => s.provider === p)?.models.find((x) => x.id === m);
+        return listed && Array.isArray(listed.efforts) ? listed.efforts.length > 0 : null;
+      };
+      const callsSoFar = (): ReplyCall[] => allAttempts.map((a) => ({
+          purpose: a.purpose, provider: a.provider, model: a.model && a.model !== "default" && a.model !== AUTO ? a.model : null,
+          modelName: a.model && a.model !== "default" && a.model !== AUTO ? profileOf(a.model)?.name ?? a.model : null, effort: a.effort, levels: levelsOf(a.provider, a.model),
+          inputTokens: a.usage?.inputTokens ?? null, outputTokens: a.usage?.outputTokens ?? null, cachedInputTokens: a.usage?.cachedInputTokens ?? null,
+          costMicros: a.usage?.chargedMicros ?? null, elapsedMs: a.finishedAt !== null ? Math.max(0, a.finishedAt - a.startedAt) : null,
+          outcome: a.limit ? "limit" : a.completed ? "completed" : a.cancelled ? "cancelled" : "failed",
+          ...(a.limit ? { switchedBecause: "Usage limit reached" } : {}),
+        }));
       let tool = provider;
       let selectedModel = model;
       let checkCost = 0;
@@ -331,13 +352,15 @@ export class ChatService {
           if (again.model && again.choice) { selectedModel = again.model; selectedEffort = again.effort; routeChoice = again.choice; }
         }
         if (routeChoice) emit(payload.requestId, { type: "route", route: routeDetails(provider, routeChoice) });
+        else if (selectedModel && selectedModel !== "default" && selectedModel !== AUTO) emit(payload.requestId, { type: "route", route: chosenRoute(provider, selectedModel, selectedEffort ?? null) });
         while (true) {
           if (isProviderId(tool)) tried.add(tool);
           let limitFailure: Extract<ChatEvent, { type: "failed" }> | null = null;
-          const modelAttempts: { provider: ToolId; model: string | null; startedAt: number; finishedAt: number | null; usage: Usage | null; completed: boolean; failed: boolean }[] = [];
-          const beginModelAttempt = (attemptModel: string | null) => {
-            const item = { provider: tool, model: attemptModel, startedAt: Date.now(), finishedAt: null as number | null, usage: null as Usage | null, completed: false, failed: false };
+          const modelAttempts: { provider: ToolId; model: string | null; effort: string | null; purpose: ReplyCall["purpose"]; startedAt: number; finishedAt: number | null; usage: Usage | null; completed: boolean; failed: boolean; cancelled: boolean; limit: boolean }[] = [];
+          const beginModelAttempt = (attemptModel: string | null, purpose: ReplyCall["purpose"] = "answer", attemptEffort: string | null = selectedEffort ?? null) => {
+            const item = { provider: tool, model: attemptModel, effort: attemptEffort, purpose, startedAt: Date.now(), finishedAt: null as number | null, usage: null as Usage | null, completed: false, failed: false, cancelled: false, limit: false };
             modelAttempts.push(item);
+            allAttempts.push(item);
             return item;
           };
           const relay = (sent: ChatEvent, modelAttempt: typeof modelAttempts[number], rawUsage: Usage | null = sent.type === "completed" ? sent.usage : null) => {
@@ -346,40 +369,44 @@ export class ChatService {
               modelAttempt.usage = rawUsage; modelAttempt.completed = true; modelAttempt.finishedAt = Date.now();
               // The reply's cost includes the quick check that chose its model; the time is from sending to the end.
               const usage = checkCost && event.usage ? { ...event.usage, chargedMicros: (event.usage.chargedMicros ?? 0) + checkCost } : event.usage;
-              event = { ...event, usage, elapsedMs: Math.max(0, this.now() - sentAt) };
+              event = { ...event, usage, elapsedMs: Math.max(0, this.now() - sentAt), calls: callsSoFar() };
             }
             if (event.type === "failed") {
               modelAttempt.failed = true;
               modelAttempt.finishedAt = Date.now();
-              if (event.reason === "usage_limit") limitFailure = event;
-              else { const out = shown(event); if (out) emit(payload.requestId, out); }
+              if (event.reason === "usage_limit") { limitFailure = event; modelAttempt.limit = true; }
+              else { const out = shown({ ...event, calls: callsSoFar() }); if (out) emit(payload.requestId, out); }
             } else {
-              if (event.type === "cancelled") { modelAttempt.failed = true; modelAttempt.finishedAt = Date.now(); }
+              if (event.type === "cancelled") { modelAttempt.failed = true; modelAttempt.cancelled = true; modelAttempt.finishedAt = Date.now(); event = { ...event, calls: callsSoFar() }; }
               const out = shown(event); if (out) emit(payload.requestId, out);
             }
           };
+          // An answer held back (it asked for a plan or for task details) is not relayed, so its call is closed here
+          // with its own usage.
+          const settle = (attempt: typeof modelAttempts[number], usage: Usage | null) => { attempt.usage = usage; attempt.completed = true; attempt.finishedAt = Date.now(); };
           const firstAttempt = beginModelAttempt(selectedModel);
           const first = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: selectedModel, effort: selectedEffort });
           current.handle = first;
           let answer = await relayUntilPlanNeeded(first, (event) => relay(event, firstAttempt), Boolean(strict && request.coordination));
+          if (answer) settle(firstAttempt, answer.usage);
           // Phase 4: the Manager asked for a task's details. The app answers from the runs' results (no model is asked
           // for them) and asks the Manager once more, with the same model; it cannot ask for details again.
           const refs = answer && answer.text.trim() !== PLAN_NEEDED ? detailRequest(answer.text) : null;
           if (answer && refs) {
             const detail = detailFor(request.coordination, refs) ?? "Details you asked for: none of those tasks are in the project status.";
-            const detailAttempt = beginModelAttempt(selectedModel);
+            const detailAttempt = beginModelAttempt(selectedModel, "detail");
             const again = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: selectedModel, effort: selectedEffort, detail });
             current.handle = again;
             const before = answer.usage;
             answer = await relayUntilPlanNeeded(again, (event) => relay(event.type === "completed" ? { ...event, usage: addUsage(before, event.usage) } : event, detailAttempt, event.type === "completed" ? event.usage : null));
-            if (answer) answer = { ...answer, usage: addUsage(before, answer.usage) };
+            if (answer) { settle(detailAttempt, answer.usage); answer = { ...answer, usage: addUsage(before, answer.usage) }; }
           }
           if (answer) {
             // With a team the Manager keeps the model it answered with: planning is its job, and a harder task is the
             // specialists' work, so it is never moved to a stronger model for it.
             const planChoice = strict || !(payload.model === AUTO || routed) ? { model: selectedModel, effort: selectedEffort } : autoModelChoice(tool, { text: payload.text, history: payload.history }, attachments, this.statusCache?.value ?? [], this.router, "planning");
             const planModel = planChoice.model ?? selectedModel;
-            const planAttempt = beginModelAttempt(planModel);
+            const planAttempt = beginModelAttempt(planModel, "plan", planChoice.effort ?? null);
             const second = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: planModel, effort: planChoice.effort, planMode: true });
             current.handle = second;
             for await (const event of second.events) relay(event.type === "completed" ? { ...event, usage: addUsage(answer.usage, event.usage) } : event, planAttempt, event.type === "completed" ? event.usage : null);
@@ -405,6 +432,7 @@ export class ChatService {
           emit(payload.requestId, { type: "routed", provider: tool, model: selectedModel, reason: "The previous AI reached its usage limit; switching to an available AI.", restart: true });
         }
       } catch (error) {
+
         emit(payload.requestId, { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" });
       } finally {
         this.running.delete(payload.requestId);

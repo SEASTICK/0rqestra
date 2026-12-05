@@ -380,7 +380,9 @@ describe('usage in the run details', () => {
       { label: 'Vera (Code Reviewer)', calls: 1, kinds: '1 review', text: 'Unavailable' },
     ]);
     expect(u.total).toBe('6,000 in (4,600 cached) · 350 out · Partial');
-    expect(planningUsage({ planning: { status: 'done', plannerName: 'Pia', usage: null } })).toEqual({ by: 'Planner', name: 'Pia', usage: null });
+    expect(planningUsage({ planning: { status: 'done', plannerName: 'Pia', usage: null } })).toEqual({ by: 'Planner', name: 'Pia', usage: null, tool: null, model: null, effort: null, elapsedMs: null });
+    // The Planner's model, level and time come along, for the run's details.
+    expect(planningUsage({ planning: { status: 'done', plannerName: 'Pia', usage: null, tool: 'conn_orqestraai', model: 'claude-sonnet-5-5', effort: 'high', elapsedMs: 4100 } })).toMatchObject({ tool: 'conn_orqestraai', model: 'claude-sonnet-5-5', effort: 'high', elapsedMs: 4100 });
   });
 });
 

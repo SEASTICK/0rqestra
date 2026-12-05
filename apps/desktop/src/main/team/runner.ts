@@ -722,7 +722,7 @@ The user answered: ${q.answer}`);
       const { sections, model: _asked, queueMs, ...rest } = meta;
       void _asked;
       const timing = { queueMs: queueMs ?? 0, firstOutputMs: firstOutputMs ?? (last?.type === "completed" ? Date.now() - sentAtMs : null), durationMs: Date.now() - sentAtMs };
-      const entry = this.ledger.record(seq, { ...rest, agentId: agent.id, agentName: agent.name, role: agent.role, tool: agent.tool, model, outcome, promptChars: prompt.length, ...(sections ? { sections } : {}), timing }, usage);
+      const entry = this.ledger.record(seq, { ...rest, agentId: agent.id, agentName: agent.name, role: agent.role, tool: agent.tool, model, effort: effort ?? null, outcome, promptChars: prompt.length, ...(sections ? { sections } : {}), timing }, usage);
       if (entry) this.o.emit({ type: "usage", entry });
       try {
         const routingOutcome: RoutingOutcome = {

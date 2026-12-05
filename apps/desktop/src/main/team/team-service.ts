@@ -444,7 +444,7 @@ export class TeamService {
 
   // Asks the Planner for a plan from the Manager's brief. Resolves with a validated plan, or throws with a
   // message the window can show.
-  async plan(raw: unknown): Promise<{ plan: Plan; summary: string; usage: Usage | null }> {
+  async plan(raw: unknown): Promise<{ plan: Plan; summary: string; usage: Usage | null; tool: string; model: string | null; effort: string | null; elapsedMs: number }> {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.requestId !== "string" || !ID.test(v.requestId)) throw new Error("Invalid request id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
@@ -456,6 +456,7 @@ export class TeamService {
     if (this.planning.has(v.requestId)) throw new Error("This request is already running.");
     const requestId = v.requestId;
     const prompt = plannerPrompt(v.brief.trim(), planner!, team, listFiles(this.workspaceFor(v.projectId)), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left()));
+    const startedAt = Date.now();
     const handle = adapterOf(this.adapters, planner!.tool).chat({ provider: planner!.tool, model: planner!.model, effort: planner!.effort, history: [], text: prompt, cwd: this.cwd(), raw: true });
     this.planning.set(requestId, handle);
     let last: ChatEvent | null = null;
@@ -470,7 +471,8 @@ export class TeamService {
     const { summary, value } = extractPlan(last.text);
     // The Planner's usage, so the run can show what planning cost (Stage 3).
     // The Planner may choose the team for the work: its roles are allowed, the window creates those agents before the start.
-    return { plan: assignAgents(parsePlan(value, [...new Set([...agents.map((a) => a.role), ...TEAM_ROLES])]), agents), summary, usage: last.usage ?? null };
+    // Who planned, with what, and for how long: shown with the run's models (reply details).
+    return { plan: assignAgents(parsePlan(value, [...new Set([...agents.map((a) => a.role), ...TEAM_ROLES])]), agents), summary, usage: last.usage ?? null, tool: planner!.tool, model: planner!.model ?? null, effort: planner!.effort ?? null, elapsedMs: Date.now() - startedAt };
   }
 
   stopPlan(requestId: unknown): boolean {
