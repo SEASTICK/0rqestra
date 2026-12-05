@@ -143,6 +143,16 @@ If the releases repository gets another name, change `RELEASES_REPO` and `RELEAS
 - "Check for updates" is in the profile menu at the bottom left and under Settings → Updates.
 - It checks at startup, every 30 minutes, and when the window gets focus (at most every 10
   minutes). Only a packaged app checks; a development run and the smoke check never do.
+- **Automatic updates** (Settings → Updates) is a switch, on by default. Off stops those checks; **Check for
+  updates** still works. The choice is kept in `update-settings.json` in the app's data folder, and a missing or
+  damaged file counts as on. "Check for updates" opens its dialog over Settings; Close and Esc return to
+  Settings → Updates.
+- Each app reads only its own feed: Orqestra Dev the root (`stable`) or `/test`, the customer app `/commercial`
+  (channel `commercial`). The app refuses an `update-config.json` whose channel and feed do not match, and then
+  says under Settings → Updates that it cannot update itself.
+- **Customer app 0.1.48 to 0.1.51 cannot update themselves.** The app did not accept the `commercial` channel
+  then, so the updater never started ("Installed app only"). Install the newest customer app once by hand, over
+  the old one: data and settings are kept. From 0.1.52 on it updates itself.
 - A strictly newer version is downloaded in the background right away and verified against the
   public key built into the app. Only then does the app ask: **Restart now** or **Later**.
   "Later" stays quiet about that version for a day, and asks again after that day; **Check for
@@ -167,6 +177,13 @@ If the releases repository gets another name, change `RELEASES_REPO` and `RELEAS
   replaces the installed one and the app restarts; if the swap fails the previous bundle is put
   back.
 - The update downloads the whole installer. There is no delta update.
+- **Test an update from inside the installed apps** with Actions → Windows in-app update check (Run workflow).
+  It installs an older Orqestra Dev and customer app, waits for each app's own check at start to offer its feed's
+  version, clicks Restart now in the window, and checks the new version, the channel and feed, the data, theme
+  and projects, and that the other app is untouched. It also checks Settings → Updates and a failed check with the
+  feed host blocked. The feeds must already offer a newer version than the one installed first. Nothing is
+  published and no AI is used. Windows install check (`windows-install-check.yml`) instead runs the installers
+  directly.
 
 ## Good to know
 
