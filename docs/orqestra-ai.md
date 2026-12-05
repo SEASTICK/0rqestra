@@ -97,7 +97,9 @@ translates. Every other model, and Anthropic's Messages API, works as before.
 - An answer cut off by the token limit ends with `length`; a `response.failed` is `unknown` and not charged.
 
 `"listed": false` on a rate keeps the model out of `GET /models`, so the app's router does not choose it, while the
-gateway still answers a request that names it (for testing a model before the router is ready for it).
+gateway still answers a request that names it (for testing a model before the router is ready for it). Since
+December 2026, all five models are listed: Sol and Luna were added once routing used their levels and prices (see
+[routing.md](routing.md)).
 
 A rate for a GPT-6 model, from OpenAI's price list (USD per million tokens):
 `"gpt-6.2-sol":{"provider":"openai","api":"responses","reasoning":true,"efforts":["low","medium","high","xhigh","max"],"input":2,"output":10,"cache_read":0.1,"cache_write":2.5,"long":{"above":272000,"input":4,"output":15,"cache_read":0.2,"cache_write":5}}`.

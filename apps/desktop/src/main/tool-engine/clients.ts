@@ -89,7 +89,7 @@ export function openAIClient(o: OpenAIClientOptions): ModelClient {
     async turn(r: TurnRequest): Promise<ModelTurn> {
       const body = {
         model: r.model, stream: true, stream_options: { include_usage: true }, max_completion_tokens: r.maxTokens,
-        messages: openAIMessages(r.system, r.messages, { carry: o.metadata === true }),
+        messages: openAIMessages(r.system, r.messages, { carry: o.metadata === true, model: r.model }),
         ...(r.tools.length ? { tools: openAITools(r.tools), tool_choice: "auto" } : {}),
         ...(r.reasoning ? { reasoning_effort: r.reasoning } : {}),
         ...(o.metadata && Object.keys(r.metadata).length ? { metadata: r.metadata } : {}),

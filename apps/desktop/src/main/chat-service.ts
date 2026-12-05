@@ -108,7 +108,7 @@ export function isQuick(text: string, history: ChatTurn[], hasAttachments: boole
 
 // Auto ranks models offered by the connected provider through the shared router.
 const providerStrengths = (provider: ProviderId): NonNullable<RoutingCandidate["strengths"]> => provider === "codex" ? ["code", "test", "security", "data"]
-  : provider === "claude" ? ["writing", "research", "design", "security"]
+  : provider === "claude" ? ["chat", "writing", "research", "design", "security"]
     : provider === "gemini" ? ["chat", "research"] : ["chat"];
 
 function chatTask(text: string, attachments: { kind: string }[], history: ChatTurn[] = []): RoutingTask {
@@ -126,8 +126,11 @@ export function autoModelChoice(provider: ToolId, payload: { text: string; histo
   const task = { ...chatTask(payload.text, Array.isArray(attachments) ? attachments : attachments ? [{ kind: "image" }] : [], payload.history), ...(purpose === "planning" ? { discovery: true } : {}) };
   const candidates: RoutingCandidate[] = offered.map((model) => ({
     provider, model: model.id, efforts: model.efforts, tier: modelTier(model.id), strengths: isProviderId(provider) ? providerStrengths(provider) : ["chat"],
-      abilities: provider === "claude" || provider === "codex" ? ["pdf", "vision"] : ["pdf"],
-      ...(provider === "claude" ? { preferredAbilities: ["pdf", "vision"] } : {}),
+    // A gateway model says what it takes and costs; a subscription tool's models take files through the tool.
+    abilities: model.abilities ?? (provider === "claude" || provider === "codex" ? ["pdf", "vision"] : ["pdf"]),
+    ...(provider === "claude" ? { preferredAbilities: ["pdf", "vision"] } : {}),
+    ...(model.inputPrice !== undefined ? { inputPrice: model.inputPrice } : {}),
+    ...(model.outputPrice !== undefined ? { outputPrice: model.outputPrice } : {}),
     quotaRemaining: status?.limits?.length ? Math.max(0, 100 - Math.max(...status.limits.map((limit) => limit.usedPercent))) : null,
   }));
   const choice = router.choose(task, candidates);

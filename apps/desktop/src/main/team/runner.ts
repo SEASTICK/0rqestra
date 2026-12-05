@@ -368,7 +368,8 @@ export class TeamRun {
         const routingOutcome: RoutingOutcome = {
           provider: agent.tool, model: model ?? "default",
           task: { surface: "team", text: planTask ? [planTask.title, planTask.goal, ...planTask.deliverables, ...(planTask.handoff?.acceptance ?? []), planTask.handoff?.verify].filter(Boolean).join("\n") : prompt, ...(planTask ? { role: planTask.role, deliverables: planTask.deliverables.length, dependencies: planTask.dependsOn.length } : {}), acceptanceChecks: planTask?.handoff?.acceptance.length ?? 0, review: meta.kind === "review" || Boolean(planTask?.review?.length), discovery: Boolean(planTask?.discovery), panel: Boolean(planTask?.panel), retryLevel: Math.max(0, meta.attempt - 1) },
-          passed: outcome === "completed", qualityRejected: outcome === "failed", retryCount: Math.max(0, meta.attempt - 1), costMicros: usage?.chargedMicros ?? null, elapsedMs: Date.now() - startedAt,
+          // A provider error or a stop is a technical failure, not a verdict on quality.
+          passed: outcome === "completed", verified: null, retryCount: Math.max(0, meta.attempt - 1), costMicros: usage?.chargedMicros ?? null, elapsedMs: Date.now() - startedAt,
         };
         if (this.o.router && meta.kind === "worker" && outcome === "completed") {
           const key = `${meta.taskId}:${meta.attempt}`;
@@ -384,12 +385,14 @@ export class TeamRun {
     return last.text;
   }
 
-  private finishWorkerRouting(taskId: string, attempt: number, passed: boolean, qualityRejected = false): void {
+  // A worker's answer came back (technical success); what the checks and reviewers then said is its verified quality:
+  // true approved, false rejected, null not checked.
+  private finishWorkerRouting(taskId: string, attempt: number, verified: boolean | null): void {
     const key = `${taskId}:${attempt}`;
     const pending = this.pendingRoutingOutcomes.get(key) ?? [];
     this.pendingRoutingOutcomes.delete(key);
     for (const outcome of pending) {
-      try { this.o.router?.record({ ...outcome, passed, qualityRejected }); } catch { /* best-effort telemetry */ }
+      try { this.o.router?.record({ ...outcome, passed: true, verified }); } catch { /* best-effort telemetry */ }
     }
   }
 
@@ -573,7 +576,7 @@ export class TeamRun {
       }
       const needs = parseNeeds(text);
       if (needs.length) {
-        this.finishWorkerRouting(task.id, attempt, true);
+        this.finishWorkerRouting(task.id, attempt, null);
         rounds += 1;
         const blocker = await this.answerNeeds(task, worker, needs, asked, resolved, rounds);
         if (blocker) {
@@ -604,7 +607,7 @@ export class TeamRun {
       const delivery = [...patched.problems, ...deliveryProblems(task, files)];
       // A direct request answered without files: nothing to write or review.
       if (!delivery.length && task.open && !files.length) {
-        this.finishWorkerRouting(task.id, attempt, true);
+        this.finishWorkerRouting(task.id, attempt, null);
         this.set(task, "done", worker.id, attempt, "Answered without changing files.");
         return;
       }
@@ -613,7 +616,7 @@ export class TeamRun {
         : files.map((f) => ({ path: [...task.deliverables, ...(task.extra ?? [])].find((d) => d.toLowerCase() === f.path.replace(/\\/g, "/").toLowerCase())!, content: f.content }));
       const invalid = delivery.length ? [] : outputProblems(outgoing);
       if (delivery.length || invalid.length) {
-        this.finishWorkerRouting(task.id, attempt, false, true);
+        this.finishWorkerRouting(task.id, attempt, false);
         problems = [...delivery, ...invalid];
         lastReason = { kind: "review_rejected", title: "The delivered files did not pass the app's checks.", detail: problems.join(" "), findings: problems, reviewer: "The app's checks", agentId: worker.id, agentName: worker.name };
         if (outgoing.length) current = outgoing;
@@ -627,7 +630,7 @@ export class TeamRun {
           await this.o.writeGuard.authorize(outgoing.map((f) => f.path), task.id);
         } catch (error) {
           if (error instanceof Stopped) throw error;
-          this.finishWorkerRouting(task.id, attempt, true);
+          this.finishWorkerRouting(task.id, attempt, null);
           // A teammate's reservation (or lost coordination): nothing is written; the answer is kept for a retry.
           const conflicts = ((error as { conflicts?: ReservationConflict[] }).conflicts ?? []);
           this.carry.set(task.id, { problems: [], files: outgoing });
@@ -646,7 +649,7 @@ export class TeamRun {
       const now = fileVersions(workspace, outgoing.map((f) => f.path));
       const changed = outgoing.map((f) => f.path).filter((p) => seen.has(p.toLowerCase()) && seen.get(p.toLowerCase()) !== now.get(p.toLowerCase()));
       if (changed.length) {
-        this.finishWorkerRouting(task.id, attempt, true);
+        this.finishWorkerRouting(task.id, attempt, null);
         this.seen.delete(task.id);
         const message = `${changed.join(", ")} changed after ${worker.name} read ${changed.length === 1 ? "it" : "them"} (another agent, a teammate's sync or an editor), so this answer was not written over the newer version. Retry to redo the task on the current files.`;
         this.notices.push(`${task.title}: ${message}`);
@@ -681,7 +684,7 @@ export class TeamRun {
       });
 
       if (!panel.length) {
-        this.finishWorkerRouting(task.id, attempt, true);
+        this.finishWorkerRouting(task.id, attempt, null);
         this.keepBrief(task, brief);
         this.set(task, "unverified", worker.id, attempt, chosen.missing.length ? `No agent in the team can do the ${chosen.missing.join(" and ")} this task needs, so it was not checked.` : "No reviewer in the tree, so this was not checked.");
         return;
@@ -725,7 +728,7 @@ export class TeamRun {
       if (budget) throw budget.error!;
       const answered = results.filter((r) => r.review);
       if (!answered.length) {
-        this.finishWorkerRouting(task.id, attempt, true);
+        this.finishWorkerRouting(task.id, attempt, null);
         problems = results.map((r) => `${r.reviewer.name}: ${r.error?.message ?? "no review"}`);
         continue;
       }
@@ -750,7 +753,7 @@ export class TeamRun {
         return;
       }
       const against = answered.filter((r) => !r.review!.approved);
-      this.finishWorkerRouting(task.id, attempt, false, true);
+      this.finishWorkerRouting(task.id, attempt, false);
       problems = against.flatMap((r) => (r.review!.problems.length ? r.review!.problems : ["Not approved."]).map((p) => (panel.length > 1 ? `${r.reviewer.name}: ${p}` : p)));
       this.checkpoint(task, { findings: problems, pending: ["Fix the review findings", "Pass review"] });
       const who = against.map((r) => r.reviewer.name).join(", ");
@@ -878,7 +881,7 @@ export class TeamRun {
       const candidates = (this.o.pool ?? []).filter((tool) => !avoid.includes(tool) && !this.exhausted.has(tool as ToolId) && !this.out.has(tool)).flatMap((tool) => {
         const models = this.o.toolModels?.[tool] ?? [];
         const available = models.filter((model) => model.id !== "auto" && model.id !== "default");
-        const strengths: NonNullable<RoutingCandidate["strengths"]> = tool === "codex" ? ["code", "test", "security", "data"] : tool === "claude" ? ["writing", "research", "design", "security"] : tool === "gemini" ? ["chat", "research"] : ["chat"];
+        const strengths: NonNullable<RoutingCandidate["strengths"]> = tool === "codex" ? ["code", "test", "security", "data"] : tool === "claude" ? ["chat", "writing", "research", "design", "security"] : tool === "gemini" ? ["chat", "research"] : ["chat"];
         return (available.length ? available : [{ id: "default", efforts: [] }]).map((model) => ({
           provider: tool, model: model.id, efforts: model.efforts, tier: model.id === "default" ? "standard" as const : modelTier(model.id),
           quotaRemaining: left[tool as ProviderId] ?? null,

@@ -16,8 +16,9 @@ Claude har gjort detta, med Philips godkännande:
   skapat. Alla 26 migreringar är inlagda. E-postinloggning med sexsiffrig kod (giltig en timme) är inställd. Orqestras
   tak är 5 USD i månaden, varav 1 USD för gratiskonton.
 - Gatewayen är **påslagen** (`GATEWAY_ENABLED=true`) med Philips nycklar för Anthropic och OpenAI. Den erbjuder
-  Claude Sonnet 5.5, Claude Haiku 5.5 och GPT-5.6 Terra. GPT-6-modellerna är inte med, eftersom de bara kan använda
-  verktyg via OpenAIs Responses API och gatewayen använder Chat Completions.
+  fem modeller: Claude Sonnet 5.5, Claude Haiku 5.5, GPT-5.6 Terra, GPT-6.2 Sol och GPT-6 Luna. GPT-6-modellerna går via
+  OpenAIs Responses API, de andra via Chat Completions respektive Anthropic Messages. Appen väljer modell och
+  reasoning-nivå automatiskt (billigaste som väntas räcka, se [routing.md](routing.md)); man kan också välja själv.
 - Philips konto och testanvändaren har testplanen Pro.
 - Kundappens backend står i `tools/releasing/commercial-backend.json` (publika värden), så repo-variablerna behövs inte.
 - Dropleten används inte av kundappen (den kör bara Live-servern, som kundappen inte har).
