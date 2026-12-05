@@ -65,6 +65,12 @@ describe('a chat reply', () => {
     expect(chatFacts({ kind: 'assistant', status: 'done', calls: [call({ effort: null })] }).label.text).toBe('GPT-6.2 Sol');
   });
 
+  it('in a team project the panel says why the Lead leads, or that it took over', () => {
+    const f = chatFacts({ kind: 'assistant', status: 'done', route: { ...route, lead: { change: 'handover', why: 'GPT-6.2 Sol takes over as Lead: it is clearly stronger at this analysis work (4.6 against 4.2).' } }, calls: [call()] });
+    expect(f.about).toContainEqual({ label: 'Lead handover', value: 'GPT-6.2 Sol takes over as Lead: it is clearly stronger at this analysis work (4.6 against 4.2).' });
+    expect(f.about.map((r) => r.label)).not.toContain('Why this model');
+  });
+
   it('an older reply without calls uses what the message says, and never invents a cost', () => {
     const f = chatFacts({ kind: 'assistant', status: 'done', provider: 'conn_x', providerName: 'My API', model: 'mistral-large', usage: { inputTokens: 10, outputTokens: 5 } });
     expect(f.label).toEqual({ text: 'Mistral Large', vendor: 'mistral', multi: false });

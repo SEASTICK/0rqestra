@@ -11,6 +11,7 @@ import { MODEL_ID } from "./connections/openai-compatible";
 import { modelTier } from "./team/routing";
 import { adviseAssessment, explainChoice, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
 import { profileOf } from "./model-profiles";
+import { chooseLead, readLead, type Lead, type LeadDecision } from "./lead";
 import type { Advisor } from "./orqestra-ai/complexity-advisor";
 import { DETAIL_OPEN, detailFor, detailRequest, parseCoordination, type Coordination } from "./manager-context";
 import { ASK_ANYTHING_BLOCKER, canCoordinateOnly, CoordinatorFilter, directSpecialists, isSpecialistWork, isTeamConfigured, KIMI_BLOCKER, NO_SPECIALIST_BLOCKER, withoutSpecialistOutput, type DirectSpecialist } from "./manager-role";
@@ -52,6 +53,8 @@ export interface SendPayload {
   teamConfigured?: boolean;
   // Phase 4: the team runs' structured results (manager-context.ts), for the Manager's compact status and details.
   coordination?: Coordination;
+  // The project's current Lead (lead.ts), kept by the window as part of the project's state.
+  lead?: Lead;
 }
 
 export function parseSend(value: unknown): SendPayload {
@@ -83,7 +86,7 @@ export function parseSend(value: unknown): SendPayload {
   if (!Array.isArray(attachments) || attachments.length > MAX_PER_MESSAGE || !attachments.every((a) => typeof a === "string")) throw new Error("Invalid attachments.");
   const memory = v.memory ?? [];
   if (!Array.isArray(memory) || memory.length > MAX_MEMORY || !memory.every((m) => typeof m === "string" && m.trim() && m.length <= 300)) throw new Error("Invalid project memory.");
-  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}), ...(!team && v.teamConfigured === true ? { teamConfigured: true } : {}), ...(team && parseCoordination(v.coordination) ? { coordination: parseCoordination(v.coordination)! } : {}) };
+  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}), ...(!team && v.teamConfigured === true ? { teamConfigured: true } : {}), ...(team && parseCoordination(v.coordination) ? { coordination: parseCoordination(v.coordination)! } : {}), ...(team && readLead(v.lead) ? { lead: readLead(v.lead)! } : {}) };
 }
 
 // What the Manager may use, read from the skill store now (so a skill added, turned off or removed
@@ -113,6 +116,8 @@ const providerStrengths = (provider: ProviderId): NonNullable<RoutingCandidate["
   : provider === "claude" ? ["chat", "writing", "research", "design", "security"]
     : provider === "gemini" ? ["chat", "research"] : ["chat"];
 
+export const chatTaskFor = (text: string, history: ChatTurn[] = []): RoutingTask => chatTask(text, [], history);
+
 function chatTask(text: string, attachments: { kind: string }[], history: ChatTurn[] = []): RoutingTask {
   return {
     surface: "chat", text: [...history.slice(-6).map((turn) => turn.text), text].join("\n"), message: text,
@@ -122,11 +127,18 @@ function chatTask(text: string, attachments: { kind: string }[], history: ChatTu
 }
 
 export function autoModelChoice(provider: ToolId, payload: { text: string; history: ChatTurn[] }, attachments: boolean | { kind: string }[], statuses: ProviderStatus[], router: IntelligentRouter = new IntelligentRouter(), purpose: "reply" | "planning" = "reply", assessment?: RouteAssessment): { model: string | null; effort: string | null; choice?: RoutingChoice | null } {
+  const candidates = modelCandidates(provider, statuses);
+  if (!candidates.length) return { model: null, effort: null, choice: null };
+  const task = { ...chatTask(payload.text, Array.isArray(attachments) ? attachments : attachments ? [{ kind: "image" }] : [], payload.history), ...(purpose === "planning" ? { discovery: true } : {}) };
+  const choice = router.choose(task, candidates, assessment ? { assessment } : {});
+  return choice ? { model: choice.model, effort: choice.effort, choice } : { model: null, effort: null, choice: null };
+}
+
+// The models one connected provider offers, as the router's candidates (Auto and the Lead use the same list).
+export function modelCandidates(provider: ToolId, statuses: ProviderStatus[]): RoutingCandidate[] {
   const status = statuses.find((item) => item.provider === provider);
   const offered = status?.models.filter((model) => model.id !== "auto" && model.id !== "default") ?? [];
-  if (!offered.length) return { model: null, effort: null, choice: null };
-  const task = { ...chatTask(payload.text, Array.isArray(attachments) ? attachments : attachments ? [{ kind: "image" }] : [], payload.history), ...(purpose === "planning" ? { discovery: true } : {}) };
-  const candidates: RoutingCandidate[] = offered.map((model) => ({
+  return offered.map((model) => ({
     provider, model: model.id, efforts: model.efforts, tier: modelTier(model.id), strengths: isProviderId(provider) ? providerStrengths(provider) : ["chat"],
     // A gateway model says what it takes and costs; a subscription tool's models take files through the tool.
     abilities: model.abilities ?? (provider === "claude" || provider === "codex" ? ["pdf", "vision"] : ["pdf"]),
@@ -135,13 +147,16 @@ export function autoModelChoice(provider: ToolId, payload: { text: string; histo
     ...(model.outputPrice !== undefined ? { outputPrice: model.outputPrice } : {}),
     quotaRemaining: status?.limits?.length ? Math.max(0, 100 - Math.max(...status.limits.map((limit) => limit.usedPercent))) : null,
   }));
-  const choice = router.choose(task, candidates, assessment ? { assessment } : {});
-  return choice ? { model: choice.model, effort: choice.effort, choice } : { model: null, effort: null, choice: null };
 }
 
 // The rules' assessment of a chat message (for the hybrid check).
 export function chatAssessment(router: IntelligentRouter, payload: { text: string; history: ChatTurn[] }, attachments: { kind: string }[]): RouteAssessment {
   return router.assess(chatTask(payload.text, attachments, payload.history));
+}
+
+// The Lead decision as the window keeps and shows it.
+export function leadInfo(d: LeadDecision): NonNullable<RouteDetails["lead"]> {
+  return { change: d.change, lead: d.lead, from: d.from ? { ...d.from, modelName: profileOf(d.from.model)?.name ?? d.from.model } : null, why: d.why };
 }
 
 // What the person sees behind "Orqestra AI" under a reply.
@@ -286,9 +301,18 @@ export class ChatService {
       chatFallback = payload.provider === "codex" ? "Answering in chat: enable Run commands in Environment for Codex to change files." : "Answering in chat: no available AI can work directly with the current permissions.";
       payload.direct = false;
     }
-    const routed: { provider: ToolId; reason: string } | null = payload.provider === AUTO && !ready.length && builtIn ? { provider: builtIn, reason: "Orqestra AI answers." } : payload.provider === AUTO ? pickTool(payload.text, attachments, ready, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }, this.router, this.statusCache?.value ?? []) : null;
+    // A project with a team and an Auto Manager: Orqestra chooses which model leads (lead.ts), among every model the
+    // connected AIs offer, and keeps the Lead while it suits the work. The Lead answers as the project's Manager.
+    const leadTools: ToolId[] = payload.provider === AUTO ? [...ready, ...(builtIn && !ready.includes(builtIn as ProviderId) ? [builtIn] : [])] : [payload.provider];
+    const leadCandidates = strict && (payload.provider === AUTO || payload.model === AUTO) ? leadTools.flatMap((tool) => modelCandidates(tool, this.statusCache?.value ?? [])) : [];
+    // The phase is the work this message asks for, not the earlier conversation's (continuity keeps a Lead that suits).
+    const leadTask: RoutingTask = { ...chatTask(payload.text, attachments, []), discovery: true };
+    const decideLead = (assessed?: RouteAssessment): LeadDecision | null => (leadCandidates.length ? chooseLead(this.router, leadTask, leadCandidates, payload.lead ?? null, this.now(), assessed) : null);
+    let leadDecision = decideLead();
+    const routed: { provider: ToolId; reason: string } | null = leadDecision && payload.provider === AUTO ? { provider: leadDecision.lead.provider as ToolId, reason: leadDecision.why }
+      : payload.provider === AUTO && !ready.length && builtIn ? { provider: builtIn, reason: "Orqestra AI answers." } : payload.provider === AUTO ? pickTool(payload.text, attachments, ready, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }, this.router, this.statusCache?.value ?? []) : null;
     const provider: ToolId = routed ? routed.provider : (payload.provider as ToolId);
-    const automaticChoice = payload.model === AUTO || routed ? autoModelChoice(provider, payload, attachments, this.statusCache?.value ?? [], this.router) : null;
+    const automaticChoice = leadDecision ? { model: leadDecision.choice.model, effort: leadDecision.choice.effort, choice: leadDecision.choice } : payload.model === AUTO || routed ? autoModelChoice(provider, payload, attachments, this.statusCache?.value ?? [], this.router) : null;
     const model = automaticChoice ? automaticChoice.model : payload.model;
     let selectedEffort = automaticChoice ? automaticChoice.effort : payload.effort;
     const sentAt = this.now();
@@ -348,10 +372,14 @@ export class ChatService {
           const advice = await this.advisor(payload.text, payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}).catch(() => null);
           checkCost = advice?.costMicros ?? 0;
           if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); return; }
-          const again = autoModelChoice(provider, payload, attachments, this.statusCache?.value ?? [], this.router, "reply", adviseAssessment(checkFirst, advice));
+          const advised = adviseAssessment(checkFirst, advice);
+          const nextLead = leadDecision ? decideLead({ ...advised, taskType: leadDecision.choice.taskType }) : null;
+          // The quick check may change the Lead's level, never the tool it was sent to.
+          if (nextLead && nextLead.lead.provider === provider) leadDecision = nextLead;
+          const again = leadDecision ? { model: leadDecision.choice.model, effort: leadDecision.choice.effort, choice: leadDecision.choice } : autoModelChoice(provider, payload, attachments, this.statusCache?.value ?? [], this.router, "reply", advised);
           if (again.model && again.choice) { selectedModel = again.model; selectedEffort = again.effort; routeChoice = again.choice; }
         }
-        if (routeChoice) emit(payload.requestId, { type: "route", route: routeDetails(provider, routeChoice) });
+        if (routeChoice) emit(payload.requestId, { type: "route", route: { ...routeDetails(provider, routeChoice), ...(leadDecision ? { lead: leadInfo(leadDecision) } : {}) } });
         else if (selectedModel && selectedModel !== "default" && selectedModel !== AUTO) emit(payload.requestId, { type: "route", route: chosenRoute(provider, selectedModel, selectedEffort ?? null) });
         while (true) {
           if (isProviderId(tool)) tried.add(tool);

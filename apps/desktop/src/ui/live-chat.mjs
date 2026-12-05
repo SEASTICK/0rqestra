@@ -1487,3 +1487,17 @@ export function nodeActivity(run) {
   }
   return out;
 }
+
+// ---- The Lead (main/lead.ts) -------------------------------------------------------------------------------------
+// Orqestra keeps the project's Lead as part of the project's state: the model that leads now, and a short log of who
+// led when and why (chosen, handed over). Taken from the route of a reply in a team project once the reply has
+// completed (a Lead that did not answer has not led); a kept Lead only updates its level and the kind of work.
+export const MAX_LEAD_LOG = 40;
+export function withLead(project, event, at) {
+  const info = event && event.type === 'route' ? event.route?.lead : null;
+  if (!info || !info.lead || typeof info.lead.model !== 'string' || typeof info.lead.provider !== 'string') return project;
+  const lead = { provider: info.lead.provider, model: info.lead.model, effort: info.lead.effort ?? null, taskType: info.lead.taskType || 'other', since: Number.isFinite(info.lead.since) ? info.lead.since : at };
+  if (info.change === 'kept') return { ...project, lead };
+  const entry = { at, change: info.change, provider: lead.provider, model: lead.model, from: info.from ? { provider: info.from.provider, model: info.from.model } : null, why: String(info.why || '').slice(0, 300), taskType: lead.taskType };
+  return { ...project, lead, leadLog: [...(Array.isArray(project.leadLog) ? project.leadLog : []), entry].slice(-MAX_LEAD_LOG) };
+}

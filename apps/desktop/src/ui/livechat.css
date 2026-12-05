@@ -1157,3 +1157,4 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .node-model .node-logo{margin-right:5px}
 .node-now-on{display:inline-flex;align-items:center}
 .addai-card header .ai-logo{margin-top:2px}
+.node-lead{display:inline-flex;align-items:center;color:light-dark(#1f1f1f, #e6e6e6);font-weight:550}

@@ -176,8 +176,11 @@ export function offeredModelTier(model: Pick<RoutingCandidate, "model" | "output
   return at === 0 ? "light" : at === priced.length - 1 ? "strong" : "standard";
 }
 
+// Engineering terms that contain "säkerhet" but are about strength calculations, not IT security.
+const NOT_SECURITY = /(?<![a-zåäö])(?:säkerhets(?:faktor|marginal|klass|koefficient)[a-zåäö]*|safety (?:factor|margin)s?)(?![a-zåäö])/giu;
+
 function taskTypeOf(text: string): RoutingTaskType {
-  if (word(text, "security|privacy|authentication|authorization|encryption|compliance|säkerhet[a-zåäö]*|integritet[a-zåäö]*|autentisering[a-zåäö]*|kryptering[a-zåäö]*|behörighet[a-zåäö]*")) return "security";
+  if (word(text.replace(NOT_SECURITY, " "), "security|privacy|authentication|authorization|encryption|compliance|säkerhet[a-zåäö]*|integritet[a-zåäö]*|autentisering[a-zåäö]*|kryptering[a-zåäö]*|behörighet[a-zåäö]*")) return "security";
   if (word(text, "database|sql|migration|schema|data|databas[a-zåäö]*|migrering[a-zåäö]*")) return "data";
   if (word(text, "test|tests|pytest|vitest|jest|verify|verification|testa|tester|testerna|testet|verifiera")) return "test";
   if (word(text, "design|layout|color|colour|button|spacing|css|style|designa|färg|knapp|layout|mellanrum") && !word(text, "bug|bugg|debug|error|exception|typeerror|api|function|funktion|typescript|javascript|python|compile|refactor|programmera|kod")) return "design";

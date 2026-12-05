@@ -60,6 +60,56 @@ When more than one model contributed, it reads "Orqestra AI · 3 models · 4 age
 - A tool that does not report cost shows "Not reported", never an estimate.
 - For CLI tools in Dev on a subscription, cost reads "Included in your plan".
 
+## Dynamic lead: Orqestra conducts, the models take turns leading
+
+**Principle.** No model is the permanent Manager or Lead, and none is placed above the others for good. Orqestra
+itself is the conductor: it owns the project's shared state (requirements, history, decisions, files, budget and
+permissions) and decides which model leads. The models are interchangeable resources whose roles change with the
+work. In short: central coordination, decentralised intelligence.
+
+**Who decides what:**
+
+| Decision | Decided by |
+|---|---|
+| Which model is used | Orqestra's router |
+| How the project is split up | The Lead for now |
+| How a subtask is solved | The agent responsible for it |
+| Whether a result is correct | Independent reviewers and verifiable tests |
+| Whether a stronger model is needed | Orqestra's router |
+| How results are put together | The Lead for now |
+| Budget and permissions | Orqestra and the person |
+
+**How it works today** (`main/lead.ts`, built on the existing Manager, router and agents, not a parallel system):
+
+- The Manager in the tree is the role the Lead plays. When the Manager is set to Auto in a project with a team,
+  Orqestra chooses the Lead for every message with `chooseLead`.
+  - It uses the same router and candidates as Auto: every model of every connected AI.
+  - Leading needs at least the quality ordinary work needs (`LEAD_QUALITY`), so every available model can lead, but
+    only when it suits the work.
+- **Continuity.** The current Lead is kept while it is still expected to do the work well. It is handed over only:
+  - when another model is clearly stronger at the work (`SWITCH_MARGIN`, 0.3 on the router's 1–5 scale, compared
+    at the models' medium level);
+  - when the Lead is not expected to be enough for the work;
+  - when the Lead is no longer available (removed, or its limit is used up).
+  - A change of reasoning level is not a handover.
+- **Orqestra owns the state.**
+  - The window keeps the Lead and a short log of handovers in the project (`project.lead`, `project.leadLog`).
+  - Every call gets the project's state from Orqestra, never from a model's memory: the chat history, the team runs'
+    decisions and files, memory, team, budget scope and the coordinator-only role. A handover therefore loses
+    nothing; `lead.test.ts` checks this.
+- **What the person sees:**
+  - The reply's details say why the Lead leads, or that it took over and why.
+  - The Manager's card in the tree shows "Lead now: …".
+  - In the network view (step 2), Orqestra is in the middle with every available model around it. The Lead is
+    marked, and a handover shows as a line from the previous Lead to the new one.
+- **The person decides otherwise.** A Manager set to a fixed model, or a Planner with its own model, is the person's
+  choice and is kept. Without a team, Auto picks per message as before.
+- **Not yet:**
+  - Workers and reviewers in a team run are chosen per task by the router (`team/routing.ts`); the Lead does not
+    choose their models.
+  - A fixed Planner in the tree still plans on its own model; a Planner on Auto that follows the Lead is a possible
+    next step.
+
 ## 2. The right way to explain
 
 **Answer forms** are fenced blocks in the answer, declarative and never run as code:
