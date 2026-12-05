@@ -7,7 +7,8 @@
 // - lines: Orqestra handing work to a model (a task, a reply, a plan), a model reviewing another model's work (from
 //   the outputs), and the latest Lead handover (from the project's Lead log, for two minutes);
 // - roles: what each model does now or did in the latest run (Lead, Builder, Reviewer, Researcher, …), never fixed;
-// - numbers: tokens, cost and time from the latest run's usage entries and the project's chat calls.
+// - numbers: tokens, cost and time from the latest run's usage entries and the project's chat calls;
+// - the wider network: the models Orqestra can connect (the Add AI catalogue), dimmed and marked as not connected.
 import { modelLabel, vendorOf } from './reply-facts.mjs';
 
 export const HANDOVER_SHOWN_MS = 120_000;
@@ -18,7 +19,7 @@ export const nodeKey = (provider, model) => `${provider}|${usable(model) ? model
 const ROLE_FOR_KIND = { review: 'Reviewer' };
 
 // { center, nodes, edges, working }: nodes are models with their state now; edges are real handovers of work.
-export function orchestraModel({ tools = [], messages = [], lead = null, leadLog = [], graph = null, now = Date.now() } = {}) {
+export function orchestraModel({ tools = [], messages = [], lead = null, leadLog = [], graph = null, catalog = [], now = Date.now() } = {}) {
   const nodes = new Map();
   const toolName = (provider) => tools.find((t) => t.provider === provider)?.name || provider;
   const ensure = (provider, model) => {
@@ -146,7 +147,39 @@ export function orchestraModel({ tools = [], messages = [], lead = null, leadLog
   // Busy and leading models first; then by AI and name, so the circle keeps its order between updates.
   list.sort((a, b) => a.tool.localeCompare(b.tool) || a.name.localeCompare(b.name));
   const working = list.filter((n) => n.active);
-  return { center, nodes: list, edges, working };
+  return { center, nodes: list, edges, working, network: networkNodes(catalog, list) };
+}
+
+// The models Orqestra can connect but this person has not (the Add AI catalogue): one node per listed model, or one
+// per AI when the catalogue names no model. Anything already connected is left out, and so is "Local or self-hosted",
+// which has no model of its own. These never work, lead or show numbers: they only show how wide the network is.
+export function networkNodes(catalog = [], connected = []) {
+  const models = new Set(connected.map((n) => n.model).filter(Boolean));
+  const vendors = new Set(connected.map((n) => n.vendor).filter(Boolean));
+  const out = [];
+  const seen = new Set();
+  for (const v of Array.isArray(catalog) ? catalog : []) {
+    if (!v || typeof v.id !== 'string' || v.id === 'custom') continue;
+    const methods = (v.methods || []).filter((m) => m && m.supported);
+    if (!methods.length) continue;
+    const listed = [...new Set(methods.flatMap((m) => (Array.isArray(m.models) ? m.models : [])).filter(usable))];
+    const product = String(v.product || v.name || v.id);
+    const tool = `${String(v.name || v.id)} · not connected`;
+    if (listed.length) {
+      for (const model of listed) {
+        const id = `network|${v.id}|${model}`;
+        if (models.has(model) || seen.has(id)) continue;
+        seen.add(id);
+        out.push({ id, vendor: v.id, model, name: modelLabel(model) || model, tool, network: true });
+      }
+    } else if (!vendors.has(v.id)) {
+      const id = `network|${v.id}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ id, vendor: v.id, model: null, name: product.split(/\s+(and|or)\s+|,/)[0], tool, network: true });
+    }
+  }
+  return out;
 }
 
 // One line for the panel's header or the chat while the team works: "GPT-6.2 Sol · Working" or "3 models working".
@@ -159,8 +192,24 @@ export function workingSummary(model) {
 
 // Where each node sits, in a 0-100 square: Orqestra in the middle and the models on a circle around it, or Orqestra on
 // top and the models in rows below. Positions depend only on the order, so nothing jumps while work changes.
-export function orchestraLayout(count, view = 'circle') {
+export function orchestraLayout(count, view = 'circle', network = 0) {
   if (view === 'row') {
+    // Rows: the connected models as before, then the wider network in its own rows below them.
+    if (network) {
+      const base = orchestraLayout(count, 'row');
+      const top = { ...base, center: { x: 50, y: 12 }, nodes: base.nodes.map((n) => ({ x: n.x, y: 32 + (n.y - 44) * 0.55 })) };
+      const lastY = top.nodes.length ? Math.max(...top.nodes.map((n) => n.y)) : 30;
+      const perRow = Math.min(6, network);
+      const rows = Math.ceil(network / perRow);
+      const span = Math.max(8, 94 - (lastY + 16));
+      const ring = Array.from({ length: network }, (_, i) => {
+        const row = Math.floor(i / perRow);
+        const inRow = Math.min(perRow, network - row * perRow);
+        const col = i - row * perRow;
+        return { x: 50 + (col - (inRow - 1) / 2) * (90 / perRow), y: lastY + 16 + (rows > 1 ? row * (span / (rows - 1 || 1)) : 0) };
+      });
+      return { ...top, network: ring };
+    }
     const perRow = count <= 4 ? Math.max(1, count) : Math.ceil(count / Math.ceil(count / 4));
     const rows = Math.ceil(count / perRow) || 1;
     const nodes = Array.from({ length: count }, (_, i) => {
@@ -169,18 +218,30 @@ export function orchestraLayout(count, view = 'circle') {
       const col = i - row * perRow;
       return { x: 50 + (col - (inRow - 1) / 2) * (84 / Math.max(perRow, 2)), y: 44 + row * (46 / Math.max(rows, 1)) };
     });
-    return { center: { x: 50, y: 16 }, nodes };
+    return { center: { x: 50, y: 16 }, nodes, network: [] };
   }
-  const radius = count <= 3 ? 30 : 36;
+  // With the wider network around it, the connected models move a little inwards and the rest sit on an outer ring,
+  // turned half a step so the two rings do not line up.
+  const radius = network ? 27 : count <= 3 ? 30 : 36;
   const nodes = Array.from({ length: count }, (_, i) => {
     const a = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(count, 1);
     return { x: 50 + radius * Math.cos(a), y: 50 + radius * Math.sin(a) };
   });
-  return { center: { x: 50, y: 50 }, nodes, radius };
+  const outer = 42;
+  const ring = Array.from({ length: network }, (_, i) => {
+    const a = -Math.PI / 2 + (2 * Math.PI * (i + 0.5)) / Math.max(network, 1);
+    return { x: 50 + outer * Math.cos(a), y: 50 + outer * Math.sin(a) };
+  });
+  return { center: { x: 50, y: 50 }, nodes, radius, network: ring, outer: network ? outer : null };
 }
 
 // The facts shown when a model is clicked.
 export function nodeFacts(node) {
+  if (node.network) return [
+    { label: 'Status', value: 'Not connected' },
+    { label: 'Company', value: node.tool.replace(/ · not connected$/, '') },
+    { label: 'To use it', value: 'Connect it in AI & Billing, and Orqestra can give it work.' },
+  ];
   const usd = (micros) => { const v = micros / 1e6; return v === 0 ? '$0' : v < 0.01 ? `$${v.toPrecision(2)}` : `$${v.toFixed(v < 1 ? 3 : 2)}`; };
   const rows = [
     { label: 'Status', value: node.active ? `${node.activity}${node.task ? ` · ${node.task}` : ''}` : node.lead ? 'Leads the work' : 'Idle' },
