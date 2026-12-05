@@ -1,5 +1,6 @@
 import { cleanError, type FetchLike } from "../connections/openai-compatible";
 import { AnthropicStream, anthropicMessages, anthropicTools, ModelError, openAIMessages, OpenAIStream, openAITools, type ModelClient, type ModelErrorKind, type ModelTurn, type TurnRequest } from "./standard";
+import { systemFetch } from "../net/system-fetch";
 
 // The providers in Orqestra's tool standard (standard.ts). Each sends one model turn with the tools and streams the
 // answer back: Chat Completions (OpenAI, Orqestra AI's gateway, and every OpenAI-compatible connection) and Anthropic's
@@ -83,7 +84,7 @@ export interface OpenAIClientOptions {
 }
 
 export function openAIClient(o: OpenAIClientOptions): ModelClient {
-  const fetchImpl = o.fetch ?? (fetch as unknown as FetchLike);
+  const fetchImpl = o.fetch ?? systemFetch;
   return {
     name: o.name,
     async turn(r: TurnRequest): Promise<ModelTurn> {
@@ -110,7 +111,7 @@ export interface AnthropicClientOptions {
 }
 
 export function anthropicClient(o: AnthropicClientOptions): ModelClient {
-  const fetchImpl = o.fetch ?? (fetch as unknown as FetchLike);
+  const fetchImpl = o.fetch ?? systemFetch;
   return {
     name: "Anthropic",
     async turn(r: TurnRequest): Promise<ModelTurn> {
