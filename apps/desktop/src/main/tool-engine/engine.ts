@@ -324,7 +324,7 @@ export class ToolEngine {
       this.budget.release(held, turn.usage);
       this.budget.record(agent, agent.model, turn.usage);
       if (turn.text.trim()) lastText = turn.text.trim();
-      messages.push({ role: "assistant", content: turn.text, toolCalls: turn.toolCalls });
+      messages.push({ role: "assistant", content: turn.text, toolCalls: turn.toolCalls, ...(turn.carry?.length ? { carry: turn.carry } : {}) });
       if (!turn.toolCalls.length) {
         // An answer without tools: taken as the summary, unless it was cut off or empty.
         if (turn.finish !== "length" && turn.text.trim() && (agent.kind !== "reviewer" || nudges >= 1)) return end({ status: "done", summary: turn.text.trim() });

@@ -89,7 +89,7 @@ export function openAIClient(o: OpenAIClientOptions): ModelClient {
     async turn(r: TurnRequest): Promise<ModelTurn> {
       const body = {
         model: r.model, stream: true, stream_options: { include_usage: true }, max_completion_tokens: r.maxTokens,
-        messages: openAIMessages(r.system, r.messages),
+        messages: openAIMessages(r.system, r.messages, { carry: o.metadata === true }),
         ...(r.tools.length ? { tools: openAITools(r.tools), tool_choice: "auto" } : {}),
         ...(r.reasoning ? { reasoning_effort: r.reasoning } : {}),
         ...(o.metadata && Object.keys(r.metadata).length ? { metadata: r.metadata } : {}),
@@ -98,7 +98,7 @@ export function openAIClient(o: OpenAIClientOptions): ModelClient {
       const done = await read(await post(fetchImpl, o.url, { "content-type": "application/json", accept: "text/event-stream", ...(await o.headers()) }, body, r.signal), r.signal, (json) => stream.add(json, r.onText));
       if (stream.error) throw new ModelError(cleanError(stream.error), "broken");
       if (!stream.finish && !done) throw new ModelError("The answer broke off.", "broken");
-      return { text: stream.text, toolCalls: stream.toolCalls(), finish: stream.finish ?? "stop", usage: stream.usage };
+      return { text: stream.text, toolCalls: stream.toolCalls(), finish: stream.finish ?? "stop", usage: stream.usage, ...(stream.carry.length ? { carry: stream.carry } : {}) };
     },
   };
 }
