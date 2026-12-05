@@ -154,6 +154,8 @@ export function chatFacts(m) {
         about.push({ label: route.lead.change === 'handover' ? 'Lead handover' : 'Lead', value: String(route.lead.why) });
       } else if (route.why) about.push({ label: 'Why this model', value: String(route.why) });
     }
+    // What the router asked for besides text (a graph, a chart, a figure): the model adds it only when it helps.
+    if (route.presentation) about.push({ label: 'Presentation', value: String(route.presentation) });
   }
   const all = [...(check ? [{ provider: 'conn_orqestraai', inputTokens: check.inputTokens ?? null, outputTokens: check.outputTokens ?? null, costMicros: check.costMicros ?? null }] : []), ...calls.filter((c) => c.outcome !== 'cancelled' || c.inputTokens != null)];
   const total = [...totals(all), ...(Number.isFinite(m.elapsedMs) ? [{ label: 'Response time', value: secs(m.elapsedMs) }] : [])];

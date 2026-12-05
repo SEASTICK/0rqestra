@@ -62,6 +62,8 @@ export interface ChatRequest {
   // Phase 4 (manager-context.ts): the team runs' structured results, for the Manager's compact project status, and
   // the task details it asked for (from the same results, no model call).
   coordination?: import("../manager-context").Coordination;
+  // What the person asked to see (visual-format.ts): the prompt then explains just those block types.
+  visual?: import("../visual-format").VisualKind[];
   detail?: string;
   // Shared router injected by the trusted main process; never accepted from renderer IPC.
   router?: import("../intelligent-routing").IntelligentRouter;
@@ -158,6 +160,8 @@ export interface RouteDetails {
   reasons: string[];
   // One sentence: why this model and level.
   why: string;
+  // How the answer is presented, when more than text: "text + interactive graph".
+  presentation?: string | null;
   estimatedCostMicros: number | null;
   // The quick check, when the rules were unsure and a cheap model judged the task.
   check: { level: number; why: string; model: string | null; costMicros: number | null; effort?: string | null; inputTokens?: number | null; outputTokens?: number | null; elapsedMs?: number | null } | null;

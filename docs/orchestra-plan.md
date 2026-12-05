@@ -123,51 +123,84 @@ work. In short: central coordination, decentralised intelligence.
 
 ## 2. The right way to explain
 
-**Answer forms** are fenced blocks in the answer, declarative and never run as code:
+Orqestra builds the intelligence that decides when and how a visual helps, and reuses established libraries and the
+providers' official features for the rest. It does not write its own chart, math or 3D engines.
 
-| Block | What it shows | How it is drawn |
+### What the providers offer through their official APIs (checked December 2026)
+
+A feature in a provider's own chat app is not the same as a feature in its API. For example, the Gemini app shows
+interactive simulations and 3D models, but the Gemini API does not return such objects.
+
+| Need | OpenAI API | Gemini API | Anthropic API | What Orqestra does |
+|---|---|---|---|---|
+| Structured output (JSON Schema) | Yes (`json_schema`, strict) | Yes (JSON Schema on all current models) | Yes (`output_config.format`, strict tool use) | Not needed for visuals: each block is validated in the app, with a fallback. Available later for separate visual calls. |
+| Image generation and editing | Yes: GPT Image, in the Image API and as a tool in the Responses API. Paid per image or per token. | Yes: Gemini image models ("Nano Banana"). Paid per image. | No | **Not switched on.** It is a new paid use and needs Philip's approval. Google is not connected to the gateway at all, so it would also be a new paid service. |
+| Code execution and data analysis | Yes: Code Interpreter (a container per session, paid per session) | Yes: code execution, charts only through matplotlib, returned as images. No extra fee beyond tokens. | Yes: code execution tool, with files back through the Files API (paid per container time) | **Not switched on** (paid, and needs gateway changes). Team runs already have Orqestra's own sandboxed Tool Engine, which can run calculations in the run's folder. |
+| Charts and visualizations | Only as images from Code Interpreter | Only as matplotlib images | Only as files from code execution | Models write a small declarative description; Orqestra draws it with established libraries. It works the same for every provider. |
+| Interactive objects (sliders, rotatable 3D) | No | No | No | Drawn by Orqestra from the same descriptions. |
+
+Sources: [OpenAI image generation](https://developers.openai.com/api/docs/guides/image-generation),
+[OpenAI Code Interpreter](https://developers.openai.com/api/docs/guides/tools-code-interpreter),
+[OpenAI pricing](https://developers.openai.com/api/docs/pricing),
+[Gemini code execution](https://ai.google.dev/gemini-api/docs/code-execution),
+[Gemini structured output](https://ai.google.dev/gemini-api/docs/structured-output),
+[Gemini pricing](https://ai.google.dev/pricing),
+[Claude code execution tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool),
+[Claude structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs).
+
+### Libraries (vendored, pinned, loaded only when a reply needs them)
+
+| Library | Use | Why it is safe in the app |
 |---|---|---|
-| LaTeX (exists) | Formulas, derivations, matrices | KaTeX |
-| ` ```figure ` (SVG) | Simple teaching figures: bolted joint and play, force arrows, beams, triangles, supply and demand | Cleaned to a whitelist of shapes and attributes (no script, links, `foreignObject`, `style url()` or events), then shown as `<img src="data:image/svg+xml">`. An image cannot run scripts or load anything, which gives two layers of protection. |
-| ` ```plot ` (JSON) | Graphs of functions, with sliders for parameters | Our own expression parser (no `eval`) and an SVG renderer |
-| ` ```chart ` (JSON) | Bar, line and scatter charts from data | Our own SVG renderer, colors from the theme |
-| ` ```plot3d ` (JSON) | Surfaces z = f(x, y), rotatable, with sliders | Our own canvas renderer with projection and mouse drag. No external library. |
+| KaTeX 0.19.1 (exists) | Math | Already in use. |
+| Plotly.js 4.3.1, strict build (MIT) | Charts, function graphs with sliders, rotatable 3D surfaces | The strict build is made for a Content Security Policy without `eval`. The only `Function` use is a fallback that is never reached in a browser. |
+| math.js 15.3.0 (Apache-2.0) | Reads the formulas in graphs (`a*sin(b*x)`) | Its own parser and evaluator, no `eval`. Orqestra allows only numbers, the variables and parameters it declares, and plain math functions. |
+| Mermaid 12.4.1 (MIT) | Flowcharts and process diagrams | `securityLevel: strict`, no HTML labels. The drawing is then shown as an image. |
+| DOMPurify 3.5.1 (MPL-2.0 or Apache-2.0) | Cleans SVG teaching figures | The SVG profile with no scripts, links or `foreignObject`. The result is shown as `<img src="data:image/svg+xml">`, which cannot run scripts or load anything. |
+| Three.js | Advanced 3D scenes | Not needed yet: Plotly's 3D covers surfaces and point clouds. It will be added only for 3D that Plotly cannot draw. |
 
-**Choosing the form** follows the priority order: correct content, clear structure, rendered math, visual
-explanation, then interactivity when the model supports it.
+Nothing a model writes is ever run as code in the interface. Every block is data: it is parsed, checked against what
+the block may contain, and drawn by the library. A block that fails the check is shown as a short notice, never as raw
+JSON or SVG.
 
-- A shared instruction, `VISUAL_FORMAT`, sits next to `MATH_FORMAT`. It gives the formats and when each one helps,
-  for example "a figure only when it makes the idea clearer, never as decoration". The same prompts that get
-  `MATH_FORMAT` get it, except raw JSON prompts.
-- The router gets a `visual` signal from the task text: geometry, mechanics, a graph, a function, data, 3D. It is a
-  general assessment, not hard-coded topic words.
-  - The signal raises the minimum model quality for figures, because a weak model draws inaccurate figures.
-  - It shows in the panel as "Presentation: text + figure".
-- **Per-model capabilities** (`model-profiles.ts`) gain `visual: none | figures | interactive`.
-  - Models that cannot write accurate SVG or JSON get only the text and math parts of the instruction.
-  - That is decided per model from real tests, not guessed.
+### Answer forms
 
-**Provider-specific features** use what the provider really offers. Today, no connected model returns ready-made
-interactive objects through Orqestra's channels:
+Fenced blocks in the answer:
 
-- The gateway and the CLI tools return text.
-- Gemini through Antigravity CLI writes text and files.
+| Block | What it shows | Example content |
+|---|---|---|
+| LaTeX (exists) | Formulas and derivations | `$$\frac{a}{b}$$` |
+| ` ```plot ` | Graphs of functions of x, with sliders for parameters | `{"x":[-5,5],"functions":[{"expr":"a*sin(b*x)"}],"params":[{"name":"a","min":0,"max":3,"value":1}]}` |
+| ` ```plot3d ` | A surface z = f(x, y), rotatable, with sliders | `{"x":[-3,3],"y":[-3,3],"z":"sin(x)*cos(y)"}` |
+| ` ```chart ` | Bar, line, scatter and pie charts from data | `{"kind":"bar","x":["A","B"],"series":[{"name":"2025","y":[3,5]}]}` |
+| ` ```figure ` | A teaching figure in SVG: forces, beams, triangles, curves with labels | `<svg viewBox="0 0 200 100">…</svg>` |
+| ` ```mermaid ` | Flowcharts and processes | `flowchart LR; A-->B` |
 
-So interactivity is drawn by Orqestra, and every model that is good enough can use it. When a provider later returns a
-native object (for example an image from an image model), an adapter will translate it into the same block types, so
-the interface stays the same. No new paid image service without Philip's approval.
+### The router chooses the form, not only the model
 
-**Fallbacks:**
+- The router reads a **presentation need** from the message: a function or curve to see, data to compare, a surface
+  or 3D shape, a process with steps, or a figure for a physical or geometric situation. This is a general reading of
+  what the person asks to see, not a list of school subjects.
+- Only then does the prompt get `VISUAL_FORMAT`, with just the block types that fit. A plain question pays nothing
+  for it and gets no picture.
+- The instruction says to add a visual only when it makes the answer clearer, never as decoration.
+- A visual need raises the minimum quality a little, because a weak model draws inaccurate figures.
+- **Per-model capabilities** (`model-profiles.ts`) gain `visual: none | figures | interactive`, set from real tests
+  with each model. A model without the ability is not sent the instruction, or is not chosen when the visual is
+  central.
+- The reply's details show the presentation, for example "Presentation: text + interactive graph".
+- **Several providers in one answer.** In a team run, one model can calculate, another write the explanation, and a
+  third draw the visual: they are tasks with roles, and the result is put together in one report. In the chat, one
+  model answers and Orqestra draws its blocks, so everything looks the same whichever company made it.
 
-- A block that cannot be read or drawn shows its caption and a short notice ("The figure could not be drawn"),
-  never raw JSON or SVG.
-- A chart also shows its data as a table.
-- While streaming, an unclosed block shows a quiet placeholder ("Drawing figure…").
-- In the PDF:
-  - figures and charts become static SVG;
-  - a 3D surface or slider becomes a still image at the default values, with a line saying the interactive view is
-    in the app.
-- Copying text keeps the blocks as text.
+### Fallbacks
+
+- A block that cannot be read or drawn shows its title and a short notice ("The graph could not be drawn"), never
+  raw JSON or SVG.
+- A chart also offers its data as a table.
+- While streaming, an unclosed block shows a quiet placeholder ("Drawing graph…").
+- Copying the text keeps the blocks as text.
+- In PDFs and exported documents, a block is still shown as a short notice for now. Still images are a later step.
 
 ## 3. The orchestra view (built)
 
@@ -229,8 +262,8 @@ click.
 |---|---|---|
 | 1 | Transparency: data in the route, attempts and `UsageEntry`; `replyFacts`; label with logo; panel with sections. In chat and team runs, for Dev and Commercial. | 1 |
 | 2 | Orchestra view: `orchestraModel`, circle and row views next to the classic tree, the detail panel, animation driven by real events; the chat's status line. | Done |
-| 3 | Answer forms: `figure` and `chart` (renderer, cleaning, fallbacks, PDF), `VISUAL_FORMAT`, real tests on all five models. | 3 |
-| 4 | Interactive: `plot` with sliders, `plot3d`; the `visual` capability per model and the router's `visual` signal, set from real tests. | 4 |
+| 3 | Answer forms with established libraries: `chart`, `plot`, `plot3d`, `figure`, `mermaid`; the presentation need in the router and `VISUAL_FORMAT`; real tests on all five models. | 3 |
+| 4 | Provider features after approval: image generation (GPT Image), code execution through the API. | Needs approval |
 
 Every step comes with unit tests, a visual check in the built app (light and dark), and a real test with the
 models, paid from credits within the existing caps.

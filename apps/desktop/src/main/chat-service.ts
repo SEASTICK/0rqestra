@@ -11,6 +11,7 @@ import { MODEL_ID } from "./connections/openai-compatible";
 import { modelTier } from "./team/routing";
 import { adviseAssessment, explainChoice, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
 import { profileOf } from "./model-profiles";
+import { presentationNeed, presentationLabel } from "./visual-format";
 import { chooseLead, readLead, type Lead, type LeadDecision } from "./lead";
 import type { Advisor } from "./orqestra-ai/complexity-advisor";
 import { DETAIL_OPEN, detailFor, detailRequest, parseCoordination, type Coordination } from "./manager-context";
@@ -331,6 +332,7 @@ export class ChatService {
     const model = automaticChoice ? automaticChoice.model : payload.model;
     let selectedEffort = automaticChoice ? automaticChoice.effort : payload.effort;
     const sentAt = this.now();
+    const visualKinds = presentationNeed(payload.text);
     // Hybrid assessment: Auto with Orqestra AI asks its cheapest model how hard the message is, only when the rules are
     // unsure (chatAssessment's certainty). The answer waits for it, at most a few seconds.
     const paidByOrqestra = (this.statusCache?.value ?? []).find((s) => s.provider === provider)?.billing === "orqestra";
@@ -348,6 +350,8 @@ export class ChatService {
       router: this.router,
       // Phase 4: with a team the Manager gets the project's status from the runs' results, not from old messages.
       ...(strict && payload.coordination ? { coordination: payload.coordination } : {}),
+      // What the person asked to see: the prompt explains just those visual blocks (visual-format.ts).
+      ...(visualKinds.length ? { visual: visualKinds } : {}),
     };
     // With a team, code in the Manager's reply is left out as it streams and in the finished text.
     const filter = strict ? new CoordinatorFilter() : null;
@@ -397,8 +401,9 @@ export class ChatService {
           const again = answering ? { model: answering.choice.model, effort: answering.choice.effort, choice: answering.choice } : autoModelChoice(provider, payload, attachments, this.statusCache?.value ?? [], this.router, "reply", advised);
           if (again.model && again.choice) { selectedModel = again.model; selectedEffort = again.effort; routeChoice = again.choice; }
         }
-        if (routeChoice) emit(payload.requestId, { type: "route", route: { ...routeDetails(provider, routeChoice), ...(leadDecision ? { lead: { ...leadInfo(leadDecision), answeredBy: answering?.byLead === false ? "other" : "lead" } } : {}) } });
-        else if (selectedModel && selectedModel !== "default" && selectedModel !== AUTO) emit(payload.requestId, { type: "route", route: chosenRoute(provider, selectedModel, selectedEffort ?? null) });
+        const presentation = presentationLabel(visualKinds);
+        if (routeChoice) emit(payload.requestId, { type: "route", route: { ...routeDetails(provider, routeChoice), ...(presentation ? { presentation } : {}), ...(leadDecision ? { lead: { ...leadInfo(leadDecision), answeredBy: answering?.byLead === false ? "other" : "lead" } } : {}) } });
+        else if (selectedModel && selectedModel !== "default" && selectedModel !== AUTO) emit(payload.requestId, { type: "route", route: { ...chosenRoute(provider, selectedModel, selectedEffort ?? null), ...(presentation ? { presentation } : {}) } });
         while (true) {
           if (isProviderId(tool)) tried.add(tool);
           let limitFailure: Extract<ChatEvent, { type: "failed" }> | null = null;

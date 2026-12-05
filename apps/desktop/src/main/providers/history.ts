@@ -1,5 +1,6 @@
 import { TOOL_DISPLAY, type ChatTurn, type ManagerSkills, type TeamMember } from "./types";
 import { MATH_FORMAT } from "./math-format";
+import { visualFormat, type VisualKind } from "../visual-format";
 import { isSpecialistWork } from "../manager-role";
 import { compactHistory, DETAIL_OPEN, planningTeamExtras, statusSection, teamLines, type Coordination } from "../manager-context";
 
@@ -343,7 +344,7 @@ const STRICT_PLAN = [
   "The user reads the plan and starts it; nothing runs before that.",
 ].join("\n");
 
-export interface ManagerExtra { coordination?: Coordination; detail?: string }
+export interface ManagerExtra { coordination?: Coordination; detail?: string; visual?: VisualKind[] }
 export interface PromptPart { name: "system" | "agents" | "skills" | "memory" | "history" | "status" | "results" | "user"; text: string }
 
 // The strict Manager's prompt as named parts (also used to measure each part, phase 4).
@@ -351,7 +352,8 @@ export function managerPromptParts(history: ChatTurn[], text: string, team: Team
   const status = statusSection(extra.coordination);
   const plan = mode === "plan" || wantsTeamWork(text, history) || isSpecialistWork(text);
   const planner = hasWorkingPlanner(team);
-  const system = [STRICT_CORE, STRICT_QUESTIONS, plan ? (planner ? HANDOFF : STRICT_PLAN) : STRICT_LIGHT, ...(!plan && status && !extra.detail ? [STRICT_DETAIL] : [])].join("\n\n");
+  const visual = extra.visual?.length ? visualFormat(extra.visual) : "";
+  const system = [STRICT_CORE, ...(visual ? [visual] : []), STRICT_QUESTIONS, plan ? (planner ? HANDOFF : STRICT_PLAN) : STRICT_LIGHT, ...(!plan && status && !extra.detail ? [STRICT_DETAIL] : [])].join("\n\n");
   const extras = plan ? planningTeamExtras(team) : null;
   const ownSkills = manager && (manager.skills.length || manager.instructions || manager.invoked?.length || manager.name) ? managerSkillsSection(manager) : null;
   const { recent, earlier } = compactHistory(history, Boolean(status));
@@ -383,6 +385,8 @@ export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember
     used += line.length;
   }
   const parts = [PREAMBLE];
+  // Visual blocks only when the person asked to see something (visual-format.ts).
+  if (extra.visual?.length) parts.push(visualFormat(extra.visual));
   // The Manager knows how the app reaches websites and the person's folder, so it points there instead of refusing.
   if (team) parts.push(strict ? DIRECT_HELP.replace("(Claude Code works in the project's folder)", "(a Builder in your team works in the project's folder)") : DIRECT_HELP);
   // A project (team given, even an empty one) builds with its team; Ask anything (no team) only answers.

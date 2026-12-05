@@ -71,6 +71,12 @@ describe('a chat reply', () => {
     expect(f.about.map((r) => r.label)).not.toContain('Why this model');
   });
 
+  it('shows what the router asked for besides text', () => {
+    const f = chatFacts({ kind: 'assistant', status: 'done', route: { ...route, presentation: 'text + interactive graph' }, calls: [call()] });
+    expect(f.about).toContainEqual({ label: 'Presentation', value: 'text + interactive graph' });
+    expect(chatFacts({ kind: 'assistant', status: 'done', route, calls: [call()] }).about.some((r) => r.label === 'Presentation')).toBe(false);
+  });
+
   it('when a cheaper model answered a simple step, it says why that model answered and that the Lead stays', () => {
     const f = chatFacts({ kind: 'assistant', status: 'done', route: { ...route, why: 'The cheapest model that is enough for this question.', lead: { change: 'kept', answeredBy: 'other', why: 'Claude Sonnet 5.5 stays Lead: this step is simple enough for a cheaper model, so leadership does not move.' } }, calls: [call()] });
     expect(f.about.map((r) => r.label)).toEqual(expect.arrayContaining(['Why this model', 'Lead']));
