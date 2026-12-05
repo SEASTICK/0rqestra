@@ -9,6 +9,12 @@ The model is the one used for Trader_go and Vinstly Desktop. 0rqestra is built f
 (`approved_by_starter`), so no approval issue is opened. Started any other way, or by someone else, the issue is still
 required.
 
+**One run, both apps, one version (from 0.1.55).** By default (`channel = both`) one run builds Orqestra Dev and the
+customer app Orqestra from the same commit with the same version number, and publishes both after one approval. The
+two apps stay separate in everything else: app id, install folder, data folder, backend and update feed (see the table
+below). One app alone can still be released with `channel = stable` (Orqestra Dev) or `channel = commercial` (the
+customer app), for example to fix only one of them.
+
 **Nothing is published on push.** Everything is started by hand on GitHub:
 **Actions → Publish 0rqestra release → Run workflow**. The workflow must be on `main` to be
 started.
@@ -40,7 +46,13 @@ Status (2026-11-17):
 | Channel | What it does |
 |---|---|
 | `test` | Builds and publishes `/test/latest.json` on the update site. Creates a pre-release `test-vX.Y.Z` under Releases (not "Latest") and no `v` tag. Skips the approval. The test app is called **0rqestra Updater Test** and has its own package name and app id, so it installs to its own folder, keeps its own projects and settings, and only follows the test channel. |
-| `stable` | Builds, **pauses for approval**, publishes at the root of the update site, and creates a regular release tagged `vX.Y.Z`, shown as "Latest" on the repository page. Everyone who has the app receives the update. |
+| `both` (default) | Builds `stable` and `commercial` from the same commit with the same version, **pauses for one approval**, then publishes both, one after the other: Orqestra Dev as `stable` below, the customer app as `commercial`. The approval issue is "Godkänn vX.Y.Z av Orqestra Dev och Orqestra". Nothing is published before the approval. If publishing the first app fails, the second is not started. |
+| `stable` | Orqestra Dev only. Builds, **pauses for approval**, publishes at the root of the update site, and creates a regular release tagged `vX.Y.Z`, shown as "Latest" on the repository page. Everyone who has the app receives the update. |
+| `commercial` | The customer app only. Builds and publishes `/commercial/latest.json` and a pre-release `commercial-vX.Y.Z` (never "Latest"). Skips the approval. |
+
+Each app's build is its own job and its own artifact (`desktop-windows-x64-stable`, `desktop-windows-x64-commercial`,
+`desktop-macos-universal-…`). Before anything is published, the run refuses a version older than the one the app's feed
+already offers, so a run that finishes late cannot move installed apps back.
 
 ## Two apps from one code base: Orqestra Dev and Orqestra
 
@@ -71,13 +83,18 @@ there. Each input is a release tag, or `run:<id>` for the installer a release ru
 
 **Build the customer app:** first set the repository variables `COMMERCIAL_SUPABASE_URL` and
 `COMMERCIAL_SUPABASE_PUBLISHABLE_KEY` to the customer app's own Supabase project (Settings → Secrets and variables →
-Actions → Variables); until then a commercial build stops at "Prepare". Then Run workflow with `channel = commercial`. No approval is asked (it is a pre-release
-tagged `commercial-vX.Y.Z`, never "Latest"). Download its `.exe` from that pre-release and install it next to Dev.
+Actions → Variables); until then a commercial build stops at "Prepare". The normal release (`channel = both`) then builds it together with
+Orqestra Dev. `channel = commercial` builds it alone; no approval is asked then (it is a pre-release tagged
+`commercial-vX.Y.Z`, never "Latest"). Download its `.exe` from that pre-release and install it next to Dev.
+
+Versions 0.1.48 to 0.1.54 of the customer app were released on their own, so Orqestra Dev and the customer app had
+different numbers until then. Orqestra Dev 0.1.54 was built from the same commit as the customer app 0.1.54 (7b73a7b).
 
 ## How to release
 
 1. **Prepare the version.** Leave the *version* field blank in Run workflow to get the previous
-   version +1 (patch). Both stable and test releases count, so numbers only go up. Write a number
+   version +1 (patch). Stable, test and commercial releases all count, so numbers only go up and both apps get the
+   same next number. Write a number
    yourself only to change the minor or major version (for example `0.2.0`). Write
    `apps/desktop/RELEASE_NOTES.md` for your own notes; otherwise the latest commit messages are
    used.
@@ -91,20 +108,22 @@ tagged `commercial-vX.Y.Z`, never "Latest"). Download its `.exe` from that pre-r
    - Run `test` again with a higher version. Start the installed test app, choose
      **Check for updates** (the profile menu at the bottom left; on macOS also the app menu), and confirm that it
      installs, restarts, and shows the new version.
-4. **Release `stable`** (only after step 3 worked). Run workflow with `channel = stable`.
-5. **Approve.** After the build, an issue **"Godkänn uppdatering vX.Y.Z till användarna"** is
-   created, assigned to whoever started the run (or both approvers if someone else started it).
+4. **Release both apps** (only after step 3 worked). Run workflow with `channel = both` (the default).
+5. **Approve.** After both apps are built, an issue **"Godkänn vX.Y.Z av Orqestra Dev och Orqestra"** is
+   created (with `channel = stable` alone: "Godkänn uppdatering vX.Y.Z till användarna"), assigned to whoever started
+   the run (or both approvers if someone else started it).
    Answer with a comment:
    - `approve` publishes.
    - `deny` cancels. The run turns red and nothing is published.
 
    Only `SEASTICK` and `edwinfighter42-star` count. The first decision applies. The job waits at
    most 300 minutes and closes the issue if the run is cancelled.
-6. **Check.** `https://seastick.github.io/0rqestra-realeases/latest.json` shows the new version
-   and the release `vX.Y.Z` exists.
+6. **Check.** `https://seastick.github.io/0rqestra-realeases/latest.json` and `/commercial/latest.json` show the new
+   version, and the releases `vX.Y.Z` and `commercial-vX.Y.Z` exist. Then run **Windows in-app update check** with the
+   previous versions as `dev_old` and `com_old`: each app must update itself to the new version.
 
-Tags that start the workflow must be `v*` only. The version calculation reads only tags of the
-form `vX.Y.Z` and `test-vX.Y.Z`.
+Tags that start the workflow must be `v*` only; a pushed tag builds both apps. The version calculation reads tags of
+the form `vX.Y.Z`, `test-vX.Y.Z` and `commercial-vX.Y.Z`.
 
 First-time download: `https://seastick.github.io/0rqestra-realeases/downloads.html`, or the
 "Latest" release on the repository page.

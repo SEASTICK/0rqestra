@@ -2,21 +2,25 @@ name: Publish 0rqestra release
 
 # Same model as Trader_go and Vinstly Desktop. Nothing is published on push: start it by hand under
 # Actions -> Publish 0rqestra release -> Run workflow. See docs/release.md.
+# By default one run builds both apps from the same commit with the same version: Orqestra Dev (stable) and the
+# customer app Orqestra (commercial). Each keeps its own app id, install folder, data, backend and update feed. The
+# approval for the stable update covers the whole release, so neither app is published without it. One app alone
+# can still be released by choosing its channel.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       version:
-        description: "Optional. Leave blank to get the previous version +1 (patch), counting both stable and test releases. Or write one yourself, for example 0.2.0."
+        description: "Optional. Leave blank to get the previous version +1 (patch), counting stable, test and commercial releases. Or write one yourself, for example 0.2.0."
         required: false
         type: string
       channel:
-        description: "stable publishes the update everyone receives, after approval. test publishes under /test only and creates no v-tag. commercial builds the customer app \"Orqestra\" (its own app id and data) under /commercial, as a pre-release."
+        description: "both (the normal choice) builds Orqestra Dev and the customer app Orqestra from the same commit with the same version, and publishes both after one approval. stable publishes only Orqestra Dev, after approval. commercial publishes only the customer app (its own app id and data) under /commercial, as a pre-release. test publishes under /test only and creates no v-tag."
         required: false
-        default: stable
+        default: both
         type: choice
-        options: [stable, test, commercial]
+        options: [both, stable, commercial, test]
       approved_by_starter:
         description: "Set by the app's Publish release button: the approver who starts the run has already confirmed, so no approval issue is opened. Only counts when the one who starts it is an approver."
         required: false
@@ -44,7 +48,9 @@ jobs:
     outputs:
       version: ${{ steps.release.outputs.version }}
       tag: ${{ steps.release.outputs.tag }}
-      channel: ${{ steps.release.outputs.channel }}
+      # The channels this run builds and publishes, as a JSON list: ["stable","commercial"] for both.
+      channels: ${{ steps.release.outputs.channels }}
+      stable: ${{ steps.release.outputs.stable }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -78,28 +84,35 @@ jobs:
             fi
           fi
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid release version: $version" >&2; exit 1; }
-          channel=stable
-          if [ "$REQUESTED_CHANNEL" = "test" ]; then channel=test; fi
-          if [ "$REQUESTED_CHANNEL" = "commercial" ]; then channel=commercial; fi
+          # A pushed v-tag and a blank choice build both apps, like the default.
+          case "${REQUESTED_CHANNEL:-both}" in
+            stable) channels='["stable"]' ;;
+            commercial) channels='["commercial"]' ;;
+            test) channels='["test"]' ;;
+            *) channels='["stable","commercial"]' ;;
+          esac
+          stable=false
+          if [[ "$channels" == *'"stable"'* ]]; then stable=true; fi
           {
             echo "version=$version"
             echo "tag=v$version"
-            echo "channel=$channel"
+            echo "channels=$channels"
+            echo "stable=$stable"
           } >> "$GITHUB_OUTPUT"
-          echo "Publishing 0rqestra $version on the $channel channel"
+          echo "Publishing 0rqestra $version on $channels"
       - name: Check that the version is not already released
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
-          CHANNEL: ${{ steps.release.outputs.channel }}
+          CHANNELS: ${{ steps.release.outputs.channels }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "Tag build: skipping the check for an existing tag."
-          else
+          for channel in $(node -p "JSON.parse(process.env.CHANNELS).join(' ')"); do
             tag="$RELEASE_TAG"
-            if [ "$CHANNEL" != "stable" ]; then tag="$CHANNEL-$RELEASE_TAG"; fi
+            if [ "$channel" != "stable" ]; then tag="$channel-$RELEASE_TAG"; fi
+            # A pushed v-tag is the stable app's own tag; the other apps' tags must still be new.
+            if [[ "$GITHUB_REF" == refs/tags/v* && "$channel" == "stable" ]]; then continue; fi
             if [ -n "$(git tag --list "$tag")" ]; then echo "$tag is already released. Check the version choice." >&2; exit 1; fi
-          fi
+          done
       # Fails here, on the cheap Linux runner, before any Windows or macOS minutes are used.
       - name: Require the one-time release setup
         env:
@@ -113,13 +126,16 @@ jobs:
 
   build-windows:
     needs: version
+    strategy:
+      matrix:
+        channel: ${{ fromJSON(needs.version.outputs.channels) }}
     runs-on: windows-latest
     defaults:
       run:
         shell: bash
     env:
       RELEASE_VERSION: ${{ needs.version.outputs.version }}
-      CHANNEL: ${{ needs.version.outputs.channel }}
+      CHANNEL: ${{ matrix.channel }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -148,16 +164,19 @@ jobs:
           cp "$installer" "release-files/0rqestra_${RELEASE_VERSION}_x64-setup.exe"
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-windows-x64
+          name: desktop-windows-x64-${{ matrix.channel }}
           if-no-files-found: error
           path: release-files/*
 
   build-macos:
     needs: version
+    strategy:
+      matrix:
+        channel: ${{ fromJSON(needs.version.outputs.channels) }}
     runs-on: macos-latest
     env:
       RELEASE_VERSION: ${{ needs.version.outputs.version }}
-      CHANNEL: ${{ needs.version.outputs.channel }}
+      CHANNEL: ${{ matrix.channel }}
       # No Apple Developer account yet: electron-builder leaves the app unsigned and the next step
       # signs it ad hoc. Updates are still verified with the app's own update key.
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -199,17 +218,18 @@ jobs:
           ls -la release-files
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-macos-universal
+          name: desktop-macos-universal-${{ matrix.channel }}
           if-no-files-found: error
           path: release-files/*
 
   approve:
     # The stable update reaches everyone who has the app, so it pauses here until an approver answers.
-    # Test runs skip this job. GitHub does not allow "required reviewers" in private repositories on
+    # When both apps are released, this one approval covers both: neither is published before it.
+    # Test runs and a customer-app-only run skip this job. GitHub does not allow "required reviewers" in private repositories on
     # the free plan, so approval happens in an issue that only the listed users can decide.
     needs: [version, build-windows, build-macos]
     # Skipped when an approver started the run from the app and confirmed there (approved_by_starter).
-    if: ${{ needs.version.outputs.channel == 'stable' && !(github.event_name == 'workflow_dispatch' && inputs.approved_by_starter && contains(fromJSON('["SEASTICK","edwinfighter42-star"]'), github.actor)) }}
+    if: ${{ needs.version.outputs.stable == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.approved_by_starter && contains(fromJSON('["SEASTICK","edwinfighter42-star"]'), github.actor)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
     permissions:
@@ -222,6 +242,9 @@ jobs:
       TRIGGERED_BY: ${{ github.actor }}
       RELEASE_VERSION: ${{ needs.version.outputs.version }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      # Both apps in one release: the issue says so, since the one answer publishes both.
+      APPROVAL_TITLE: "${{ contains(needs.version.outputs.channels, 'commercial') && format('Godkänn v{0} av Orqestra Dev och Orqestra', needs.version.outputs.version) || '' }}"
+      APPROVAL_BODY: "${{ contains(needs.version.outputs.channels, 'commercial') && format('Orqestra Dev och kundappen Orqestra **v{0}** är byggda från samma commit ({1}) men inte publicerade. När den här releasen godkänns publiceras båda: Orqestra Dev till alla som har den, och kundappen under /commercial.', needs.version.outputs.version, github.sha) || '' }}"
     steps:
       - uses: actions/checkout@v7
       - name: Wait for approval
@@ -231,11 +254,17 @@ jobs:
     needs: [version, build-windows, build-macos, approve]
     if: ${{ always() && needs.version.result == 'success' && needs.build-windows.result == 'success' && needs.build-macos.result == 'success' && (needs.approve.result == 'success' || needs.approve.result == 'skipped') }}
     runs-on: ubuntu-latest
+    # One app at a time: both push to the same update site. If one fails, the other is not started after it.
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        channel: ${{ fromJSON(needs.version.outputs.channels) }}
     env:
       RELEASES_DEPLOY_KEY: ${{ secrets.RELEASES_DEPLOY_KEY }}
       RELEASE_VERSION: ${{ needs.version.outputs.version }}
       RELEASE_TAG: ${{ needs.version.outputs.tag }}
-      CHANNEL: ${{ needs.version.outputs.channel }}
+      CHANNEL: ${{ matrix.channel }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -243,9 +272,21 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
+      # Before anything is published: the app's feed must not already offer a newer version.
+      - name: Refuse a version older than the feed offers
+        run: |
+          set -euo pipefail
+          feed="$RELEASES_PAGES_URL"
+          if [ "$CHANNEL" != "stable" ]; then feed="$feed/$CHANNEL"; fi
+          current="$(curl --silent --fail --location "$feed/latest.json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).version||"")}catch{console.log("")}})' || true)"
+          if [ -n "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$RELEASE_VERSION" | sort -V | tail -n1)" != "$RELEASE_VERSION" ]; then
+            echo "The $CHANNEL feed already offers $current; $RELEASE_VERSION would be older." >&2
+            exit 1
+          fi
+          echo "The $CHANNEL feed offers ${current:-nothing yet}; publishing $RELEASE_VERSION."
       - uses: actions/download-artifact@v4
         with:
-          pattern: desktop-*
+          pattern: desktop-*-${{ matrix.channel }}
           path: release-files
           merge-multiple: true
       # The signing key is used only here, after the approval, never on the build runners.
@@ -289,7 +330,7 @@ jobs:
         run: node tools/releasing/build-manifest.mjs "$CHANNEL" "$RELEASE_VERSION" release-files release-notes.txt .
       # 1. The installers first: the manifest must never point at files that do not exist yet.
       - name: Publish stable GitHub release
-        if: ${{ needs.version.outputs.channel == 'stable' }}
+        if: ${{ matrix.channel == 'stable' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.version.outputs.tag }}
@@ -303,7 +344,7 @@ jobs:
         # The test build is a pre-release under Releases, so it can be downloaded straight from the
         # repository. It is not "Latest" and does not touch the root of the update site, so the
         # stable app notices nothing.
-        if: ${{ needs.version.outputs.channel == 'test' }}
+        if: ${{ matrix.channel == 'test' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: test-v${{ needs.version.outputs.version }}
@@ -323,7 +364,7 @@ jobs:
       - name: Publish the customer app as a pre-release
         # "Orqestra", the customer app: its own app id and data, so it installs next to Orqestra Dev. A
         # pre-release under its own tag; it only follows /commercial on the update site.
-        if: ${{ needs.version.outputs.channel == 'commercial' }}
+        if: ${{ matrix.channel == 'commercial' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: commercial-v${{ needs.version.outputs.version }}
@@ -368,6 +409,15 @@ jobs:
           destination="$site"
           if [ "$CHANNEL" != "stable" ]; then destination="$site/$CHANNEL"; fi
           mkdir -p "$destination"
+          # Never point installed apps back to an older version (for example when an older run finishes last).
+          if [ -f "$destination/latest.json" ]; then
+            current="$(node -p "require('$destination/latest.json').version")"
+            newest="$(printf '%s\n%s\n' "$current" "$RELEASE_VERSION" | sort -V | tail -n1)"
+            if [ "$newest" != "$RELEASE_VERSION" ]; then
+              echo "The $CHANNEL feed already offers $current; not replacing it with $RELEASE_VERSION." >&2
+              exit 1
+            fi
+          fi
           cp latest.json downloads.html "$destination/"
           git -C "$site" add -A
           git -C "$site" -c user.name="0rqestra-ci" -c user.email="ci@0rqestra.invalid" commit --quiet -m "0rqestra $RELEASE_VERSION ($CHANNEL)"
