@@ -5,6 +5,8 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import { parseBlocks, parseInline, safeLink, withoutOpenMath } from './markdown.mjs';
 import { GalleryImage } from './ImageGallery.jsx';
 import { mathFallback, renderMath } from './math.mjs';
+import { isVisualLang } from './visuals.mjs';
+import { VisualBlock } from './Visual.jsx';
 
 // An equation as readable text, for when KaTeX cannot draw it: \cdot → ·, x_{a} → x with a lowered a.
 const Equation = ({ src }) => mathFallback(src).map((p, i) => (p.s === 'sub' ? <sub key={i}>{p.t}</sub> : p.s === 'sup' ? <sup key={i}>{p.t}</sup> : <React.Fragment key={i}>{p.t}</React.Fragment>));
@@ -95,7 +97,7 @@ function Blocks({ blocks }) {
     switch (b.type) {
       case 'heading': { const Tag = `h${Math.min(b.level + 1, 6)}`; return <Tag key={i} className={`md-h md-h${b.level}`}><Inline parts={b.inline} /></Tag>; }
       case 'paragraph': return <p key={i}><Inline parts={b.inline} /></p>;
-      case 'code': return <CodeBlock key={i} {...b} />;
+      case 'code': return isVisualLang(b.lang) ? <VisualBlock key={i} lang={b.lang} text={b.text} closed={b.closed}/> : <CodeBlock key={i} {...b} />;
       case 'math': return <MathView key={i} src={b.text} display block open={Boolean(b.open)} />;
       case 'rule': return <hr key={i} />;
       case 'figure': return <Picture key={i} alt={b.alt} src={b.src} figure />;

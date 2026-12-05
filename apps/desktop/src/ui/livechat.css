@@ -1170,3 +1170,25 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .live-status-time{font-variant-numeric:tabular-nums;white-space:nowrap}
 @keyframes live-status-breathe{0%,100%{opacity:1}50%{opacity:.45}}
 @media (prefers-reduced-motion:reduce){.live-status-logo,.live-status-mark,.live-status-dot,.live-status-activity{animation:none}.live-status-activity{background:none;color:var(--shell-muted)}}
+
+/* Visual answers (ui/Visual.jsx): graphs, charts, 3D surfaces, figures and diagrams inside a reply. */
+.vis{margin:.5em 0 1.1em;padding:12px 14px 10px;border:1px solid var(--shell-line);border-radius:12px;background:var(--shell-card);max-width:100%}
+.vis-title{font-size:13px;font-weight:600;color:var(--shell-text);margin:0 0 6px}
+.vis-plot{width:100%;height:320px}
+.vis-plot3d{height:340px}
+.vis-figure{display:block;max-width:100%;max-height:440px;margin:4px auto;border-radius:8px;background:#fff;padding:8px;box-sizing:border-box}
+.vis-diagram{background:transparent;padding:0}
+.vis-pending{font-size:13px;color:var(--shell-muted);padding:18px 0;text-align:center}
+.vis.vis-pending{padding:18px 14px}
+.vis-failed{font-size:13px;color:var(--shell-muted);background:transparent;padding:10px 14px}
+.vis-failed strong{color:var(--shell-text);font-weight:600}
+.vis-params{display:grid;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid var(--shell-line)}
+.vis-params label{display:grid;grid-template-columns:minmax(70px,auto) 1fr 52px;align-items:center;gap:10px;font-size:12px;color:var(--shell-muted)}
+.vis-params input[type=range]{width:100%;accent-color:#6d5efc}
+.vis-params output{font-variant-numeric:tabular-nums;color:var(--shell-text);text-align:right}
+.vis-hint{margin:6px 0 0;font-size:11px;color:var(--shell-muted)}
+.vis-foot{margin-top:6px}
+.vis-link{border:0;background:none;padding:0;font-size:12px;color:var(--shell-muted);text-decoration:underline;cursor:pointer}
+.vis-table{margin-top:6px;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+.vis-table th,.vis-table td{padding:3px 10px;border-bottom:1px solid var(--shell-line);text-align:right}
+.vis-table th:first-child,.vis-table td:first-child{text-align:left}

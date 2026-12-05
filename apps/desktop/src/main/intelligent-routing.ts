@@ -10,6 +10,7 @@
 //    whether its result was verified (tests passed, a reviewer approved). Only verified outcomes count as quality.
 //    Nothing of the prompt or the answer is kept.
 
+import { presentationNeed } from "./visual-format";
 import fs from "node:fs";
 import path from "node:path";
 import { profileOf } from "./model-profiles";
@@ -197,6 +198,8 @@ function taskTypeOf(text: string): RoutingTaskType {
 }
 
 // Quality needed for a task's score: 0 (a quick question) needs 2.5, each point 0.8 more, at most 4.6.
+// The least quality for a reply with a visual block (the block must be well-formed and right).
+export const VISUAL_QUALITY = 3.0;
 const qualityForScore = (score: number) => Math.min(4.6, 2.5 + 0.8 * Math.max(0, score));
 
 // A message that leans on the conversation ("continue", "do the same for B", "why?") is judged with it; a message that
@@ -253,7 +256,11 @@ export function assessTask(task: RoutingTask): RouteAssessment {
   const retryLevel = Math.max(0, Math.min(3, Math.floor(task.retryLevel ?? 0)));
   if (retryLevel) { score += retryLevel; reasons.push(retryLevel === 1 ? "the last attempt did not hold up" : `${retryLevel} attempts did not hold up`); }
   const need: RoutingNeed = score <= 0 ? "light" : score >= 2 ? "strong" : "standard";
-  return { need, taskType, score, requiredQuality: qualityForScore(score), reasons, certainty: certaintyOf(task, score, reasons), complexity: complexityOf(score) };
+  // A visual the person asks to see needs a model that writes its block accurately: a little more than a quick answer.
+  const visual = task.surface === "chat" && presentationNeed(task.message ?? text).length > 0;
+  if (visual) reasons.push("a visual explanation helps");
+  const requiredQuality = Math.max(qualityForScore(score), visual ? VISUAL_QUALITY : 0);
+  return { need, taskType, score, requiredQuality, reasons, certainty: certaintyOf(task, score, reasons), complexity: complexityOf(score) };
 }
 
 // Sentences, questions and instructions in a request.
@@ -284,7 +291,7 @@ export function adviseAssessment(rules: RouteAssessment, advice: ComplexityAdvic
   const score = Math.max(advised, rules.score - 1);
   const need: RoutingNeed = score <= 0 ? "light" : score >= 2 ? "strong" : "standard";
   const judged = `judged ${["trivial", "simple", "moderate", "hard", "very hard"][level - 1]} by a quick check`;
-  return { ...rules, score, need, requiredQuality: qualityForScore(score), reasons: [...rules.reasons, judged], complexity: level, advice: { ...advice, level } };
+  return { ...rules, score, need, requiredQuality: Math.max(qualityForScore(score), rules.reasons.includes("a visual explanation helps") ? VISUAL_QUALITY : 0), reasons: [...rules.reasons, judged], complexity: level, advice: { ...advice, level } };
 }
 
 // ---- Reasoning levels ------------------------------------------------------------------------------------------
