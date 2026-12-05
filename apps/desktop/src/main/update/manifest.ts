@@ -17,7 +17,8 @@ export interface UpdateManifest {
 }
 
 export interface UpdateConfig {
-  channel: "stable" | "test";
+  // stable and test are Orqestra Dev's channels; commercial is the customer app Orqestra's own.
+  channel: "stable" | "test" | "commercial";
   // Where latest.json is read from.
   feedUrl: string;
   // Update files must be below this address (the repository's release downloads).
@@ -34,12 +35,14 @@ export function parseUpdateConfig(raw: string): UpdateConfig | null {
   }
   if (typeof value !== "object" || value === null) return null;
   const { channel, feedUrl, downloadBase, publicKey } = value as Record<string, unknown>;
-  if (channel !== "stable" && channel !== "test") return null;
+  if (channel !== "stable" && channel !== "test" && channel !== "commercial") return null;
   if (typeof feedUrl !== "string" || typeof downloadBase !== "string" || typeof publicKey !== "string") return null;
   for (const url of [feedUrl, downloadBase]) {
     if (!URL.canParse(url) || new URL(url).protocol !== "https:") return null;
   }
   const trim = (url: string) => url.replace(/\/+$/, "");
+  // Each app reads only its own feed: the customer app never Orqestra Dev's, and Dev never the customer app's.
+  if ((channel === "commercial") !== /\/commercial$/.test(trim(feedUrl))) return null;
   return { channel, feedUrl: trim(feedUrl), downloadBase: trim(downloadBase), publicKey: publicKey.trim() };
 }
 

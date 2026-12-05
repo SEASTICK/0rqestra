@@ -206,3 +206,11 @@ html,body,.application>.titlebar,.workspace,.main-area{background:var(--shell-bg
 /* Profile pictures of friends and teammates */
 .fr-avatar.has-picture img, .nav-friend-avatar.has-picture img, .node-avatar.has-picture img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
 .fr-avatar.has-picture, .nav-friend-avatar.has-picture, .node-avatar.has-picture { overflow: visible; background: none; padding: 0; }
+/* On/off switches in Settings (Automatic updates, notifications): the same look as the switches in AI & Billing. */
+.settings-row input[type=checkbox][role=switch]{appearance:none;-webkit-appearance:none;margin:0;flex-shrink:0;width:38px;height:22px;border-radius:999px;background:light-dark(#d4d4d4,#4a4a4a);position:relative;cursor:pointer;transition:background .15s}
+.settings-row input[type=checkbox][role=switch]::before{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .15s}
+.settings-row input[type=checkbox][role=switch]:checked{background:light-dark(#1f8a4c,#3fb36f)}
+.settings-row input[type=checkbox][role=switch]:checked::before{transform:translateX(16px)}
+.settings-row input[type=checkbox][role=switch]:focus-visible{outline:2px solid light-dark(#333,#ddd);outline-offset:2px}
+.settings-row input[type=checkbox][role=switch]:disabled{opacity:.55;cursor:not-allowed}
+@media (prefers-reduced-motion:reduce){.settings-row input[type=checkbox][role=switch],.settings-row input[type=checkbox][role=switch]::before{transition:none}}

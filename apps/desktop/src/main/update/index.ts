@@ -17,6 +17,7 @@ import {
 import { extractWithDitto, macBundlePath, startWindowsInstaller, swapMacBundle } from "./install";
 import { parseUpdateConfig, platformKey } from "./manifest";
 import { text, Updater, type UpdateSnapshot, type UpdaterUi } from "./updater";
+import { parseUpdateSettings, serializeUpdateSettings } from "./settings";
 import { CHECK_INTERVAL_MS } from "./version";
 
 // Electron wiring for the updater: network, files, dialogs, menu, and timers. See docs/release.md.
@@ -68,11 +69,16 @@ async function download(
 // The renderer subscribes over IPC (update:subscribe) and then shows version, notes, progress,
 // errors, "Restart now", and "Later" in its own dialog (src/ui/UpdateDialog.jsx). Until it has
 // subscribed (or if the page is reloading) the native dialogs below are used instead.
-// Messages to the renderer: { enabled, snapshot, open?, prompt?, notice? }.
+// Messages to the renderer: { enabled, snapshot, automatic?, open?, prompt?, notice? }.
 
 interface UpdateMessage {
   enabled: boolean;
   snapshot: UpdateSnapshot | null;
+  // Whether the app checks by itself (Settings → Updates → Automatic updates).
+  automatic?: boolean;
+  // Why updates are off: "development" (not an installed app) or "unavailable" (an installed app whose update
+  // settings could not be read: the person must install a newer version by hand).
+  reason?: "development" | "unavailable";
   open?: boolean;
   prompt?: boolean;
   notice?: { kind: "info" | "error"; message: string; detail: string };
@@ -80,6 +86,7 @@ interface UpdateMessage {
 
 class RendererBridge {
   subscribed = false;
+  automatic = true;
   private answer: ((choice: "restart" | "later") => void) | null = null;
   constructor(private readonly getWindow: () => BrowserWindow | null) {}
 
@@ -93,7 +100,7 @@ class RendererBridge {
   }
 
   send(message: UpdateMessage): void {
-    this.window()?.webContents.send("update:state", message);
+    this.window()?.webContents.send("update:state", { automatic: this.automatic, ...message });
   }
 
   progress(snapshot: UpdateSnapshot): void {
@@ -186,7 +193,8 @@ function createUi(getWindow: () => BrowserWindow | null, bridge?: RendererBridge
   };
 }
 
-let active: { updater: Updater; bridge: RendererBridge } | null = null;
+let active: { updater: Updater; bridge: RendererBridge; setAutomatic: (on: boolean) => boolean } | null = null;
+const offReason = (): "development" | "unavailable" => (app.isPackaged ? "unavailable" : "development");
 
 // Registers the update IPC channels. Called once from main.ts for every app start, so the page
 // gets a clear "updates are off" answer in development as well.
@@ -196,9 +204,9 @@ export function registerUpdateIpc(isTrusted: (event: IpcMainInvokeEvent) => bool
   };
   ipcMain.handle("update:subscribe", (event): UpdateMessage => {
     guard(event);
-    if (!active) return { enabled: false, snapshot: null };
+    if (!active) return { enabled: false, snapshot: null, reason: offReason() };
     active.bridge.subscribed = true;
-    return { enabled: true, snapshot: active.updater.snapshot() };
+    return { enabled: true, snapshot: active.updater.snapshot(), automatic: active.bridge.automatic };
   });
   ipcMain.handle("update:check", (event) => {
     guard(event);
@@ -206,6 +214,11 @@ export function registerUpdateIpc(isTrusted: (event: IpcMainInvokeEvent) => bool
     active.bridge.send({ enabled: true, snapshot: active.updater.snapshot(), open: true });
     void active.updater.check(false).catch((error: unknown) => console.error("Update check failed:", error));
     return true;
+  });
+  ipcMain.handle("update:set-automatic", (event, on: unknown) => {
+    guard(event);
+    if (!active || typeof on !== "boolean") return false;
+    return active.setAutomatic(on);
   });
   ipcMain.handle("update:respond", (event, choice: unknown) => {
     guard(event);
@@ -250,13 +263,19 @@ export function startUpdater(getWindow: () => BrowserWindow | null): Updater | n
     config = null;
   }
   if (!config || config.publicKey === "") {
-    console.warn("Updates are disabled: update-config.json has no public key.");
+    console.warn(config ? "Updates are disabled: update-config.json has no public key." : "Updates are disabled: update-config.json is missing or not valid.");
     return null;
   }
 
   const stateDir = path.join(app.getPath("userData"), "updates");
   const snoozeFile = path.join(app.getPath("userData"), "update-snooze.json");
+  const settingsFile = path.join(app.getPath("userData"), "update-settings.json");
   const bridge = new RendererBridge(getWindow);
+  try {
+    bridge.automatic = parseUpdateSettings(fs.readFileSync(settingsFile, "utf8")).automatic;
+  } catch {
+    bridge.automatic = parseUpdateSettings(null).automatic;
+  }
   const updater = new Updater({
     currentVersion: app.getVersion(),
     config,
@@ -295,7 +314,24 @@ export function startUpdater(getWindow: () => BrowserWindow | null): Updater | n
       bridge.send({ enabled: true, snapshot });
     },
   });
-  active = { updater, bridge };
+  // Off: no checks of the app's own (start, timer, focus); a check the person asks for still runs.
+  const silentCheck = () => {
+    if (bridge.automatic) void updater.check(true).catch((error: unknown) => console.error("Update check failed:", error));
+  };
+  const setAutomatic = (on: boolean): boolean => {
+    try {
+      fs.writeFileSync(settingsFile, serializeUpdateSettings({ automatic: on }));
+    } catch (error) {
+      console.error("Could not save the update setting:", error);
+      bridge.send({ enabled: true, snapshot: updater.snapshot(), automatic: bridge.automatic, notice: { kind: "error", message: "The setting could not be saved.", detail: error instanceof Error ? error.message : String(error) }, open: true });
+      return false;
+    }
+    bridge.automatic = on;
+    bridge.send({ enabled: true, snapshot: updater.snapshot() });
+    if (on) silentCheck();
+    return true;
+  };
+  active = { updater, bridge, setAutomatic };
   // A reload or a new page has to subscribe again before the in-window dialog is used.
   app.on("browser-window-created", (_event, window) => {
     window.webContents.on("did-start-navigation", (details) => {
@@ -307,13 +343,14 @@ export function startUpdater(getWindow: () => BrowserWindow | null): Updater | n
     if (details.isMainFrame && !details.isSameDocument) bridge.reset();
   });
 
-  const silentCheck = () => void updater.check(true).catch((error: unknown) => console.error("Update check failed:", error));
   installMenu(() => {
     bridge.send({ enabled: true, snapshot: updater.snapshot(), open: true });
     void updater.check(false).catch((error: unknown) => console.error("Update check failed:", error));
   });
   setTimeout(silentCheck, 2500);
   setInterval(silentCheck, CHECK_INTERVAL_MS).unref();
-  app.on("browser-window-focus", () => void updater.checkOnFocus().catch(() => undefined));
+  app.on("browser-window-focus", () => {
+    if (bridge.automatic) void updater.checkOnFocus().catch(() => undefined);
+  });
   return updater;
 }
