@@ -1,6 +1,6 @@
 // The person's choice for automatic updates, kept in the app's own data folder (update-settings.json). On by
 // default: a missing, unreadable or damaged file means on, so nobody is left on an old version by accident.
-// Off stops the app's own checks (at start, every few hours, and when the window gets focus); "Check for updates"
+// Off stops the app's own checks (at start, every 30 minutes, and when the window gets focus); "Check for updates"
 // still works.
 
 export interface UpdateSettings {
