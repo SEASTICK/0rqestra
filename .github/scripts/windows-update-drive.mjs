@@ -3,8 +3,7 @@
 // (in-app update check, see .github/workflows/windows-update-check.yml).
 // Usage: node windows-update-drive.mjs <probe dir with playwright-core> <port> <action> <screenshot dir>
 // Actions:
-//   seed      leave the welcome screen the way a person can (Orqestra Dev only), save a marker and a theme, reload,
-//             and print what is stored
+//   seed      save a marker, a theme and Orqestra Dev's "continue without an account", and print what is stored
 //   state     print what the window shows and what is stored
 //   settings  open Settings -> Updates, read the switch, click Check for updates, wait for the answer, click Close,
 //             and print what was shown at each step
@@ -119,20 +118,16 @@ const { page } = await connect();
 const result = { action };
 
 if (action === "seed") {
-  const local = page.locator(".account-local");
-  if (await local.isVisible().catch(() => false)) {
-    await local.click();
-    result.continuedWithoutAccount = true;
-    await page.waitForTimeout(1000);
-  }
+  // Nothing is clicked or reloaded: the app's own check at start may already offer an update, and closing that offer
+  // (Later, Esc, or a reload) puts it off for a day. The choice "Continue without an account" (Orqestra Dev) is the
+  // same stored value its button writes; the theme is read at the next start.
   await page.evaluate(([key, value]) => {
     localStorage.setItem(key, value);
     localStorage.setItem("orqestra-theme", "dark");
+    localStorage.setItem("orqestra-account-choice", "local");
   }, [MARKER_KEY, MARKER]);
-  await page.reload();
-  await page.waitForLoadState("load");
-  await page.waitForTimeout(3000);
   result.stored = await stored(page);
+  result.dialog = await dialog(page);
   await shot(page, "seeded");
 } else if (action === "state") {
   result.stored = await stored(page);
@@ -141,11 +136,15 @@ if (action === "seed") {
   await shot(page, "state");
 } else if (action === "settings") {
   // An automatic check at start may already show its dialog; close it first, as a person would.
+  // An offer is never closed here: that would put the update off for a day. The check reports it instead.
   const early = await waitDialog(page, (d) => d.buttons.some((b) => /^(Close|Later|Hide)$/.test(b)), 20_000);
   result.dialogAtStart = early;
+  if (early && early.buttons.includes("Later")) {
+    console.log(JSON.stringify(result));
+    process.exit(0);
+  }
   if (early) {
-    const close = page.locator(".update-dialog").getByRole("button", { name: /^(Later|Close|Hide)$/ }).first();
-    await close.click().catch(() => {});
+    await page.locator(".update-dialog").getByRole("button", { name: /^(Close|Hide)$/ }).first().click().catch(() => {});
     await page.waitForTimeout(500);
   }
   await openUpdates(page);
@@ -165,7 +164,7 @@ if (action === "seed") {
     return z(".update-dialog") > z(".settings-dialog");
   });
   await shot(page, "dialog");
-  const close = page.locator(".update-dialog").getByRole("button", { name: /^(Close|Later|Hide)$/ }).first();
+  const close = page.locator(".update-dialog").getByRole("button", { name: /^(Close|Hide)$/ }).first();
   await close.click().catch(() => {});
   await page.waitForTimeout(600);
   result.afterClose = { dialog: await dialog(page), settings: await settingsOpen(page), onUpdatesTab: (await page.locator(".settings-dialog").innerText().catch(() => "")).includes("Automatic updates") };
