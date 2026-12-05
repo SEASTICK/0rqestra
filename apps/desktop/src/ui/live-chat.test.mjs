@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyChatEvent, NO_TOOL, effectiveTarget, historyFor, newAssistant, readTarget, readyProviders, saveTarget, settleInterrupted, TARGET_KEY, usageLine } from './live-chat.mjs';
+import { applyChatEvent, NO_TOOL, routeInfo, TOOL_NAMES, effectiveTarget, historyFor, newAssistant, readTarget, readyProviders, saveTarget, settleInterrupted, TARGET_KEY, usageLine } from './live-chat.mjs';
 
 const memory = (entries = {}) => ({ data: new Map(Object.entries(entries)), getItem(k) { return this.data.has(k) ? this.data.get(k) : null; }, setItem(k, v) { this.data.set(k, v); } });
 const claude = { provider: 'claude', name: 'Claude Code', installed: true, subscription: true, models: [{ id: 'default', label: 'Default', efforts: [], isDefault: true }, { id: 'opus', label: 'Opus', efforts: [], isDefault: false }] };
@@ -1052,4 +1052,38 @@ it('rensar kvotfelet när Auto fortsätter på en annan AI', () => {
   const result = applyChatEvent({ text: 'Claude quota', status: 'failed', error: 'limit' }, { type: 'routed', provider: 'codex', model: 'gpt', reason: 'available', restart: true });
   expect(result).toMatchObject({ provider: 'codex', text: '', status: 'streaming', error: null });
   expect(applyChatEvent({ model: 'opus', text: 'quota' }, { type: 'routed', provider: 'codex', model: null, restart: true }).model).toBeNull();
+});
+
+describe('how a reply was made (behind "Orqestra AI")', () => {
+  const route = { provider: 'conn_orqestraai', model: 'claude-sonnet-5-5', modelName: 'Claude Sonnet 5.5', effort: 'medium', complexity: 4, taskType: 'analysis', reasons: ['multi-step reasoning'], why: 'Claude Sonnet 5.5 is the cheapest model good enough for this.', estimatedCostMicros: 3000, check: { level: 4, why: 'a derivation', model: 'claude-haiku-5-5', costMicros: 150 } };
+
+  it('shows model, level, complexity, reason, real cost, tokens and time from the events', () => {
+    let m = newAssistant('a1', { provider: 'conn_orqestraai', name: 'Orqestra AI', model: 'auto', effort: null });
+    m = applyChatEvent(m, { type: 'route', route });
+    m = applyChatEvent(m, { type: 'completed', text: 'Svar', usage: { inputTokens: 1200, outputTokens: 2271, chargedMicros: 41_230 }, limits: [], elapsedMs: 18_420 });
+    expect(Object.fromEntries(routeInfo(m).map((r) => [r.label, r.value]))).toEqual({
+      Model: 'Claude Sonnet 5.5',
+      'Reasoning level': 'medium',
+      'Estimated complexity': '4/5 · Hard',
+      'Why this model': 'Claude Sonnet 5.5 is the cheapest model good enough for this. A quick check rated the task 4/5: a derivation.',
+      'Actual cost': '$0.0412 (the quick check $0.00015)',
+      Tokens: '3,471 (1,200 in, 2,271 out)',
+      'Response time': '18.4 s',
+    });
+  });
+
+  it('shows nothing it does not know, and nothing without a route', () => {
+    expect(routeInfo(newAssistant('a2', { provider: 'claude', name: 'Claude Code', model: 'opus', effort: null }))).toEqual([]);
+    const m = applyChatEvent(newAssistant('a1', { provider: 'conn_orqestraai', name: 'Orqestra AI', model: 'auto', effort: null }), { type: 'route', route: { ...route, effort: null, complexity: null, check: null } });
+    const rows = Object.fromEntries(routeInfo(m).map((r) => [r.label, r.value]));
+    expect(rows['Reasoning level']).toBe('Not used by this model');
+    expect(rows).not.toHaveProperty('Estimated complexity');
+    expect(rows).not.toHaveProperty('Actual cost');
+    expect(rows).not.toHaveProperty('Response time');
+    expect(applyChatEvent(m, { type: 'completed', text: 'x', usage: null, limits: [], elapsedMs: -5 })).not.toHaveProperty('elapsedMs');
+  });
+
+  it('names Orqestra AI calls as Orqestra AI, not as an own connection', () => {
+    expect(TOOL_NAMES.conn_orqestraai).toBe('Orqestra AI');
+  });
 });

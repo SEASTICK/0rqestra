@@ -6,10 +6,12 @@ import { MAX_PER_MESSAGE, type Attachment } from "./attachments";
 import { EFFORT_NAME, MODEL_NAME, providerEnv } from "./providers/process";
 import { parseTeamMembers } from "./team/team-service";
 import { instructionsFor, loadSkill, parseSkillRefs, profileStore, skillsFor } from "./capabilities/registry";
-import { adapterOf, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type TeamMember, type ToolId, type Usage } from "./providers/types";
+import { adapterOf, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type RouteDetails, type TeamMember, type ToolId, type Usage } from "./providers/types";
 import { MODEL_ID } from "./connections/openai-compatible";
 import { modelTier } from "./team/routing";
-import { IntelligentRouter, type RoutingCandidate, type RoutingTask } from "./intelligent-routing";
+import { adviseAssessment, explainChoice, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
+import { profileOf } from "./model-profiles";
+import type { Advisor } from "./orqestra-ai/complexity-advisor";
 import { DETAIL_OPEN, detailFor, detailRequest, parseCoordination, type Coordination } from "./manager-context";
 import { ASK_ANYTHING_BLOCKER, canCoordinateOnly, CoordinatorFilter, directSpecialists, isSpecialistWork, isTeamConfigured, KIMI_BLOCKER, NO_SPECIALIST_BLOCKER, withoutSpecialistOutput, type DirectSpecialist } from "./manager-role";
 
@@ -113,16 +115,16 @@ const providerStrengths = (provider: ProviderId): NonNullable<RoutingCandidate["
 
 function chatTask(text: string, attachments: { kind: string }[], history: ChatTurn[] = []): RoutingTask {
   return {
-    surface: "chat", text: [...history.slice(-6).map((turn) => turn.text), text].join("\n"),
+    surface: "chat", text: [...history.slice(-6).map((turn) => turn.text), text].join("\n"), message: text,
     attachments: attachments.map((attachment) => attachment.kind),
     requiredAbilities: attachments.some((attachment) => attachment.kind === "pdf") ? ["pdf"] : attachments.some((attachment) => attachment.kind === "image") ? ["vision"] : [],
   };
 }
 
-export function autoModelChoice(provider: ToolId, payload: { text: string; history: ChatTurn[] }, attachments: boolean | { kind: string }[], statuses: ProviderStatus[], router: IntelligentRouter = new IntelligentRouter(), purpose: "reply" | "planning" = "reply"): { model: string | null; effort: string | null } {
+export function autoModelChoice(provider: ToolId, payload: { text: string; history: ChatTurn[] }, attachments: boolean | { kind: string }[], statuses: ProviderStatus[], router: IntelligentRouter = new IntelligentRouter(), purpose: "reply" | "planning" = "reply", assessment?: RouteAssessment): { model: string | null; effort: string | null; choice?: RoutingChoice | null } {
   const status = statuses.find((item) => item.provider === provider);
   const offered = status?.models.filter((model) => model.id !== "auto" && model.id !== "default") ?? [];
-  if (!offered.length) return { model: null, effort: null };
+  if (!offered.length) return { model: null, effort: null, choice: null };
   const task = { ...chatTask(payload.text, Array.isArray(attachments) ? attachments : attachments ? [{ kind: "image" }] : [], payload.history), ...(purpose === "planning" ? { discovery: true } : {}) };
   const candidates: RoutingCandidate[] = offered.map((model) => ({
     provider, model: model.id, efforts: model.efforts, tier: modelTier(model.id), strengths: isProviderId(provider) ? providerStrengths(provider) : ["chat"],
@@ -133,8 +135,24 @@ export function autoModelChoice(provider: ToolId, payload: { text: string; histo
     ...(model.outputPrice !== undefined ? { outputPrice: model.outputPrice } : {}),
     quotaRemaining: status?.limits?.length ? Math.max(0, 100 - Math.max(...status.limits.map((limit) => limit.usedPercent))) : null,
   }));
-  const choice = router.choose(task, candidates);
-  return choice ? { model: choice.model, effort: choice.effort } : { model: null, effort: null };
+  const choice = router.choose(task, candidates, assessment ? { assessment } : {});
+  return choice ? { model: choice.model, effort: choice.effort, choice } : { model: null, effort: null, choice: null };
+}
+
+// The rules' assessment of a chat message (for the hybrid check).
+export function chatAssessment(router: IntelligentRouter, payload: { text: string; history: ChatTurn[] }, attachments: { kind: string }[]): RouteAssessment {
+  return router.assess(chatTask(payload.text, attachments, payload.history));
+}
+
+// What the person sees behind "Orqestra AI" under a reply.
+export function routeDetails(provider: ToolId, choice: RoutingChoice): RouteDetails {
+  const advice = choice.advice ?? null;
+  return {
+    provider, model: choice.model, modelName: profileOf(choice.model)?.name ?? choice.model, effort: choice.effort,
+    complexity: choice.complexity ?? Math.max(1, Math.min(5, Math.round(choice.score) + 1)), taskType: choice.taskType, reasons: choice.reasons,
+    why: explainChoice(choice), estimatedCostMicros: choice.estimatedCostMicros,
+    check: advice ? { level: advice.level, why: advice.why, model: advice.model ?? null, costMicros: advice.costMicros ?? null } : null,
+  };
 }
 
 export function autoModel(provider: ToolId, payload: { text: string; history: ChatTurn[] }, attachments: boolean | { kind: string }[], statuses: ProviderStatus[], router: IntelligentRouter = new IntelligentRouter(), purpose: "reply" | "planning" = "reply"): string | null {
@@ -200,6 +218,8 @@ export class ChatService {
     // Work directly: the project's folder that allows changes (main/access), or null.
     private readonly workFolderFor: (projectId: string) => string | null = () => null,
     private readonly router: IntelligentRouter = new IntelligentRouter(),
+    // The quick check of the hybrid assessment (Orqestra AI's cheapest model), when the app has Orqestra AI.
+    private readonly advisor: Advisor | null = null,
   ) {}
 
   async providers(refresh: boolean): Promise<ProviderStatus[]> {
@@ -265,6 +285,12 @@ export class ChatService {
     const automaticChoice = payload.model === AUTO || routed ? autoModelChoice(provider, payload, attachments, this.statusCache?.value ?? [], this.router) : null;
     const model = automaticChoice ? automaticChoice.model : payload.model;
     let selectedEffort = automaticChoice ? automaticChoice.effort : payload.effort;
+    const sentAt = this.now();
+    // Hybrid assessment: Auto with Orqestra AI asks its cheapest model how hard the message is, only when the rules are
+    // unsure (chatAssessment's certainty). The answer waits for it, at most a few seconds.
+    const paidByOrqestra = (this.statusCache?.value ?? []).find((s) => s.provider === provider)?.billing === "orqestra";
+    const rules = automaticChoice?.choice && this.advisor && paidByOrqestra ? chatAssessment(this.router, payload, attachments) : null;
+    const checkFirst = rules?.certainty === "uncertain" ? rules : null;
     if (routed || chatFallback) emit(payload.requestId, { type: "routed", provider, model, reason: [chatFallback, routed?.reason].filter(Boolean).join(" ") });
     const request = {
       provider, model, effort: selectedEffort, history: payload.history, text: payload.text, cwd: this.cwd(), ...(payload.team ? { team: payload.team } : {}),
@@ -294,7 +320,17 @@ export class ChatService {
       const tried = new Set<ProviderId>();
       let tool = provider;
       let selectedModel = model;
+      let checkCost = 0;
       try {
+        let routeChoice = automaticChoice?.choice ?? null;
+        if (checkFirst && this.advisor) {
+          const advice = await this.advisor(payload.text, payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}).catch(() => null);
+          checkCost = advice?.costMicros ?? 0;
+          if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); return; }
+          const again = autoModelChoice(provider, payload, attachments, this.statusCache?.value ?? [], this.router, "reply", adviseAssessment(checkFirst, advice));
+          if (again.model && again.choice) { selectedModel = again.model; selectedEffort = again.effort; routeChoice = again.choice; }
+        }
+        if (routeChoice) emit(payload.requestId, { type: "route", route: routeDetails(provider, routeChoice) });
         while (true) {
           if (isProviderId(tool)) tried.add(tool);
           let limitFailure: Extract<ChatEvent, { type: "failed" }> | null = null;
@@ -304,8 +340,14 @@ export class ChatService {
             modelAttempts.push(item);
             return item;
           };
-          const relay = (event: ChatEvent, modelAttempt: typeof modelAttempts[number], rawUsage: Usage | null = event.type === "completed" ? event.usage : null) => {
-            if (event.type === "completed") { modelAttempt.usage = rawUsage; modelAttempt.completed = true; modelAttempt.finishedAt = Date.now(); }
+          const relay = (sent: ChatEvent, modelAttempt: typeof modelAttempts[number], rawUsage: Usage | null = sent.type === "completed" ? sent.usage : null) => {
+            let event = sent;
+            if (event.type === "completed") {
+              modelAttempt.usage = rawUsage; modelAttempt.completed = true; modelAttempt.finishedAt = Date.now();
+              // The reply's cost includes the quick check that chose its model; the time is from sending to the end.
+              const usage = checkCost && event.usage ? { ...event.usage, chargedMicros: (event.usage.chargedMicros ?? 0) + checkCost } : event.usage;
+              event = { ...event, usage, elapsedMs: Math.max(0, this.now() - sentAt) };
+            }
             if (event.type === "failed") {
               modelAttempt.failed = true;
               modelAttempt.finishedAt = Date.now();

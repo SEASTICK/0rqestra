@@ -5,6 +5,8 @@ import { openAIClient } from "../tool-engine/clients";
 import { directWork } from "../tool-engine/direct";
 import { approve } from "../tool-engine/approvals";
 import { customerPlanId } from "./customer-plans";
+import { ADVISOR_MAX_TOKENS, ADVISOR_TIMEOUT_MS, advisorMessages, advisorModel, parseAdvice } from "./complexity-advisor";
+import type { ComplexityAdvice } from "../intelligent-routing";
 import { EventQueue, type ChatEvent, type ChatHandle, type ChatRequest, type ConnectionAdapters, type ConnectionId, type FailureReason, type ProviderAdapter, type ProviderStatus, type Usage } from "../providers/types";
 
 // Orqestra AI in the customer app: AI paid from the person's Orqestra credits, through Orqestra's gateway (the Edge
@@ -291,6 +293,41 @@ export class OrqestraAI {
   // The models offered with what each can do, for the router.
   offered(): { id: string; abilities: ModelAbilities; outputPrice: number | null; inputPrice: number | null }[] {
     return this.models.map((id) => ({ id, abilities: this.abilitiesFor(id), outputPrice: this.prices.get(id) ?? null, inputPrice: this.inputPrices.get(id) ?? null }));
+  }
+
+  // The quick check of the hybrid assessment (complexity-advisor.ts): the cheapest model rates how hard a message is.
+  // Paid from the person's credits like any call; null when Orqestra AI is not ready, on any error, or after the time
+  // limit, and then the rules decide alone.
+  async judgeComplexity(message: string, opts: { sharedProjectId?: string } = {}): Promise<ComplexityAdvice | null> {
+    if (this.state !== "ready") return null;
+    const backend = this.deps.backend();
+    const token = await this.deps.token().catch(() => null);
+    const pick = advisorModel(this.offered().map((m) => ({ ...m, efforts: effortsFor(m.abilities) })));
+    if (!backend || !token || !pick) return null;
+    const model = pick.id;
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), ADVISOR_TIMEOUT_MS);
+    try {
+      const res = await this.fetchImpl(`${gatewayUrl(backend)}/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}`, apikey: backend.publishableKey },
+        body: JSON.stringify({ model, stream: false, max_tokens: ADVISOR_MAX_TOKENS, ...(pick.effort ? { reasoning_effort: pick.effort } : {}), messages: advisorMessages(message), ...(opts.sharedProjectId ? { metadata: { project_id: opts.sharedProjectId } } : {}) }),
+        signal: abort.signal,
+      });
+      if (!res.ok) return null;
+      const json = JSON.parse(await res.text()) as { choices?: { message?: { content?: unknown } }[]; orqestra?: { charged_micros?: unknown } };
+      const content = json.choices?.[0]?.message?.content;
+      const advice = typeof content === "string" ? parseAdvice(content) : null;
+      const charged = json.orqestra?.charged_micros;
+      const costMicros = typeof charged === "number" && Number.isFinite(charged) && charged >= 0 ? charged : null;
+      // Charged but unusable: no rating, but the cost is still reported.
+      if (!advice) return costMicros ? { level: Number.NaN, why: "", model, costMicros } : null;
+      return { ...advice, model, costMicros };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   status(): ProviderStatus {

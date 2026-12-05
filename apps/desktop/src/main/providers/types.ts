@@ -132,10 +132,30 @@ export type ChatEvent =
   // "Auto" chose the tool and model for this message (sent once, before the reply).
   | { type: "routed"; provider: ToolId; model: string | null; reason: string; restart?: boolean }
   | { type: "delta"; text: string }
-  | { type: "completed"; text: string; usage: Usage | null; limits: RateLimit[] }
+  // How Auto chose the model, for "Orqestra AI" under the reply (sent once the choice is final, before the reply).
+  | { type: "route"; route: RouteDetails }
+  // elapsedMs: from the message being sent to the finished reply, the quick check included.
+  | { type: "completed"; text: string; usage: Usage | null; limits: RateLimit[]; elapsedMs?: number }
   | { type: "cancelled"; text: string }
   // resetsAt: when a usage limit resets (seconds since the epoch), only when the provider reported it.
   | { type: "failed"; reason: FailureReason; message: string; text: string; resetsAt?: number | null };
+
+// How a reply's model was chosen (chat-service.ts routeDetails): shown behind a click under the reply.
+export interface RouteDetails {
+  provider: ToolId;
+  model: string;
+  modelName: string;
+  effort: string | null;
+  // 1 (trivial) to 5 (very hard).
+  complexity: number;
+  taskType: string;
+  reasons: string[];
+  // One sentence: why this model and level.
+  why: string;
+  estimatedCostMicros: number | null;
+  // The quick check, when the rules were unsure and a cheap model judged the task.
+  check: { level: number; why: string; model: string | null; costMicros: number | null } | null;
+}
 
 export interface ModelOption {
   id: string;

@@ -138,7 +138,7 @@ describe("light chat and the plan-needed fallback (Stage 3)", () => {
     await tick(); await tick();
     const events = emitted.map(([, e]) => e);
     expect(events.some((e) => e.type === "delta" && e.text.includes("plan-needed"))).toBe(false);
-    expect(events.at(-1)).toEqual({ type: "completed", text: "Here is a plan.", usage: { inputTokens: 1000, outputTokens: 65, cachedInputTokens: 780 }, limits: [] });
+    expect(events.at(-1)).toEqual({ type: "completed", text: "Here is a plan.", usage: { inputTokens: 1000, outputTokens: 65, cachedInputTokens: 780 }, limits: [], elapsedMs: 0 });
   });
 
   it("passes an ordinary reply straight through, even one that starts like the marker", async () => {
@@ -337,6 +337,69 @@ describe("Auto picks the tool", () => {
     // A quick question: its light model.
     expect(events[0]).toEqual({ type: "routed", provider: "conn_orqestraai", model: "claude-haiku-x", reason: "Orqestra AI answers." });
     expect(used).toEqual(["orqestra:claude-haiku-x"]);
+  });
+
+  describe("hybrid assessment: a quick check for uncertain messages", () => {
+    const priced = [
+      { id: "claude-haiku-5-5", inputPrice: 1, outputPrice: 5 },
+      { id: "claude-sonnet-5-5", inputPrice: 3, outputPrice: 15, isDefault: true },
+      { id: "claude-opus-5-5", inputPrice: 5, outputPrice: 25 },
+    ];
+    async function run(text: string, advisor: ((m: string) => Promise<unknown>) | null) {
+      const used: string[] = [];
+      const asked: string[] = [];
+      const off = (id: "claude" | "codex") => ({ id, status: async () => ({ provider: id, name: id, installed: false, version: null, signedIn: false, plan: null, subscription: false, models: [], limits: [], problem: "not offered" }), chat: () => { throw new Error("must not start"); } });
+      const builtIn = { id: "conn_orqestraai", status: async () => ({ provider: "conn_orqestraai", name: "Orqestra AI", installed: true, version: null, signedIn: true, plan: null, subscription: true, billing: "orqestra", models: priced, limits: [], problem: null }), chat: (r: { model: string | null }) => {
+        used.push(r.model ?? "");
+        return { events: (async function* () { yield { type: "completed", text: "ok", usage: { inputTokens: 10, outputTokens: 20, chargedMicros: 1000 }, limits: [] }; })(), stop() {} };
+      } };
+      const connections = { adapter: (id: string) => (id === "conn_orqestraai" ? builtIn : null), statuses: async () => [await builtIn.status()] };
+      const { ChatService } = await import("./chat-service.js");
+      const { IntelligentRouter } = await import("./intelligent-routing.js");
+      let clock = 1000;
+      const wrapped = advisor ? async (m: string) => { asked.push(m); clock += 700; return advisor(m); } : null;
+      const service = new ChatService({ claude: off("claude"), codex: off("codex"), connections } as never, () => "/tmp", () => clock, undefined, undefined, undefined, new IntelligentRouter(), wrapped as never);
+      await service.providers(true);
+      const events: ChatEvent[] = [];
+      await new Promise<void>((resolve) => service.start({ ...valid, provider: "auto", model: "auto", text }, (_id, e) => { events.push(e); if (e.type === "completed" || e.type === "failed") resolve(); }));
+      return { used, asked, events, route: events.find((e) => e.type === "route") as Extract<ChatEvent, { type: "route" }> | undefined, done: events.at(-1) as Extract<ChatEvent, { type: "completed" }> };
+    }
+
+    it("asks only when the rules are unsure, follows a higher rating, and adds the check's cost to the reply", async () => {
+      const r = await run("Hur fungerar en hashtabell och vad är tidskomplexiteten för uppslag?", async () => ({ level: 4, why: "data structure internals", model: "claude-haiku-5-5", costMicros: 150 }));
+      expect(r.asked).toEqual(["Hur fungerar en hashtabell och vad är tidskomplexiteten för uppslag?"]);
+      expect(r.used).not.toEqual(["claude-haiku-5-5"]);
+      expect(r.route?.route).toMatchObject({ provider: "conn_orqestraai", model: r.used[0], check: { level: 4, why: "data structure internals", model: "claude-haiku-5-5", costMicros: 150 } });
+      expect(r.route?.route.reasons.join(" ")).toMatch(/quick check/);
+      expect(r.done.usage?.chargedMicros).toBe(1150);
+      expect(r.done.elapsedMs).toBe(700);
+    });
+
+    it("does not ask about an obviously simple message or an obviously hard one", async () => {
+      const easy = await run("Hej.", async () => { throw new Error("must not be asked"); });
+      expect(easy.asked).toEqual([]);
+      expect(easy.used).toEqual(["claude-haiku-5-5"]);
+      expect(easy.route?.route).toMatchObject({ check: null, complexity: 1 });
+      const hard = await run("Härled Eulers knäckningsformel från differentialekvationen för en balk. Förklara varje steg och samtliga variabler.", async () => { throw new Error("must not be asked"); });
+      expect(hard.asked).toEqual([]);
+      expect(hard.used).not.toEqual(["claude-haiku-5-5"]);
+      expect(hard.route?.route.complexity).toBeGreaterThanOrEqual(4);
+    });
+
+    it("answers with the rules' choice when the check fails or gives nothing", async () => {
+      const failed = await run("Hur fungerar en hashtabell och vad är tidskomplexiteten för uppslag?", async () => { throw new Error("timeout"); });
+      const none = await run("Hur fungerar en hashtabell och vad är tidskomplexiteten för uppslag?", async () => null);
+      const unusable = await run("Hur fungerar en hashtabell och vad är tidskomplexiteten för uppslag?", async () => ({ level: Number.NaN, why: "", model: "claude-haiku-5-5", costMicros: 90 }));
+      const rulesOnly = await run("Hur fungerar en hashtabell och vad är tidskomplexiteten för uppslag?", null);
+      expect(failed.used).toEqual(rulesOnly.used);
+      expect(none.used).toEqual(rulesOnly.used);
+      expect(failed.route?.route.check).toBeNull();
+      expect(failed.done.usage?.chargedMicros).toBe(1000);
+      // A charged check without a usable rating: the rules decide, and its cost is still in the reply's cost.
+      expect(unusable.used).toEqual(rulesOnly.used);
+      expect(unusable.route?.route.check).toBeNull();
+      expect(unusable.done.usage?.chargedMicros).toBe(1090);
+    });
   });
 
   it("Work directly with Auto and no subscription tool: Orqestra AI works in the folder with the Tool Engine", async () => {

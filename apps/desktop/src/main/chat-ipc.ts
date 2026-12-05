@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import type { Advisor } from "./orqestra-ai/complexity-advisor";
 import fs from "node:fs";
 import path from "node:path";
 import { app, clipboard, dialog, ipcMain, nativeImage, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
@@ -43,7 +44,7 @@ export function setWorkFolder(fn: (projectId: string) => string | null): void {
   workFolder = fn;
 }
 
-export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, adapters: AdapterSet = createAdapters(), teamNow: (projectId: string) => string | null = () => null, notifications?: ReplyNotifications, router?: IntelligentRouter): ChatService {
+export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, adapters: AdapterSet = createAdapters(), teamNow: (projectId: string) => string | null = () => null, notifications?: ReplyNotifications, router?: IntelligentRouter, advisor?: Advisor | null): ChatService {
   // An empty folder that is the working directory of every chat. The tools get no tools in a
   // chat, but if one ever looked around, there is nothing here to find.
   const cwd = () => {
@@ -53,7 +54,7 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
   };
   const store = new AttachmentStore(path.join(app.getPath("userData"), "attachments"));
   store.prune();
-  service = new ChatService(adapters, cwd, Date.now, teamNow, (id) => store.get(id), (id) => workFolder(id), router);
+  service = new ChatService(adapters, cwd, Date.now, teamNow, (id) => store.get(id), (id) => workFolder(id), router, advisor ?? null);
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
   };
