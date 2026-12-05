@@ -531,9 +531,31 @@ Ersatta funktionsdefinitioner finns i repots migrationsfiler. Återställningen
 `supabase/rollback/20261205_fas8_rollback.sql` (plus en ny körning av `workspace_sync.sql`) testades lokalt: den tar
 bort fas 8 helt, och fas 8 går att applicera igen efteråt.
 
-**Kvar:** live-servern med `bridge.message` på dropleten, en appversion med fas 8 för er båda, och (rekommenderat)
-att produktionens migrationsversioner justeras till repots filnamn. Automatisk driftsättning vid push till `main` är
-inte aktiv (hemligheterna `LIVE_DEPLOY_SSH_KEY` och `LIVE_DEPLOY_KNOWN_HOSTS` saknas), så servern driftsätts för hand.
+**Steg 2 (2026-12-05, godkänt av dig: P2, P4, P5):**
+
+- **P5, utfört:** produktionens migrationshistorik har justerats till repots filnamn (`20261203220000`,
+  `20261204090000`, `20261204120000`, `20261205120000`). Bara historiken ändrades, ingen funktion. En framtida
+  `supabase db push` försöker därför inte köra dem igen.
+- **P2, utfört:** grenen `universal-workspace-fas-4-6` är pushad till GitHub, inte `main`, i fyra commits: fas 5–7.1
+  (`9422f86`), fas 8 (`0cd31f6`), LF-regel för driftskript (`06c1a2a`) och liveUrl (`2d901f2`).
+- **Två problem hittades och åtgärdades under driftsättningen:**
+  1. *Live Sync var avstängd i byggda appar.* Den `teams-config.json` som följer med appen saknade `liveUrl`, så
+     installerade appar anslöt aldrig till live-servern utan `ORQESTRA_LIVE_URL`. Nu finns
+     `"liveUrl": "wss://201-79-3-175.sslip.io"` (adressen är inte hemlig, och servern verifierar varje session och
+     medlemskap).
+  2. *Risk för CRLF i driftskript.* Med `core.autocrlf=true` kunde ett källpaket byggt på Windows få CRLF i
+     `deploy.sh`, och då fungerar det inte på Linux. `.gitattributes` tvingar nu LF för `*.sh`, `Dockerfile`,
+     `*.service` och `Caddyfile`. Källpaketet till dropleten byggs från git (`live-server-fas8.tar.gz`, 0 CR-byte
+     kontrollerat).
+- **P4, förberett:** en testrelease (kanalen `test`) byggs från grenen med
+  `gh workflow run desktop-release.yml --ref universal-workspace-fas-4-6 -f channel=test`. Testappen heter
+  "0rqestra Updater Test", har eget app-id och egen datakatalog, och följer bara testkanalen. Vanliga användare
+  påverkas inte. Den har inte startats.
+- **Kvar för dig:** P3, live-servern på dropleten (`deploy.sh` provstartar den nya imagen före bytet, och
+  `--rollback` återgår), och att starta testreleasen. Appen fungerar även mot den nuvarande servern, bara
+  `bridge.message` kräver den nya.
+- Automatisk driftsättning vid push till `main` är inte aktiv (`LIVE_DEPLOY_SSH_KEY` och `LIVE_DEPLOY_KNOWN_HOSTS`
+  saknas).
 
 ## 20b. Kontroll med riktig modell (inom befintligt abonnemang)
 
