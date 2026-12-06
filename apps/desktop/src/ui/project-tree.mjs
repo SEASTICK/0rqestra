@@ -1,0 +1,378 @@
+// The project tree (docs/project-view-plan.md): the Row view as the project's living tree. Everything is a box:
+//
+//   people          every member of the project, with presence or what they do now
+//   Orqestra        the conductor; no AI model is a permanent Manager
+//   AI families     twelve fixed boxes in a fixed order, connected or not
+//   work            one box per model or agent that really works now; a sub-agent hangs from the agent that started it
+//   products        one box per product, under the box that made it
+//
+// Built only from real records (rule 4): the chat's replies and their `working` event, team runs (outputs, tasks,
+// reviews), plans being written, the Tool Engine's agents when a reply records them, teammates' agents from Live
+// Sync, the project's products, and the Lead. Nothing is simulated. Finished work folds into the family's history.
+//
+// This module is pure: projectTree() builds the model, treeLayout() places it. Positions depend only on what is
+// shown, in a stable order, so nothing jumps while work changes.
+import { modelLabel, vendorOf } from './reply-facts.mjs';
+
+// The twelve families, in their fixed order: id, name, and the company (vendor) behind each.
+export const FAMILIES = [
+  { id: 'claude', name: 'Claude', vendor: 'anthropic' },
+  { id: 'openai', name: 'OpenAI', vendor: 'openai' },
+  { id: 'gemini', name: 'Gemini', vendor: 'google' },
+  { id: 'deepseek', name: 'DeepSeek', vendor: 'deepseek' },
+  { id: 'kimi', name: 'Kimi', vendor: 'moonshot' },
+  { id: 'mistral', name: 'Mistral', vendor: 'mistral' },
+  { id: 'grok', name: 'Grok', vendor: 'xai' },
+  { id: 'qwen', name: 'Qwen', vendor: 'alibaba' },
+  { id: 'llama', name: 'Llama', vendor: 'meta' },
+  { id: 'copilot', name: 'Copilot', vendor: 'github' },
+  { id: 'perplexity', name: 'Perplexity', vendor: 'perplexity' },
+  { id: 'cohere', name: 'Cohere', vendor: 'cohere' },
+];
+const BY_VENDOR = Object.fromEntries(FAMILIES.map((f) => [f.vendor, f.id]));
+
+const usable = (model) => typeof model === 'string' && model && model !== 'auto' && model !== 'default';
+
+// The company behind a model or tool, also for the families reply-facts does not name.
+export function vendorFor(model, provider) {
+  const v = vendorOf(usable(model) ? model : null, provider);
+  if (v) return v;
+  const m = String(model || '').toLowerCase();
+  if (/^(sonar|pplx|perplexity)/.test(m)) return 'perplexity';
+  if (/^(command|c4ai|aya|cohere)/.test(m)) return 'cohere';
+  if (/^(copilot|github)/.test(m)) return 'github';
+  const p = String(provider || '').toLowerCase();
+  if (BY_VENDOR[p]) return p;
+  return { perplexity: 'perplexity', cohere: 'cohere', github: 'github', antigravity: 'google', agy: 'google' }[p] || null;
+}
+export const familyOf = (model, provider) => BY_VENDOR[vendorFor(model, provider)] || null;
+
+// How many finished boxes a family shows when its history is open (the counter still says how many there were).
+export const HISTORY_SHOWN = 8;
+const BUSY_TASK = new Set(['working', 'reviewing', 'waiting_context']);
+const ACTIVE_AGENT = new Set(['working', 'reviewing']);
+
+// The model's name on its box, without the family's name (the logo says it): "Sonnet 5.5", "GPT-6.2 Sol".
+export const shortName = (model, fallback) => (modelLabel(model) || fallback || 'AI').replace(/^(Claude|Gemini)\s+(?=\S)/, '').replace(/^(\d[\d.]*)\s+(\D.*)$/, '$2 $1');
+const productFiles = (t) => [...(t.deliverables || []), ...(t.files || []).map((f) => f.path)];
+const inProduct = (file, p) => (p.files || []).includes(file) || (p.folder && p.folder !== '' && String(file).startsWith(`${p.folder}/`));
+
+// The model behind the tree. people: [{ id, name, you, presence, line, avatarId }] (already resolved by the caller,
+// see peopleFor). products: the project's placed products (App.jsx placedProducts). partners: teammates' agents
+// from Live Sync ([{ userId, agentId, agentName, model?, provider?, status, title }]).
+export function projectTree({ tools = [], catalog = [], messages = [], graph = null, lead = null, people = [], products = [], partners = [], open = {}, now = Date.now() } = {}) {
+  // Which families are connected: any tool, or any model a tool offers, from that company.
+  const connected = new Set();
+  for (const t of tools || []) {
+    const models = (t.models || []).filter((m) => usable(m?.id));
+    if (models.length) for (const m of models) { const f = familyOf(m.id, t.provider); if (f) connected.add(f); }
+    else { const f = familyOf(null, t.provider); if (f) connected.add(f); }
+  }
+  const available = new Set();
+  for (const v of Array.isArray(catalog) ? catalog : []) if (v && BY_VENDOR[v.id] && (v.methods || []).some((m) => m?.supported)) available.add(BY_VENDOR[v.id]);
+
+  const work = [];
+  const add = (w) => { if (w.family && !work.some((x) => x.id === w.id)) work.push(w); };
+  const isLead = (model, provider) => Boolean(lead?.model && usable(model) && lead.model === model && (!lead.provider || !provider || lead.provider === provider));
+
+  // Team runs: one box per agent's attempt at a task (work or review), busy while the run works on it.
+  const runs = (messages || []).filter((m) => m.kind === 'team' && m.run);
+  runs.forEach((m, r) => {
+    const run = m.run;
+    const tasks = run.tasks || [];
+    for (const o of run.outputs || []) {
+      const task = tasks.find((t) => t.id === o.taskId);
+      const review = o.kind === 'review';
+      const active = run.status === 'running' && !o.done && task && BUSY_TASK.has(task.status);
+      add({
+        id: `run:${m.id || r}:${o.taskId}:${o.kind}:${o.agentId}:${o.attempt || 1}`, family: familyOf(o.model, o.tool), model: o.model || null, provider: o.tool || null,
+        name: shortName(o.model, o.tool), task: task?.title || null, taskId: o.taskId, runKey: m.id || String(r), agentId: o.agentId,
+        state: active ? (review ? 'review' : 'work') : 'past', failed: Boolean(o.failed), since: o.startedAt || o.at || 0, at: o.at || o.startedAt || 0,
+        line: active ? (review ? `Reviews ${task?.title || 'a task'}` : task?.title || 'Working') : `${review ? 'Reviewed' : 'Worked on'} ${task?.title || 'a task'}${o.failed ? ' (failed)' : ''}`,
+        parent: null, lead: false, source: 'run', kind: review ? 'review' : 'work',
+      });
+    }
+  });
+
+  // A plan being written now, by the planner agent's model.
+  for (const m of messages || []) {
+    const p = m.planning;
+    if (!p || !['running', 'done'].includes(p.status)) continue;
+    const planner = (graph?.nodes || []).find((n) => n.id === p.plannerId)?.agent || null;
+    const tool = p.tool || planner?.tool || null;
+    const model = p.model || planner?.model || null;
+    if (!tool && !model) continue;
+    const writing = p.status === 'running';
+    add({ id: `plan:${m.id}`, family: familyOf(model, tool), model: usable(model) ? model : null, provider: tool, name: shortName(model, tool), task: 'The plan', state: writing ? 'work' : 'past', since: p.startedAt || 0, at: p.startedAt || 0, line: writing ? 'Writing the plan' : 'Wrote the plan', parent: null, lead: false, source: 'plan' });
+  }
+
+  // Chat replies: who answers now (the `working` event), and who answered before (the reply's calls). When a reply
+  // records the Tool Engine's agents (m.agents), each agent is its own box, under the agent that started it.
+  for (const m of messages || []) {
+    if (m.kind !== 'assistant') continue;
+    const streaming = m.status === 'streaming';
+    const agents = Array.isArray(m.agents) ? m.agents : [];
+    if (agents.length) {
+      for (const a of agents) {
+        if (!a || typeof a.id !== 'string') continue;
+        const active = streaming && ACTIVE_AGENT.has(a.status);
+        const what = a.task || a.summary || a.role || null;
+        add({
+          id: `agent:${m.id}:${a.id}`, family: familyOf(a.model, a.provider), model: a.model || null, provider: a.provider || null, name: shortName(a.model, a.name),
+          agentName: a.name || null, task: what, state: active ? (a.kind === 'review' || a.status === 'reviewing' ? 'review' : 'work') : 'past', failed: a.status === 'failed',
+          since: a.startedAt || m.startedAt || 0, at: a.at || a.startedAt || m.startedAt || 0,
+          line: active ? (what || 'Working') : `${a.status === 'done' ? 'Done' : a.status === 'failed' ? 'Failed' : 'Stopped'}${what ? ` · ${what}` : ''}`,
+          parent: typeof a.parentId === 'string' && a.parentId ? `agent:${m.id}:${a.parentId}` : null, lead: a.lead === true || a.name === 'Lead', source: 'engine',
+        });
+      }
+      continue;
+    }
+    if (streaming) {
+      const w = m.working;
+      if (w?.activity === 'assessing' && !m.text) continue;
+      const model = w?.model || m.route?.model || m.model;
+      const provider = w?.provider || m.route?.provider || m.provider;
+      const planningNow = w?.activity === 'planning';
+      add({ id: `chat:${m.id}`, family: familyOf(model, provider), model: usable(model) ? model : null, provider, name: shortName(model, provider), task: planningNow ? 'The plan' : 'The reply', state: 'work', since: m.startedAt || 0, at: m.startedAt || 0, line: planningNow ? 'Planning' : m.text ? 'Writing the reply' : 'Thinking', parent: null, lead: isLead(model, provider), source: 'chat' });
+      continue;
+    }
+    (m.calls || []).forEach((c, i) => {
+      add({ id: `chat:${m.id}:${i}`, family: familyOf(c.model, c.provider), model: usable(c.model) ? c.model : null, provider: c.provider, name: shortName(c.model, c.provider), task: c.purpose === 'plan' ? 'A plan' : 'A reply', state: 'past', since: m.startedAt || 0, at: m.startedAt || 0, line: c.purpose === 'plan' ? 'Wrote a plan in the chat' : 'Answered in the chat', parent: null, lead: false, source: 'chat' });
+    });
+  }
+
+  // Teammates' agents: a box when Live Sync says which model works (and so which family); otherwise only the
+  // person's line says what they do.
+  const partnerLine = {};
+  for (const a of partners || []) {
+    if (!a || !ACTIVE_AGENT.has(a.status) && a.status !== 'waiting_context') continue;
+    const family = familyOf(a.model, a.provider) || (FAMILIES.some((f) => f.id === a.family) ? a.family : null);
+    partnerLine[a.userId] ||= `Working · ${a.title || a.agentName || 'a task'}`;
+    if (!family) continue;
+    add({ id: `partner:${a.userId}:${a.agentId}`, family, model: a.model || null, provider: a.provider || null, name: shortName(a.model, a.agentName), agentName: a.agentName || null, task: a.title || null, state: a.status === 'reviewing' ? 'review' : 'work', since: Date.parse(a.sentAt || '') || 0, at: Date.parse(a.sentAt || '') || 0, line: a.title || 'Working', parent: a.parentId ? `partner:${a.userId}:${a.parentId}` : null, lead: false, source: 'partner', userId: a.userId });
+  }
+
+  // A parent that is not shown (it finished before the reply recorded it) leaves its sub-agent under the family.
+  for (const w of work) if (w.parent && !work.some((x) => x.id === w.parent)) w.parent = null;
+  // Work by one model leads now: the latest active box of the Lead's model carries the mark (once).
+  if (!work.some((w) => w.state !== 'past' && w.lead)) {
+    const l = [...work].reverse().find((w) => w.state !== 'past' && isLead(w.model, w.provider));
+    if (l) l.lead = true;
+  }
+
+  const active = work.filter((w) => w.state !== 'past');
+  const past = work.filter((w) => w.state === 'past').sort((a, b) => (b.at || 0) - (a.at || 0));
+
+  const families = FAMILIES.map((f) => {
+    const mine = active.filter((w) => w.family === f.id);
+    const earlier = past.filter((w) => w.family === f.id);
+    const leadHere = lead?.model && familyOf(lead.model, lead.provider) === f.id;
+    const on = connected.has(f.id) || mine.length > 0;
+    return {
+      ...f, connected: on, available: available.has(f.id), working: mine.length, earlier: earlier.length, open: Boolean(open[f.id]) && earlier.length > 0,
+      line: !on ? 'Not connected' : mine.length ? `${mine.length} working` : leadHere ? `Lead · ${shortName(lead.model)}` : 'Connected',
+    };
+  });
+
+  // What is shown: all active work, and the newest finished work of each family whose history is open.
+  const shown = [...active];
+  for (const f of families) if (f.open) shown.push(...past.filter((w) => w.family === f.id).slice(0, HISTORY_SHOWN));
+  const shownIds = new Set(shown.map((w) => w.id));
+
+  // Products: who made each one, who built on it, who reviewed it, from the run tasks that wrote its files.
+  const productBoxes = (products || []).map((p) => {
+    const makers = [];
+    const reviewers = [];
+    for (const m of runs) {
+      for (const t of m.run.tasks || []) {
+        const named = t.product && (p.plannedIds || []).includes(t.product);
+        if (!named && !productFiles(t).some((file) => inProduct(file, p))) continue;
+        for (const w of work.filter((x) => x.source === 'run' && x.runKey === (m.id || String(runs.indexOf(m))) && x.taskId === t.id)) {
+          (w.kind === 'review' ? reviewers : makers).push(w);
+        }
+      }
+    }
+    makers.sort((a, b) => (a.at || 0) - (b.at || 0));
+    const maker = makers.find((w) => !w.failed) || makers[0] || null;
+    const builders = makers.filter((w) => w !== maker && !w.failed);
+    const visible = (w) => w && shownIds.has(w.id);
+    const kind = p.kind === 'document' ? 'Document' : p.kind === 'app' ? 'App' : 'Website';
+    const state = p.building ? `Building${Number.isFinite(p.progress) ? ` ${p.progress}%` : ''}` : p.planned ? 'Planned' : 'Ready';
+    const contributors = [maker, ...builders].filter(Boolean);
+    const madeIn = contributors.map((w) => w.name).filter((n, i, all) => all.indexOf(n) === i);
+    return {
+      id: `prod:${p.id}`, productId: p.id, name: p.name || p.entry || 'Product', kind, state, line: p.building ? state : `${kind} · ${state}`, building: Boolean(p.building),
+      maker: maker?.id || null, makerShown: visible(maker), family: maker?.family || null,
+      builtBy: builders.filter(visible).map((w) => w.id), reviewedBy: reviewers.filter(visible).map((w) => w.id),
+      facts: { madeBy: maker ? [maker.name] : [], builtBy: madeIn.filter((n) => n !== maker?.name), reviewedBy: reviewers.map((w) => w.name).filter((n, i, all) => all.indexOf(n) === i), updatedAt: p.updatedAt || 0 },
+    };
+  });
+
+  const working = active.length;
+  const replying = (messages || []).some((m) => m.kind === 'assistant' && m.status === 'streaming');
+  const assessing = (messages || []).some((m) => m.kind === 'assistant' && m.status === 'streaming' && m.working?.activity === 'assessing' && !m.text);
+  const running = runs.some((m) => m.run.status === 'running');
+  const orq = {
+    busy: working > 0 || replying || running,
+    line: working > 1 ? `${working} models working` : working === 1 ? `${active[0].name} working` : assessing ? 'Assessing the task' : running ? 'Conducting the team' : replying ? 'Conducting' : 'Ready',
+  };
+
+  const peopleBoxes = (people || []).map((p) => ({ ...p, id: `person:${p.id}`, personId: p.id, line: partnerLine[p.id] || p.line }));
+  return { people: peopleBoxes, orq, families, work: shown, products: productBoxes, counts: { working, earlier: past.length }, now };
+}
+
+// The people in the project: the members of the shared project it is linked to (with presence), or only you.
+// status(userId) and label(member) come from teams-ui.mjs, so this stays a pure function.
+export function peopleFor({ linked = null, selfName = 'You', selfId = null, status = () => 'online', label = (m) => m.name, busy = false } = {}) {
+  const STATUS = { online: 'Online', away: 'Away', offline: 'Offline', connecting: 'Connecting…', reconnecting: 'Reconnecting…', unavailable: 'Status unavailable' };
+  if (!linked?.team?.members?.length) return [{ id: selfId || 'you', name: selfName || 'You', you: true, presence: 'online', line: busy ? 'Working' : 'You', avatarId: selfId }];
+  const members = [...linked.team.members].sort((a, b) => (b.isYou ? 1 : 0) - (a.isYou ? 1 : 0));
+  return members.map((m) => {
+    const presence = status(m.userId);
+    return { id: m.userId, name: label(m), you: Boolean(m.isYou), presence, line: m.isYou && busy ? 'Working' : STATUS[presence] || 'Offline', avatarId: m.userId };
+  });
+}
+
+// ---- layout ------------------------------------------------------------------------------------------------------
+
+// The world: 1440 wide, with the fixed layer on top. COL is one family column; the second row of families is shifted
+// half a column, so a branch from the first row drops through the gap in the second and never crosses a box.
+export const WORLD = { width: 1440, mid: 720, COL: 196, PEOPLE: 56, ORQ: 152, RAIL: 238, ROW1: 300, ROW2: 372, LANE: 508, STEP: 120, GAP: 30, MIN: 110, MAX: 1330 };
+export const BOX = { person: { w: 168, h: 44 }, orq: { w: 216, h: 52 }, fam: { w: 150, h: 46 }, agent: { w: 184, h: 52 }, prod: { w: 178, h: 52 } };
+const SLOT = 196;
+
+// In a narrow panel the families are compact (logo and name), so the whole tree stays readable.
+export const COMPACT = { COL: 132, famW: 120 };
+export function familyPositions(COL = WORLD.COL) {
+  const { mid, ROW1, ROW2 } = WORLD;
+  return Object.fromEntries(FAMILIES.map((f, i) => {
+    const row = Math.floor(i / 6);
+    const c = i % 6;
+    return [f.id, { x: mid - 2.75 * COL + c * COL + (row % 2) * (COL / 2), y: row % 2 ? ROW2 : ROW1 + Math.floor(row / 2) * 2 * (ROW2 - ROW1), row }];
+  }));
+}
+
+// Items with a wanted x, placed in order at least `gap` apart, then moved together so their centre stays where they
+// wanted to be: boxes centre under their family and push their neighbours aside, never stack.
+export function spread(items, gap = SLOT) {
+  const out = [...items].sort((a, b) => a.want - b.want || String(a.order).localeCompare(String(b.order)));
+  for (let i = 0; i < out.length; i += 1) out[i].x = i ? Math.max(out[i].want, out[i - 1].x + gap) : out[i].want;
+  if (out.length) {
+    const shift = (out.reduce((s, a) => s + a.want, 0) - out.reduce((s, a) => s + a.x, 0)) / out.length;
+    for (const a of out) a.x += shift;
+  }
+  return out;
+}
+// Keep a row inside the families' span when it fits there, so work never drifts off the edge.
+export function clamp(items, lo = WORLD.MIN, hi = WORLD.MAX) {
+  if (!items.length) return items;
+  const left = Math.min(...items.map((a) => a.x));
+  const right = Math.max(...items.map((a) => a.x));
+  const d = right - left > hi - lo ? (lo + hi) / 2 - (left + right) / 2 : left < lo ? lo - left : right > hi ? hi - right : 0;
+  for (const a of items) a.x += d;
+  return items;
+}
+
+const half = (kind) => BOX[kind].h / 2;
+
+// Where every box sits and the path of every line, from the model. Lines: rails from Orqestra to the families
+// (dashed for families that are not connected), branches to work (violet; gold for a review), sub-agents under their
+// parent, products under their maker (gold), built on (gold), reviewed by (gold, dashed), and quiet dotted lines to
+// history and to products whose maker has folded away.
+export function treeLayout(tree, { compact = false } = {}) {
+  const { mid, PEOPLE, ORQ, RAIL, ROW2, LANE, STEP } = WORLD;
+  const fam = familyPositions(compact ? COMPACT.COL : WORLD.COL);
+  const box = compact ? { ...BOX, fam: { ...BOX.fam, w: COMPACT.famW } } : BOX;
+  const famXs = Object.values(fam).map((p) => p.x);
+  // Work and products stay within the families' outer edges.
+  const inset = BOX.agent.w / 2 - box.fam.w / 2;
+  const lo = Math.min(...famXs) + inset, hi = Math.max(...famXs) - inset;
+  const pos = {};
+  const kinds = {};
+  const put = (id, kind, x, y) => { pos[id] = { x, y }; kinds[id] = kind; };
+
+  const people = tree.people || [];
+  people.forEach((p, i) => put(p.id, 'person', mid + (i - (people.length - 1) / 2) * 200, PEOPLE));
+  put('orq', 'orq', mid, ORQ);
+  for (const f of tree.families) put(`fam:${f.id}`, 'fam', fam[f.id].x, fam[f.id].y);
+  const famBottom = Math.max(...Object.values(fam).map((p) => p.y));
+
+  // Work in levels: level 0 hangs from its family, level n from its parent at level n-1.
+  const byId = Object.fromEntries((tree.work || []).map((w) => [w.id, w]));
+  const depth = (w, seen = new Set()) => (w.parent && byId[w.parent] && !seen.has(w.id) ? 1 + depth(byId[w.parent], seen.add(w.id)) : 0);
+  const levels = [];
+  for (const w of tree.work || []) (levels[depth(w)] ||= []).push(w);
+  const lane0 = Math.max(LANE, famBottom + 136);
+  levels.forEach((list, level) => {
+    const groups = new Map();
+    // Within a family (or parent), oldest first, so a new box joins at the end and the rest keep their order.
+    for (const w of [...list].sort((a, b) => (a.since || 0) - (b.since || 0) || a.id.localeCompare(b.id))) {
+      const key = level ? w.parent : `fam:${w.family}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(w);
+    }
+    const lane = [];
+    for (const [key, ws] of groups) {
+      const at = pos[key]?.x ?? mid;
+      ws.forEach((w, i) => lane.push({ id: w.id, want: at + (i - (ws.length - 1) / 2) * SLOT, order: `${key}:${String(i).padStart(4, '0')}` }));
+    }
+    clamp(spread(lane), lo, hi);
+    for (const p of lane) put(p.id, 'agent', p.x, lane0 + level * STEP);
+  });
+  const workBottom = levels.length ? lane0 + (levels.length - 1) * STEP : lane0 - STEP;
+
+  // Products under their maker, or under the maker's family when it has folded away.
+  const prodY = workBottom + 152;
+  const plist = (tree.products || []).map((p, i) => {
+    const anchor = p.makerShown ? pos[p.maker] : p.family ? pos[`fam:${p.family}`] : null;
+    return { id: p.id, want: anchor ? anchor.x : mid, order: String(i).padStart(4, '0') };
+  });
+  clamp(spread(plist), lo, hi);
+  for (const p of plist) put(p.id, 'prod', p.x, prodY);
+
+  // Lines.
+  const edges = [];
+  const link = (from, to, kind, extra = {}) => {
+    const d = pathBetween(from, to, pos, kinds, fam, ROW2, RAIL);
+    if (d) edges.push({ id: `${from}>${to}`, from, to, kind, d, ...extra });
+  };
+  for (const p of people) link(p.id, 'orq', 'quiet');
+  for (const f of tree.families) link('orq', `fam:${f.id}`, f.connected ? 'rail' : 'rail off');
+  for (const w of tree.work || []) {
+    const from = w.parent && pos[w.parent] ? w.parent : `fam:${w.family}`;
+    link(from, w.id, w.state === 'past' ? 'quiet' : w.state === 'review' ? 'link review' : 'link');
+  }
+  for (const p of tree.products || []) {
+    if (p.makerShown) link(p.maker, p.id, 'make');
+    else if (p.family && !p.builtBy.length) link(`fam:${p.family}`, p.id, 'quiet');
+    for (const b of p.builtBy) link(b, p.id, 'make', { built: true });
+    for (const r of p.reviewedBy) link(r, p.id, 'rev');
+  }
+
+  // The bounds of everything shown, for Fit.
+  const xs = Object.entries(pos).flatMap(([id, p]) => [p.x - box[kinds[id]].w / 2, p.x + box[kinds[id]].w / 2]);
+  const ys = Object.entries(pos).flatMap(([id, p]) => [p.y - half(kinds[id]), p.y + half(kinds[id])]);
+  const bounds = { x: Math.min(...xs) - 24, y: Math.min(...ys) - 24, w: Math.max(...xs) - Math.min(...xs) + 48, h: Math.max(...ys) - Math.min(...ys) + 48 };
+  return { pos, kinds, edges, bounds, compact };
+}
+
+// One line's path. Orqestra to a family: an orthogonal rail with rounded corners. A family in the first row drops
+// through the gap in the second row before it bends. Everything else: a soft curve down.
+function pathBetween(a, b, pos, kinds, fam, row2, rail) {
+  const pa = pos[a], pb = pos[b];
+  if (!pa || !pb) return null;
+  const r = 10;
+  const ka = kinds[a], kb = kinds[b];
+  const f = (n) => Math.round(n * 10) / 10;
+  if (ka === 'orq' && kb === 'fam') {
+    const y1 = pa.y + half('orq'), top = pb.y - half('fam');
+    if (Math.abs(pb.x - pa.x) < 1) return `M ${f(pa.x)} ${f(y1)} V ${f(top)}`;
+    const s = Math.sign(pb.x - pa.x);
+    return `M ${f(pa.x)} ${f(y1)} V ${rail - r} Q ${f(pa.x)} ${rail} ${f(pa.x + s * r)} ${rail} H ${f(pb.x - s * r)} Q ${f(pb.x)} ${rail} ${f(pb.x)} ${rail + r} V ${f(top)}`;
+  }
+  const y1 = pa.y + half(ka), y2 = pb.y - half(kb);
+  const famRow = ka === 'fam' ? fam[a.slice(4)]?.row : null;
+  const y0 = famRow != null && famRow % 2 === 0 && pb.y > row2 ? row2 + 30 : y1;
+  const m = (y0 + y2) / 2;
+  return `M ${f(pa.x)} ${f(y1)} V ${f(y0)} C ${f(pa.x)} ${f(m)}, ${f(pb.x)} ${f(m)}, ${f(pb.x)} ${f(y2)}`;
+}

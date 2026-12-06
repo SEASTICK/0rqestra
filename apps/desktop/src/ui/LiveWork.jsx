@@ -22,7 +22,7 @@ function subscribe() {
   window.orqestra.teams.liveState?.().then((s) => { if (s) { connection = s.connection; notify(); } });
 }
 
-function useLiveWork(projectId) {
+export function useLiveWork(projectId) {
   const [, setTick] = useState(0);
   useEffect(() => {
     subscribe();
