@@ -168,11 +168,12 @@ export function reviewPrompt(plan: Plan, task: PlanTask, reviewer: AgentRef, aut
     [
       // Without tools, a model that wants to open a file can write a tool call as text and stall
       // (seen with Claude Code, 2026-11-20). Say plainly that everything to check is here.
-      "You have no tools: you cannot open files or run commands, so do not try. Judge only from this message; if something",
-      "cannot be checked from it, say so in a problem instead.",
+      "You have no tools: you cannot open files or run commands, so do not try. Judge only from this message.",
       "Check the change against each acceptance criterion, decision and rule; look for missing parts, placeholders and clear",
       "bugs. Approve work good enough for a first version; list only problems that must be fixed, each with the criterion or",
-      "rule it breaks. End with exactly:",
+      "rule it breaks. A problem is something the author can fix by changing the files. That tests, a build or a check have",
+      "not been run is not one: running them is the app's job (see the verification results), and what was not run is",
+      "reported as not verified. Judge the code itself instead, for example whether the tests would pass. End with exactly:",
       '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>',
     ].join("\n"),
   ].join("\n\n");
