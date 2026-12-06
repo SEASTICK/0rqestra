@@ -28,7 +28,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 : "${COMMERCIAL_HOST:?set COMMERCIAL_HOST, e.g. commercial.201-79-3-175.sslip.io}"
 [[ "$COMMERCIAL_HOST" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || { echo "COMMERCIAL_HOST is not a host name" >&2; exit 2; }
 for f in orqestra-live-deploy orqestra-live-ssh orqestra-live.sudoers orqestra-deploy-sshd.conf \
-         orqestra-live-commercial.service trusted.Dockerfile trusted.Dockerfile.dockerignore ci-deploy.sh; do
+         orqestra-live-commercial.service trusted.Dockerfile trusted.Dockerfile.dockerignore ci-deploy.sh caddy-validate.sh; do
   [ -f "$HERE/$f" ] || { echo "missing $HERE/$f" >&2; exit 2; }
 done
 step() { echo "== $*"; }
@@ -114,7 +114,8 @@ cp -p /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.before-commercial"
 [ -f "$site" ] && cp -p "$site" "$site.before"
 mv -f "$site.new" "$site"
 grep -qxF "import $site" /etc/caddy/Caddyfile || printf '\nimport %s\n' "$site" >> /etc/caddy/Caddyfile
-if ! caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
+# Validate with caddy.service's own environment: the main site's address is {$LIVE_HOST} from that environment.
+if ! bash "$HERE/caddy-validate.sh" /etc/caddy/Caddyfile; then
   cp -p /etc/caddy/Caddyfile.before-commercial /etc/caddy/Caddyfile
   if [ -f "$site.before" ]; then mv -f "$site.before" "$site"; else rm -f "$site"; fi
   echo "Caddy configuration did not validate; restored, dev untouched" >&2; exit 1
