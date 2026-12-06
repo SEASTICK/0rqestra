@@ -10,6 +10,14 @@ vi.mock("electron", () => ({
   ipcRenderer: Object.assign(ipc, { invoke: vi.fn(async () => null), send: vi.fn() }),
 }));
 
+describe("preload Teams API", () => {
+  it("offers no way to publish the user's own Manager chat to the team", async () => {
+    await import("./preload.js");
+    const teams = (exposed.orqestra as { teams: Record<string, unknown> }).teams;
+    expect(teams.logActivity).toBeUndefined();
+  });
+});
+
 describe("preload Live Sync messages", () => {
   it("delivers every message to every listener, not only the last one registered", async () => {
     await import("./preload.js");

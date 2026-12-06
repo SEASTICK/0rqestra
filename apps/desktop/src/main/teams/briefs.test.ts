@@ -85,6 +85,19 @@ describe("work briefs", () => {
     expect([...seqs].sort((a, b) => a - b)).toEqual(seqs);
   });
 
+  it("never shares a direct request's text, answer or failure reason, only that files may change", async () => {
+    const t = setup();
+    const direct: Plan = { goal: "Mitt privata meddelande till agenten", tasks: [{ id: "t1", title: "Mitt privata meddelande", role: "Builder", goal: "Mitt privata meddelande till agenten", dependsOn: [], deliverables: [], open: true }] };
+    const run = { runId: "run-d", localProjectId: "local-1", plan: direct };
+    await t.publisher.onRunEvent(run, { type: "run-started", tasks: [] });
+    await t.publisher.onRunEvent(run, { type: "files", taskId: "t1", files: [{ path: "src/app.ts", bytes: 3 }] });
+    await t.publisher.onRunEvent(run, { type: "task", taskId: "t1", status: "failed", agentId: null, attempt: 1, note: "What is left of your own monthly AI budget is not enough" });
+    await t.publisher.onRunEvent(run, { type: "run-finished", status: "failed", summary: "What is left of your own monthly AI budget is not enough", files: [], calls: 1, usage: { inputTokens: 0, outputTokens: 0 } });
+    await t.flushAll();
+    expect(t.server.get("shared-1:run-d")).toMatchObject({ title: "Direct request", status: "failed", outcome: null, paths: ["src/app.ts"] });
+    expect(JSON.stringify(t.sent)).not.toMatch(/privata|budget/);
+  });
+
   it("ignores events after a run has finished, so it never goes back to In progress", async () => {
     const t = setup();
     await t.publisher.onRunEvent(info, { type: "run-started", tasks: [] });

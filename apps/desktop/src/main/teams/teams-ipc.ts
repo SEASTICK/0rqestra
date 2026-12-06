@@ -670,25 +670,8 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return service.registerProject(payload);
   });
-  // The loggbok line for work done with the Manager in a shared project (a short title, and when it
-  // ends a short outcome). Best effort: a failure never disturbs the chat.
-  ipcMain.handle("teams:log-activity", async (event, localProjectId: unknown, runId: unknown, seq: unknown, status: unknown, title: unknown, outcome: unknown) => {
-    guard(event);
-    if (typeof localProjectId !== "string" || typeof runId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(runId)) return false;
-    if (typeof seq !== "number" || !Number.isInteger(seq) || seq < 1 || seq > 100) return false;
-    if (typeof status !== "string" || !["in_progress", "completed", "stopped", "failed"].includes(status)) return false;
-    const cleanTitle = typeof title === "string" ? title.replace(/\s+/g, " ").trim().slice(0, 140) : "";
-    if (!cleanTitle) return false;
-    const cleanOutcome = typeof outcome === "string" ? outcome.replace(/\s+/g, " ").trim().slice(0, 300) || null : null;
-    const link = service.sharedLinkFor(localProjectId);
-    if (!link) return false;
-    try {
-      await service.publishBrief({ projectId: link.sharedProjectId, runId, seq, status, title: cleanTitle, branch: null, paths: [], outcome: cleanOutcome });
-      return true;
-    } catch {
-      return false;
-    }
-  });
+  // A member's own Manager chat in a shared project is private: nothing about it (its messages, its
+  // answers, whether it failed) is published to the team. Only approved team runs publish a brief.
   ipcMain.handle("teams:set-avatar", (event, avatar: unknown) => {
     guard(event);
     return service.setMyAvatar(avatar);

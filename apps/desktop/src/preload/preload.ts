@@ -213,7 +213,6 @@ contextBridge.exposeInMainWorld("orqestra", {
     chooseRemote: (selectionId: string, remote: string) => ipcRenderer.invoke("teams:choose-remote", String(selectionId), String(remote)),
     registerProject: (payload: unknown) => ipcRenderer.invoke("teams:register-project", payload),
     linkCheckout: (payload: unknown) => ipcRenderer.invoke("teams:link-checkout", payload),
-    logActivity: (localProjectId: string, runId: string, seq: number, status: string, title: string, outcome: string | null) => ipcRenderer.invoke("teams:log-activity", String(localProjectId), String(runId), Number(seq), String(status), String(title), outcome === null ? null : String(outcome)),
     setAvatar: (avatar: string | null) => ipcRenderer.invoke("teams:set-avatar", avatar === null ? null : String(avatar)),
     linkWithoutCheckout: (sharedProjectId: string, localProjectId: string) => ipcRenderer.invoke("teams:link-without-checkout", String(sharedProjectId), String(localProjectId)),
     unlink: (sharedProjectId: string) => ipcRenderer.invoke("teams:unlink", String(sharedProjectId)),
