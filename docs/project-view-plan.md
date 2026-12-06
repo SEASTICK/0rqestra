@@ -1,6 +1,6 @@
 # The project view: the Row view as the project's living tree
 
-Status: approved by Philip. Phase 1 is built (`ui/project-tree.mjs`, `ui/ProjectTree.jsx`, `ui/tree.css`); phases 2 to 4 follow.
+Status: approved by Philip. Phases 1 and 2 are built (`ui/project-tree.mjs`, `ui/ProjectTree.jsx`, `ui/tree.css`); phases 3 and 4 follow.
 
 The Row view in the project panel becomes the main, dynamic project view. Circle, Row and the classic tree all stay.
 The style stays minimal, with the existing logo and colours; animations use violet, with discreet gold for reviews,

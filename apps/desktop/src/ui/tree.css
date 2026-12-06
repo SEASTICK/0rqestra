@@ -1,7 +1,8 @@
 /* The project tree (ProjectTree.jsx): the Row view. Every node is a box; violet while a model works, gold for reviews,
    people and products. Only real work moves anything, and reduced motion keeps the boxes and lines still. */
 .project-tree{--pt-violet:#7c5cff;--pt-gold:#c9952f;--pt-card:light-dark(#ffffff,#252527);--pt-line:light-dark(#e7e7ea,#323236);--pt-rail:light-dark(#dedde6,#3a3842);--pt-ic:light-dark(#f6f6f8,#2f2f33);--pt-shadow:0 1px 2px rgba(0,0,0,.05),0 4px 14px rgba(20,10,60,.05);
-  position:relative;flex:1;min-height:420px;overflow:hidden;background:radial-gradient(ellipse at 50% 8%,light-dark(#f7f5ff,#221f2b) 0,light-dark(#fcfcfd,#1d1d1f) 60%);user-select:none}
+  position:relative;flex:1;min-height:420px;overflow:hidden;background:radial-gradient(ellipse at 50% 8%,light-dark(#f7f5ff,#221f2b) 0,light-dark(#fcfcfd,#1d1d1f) 60%);user-select:none;cursor:grab;touch-action:none}
+.project-tree.is-dragging{cursor:grabbing}
 .pt-world{position:absolute;left:0;top:0;height:1px;transform-origin:0 0}
 .pt-edges{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
 
@@ -13,6 +14,11 @@
 .pt-edge.make{stroke:color-mix(in srgb,var(--pt-gold) 70%,var(--pt-rail));stroke-width:1.6;stroke-dasharray:100 100;animation:pt-grow .9s cubic-bezier(.2,.8,.2,1) backwards}
 .pt-edge.rev{stroke:var(--pt-gold);stroke-width:1.6;stroke-dasharray:4 5}
 .pt-edge.quiet{stroke:var(--pt-rail);stroke-width:1.2;stroke-dasharray:2 5}
+/* A light: a short bright dash running along a line while something really happens there. */
+.pt-light{fill:none;stroke-linecap:round;stroke-width:3.4;stroke-dasharray:2.2 200;animation:pt-travel 1.6s linear infinite}
+.pt-light.v{stroke:var(--pt-violet)}
+.pt-light.g{stroke:var(--pt-gold)}
+@keyframes pt-travel{from{stroke-dashoffset:3}to{stroke-dashoffset:-100}}
 @keyframes pt-grow{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
 
 .pt-node{position:absolute;width:0;height:0}
@@ -64,7 +70,12 @@
 .pt-prod-ic svg{width:16px;height:16px}
 .pt-prod.is-building{border-color:var(--pt-gold)}
 
-.pt-details{position:absolute;right:12px;top:12px;width:min(300px,calc(100% - 24px));background:var(--pt-card);border:1px solid var(--pt-line);border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,.14);padding:12px 14px;z-index:3;font-size:12.5px;color:var(--shell-text)}
+.pt-zoom{position:absolute;right:12px;bottom:12px;display:flex;align-items:center;gap:2px;padding:3px;background:var(--pt-card);border:1px solid var(--pt-line);border-radius:10px;box-shadow:var(--pt-shadow);z-index:2;cursor:default}
+.pt-zoom button{border:0;background:none;color:var(--shell-muted);font:inherit;font-size:13px;min-width:28px;height:26px;padding:0 8px;border-radius:7px;cursor:pointer}
+.pt-zoom button:hover{color:var(--shell-text);background:light-dark(#f3f3f5,#2f2f33)}
+.pt-zoom button:focus-visible{outline:2px solid var(--pt-violet);outline-offset:1px}
+.pt-zoom span{font-size:11.5px;color:var(--shell-muted);min-width:38px;text-align:center;font-variant-numeric:tabular-nums}
+.pt-details{cursor:default;position:absolute;right:12px;top:12px;width:min(300px,calc(100% - 24px));background:var(--pt-card);border:1px solid var(--pt-line);border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,.14);padding:12px 14px;z-index:3;font-size:12.5px;color:var(--shell-text)}
 .pt-details-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
 .pt-details-head strong{font-size:13.5px}
 .pt-details-head button{border:0;background:none;color:var(--shell-muted);font-size:18px;line-height:1;cursor:pointer}
@@ -81,4 +92,5 @@
   .pt-node,.pt-box,.pt-edge{transition:none}
   .pt-box,.pt-agent.is-work,.pt-edge.link,.pt-edge.make{animation:none}
   .pt-edge.link,.pt-edge.make{stroke-dasharray:none}
+  .pt-light{animation:none;stroke-dasharray:none;stroke-width:2;opacity:.8}
 }
