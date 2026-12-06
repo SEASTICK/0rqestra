@@ -25,13 +25,25 @@ in PowerShell:
 powershell -ExecutionPolicy Bypass -File .\tools\live-server\setup-github-environments.ps1
 ```
 
-It checks that `gh` is signed in as SEASTICK with admin rights, configures both environments, reads the
-protection back and **stops before any key exists** if deploys are not limited to `main` or `live-commercial`
-lacks SEASTICK as required reviewer (for example because the GitHub plan does not support it). Then it stores
-each private key straight from file to the environment secret, deletes it and prints only the two public keys.
-Finally it stores the droplet's host key as `LIVE_ENV_KNOWN_HOSTS`, but only if its fingerprint is
-`SHA256:LdkTY/jY6xHkoRldI7tUR+5CYTUzy8PBvsirzfjAUMY` (checked on the droplet by Claude in Chrome). It refuses to
-replace existing deploy keys without `-ReplaceKeys`. Needs `gh` and the Windows OpenSSH client.
+In this order, stopping at the first problem, and nothing before the last step creates a key:
+
+1. `gh` is signed in as SEASTICK with admin rights on the repository.
+2. Both environments are configured and read back. It stops if deploys are not limited to exactly `main`, or
+   `live-commercial` lacks SEASTICK as required reviewer (for example because the GitHub plan does not support it).
+3. A temporary folder is restricted with `icacls` to the current user, and the result is checked with `Get-Acl`
+   (no inherited rules, no other accounts).
+4. The droplet's host key is read and must have the fingerprint `SHA256:LdkTY/jY6xHkoRldI7tUR+5CYTUzy8PBvsirzfjAUMY`
+   (checked on the droplet by Claude in Chrome). Only then is it stored as `LIVE_ENV_KNOWN_HOSTS`.
+5. Deploy keys. Each private key goes straight from file to the environment secret and is deleted. Each public
+   key is saved in `%LOCALAPPDATA%\Orqestra\live-deploy-keys` (first as "pending", then for good once GitHub has
+   the private key), so a failure later never loses it. Running the script again reuses keys it stored before
+   (checked against the secret's timestamp) and only creates the missing ones. It stops instead of replacing a
+   key it did not store, a key changed since, or a key whose run was cut off; `-ReplaceKeys` replaces both.
+6. It prints only the two public keys.
+
+Needs `gh` and the Windows OpenSSH client. The workflow `live-server-script-check.yml` tests the script on a
+Windows runner under Windows PowerShell 5.1 and PowerShell 7, with fake `gh`, `ssh-keygen` and `ssh-keyscan`
+(`tools/live-server/test/`): no credentials, no calls to GitHub's API, no environment changes.
 
 Until section B is done on the droplet, a deploy (also the automatic one after a push to `main` that changes
 `apps/live-server/`) fails at the SSH step. That is harmless; nothing on the droplet changes.
