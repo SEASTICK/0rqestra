@@ -46,7 +46,6 @@ jobs:
       E2E_USER_A: orq-e2e-a
       E2E_USER_B: orq-e2e-b
       E2E_APP: ${{ github.workspace }}/apps/desktop
-      E2E_ELECTRON: ${{ github.workspace }}/node_modules/electron/dist/electron
     steps:
       - uses: actions/checkout@v7
         with:
@@ -63,6 +62,11 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           npm ci
           npm run build -w @0rqestra/desktop
+          # The Electron binary, wherever npm put it (the electron package reports its own path).
+          electron="$(cd apps/desktop && node -p "require('electron')")"
+          test -x "$electron" || { echo "::error::No Electron binary at $electron"; exit 1; }
+          echo "E2E_ELECTRON=$electron" >> "$GITHUB_ENV"
+          export E2E_ELECTRON="$electron"
           npm ci --prefix tools/e2e --no-audit --no-fund
           sudo useradd -m "$E2E_USER_A"
           sudo useradd -m "$E2E_USER_B"

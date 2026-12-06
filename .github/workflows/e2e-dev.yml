@@ -26,7 +26,6 @@ jobs:
       E2E_USER_A: orq-e2e-a
       E2E_USER_B: orq-e2e-b
       E2E_APP: ${{ github.workspace }}/apps/desktop
-      E2E_ELECTRON: ${{ github.workspace }}/node_modules/electron/dist/electron
       STEP_TIMEOUT: "900000"
     steps:
       - uses: actions/checkout@v7
@@ -64,6 +63,11 @@ jobs:
         run: |
           npm ci
           npm run build -w @0rqestra/desktop
+          # The Electron binary, wherever npm put it (the electron package reports its own path).
+          electron="$(cd apps/desktop && node -p "require('electron')")"
+          test -x "$electron" || { echo "::error::No Electron binary at $electron"; exit 1; }
+          echo "E2E_ELECTRON=$electron" >> "$GITHUB_ENV"
+          export E2E_ELECTRON="$electron"
           npm ci --prefix tools/e2e --no-audit --no-fund
           echo "Testing $(node -p "require('./apps/desktop/package.json').build.productName") $(node -p "require('./apps/desktop/package.json').version") at $(git rev-parse --short HEAD)"
 
