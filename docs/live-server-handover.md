@@ -18,6 +18,26 @@ Rules throughout:
 Needs `gh` signed in as SEASTICK. Do the steps in this order: the environments are locked to `main`, and
 commercial requires approval, **before** any private key is stored in them.
 
+**On Windows (recommended):** one script does A1–A3 and B5 in the right order. From a clone of the repository,
+in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\live-server\setup-github-environments.ps1
+```
+
+It checks that `gh` is signed in as SEASTICK with admin rights, configures both environments, reads the
+protection back and **stops before any key exists** if deploys are not limited to `main` or `live-commercial`
+lacks SEASTICK as required reviewer (for example because the GitHub plan does not support it). Then it stores
+each private key straight from file to the environment secret, deletes it and prints only the two public keys.
+Finally it stores the droplet's host key as `LIVE_ENV_KNOWN_HOSTS`, but only if its fingerprint is
+`SHA256:LdkTY/jY6xHkoRldI7tUR+5CYTUzy8PBvsirzfjAUMY` (checked on the droplet by Claude in Chrome). It refuses to
+replace existing deploy keys without `-ReplaceKeys`. Needs `gh` and the Windows OpenSSH client.
+
+Until section B is done on the droplet, a deploy (also the automatic one after a push to `main` that changes
+`apps/live-server/`) fails at the SSH step. That is harmless; nothing on the droplet changes.
+
+The same steps by hand, on any system:
+
 **A1. Create the environments with protection.** Both may only deploy from `main`; `live-commercial`
 also waits for Philip's approval.
 
