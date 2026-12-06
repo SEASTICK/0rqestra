@@ -63,7 +63,8 @@ jobs:
         run: |
           npm ci
           npm run build -w @0rqestra/desktop
-          # The Electron binary, wherever npm put it (the electron package reports its own path).
+          # The Electron binary: the electron package downloads it on first use, then reports its path.
+          (cd apps/desktop && node -e "require('electron')" >/dev/null)
           electron="$(cd apps/desktop && node -p "require('electron')")"
           test -x "$electron" || { echo "::error::No Electron binary at $electron"; exit 1; }
           echo "E2E_ELECTRON=$electron" >> "$GITHUB_ENV"
