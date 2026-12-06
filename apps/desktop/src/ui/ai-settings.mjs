@@ -57,8 +57,10 @@ export function usageSummary(projects, at = Date.now()) {
       row.inputTokens += entry.inputTokens; row.outputTokens += entry.outputTokens;
       inputTokens += entry.inputTokens; outputTokens += entry.outputTokens;
     } else unreported += 1;
-    // What Orqestra AI charged for it, as its server reported it on the answer (never estimated here).
-    if (typeof entry?.chargedMicros === 'number' && Number.isFinite(entry.chargedMicros) && entry.chargedMicros >= 0) { chargedMicros += entry.chargedMicros; charged += 1; }
+    // What Orqestra AI charged for it, as its server reported it on the answer (never estimated here). A team run's
+    // usage entry keeps it as costMicros (main/team/usage-ledger.ts), a chat answer's usage as chargedMicros.
+    const micros = kind === 'team' ? entry?.costMicros : entry?.chargedMicros;
+    if (typeof micros === 'number' && Number.isFinite(micros) && micros >= 0) { chargedMicros += micros; charged += 1; }
     byTool.set(key, row);
   };
   for (const p of projects || []) {

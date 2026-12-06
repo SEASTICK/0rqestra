@@ -43,7 +43,7 @@ describe('usageSummary', () => {
     expect(sum.projects).toEqual([{ id: 'p1', name: 'App', calls: 5 }]);
   });
   it('adds what Orqestra AI reported it charged, and never makes a cost up for an answer without one', () => {
-    const own = usageSummary([{ id: 'p', name: 'P', messages: [run(dec, [{ tool: 'orqestra-ai', inputTokens: 10, outputTokens: 2, chargedMicros: 1234 }, { tool: 'orqestra-ai', inputTokens: 5, outputTokens: 1, chargedMicros: 66 }]), { kind: 'assistant', status: 'done', startedAt: dec, provider: 'orqestra-ai', usage: { inputTokens: 1, outputTokens: 1, chargedMicros: 700 } }, { kind: 'assistant', status: 'done', startedAt: dec, provider: 'conn_x', usage: { inputTokens: 1, outputTokens: 1 } }] }], dec);
+    const own = usageSummary([{ id: 'p', name: 'P', messages: [run(dec, [{ tool: 'orqestra-ai', inputTokens: 10, outputTokens: 2, costMicros: 1234 }, { tool: 'orqestra-ai', inputTokens: 5, outputTokens: 1, costMicros: 66 }]), { kind: 'assistant', status: 'done', startedAt: dec, provider: 'orqestra-ai', usage: { inputTokens: 1, outputTokens: 1, chargedMicros: 700 } }, { kind: 'assistant', status: 'done', startedAt: dec, provider: 'conn_x', usage: { inputTokens: 1, outputTokens: 1 } }] }], dec);
     expect(own.chargedMicros).toBe(2000);
     expect(own.charged).toBe(3);
     expect(own.calls).toBe(4);
