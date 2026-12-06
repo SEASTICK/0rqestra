@@ -150,7 +150,7 @@ Run by Claude in Chrome in the Commercial project's SQL editor, with Philip watc
 
 ### Not covered by this plan
 
-- No Dev change. The Dev `projects_without_repo` gap needs a separate decision.
+- No Dev change. The Dev `projects_without_repo` gap has its own conditional plan: [dev-projects-without-repo-plan.md](dev-projects-without-repo-plan.md).
 - No billing, gateway, cap or budget change in Commercial. The global 5 USD cap is untouched.
 - No Edge Function deploys. None of the four migrations needs one.
 - Future migrations: until both projects are migrated from the same list, each new migration should say whether it is for both projects, or only one, and why. CI cannot check this, because it has no access to either project.
