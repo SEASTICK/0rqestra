@@ -11,7 +11,8 @@
        and live-commercial waits for SEASTICK's approval.
     3. Reads the protection back from GitHub and stops if it is not exactly that (for example because the
        GitHub plan does not support it).
-    4. Creates a temporary folder, makes it readable by the current user only, and checks those permissions.
+    4. Creates a temporary folder, makes it readable by the current user only (plus SYSTEM and Administrators, as
+       OpenSSH for Windows accepts for private keys), and checks those permissions.
     5. Reads the droplet's SSH host key and stops unless its fingerprint is the one Claude in Chrome verified
        on the server. Then stores it as LIVE_ENV_KNOWN_HOSTS in both environments.
     6. Deploy keys, per environment:
@@ -175,7 +176,10 @@ try {
   if ($LASTEXITCODE -ne 0) { Stop-Script "icacls could not restrict $work (exit code $LASTEXITCODE). No key was created." }
   $acl = Get-Acl -LiteralPath $work
   $rules = @($acl.Access)
-  $foreign = @($rules | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -ne $sid })
+  # Same rule as OpenSSH for Windows uses for private key files: besides the user, only SYSTEM (S-1-5-18) and the
+  # Administrators group (S-1-5-32-544) may have access; both can read every file on the computer anyway.
+  $allowed = @($sid, 'S-1-5-18', 'S-1-5-32-544')
+  $foreign = @($rules | Where-Object { $allowed -notcontains $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value })
   $mine = @($rules | Where-Object {
       $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $sid -and
       $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::FullControl) -eq [Security.AccessControl.FileSystemRights]::FullControl })

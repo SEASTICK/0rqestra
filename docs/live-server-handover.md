@@ -31,7 +31,8 @@ In this order, stopping at the first problem, and nothing before the last step c
 2. Both environments are configured and read back. It stops if deploys are not limited to exactly `main`, or
    `live-commercial` lacks SEASTICK as required reviewer (for example because the GitHub plan does not support it).
 3. A temporary folder is restricted with `icacls` to the current user, and the result is checked with `Get-Acl`
-   (no inherited rules, no other accounts).
+   (no inherited rules; besides the user only SYSTEM and Administrators, the same rule OpenSSH for Windows uses
+   for private key files).
 4. The droplet's host key is read and must have the fingerprint `SHA256:LdkTY/jY6xHkoRldI7tUR+5CYTUzy8PBvsirzfjAUMY`
    (checked on the droplet by Claude in Chrome). Only then is it stored as `LIVE_ENV_KNOWN_HOSTS`.
 5. Deploy keys. Each private key goes straight from file to the environment secret and is deleted. Each public

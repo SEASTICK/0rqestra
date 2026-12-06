@@ -132,6 +132,7 @@ try {
   }
   Check $n ($firstKey -gt $lastBefore -and $lastBefore -ge 0) 'protection, host key and known_hosts all happen before the first key'
   $happyKeys = @{ dev = (Get-KeyState $c 'live-dev'); com = (Get-KeyState $c 'live-commercial') }
+  if ($null -eq $happyKeys.dev -or $null -eq $happyKeys.com) { throw 'The happy path failed; the remaining cases depend on it.' }
 
   # 2. Running again reuses the stored keys -----------------------------------------------------------------
   $n = 'happy-rerun'
