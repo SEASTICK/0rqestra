@@ -1,6 +1,10 @@
 # The project view: the Row view as the project's living tree
 
-Status: approved by Philip. Phases 1 and 2 are built (`ui/project-tree.mjs`, `ui/ProjectTree.jsx`, `ui/tree.css`); phases 3 and 4 follow.
+Status: approved by Philip. Phases 1 and 2 are built (`ui/project-tree.mjs`, `ui/ProjectTree.jsx`, `ui/tree.css`). Phase 3 is
+built: the Tool Engine's `agent` events carry `parentId` and `depth`, workers may start sub-agents one level down
+(`RunLimits.maxDepth` 2, `maxAgents` 12, the budget reservation unchanged), and Live Sync's `agent.status` carries the
+model and tool when the live server lists the feature `agent.model` (backward compatible both ways; the server deploys
+from main through `live-server-deploy.yml`, with `deploy.sh --rollback` to the previous image). Phase 4 follows.
 
 The Row view in the project panel becomes the main, dynamic project view. Circle, Row and the classic tree all stay.
 The style stays minimal, with the existing logo and colours; animations use violet, with discreet gold for reviews,

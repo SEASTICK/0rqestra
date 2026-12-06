@@ -16,9 +16,12 @@ export interface RunLimits {
   maxParallel: number;
   // Agents in the whole run (the lead included).
   maxAgents: number;
+  // How many levels of agents may start agents: 1, only the lead delegates; 2, the lead's workers may also start
+  // their own (a sub-agent cannot). Raised only together with maxAgents and the budget.
+  maxDepth: number;
 }
 
-export const DEFAULT_LIMITS: RunLimits = { maxTurns: 200, maxMicros: 2_000_000, maxTokens: 6_000_000, maxMs: 60 * 60_000, maxParallel: 4, maxAgents: 12 };
+export const DEFAULT_LIMITS: RunLimits = { maxTurns: 200, maxMicros: 2_000_000, maxTokens: 6_000_000, maxMs: 60 * 60_000, maxParallel: 4, maxAgents: 12, maxDepth: 2 };
 
 export interface UsageLine {
   agentId: string;

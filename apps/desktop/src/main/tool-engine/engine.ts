@@ -49,7 +49,9 @@ export interface EngineOptions {
 export type AgentKind = "lead" | "worker" | "reviewer";
 
 export type EngineEvent =
-  | { type: "agent"; agentId: string; name: string; role: string; kind: AgentKind; model: string; status: "working" | "done" | "blocked" | "failed" | "stopped"; summary?: string }
+  // parentId: the agent that started this one (null for the lead); depth: 0 the lead, 1 its workers and reviewers, 2 the
+  // workers' own sub-agents; task: what it was given (the subtask's title).
+  | { type: "agent"; agentId: string; parentId: string | null; depth: number; name: string; role: string; kind: AgentKind; model: string; task: string | null; status: "working" | "done" | "blocked" | "failed" | "stopped"; summary?: string }
   | { type: "step"; agentId: string; name: string; text: string }
   // The lead's own words, as they stream in.
   | { type: "text"; text: string };
@@ -82,6 +84,10 @@ interface Agent {
   model: string;
   reasoning: Reasoning | null;
   parent: Agent | null;
+  // 0 the lead, 1 an agent the lead started, 2 an agent one of those started.
+  depth: number;
+  // The subtask's title (null for the lead).
+  title: string | null;
   instructions: string;
   permissions: Permissions;
   children: Map<string, Promise<AgentEnd>>;
@@ -89,6 +95,8 @@ interface Agent {
   delegatedModels: Set<string>;
   // What the last review of this agent's own work said (true approved, false not), when there was one.
   reviewed?: boolean;
+  // How many agents this one has started (for their names).
+  started?: number;
 }
 
 interface AgentEnd {
@@ -127,7 +135,10 @@ ${RULES}${memory}`;
     return `You are ${agent.name}, a reviewer in Orqestra. You can ${can}; you do not change files. Read the work, run the tests if you can, and look for real problems: wrong behaviour, missing parts, failing tests, security holes, secrets in files. End with finish: approved true or false, and the problems that must be fixed (concrete: file, what is wrong, what to do).
 ${RULES}`;
   }
-  return `You are ${agent.name}, a ${agent.role} in an Orqestra team, given one subtask by ${agent.parent?.name ?? "the lead"}. You can ${can}. You may change only your own area: ${agent.permissions.write ? "see the task" : "none"}. Other agents work at the same time in other areas; do not touch theirs. Do the subtask completely, check it, then end with finish.
+  const own = agent.permissions.delegate
+    ? `\nIf your subtask clearly splits into parts that can be done at the same time, you may give a part to an agent of your own with delegate (inside your own area), then wait_for_agents. Start no more agents than the subtask really needs; a small subtask is yours alone. Agents you start cannot start agents themselves.`
+    : "";
+  return `You are ${agent.name}, a ${agent.role} in an Orqestra team, given one subtask by ${agent.parent?.name ?? "the lead"}. You can ${can}. You may change only your own area: ${agent.permissions.write ? "see the task" : "none"}. Other agents work at the same time in other areas; do not touch theirs. Do the subtask completely, check it, then end with finish.${own}
 ${RULES}`;
 }
 
@@ -217,10 +228,10 @@ export class ToolEngine {
     return result(status, end.summary, end.failure);
   }
 
-  private makeAgent(a: { name: string; role: string; kind: AgentKind; taskId: string; model: string; reasoning: Reasoning | null; parent: Agent | null; instructions: string; write: boolean; delegate: boolean }): Agent {
+  private makeAgent(a: { name: string; role: string; kind: AgentKind; taskId: string; model: string; reasoning: Reasoning | null; parent: Agent | null; title?: string | null; instructions: string; write: boolean; delegate: boolean }): Agent {
     this.agents += 1;
     return {
-      id: `a${this.agents}`, name: a.name, role: a.role, kind: a.kind, taskId: a.taskId, model: a.model, reasoning: a.reasoning, parent: a.parent, instructions: a.instructions, children: new Map(), delegatedModels: new Set(),
+      id: `a${this.agents}`, name: a.name, role: a.role, kind: a.kind, taskId: a.taskId, model: a.model, reasoning: a.reasoning, parent: a.parent, depth: a.parent ? a.parent.depth + 1 : 0, title: a.title ?? null, instructions: a.instructions, children: new Map(), delegatedModels: new Set(),
       permissions: { write: a.write, commands: this.o.commands && !this.commandsOff, browse: this.o.browse, allowedHosts: this.o.allowedHosts ?? DEFAULT_HOSTS, delegate: a.delegate },
     };
   }
@@ -241,10 +252,15 @@ export class ToolEngine {
         // The task's own size decides, but never below the need the lead asked for.
         const choice = chooseModel(this.o.models, args.need as Need, { router: this.router, task: delegatedTask, budgetMicros: this.remaining() });
         if (!choice) return "No model with tools is available for a subtask.";
-        const n = [...agent.children.keys()].length + 1;
-        const child = this.makeAgent({ name: `${args.role} ${n}`, role: args.role, kind: "worker", taskId: `${agent.taskId === "main" ? "" : `${agent.taskId}.`}t${n}`, model: choice.model, reasoning: choice.reasoning, parent: agent, instructions: `${args.title}\n\n${args.instructions}\n\nYour area (the only files you may change): ${args.areas.map((a) => a || "the whole project").join(", ")}`, write: true, delegate: false });
+        agent.started = (agent.started ?? 0) + 1;
+        const n = agent.started;
+        // A worker's own sub-agents are numbered under it ("Writer 1.2"), so names stay unique in the run.
+        const number = agent.kind === "lead" ? `${n}` : `${/\d+(\.\d+)*$/.exec(agent.name)?.[0] ?? agent.id}.${n}`;
+        // Workers may start their own agents while the run's depth allows (maxDepth); their sub-agents may not.
+        const canDelegate = agent.depth + 1 < this.budget.limits.maxDepth;
+        const child = this.makeAgent({ name: `${args.role} ${number}`, role: args.role, kind: "worker", taskId: `${agent.taskId === "main" ? "" : `${agent.taskId}.`}t${n}`, model: choice.model, reasoning: choice.reasoning, parent: agent, title: args.title, instructions: `${args.title}\n\n${args.instructions}\n\nYour area (the only files you may change): ${args.areas.map((a) => a || "the whole project").join(", ")}`, write: true, delegate: canDelegate });
         const problem = this.areas.claim(child.id, child.name, agent.id, args.areas);
-        if (problem) { this.agents -= 1; return `Not started: ${problem}`; }
+        if (problem) { this.agents -= 1; agent.started = n - 1; return `Not started: ${problem}`; }
         const done = (async () => {
           await this.slots.take();
           try {
@@ -261,7 +277,9 @@ export class ToolEngine {
       wait: async (ids) => {
         const chosen = ids.length ? ids.filter((id) => agent.children.has(id)) : [...agent.children.keys()];
         if (!chosen.length) return "You have no such agents.";
-        const ends = await Promise.all(chosen.map(async (id) => [id, await agent.children.get(id)!] as const));
+        // While it waits, an agent gives up its place, so the agents it waits for can work (with sub-agents, every
+        // place could otherwise be held by an agent that waits).
+        const ends = await this.waiting(() => Promise.all(chosen.map(async (id) => [id, await agent.children.get(id)!] as const)));
         for (const [id] of ends) agent.children.delete(id);
         return ends.map(([id, e]) => `${id}: ${e.status}\n${e.summary}`).join("\n\n");
       },
@@ -272,14 +290,15 @@ export class ToolEngine {
         const authors = agent.delegatedModels.size ? [...agent.delegatedModels] : [agent.model];
         const choice = chooseModel(this.o.models, "standard", { avoid: authors, router: this.router, task: reviewTask, budgetMicros: this.remaining() });
         if (!choice) return "No model with tools is available for a review.";
-        const reviewer = this.makeAgent({ name: "Reviewer", role: "Reviewer", kind: "reviewer", taskId: `${agent.taskId}.review`, model: choice.model, reasoning: choice.reasoning, parent: agent, instructions: `Review this work.\n\nWhat was done: ${args.summary}\n\nFiles: ${args.files.join(", ") || "(see the project)"}`, write: false, delegate: false });
-        await this.slots.take();
-        let end: AgentEnd;
-        try {
-          end = await this.loop(reviewer);
-        } finally {
-          this.slots.give();
-        }
+        const reviewer = this.makeAgent({ name: "Reviewer", role: "Reviewer", kind: "reviewer", taskId: `${agent.taskId}.review`, model: choice.model, reasoning: choice.reasoning, parent: agent, title: `Review: ${args.summary.slice(0, 80)}`, instructions: `Review this work.\n\nWhat was done: ${args.summary}\n\nFiles: ${args.files.join(", ") || "(see the project)"}`, write: false, delegate: false });
+        const end = await this.waiting(async () => {
+          await this.slots.take();
+          try {
+            return await this.loop(reviewer);
+          } finally {
+            this.slots.give();
+          }
+        });
         if (end.status !== "done") return `The review did not finish (${end.status}): ${end.summary}`;
         // A verdict is a quality check of the authors' work: the lead's own counts when the lead ends, the workers'
         // (already ended) are recorded now.
@@ -293,6 +312,21 @@ export class ToolEngine {
         return `${end.approved === false ? "NOT APPROVED" : end.approved ? "APPROVED" : "REVIEWED"} by ${reviewer.name} (${reviewer.model}).\n${end.summary}${end.problems?.length ? `\nProblems:\n${end.problems.map((p) => `- ${p}`).join("\n")}` : ""}`;
       },
     };
+  }
+
+  // Runs `work` with the calling agent's place given up, and takes a place again before it goes on.
+  private async waiting<T>(work: () => Promise<T>): Promise<T> {
+    this.slots.give();
+    try {
+      return await work();
+    } finally {
+      await this.slots.take();
+    }
+  }
+
+  // The agent event for the tree and the chat: who it is, who started it, and how it is doing.
+  private agentEvent(agent: Agent, status: Extract<EngineEvent, { type: "agent" }>["status"], summary?: string): EngineEvent {
+    return { type: "agent", agentId: agent.id, parentId: agent.parent?.id ?? null, depth: agent.depth, name: agent.name, role: agent.role, kind: agent.kind, model: agent.model, task: agent.title, status, ...(summary !== undefined ? { summary } : {}) };
   }
 
   // What a turn will send, in tokens, estimated on the high side (about three characters a token; code and JSON run
@@ -340,7 +374,7 @@ export class ToolEngine {
       changed: (rel, kind) => { this.files.set(rel, { kind, agent: agent.name }); changedSinceTests = true; },
       team: agent.permissions.delegate ? this.hooks(agent) : null,
     };
-    this.emit({ type: "agent", agentId: agent.id, name: agent.name, role: agent.role, kind: agent.kind, model: agent.model, status: "working" });
+    this.emit(this.agentEvent(agent, "working"));
     // Per model this agent used: time, cost, and its last test result (null: it ran none).
     const modelStats = new Map<string, { elapsedMs: number; costMicros: number; costSamples: number; failedTests: number; lastTests: boolean | null }>();
     const statsOf = (model: string) => { const s = modelStats.get(model) ?? { elapsedMs: 0, costMicros: 0, costSamples: 0, failedTests: 0, lastTests: null }; modelStats.set(model, s); return s; };
@@ -359,7 +393,7 @@ export class ToolEngine {
           } catch { /* routing telemetry is best effort */ }
         }
       }
-      this.emit({ type: "agent", agentId: agent.id, name: agent.name, role: agent.role, kind: agent.kind, model: agent.model, status: e.status === "limit" ? "stopped" : e.status, summary: e.summary.slice(0, 2000) });
+      this.emit(this.agentEvent(agent, e.status === "limit" ? "stopped" : e.status, e.summary.slice(0, 2000)));
       return e;
     };
     let nudges = 0;
@@ -432,7 +466,7 @@ export class ToolEngine {
               const switched = escalated.model !== agent.model;
               agent.model = escalated.model;
               agent.reasoning = escalated.reasoning;
-              this.emit({ type: "agent", agentId: agent.id, name: agent.name, role: agent.role, kind: agent.kind, model: agent.model, status: "working" });
+              this.emit(this.agentEvent(agent, "working"));
               this.emit({ type: "step", agentId: agent.id, name: agent.name, text: switched ? `A test failed, so the next attempt uses ${agent.model}${agent.reasoning ? ` (${agent.reasoning} reasoning)` : ""}.` : `A test failed, so ${agent.model} now reasons more (${agent.reasoning}).` });
             }
           }
@@ -441,7 +475,7 @@ export class ToolEngine {
       }
       if (finished) {
         // Subtasks it started and did not wait for are waited for now, so nothing is left writing.
-        if (agent.children.size) await Promise.allSettled(agent.children.values());
+        if (agent.children.size) await this.waiting(() => Promise.allSettled(agent.children.values()));
         return end(finished);
       }
       compact(messages);

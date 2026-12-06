@@ -139,12 +139,27 @@ export type ChatEvent =
   | { type: "working"; activity: "assessing" | "answering" | "planning" | "details"; provider: ToolId; model: string | null; effort: string | null }
   // How the model was chosen, for the label under the reply (sent once the choice is final, before the reply).
   | { type: "route"; route: RouteDetails }
+  // Working directly: one of the Tool Engine's agents started, changed status or ended (the project tree shows each
+  // as its own box, under the agent that started it).
+  | { type: "agent"; agent: ChatAgent }
   // elapsedMs: from the message being sent to the finished reply, the quick check included.
   // calls: every model call the reply made, as reported (chat replies only): who wrote it, and any switch on the way.
   | { type: "completed"; text: string; usage: Usage | null; limits: RateLimit[]; elapsedMs?: number; calls?: ReplyCall[] }
   | { type: "cancelled"; text: string; calls?: ReplyCall[] }
   // resetsAt: when a usage limit resets (seconds since the epoch), only when the provider reported it.
   | { type: "failed"; reason: FailureReason; message: string; text: string; resetsAt?: number | null; calls?: ReplyCall[] };
+
+export interface ChatAgent {
+  id: string;
+  parentId: string | null;
+  depth: number;
+  name: string;
+  role: string;
+  kind: "lead" | "worker" | "reviewer";
+  model: string;
+  task: string | null;
+  status: "working" | "done" | "blocked" | "failed" | "stopped";
+}
 
 // How a reply's model was chosen (chat-service.ts routeDetails): shown behind a click under the reply.
 export interface RouteDetails {

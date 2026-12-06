@@ -476,6 +476,74 @@ describe("a run", () => {
     expect(t.reserve({ inputTokens: 5000, maxOutput: 8000 })).toMatchObject({ maxOutput: 2000 });
   });
 
+  it("lets a worker start its own sub-agents inside its area (two levels), tells who started whom, and never deadlocks", async () => {
+    const events: EngineEvent[] = [];
+    const seen: TurnRequest[] = [];
+    const client = scripted({
+      lead: [
+        () => turn([call("delegate", { title: "Report", instructions: "Write the report in report/.", role: "Writer", areas: ["report"], need: "standard" })]),
+        () => turn([call("wait_for_agents", {})]),
+        () => turn([call("finish", { status: "done", summary: "Report and chart done." })]),
+      ],
+      "Writer 1": [
+        () => turn([
+          call("delegate", { title: "Outside", instructions: "x", role: "Builder", areas: ["chart/x.svg"] }),
+          call("delegate", { title: "Sources", instructions: "Collect sources.", role: "Researcher", areas: ["report/sources.md"], need: "light" }),
+          call("delegate", { title: "Table", instructions: "Make the table.", role: "Builder", areas: ["report/table.md"], need: "light" }),
+        ]),
+        () => turn([call("wait_for_agents", {})]),
+        () => turn([call("write_file", { path: "report/report.md", content: "# Report\n" })]),
+        () => turn([call("finish", { status: "done", summary: "Report written with sources and a table." })]),
+      ],
+      "Researcher 1.1": [
+        () => turn([call("delegate", { title: "Deeper", instructions: "x", role: "Builder", areas: ["report/sources.md"] })]),
+        () => turn([call("write_file", { path: "report/sources.md", content: "- a source\n" })]),
+        () => turn([call("finish", { status: "done", summary: "Sources." })]),
+      ],
+      "Builder 1.2": [
+        () => turn([call("write_file", { path: "report/table.md", content: "| a |\n" })]),
+        () => turn([call("finish", { status: "done", summary: "Table." })]),
+      ],
+    }, seen);
+    // Two places only: agents that wait give theirs up, or this run would hang. (The task is sized for five agents:
+    // the lead, the writer and its two sub-agents, and a place kept for a review.)
+    const r = await new ToolEngine({ folder: dir, goal: "Write a long report with sources, a table and a chart, using parallel agents", client, models: MODELS, commands: false, browse: false, limits: { maxParallel: 2 }, onEvent: (e) => events.push(e), sleep: async () => {} }).run();
+    expect(r.status).toBe("done");
+    expect(fs.readFileSync(path.join(dir, "report/table.md"), "utf8")).toBe("| a |\n");
+    const started = events.filter((e): e is Extract<EngineEvent, { type: "agent" }> => e.type === "agent" && e.status === "working");
+    const byName = Object.fromEntries(started.map((e) => [e.name, e]));
+    expect(byName.Lead).toMatchObject({ parentId: null, depth: 0, task: null });
+    expect(byName["Writer 1"]).toMatchObject({ parentId: byName.Lead!.agentId, depth: 1, task: "Report" });
+    expect(byName["Researcher 1.1"]).toMatchObject({ parentId: byName["Writer 1"]!.agentId, depth: 2, task: "Sources" });
+    expect(byName["Builder 1.2"]).toMatchObject({ parentId: byName["Writer 1"]!.agentId, depth: 2 });
+    // A sub-agent's area must lie inside its parent's; and a sub-agent cannot start agents of its own.
+    const writer = seen.filter((x) => x.metadata.agent === "Writer 1")[1]!;
+    expect(writer.messages.filter((m) => m.role === "tool").map((m) => m.content).join("\n")).toMatch(/outside your own area/);
+    const researcher = seen.filter((x) => x.metadata.agent === "Researcher 1.1")[1]!;
+    expect(lastTool(researcher)!.content).toMatch(/no tool called delegate/);
+    expect(seen.find((x) => x.metadata.agent === "Writer 1")!.system).toMatch(/you may give a part to an agent of your own/);
+    expect(seen.find((x) => x.metadata.agent === "Researcher 1.1")!.system).not.toMatch(/agent of your own/);
+  });
+
+  it("keeps workers to one level when the run allows only one, and never starts more agents than the run's cap", async () => {
+    const seen: TurnRequest[] = [];
+    const client = scripted({
+      lead: [
+        () => turn(Array.from({ length: 6 }, (_, i) => call("delegate", { title: `Part ${i}`, instructions: "x", role: "Builder", areas: [`p${i}`] }))),
+        () => turn([call("wait_for_agents", {})]),
+      ],
+      "Builder 1": [() => turn([call("delegate", { title: "Sub", instructions: "x", role: "Builder", areas: ["p0/a"] })])],
+    }, seen);
+    const events: EngineEvent[] = [];
+    await new ToolEngine({ folder: dir, goal: "Build a large web app with an API, a page, tests and docs, using parallel agents", client, models: MODELS, commands: false, browse: false, limits: { maxAgents: 4, maxDepth: 1 }, onEvent: (e) => events.push(e), sleep: async () => {} }).run();
+    const names = [...new Set(events.filter((e) => e.type === "agent").map((e) => (e as Extract<EngineEvent, { type: "agent" }>).name))];
+    // The lead and two workers; the fourth place is kept for a review.
+    expect(names).toEqual(["Lead", "Builder 1", "Builder 2"]);
+    const lead = seen.filter((x) => kindOf(x) === "lead")[1]!;
+    expect(lead.messages.filter((m) => m.role === "tool").map((m) => m.content).join("\n")).toMatch(/No more agents: this task is sized for 4 agents/);
+    expect(lastTool(seen.filter((x) => x.metadata.agent === "Builder 1")[1]!)!.content).toMatch(/no tool called delegate/);
+  });
+
   it("parallel agents stay within the run's money limit, and the gateway is told the run and its cap", async () => {
     const priced: OfferedModel[] = MODELS.map((m) => ({ ...m, inputPrice: 1 }));
     const seen: TurnRequest[] = [];

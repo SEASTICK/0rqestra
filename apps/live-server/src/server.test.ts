@@ -112,6 +112,7 @@ async function connect(userId: string, projects: string[] = [], ttl = 3600) {
   const token = supa.token(userId, ttl);
   const ready = await c.auth(token);
   expect(ready.type).toBe("ready");
+  expect(ready.features).toEqual(["agent.model"]);
   for (const p of projects) expect((await c.join(p)).type).toBe("joined");
   return Object.assign(c, { token });
 }

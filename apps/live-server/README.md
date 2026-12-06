@@ -42,7 +42,12 @@ sync, Live Preview and GitHub publishing come in later phases (see the roadmap a
   - `agent.status`: run, task and agent ids, the agent's name and role, the engine's own task status
     (`waiting`, `working`, `waiting_context`, `reviewing`, `done`, `unverified`, `failed`,
     `blocked`, `stopped`), the task's title (160 characters) and a short description from the plan
-    (300), the attempt, and `rev`, an ordering number.
+    (300), the attempt, and `rev`, an ordering number. Optional (feature `agent.model`, project
+    view phase 3): `model` (the model the agent really runs on, 120 characters), `provider` (a named
+    tool such as `claude` or `codex`; local connection ids never travel) and `family` (one of the
+    project view's twelve families). The server lists `features` in its `ready` frame and in
+    `/healthz`; an app sends the optional fields only to a server that lists `agent.model`, so a new
+    app and an older server, or an older app and a new server, keep working unchanged.
   - `activity`: a task started, finished, failed, was blocked or stopped, or a run started or
     finished, with the run, the task and agent names and the title.
   - `checklist.changed`: a checklist item's id and new version only. Receivers re-read the checklist

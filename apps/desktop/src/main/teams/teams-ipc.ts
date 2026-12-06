@@ -230,6 +230,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     linkFor: (localProjectId) => (live ? service.linkFor(localProjectId) : null),
     isLive: (projectId) => live?.isLive(projectId) ?? false,
     publish: (projectId, kind, payload, id) => (live ? live.publish(projectId, kind, payload, id) : Promise.reject(new Error("not_configured"))),
+    sendsModel: () => live?.supports("agent.model") ?? false,
     onLocal: (_projectId, event) => workStore.apply(event),
   });
   // Universal Workspace phase 4: the same work, durably and in order, for teammates who were offline

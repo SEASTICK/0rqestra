@@ -157,6 +157,24 @@ export function newAssistant(id, target) {
 // Every model call behind a reply comes with its last event (reply-facts.mjs builds the label and details from them).
 const withCalls = (message, event) => (Array.isArray(event.calls) ? { ...message, calls: event.calls.slice(0, 20) } : message);
 
+// One agent of a reply, kept small: who it is, who started it, its model, its subtask and its status, with when it
+// started and when it last changed. At most MAX_AGENTS per reply (a run has at most twelve).
+const MAX_AGENTS = 40;
+const AGENT_STATUS = new Set(['working', 'done', 'blocked', 'failed', 'stopped']);
+const short = (v, max) => (typeof v === 'string' ? v.slice(0, max) : null);
+export function upsertAgent(list, raw, now = Date.now()) {
+  const agents = Array.isArray(list) ? list : [];
+  if (!raw || typeof raw.id !== 'string' || !raw.id || !AGENT_STATUS.has(raw.status)) return agents;
+  const old = agents.find((a) => a.id === raw.id);
+  const next = {
+    id: raw.id.slice(0, 40), parentId: short(raw.parentId, 40), depth: Number.isInteger(raw.depth) ? raw.depth : 0, name: short(raw.name, 60) || 'Agent', role: short(raw.role, 40) || '',
+    kind: ['lead', 'worker', 'reviewer'].includes(raw.kind) ? raw.kind : 'worker', model: short(raw.model, 120), task: short(raw.task, 160), status: raw.status,
+    lead: raw.kind === 'lead', startedAt: old?.startedAt ?? now, at: now,
+  };
+  if (old) return agents.map((a) => (a.id === raw.id ? next : a));
+  return agents.length >= MAX_AGENTS ? agents : [...agents, next];
+}
+
 export function applyChatEvent(message, event) {
   switch (event && event.type) {
     case 'started': return { ...message, model: event.model || message.model };
@@ -165,6 +183,8 @@ export function applyChatEvent(message, event) {
     case 'delta': return { ...message, text: message.text + event.text };
     // Who works on the reply now (a model call or the quick check starts), for the status line.
     case 'working': return { ...message, working: { activity: String(event.activity || 'answering'), provider: event.provider || null, model: event.model || null, effort: event.effort || null } };
+    // Working directly: the Tool Engine's agents, each with the agent that started it (the project tree draws them).
+    case 'agent': return { ...message, agents: upsertAgent(message.agents, event.agent) };
     // How Auto chose the model, shown behind "Orqestra AI" under the reply (routeInfo).
     case 'route': return { ...message, route: event.route && typeof event.route === 'object' ? event.route : null };
     case 'completed': return { ...withCalls(message, event), text: event.text || message.text, status: 'done', usage: event.usage || null, limits: event.limits || [], ...(Number.isFinite(event.elapsedMs) && event.elapsedMs >= 0 ? { elapsedMs: event.elapsedMs } : {}) };
