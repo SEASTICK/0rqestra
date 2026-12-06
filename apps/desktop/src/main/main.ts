@@ -1,3 +1,4 @@
+import { ProjectDecisions } from "./team/communication";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
@@ -162,7 +163,8 @@ const intelligentRouter = new IntelligentRouter(new RoutingTelemetry(path.join(a
 registerCapabilitiesIpc(isFromMainWindow, () => mainWindow);
 // Teams is registered after chat; the Manager reads "Team right now" through this late binding.
 let teamNow: (projectId: string) => string | null = () => null;
-const chatService = registerChatIpc(isFromMainWindow, () => mainWindow, providerAdapters, (projectId) => teamNow(projectId), replyNotifications, intelligentRouter);
+const projectDecisions = new ProjectDecisions(path.join(app.getPath("userData"), "team-decisions"));
+const chatService = registerChatIpc(isFromMainWindow, () => mainWindow, providerAdapters, (projectId) => teamNow(projectId), replyNotifications, intelligentRouter, projectDecisions, (id) => teams.orchestration.load(id));
 registerConnectionsIpc(isFromMainWindow, connections, () => chatService.invalidate());
 registerAccountsIpc(isFromMainWindow, () => mainWindow, providerAdapters, () => chatService.invalidate());
 const teams = registerTeamsIpc(isFromMainWindow, () => mainWindow, { refuseHosts: FLAVOR.flavor === "commercial" ? DEV_BACKEND_HOSTS : [] });
@@ -219,7 +221,7 @@ registerDocsIpc(isFromMainWindow, () => mainWindow, (id) => {
   const r = workspaces.resolver.resolve(id, "direct");
   return r.source === "app" ? null : r.dir;
 });
-registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter);
+registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration);
 
 if (!smoke) {
   app.on("window-all-closed", () => app.quit());

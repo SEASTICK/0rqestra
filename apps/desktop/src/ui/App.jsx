@@ -403,14 +403,21 @@ const [searchOpen,setSearchOpen]=useState(false);const [pinnedOpen,setPinnedOpen
       adoptShared(r.view,sp.id,name,r.localProjectId);
       switchProject(r.localProjectId);setView('split');setToast(r.reused?`${name} is open. It uses your copy in ${r.path}.`:`${name} is open. Its repository was cloned to ${r.path}.`);}
     catch(error){setToast(errorText(error));}}
+  function publishedTree(graph) {
+    const ready = new Set(readyProviders(chatProviders).map(({ provider }) => provider));
+    return sharedTree({ ...graph, nodes: (graph?.nodes ?? []).map((node) => ({
+      ...node, capabilities: [...new Set([...roleCapabilities(node.role), ...(node.capabilities ?? [])])],
+      ...(chatProviders.length ? { available: Boolean(node.agent?.tool && ready.has(node.agent.tool)) } : {}),
+    })) });
+  }
   async function pushTree(spId,localId){const api=window.orqestra?.teams;const s=treeSync.current[spId];if(!api?.saveTree||!s||s.saving)return;s.saving=true;
-    try{let next=sharedTree(storedRef.current.find(p=>p.id===localId)?.graph);
+    try{let next=publishedTree(storedRef.current.find(p=>p.id===localId)?.graph);
       for(let i=0;i<3;i++){const r=await api.saveTree(spId,next,s.version||0);
         if(r.outcome==='saved'){s.version=r.version;s.base=treeKey(next);s.failed=null;break;}
         // My own tree changed on another computer meanwhile: merge both, by node.
         const theirs=r.graph||{nodes:[],edges:[]};const merged=mergeTrees(s.base?JSON.parse(s.base):{nodes:[],edges:[]},next,theirs);
         s.version=r.version;s.base=treeKey(theirs);next=merged;setProjects(ps=>ps.map(p=>p.id===localId?{...p,graph:applyTree(p.graph,merged)}:p));}}
-    catch(error){s.failed=treeKey(sharedTree(storedRef.current.find(p=>p.id===localId)?.graph));setToast(`Your tree was not saved: ${errorText(error)}`);}
+    catch(error){s.failed=treeKey(publishedTree(storedRef.current.find(p=>p.id===localId)?.graph));setToast(`Your tree was not saved: ${errorText(error)}`);}
     finally{s.saving=false;keepTreeSync();setTreeTick(t=>t+1);}}
   const treeTimers=useRef({});
   useEffect(()=>{const api=window.orqestra?.teams;if(!api?.saveTree||teamsView?.status!=='signed_in')return;const me=teamsView.userId;const pending=[];
@@ -419,10 +426,10 @@ const [searchOpen,setSearchOpen]=useState(false);const [pinnedOpen,setPinnedOpen
       if(!local||!remote||remote.needsUpdate||remote.at==null)continue;
       const mine=remote.members?.[me]||{graph:null,version:0};
       const s=treeSync.current[sp.id]||(treeSync.current[sp.id]={version:null,base:null,saving:false,failed:null});if(s.saving)continue;
-      const mineKey=treeKey(local.graph);const viewer=(team.members||[]).find(m=>m.isYou)?.role==='viewer';
+      const mineKey=treeKey(publishedTree(local.graph));const viewer=(team.members||[]).find(m=>m.isYou)?.role==='viewer';
       if(mine.version>0&&mine.version!==s.version){const remoteKey=treeKey(mine.graph);
         if(s.base===null||s.base===mineKey||viewer){if(mineKey!==remoteKey)setProjects(ps=>ps.map(p=>p.id===local.id?{...p,graph:applyTree(p.graph,mine.graph)}:p));s.version=mine.version;s.base=remoteKey;continue;}
-        const merged=mergeTrees(JSON.parse(s.base),sharedTree(local.graph),mine.graph);s.version=mine.version;s.base=remoteKey;setProjects(ps=>ps.map(p=>p.id===local.id?{...p,graph:applyTree(p.graph,merged)}:p));}
+        const merged=mergeTrees(JSON.parse(s.base),publishedTree(local.graph),mine.graph);s.version=mine.version;s.base=remoteKey;setProjects(ps=>ps.map(p=>p.id===local.id?{...p,graph:applyTree(p.graph,merged)}:p));}
       else if(mine.version===0&&(s.version===null||s.version>0)){
         // No tree of mine on the server yet. The tree here becomes mine, unless it came from the earlier shared
         // tree: then whose it is is not known, and nothing is saved until I choose.
@@ -434,7 +441,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [pinnedOpen,setPinnedOpen
     for(const id of [...legacyLocal.current])if(Object.values(teamsView.trees||{}).length&&teamsView.trees?.[id]?.members?.[me]?.version>0)settleLegacy(id);
     setLegacyPending(l=>(l.length===pending.length&&l.every((x,i)=>x===pending[i])?l:pending));
     keepTreeSync();
-  },[teamsView,storedProjects,treeTick]);
+  },[teamsView,storedProjects,treeTick,chatProviders]);
   function addShared(u){if(!u)return;if(u.project?.repo&&window.orqestra?.teams?.openShared)void openShared(u.project);else joinShared(u);}
   // Once, after Demo mode was removed: say so, and where to choose a real tool.
   useEffect(()=>{if(demoWasRemoved){demoWasRemoved=false;setToast('Demo mode was removed. Your projects and chats are kept; choose Claude Code, Codex, Gemini, Copilot or Kimi in AI & Billing for your Manager and agents.');}},[]);

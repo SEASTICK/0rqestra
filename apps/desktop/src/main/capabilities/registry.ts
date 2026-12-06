@@ -14,7 +14,7 @@ export function skillStore(): SkillStore | null {
   return store;
 }
 
-export interface SkillSummary { id: string; name: string; description: string }
+export interface SkillSummary { id: string; name: string; description: string; version?: string }
 
 // From the window: the agent's permanent key and the project's skills that are on for it.
 export function parseSkillRefs(raw: Record<string, unknown>): { agentKey?: string; projectSkills?: string[] } {
@@ -24,9 +24,10 @@ export function parseSkillRefs(raw: Record<string, unknown>): { agentKey?: strin
 }
 
 // What an agent may use: short descriptions only (the full instructions load when a task needs them).
-export function skillsFor(agentKey: string | undefined, projectSkills: string[] | undefined): SkillSummary[] {
+export function skillsFor(agentKey: string | undefined, projectSkills: string[] | undefined, includeVersion = false): SkillSummary[] {
   if (!store) return [];
-  return store.allowedFor(agentKey, projectSkills ?? []).map((s) => ({ id: s.id, name: s.name, description: s.description }));
+  const installed = store.allowedFor(agentKey, projectSkills ?? []);
+  return (includeVersion ? installed.filter((skill) => store?.hasInstructions(skill.id)) : installed).map((s) => ({ id: s.id, name: s.name, description: s.description, ...(includeVersion ? { version: s.version ?? s.importedAt } : {}) }));
 }
 
 // Saved agents (Agents page). Their custom instructions are read here, by the agent's permanent key,

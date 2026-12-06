@@ -47,7 +47,7 @@ function downPath(a, b) {
   return `M ${ax} ${ay} C ${ax} ${mid}, ${bx} ${mid}, ${bx} ${by}`;
 }
 const side = (a, b) => (b.x >= a.x ? edgePath(a.x + NODE_W, a.y + NODE_H / 2, b.x, b.y + NODE_H / 2) : edgePath(a.x, a.y + NODE_H / 2, b.x + NODE_W, b.y + NODE_H / 2));
-const runsOn = (n) => [n.provider || (n.agent ? String(n.agent) : null), n.model].filter(Boolean).join(' · ') || 'No AI tool chosen';
+const readiness = (node) => node.available === true ? "Ready on their computer" : node.available === false ? "Unavailable on their computer" : "Availability unknown";
 
 // The compact label above a Manager: the person's name and a live status, always with text.
 function ManagerLabel({ at, name, status, you, title, onClick }) {
@@ -123,7 +123,7 @@ export function TeamOverlay({ graph, linked, view, onOpen, onPerson, managerAt, 
                   onClick={(e) => { e.stopPropagation(); if (team?.wasDragged()) return; if (!n.placeholder) setInspect({ userId: t.userId, nodeId: n.id }); }}
                   onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && !n.placeholder) { e.preventDefault(); setInspect({ userId: t.userId, nodeId: n.id }); } }}>
                   <div className="node-heading">{isManager && !who?.legacy ? <Pic userId={t.userId} text={String(name || '?').slice(0, 1).toUpperCase()} className="node-avatar team-person-avatar"/> : <span className="node-avatar team-person-avatar">{String(n.name || n.role || '?').slice(0, 1).toUpperCase()}</span>}<div><span className="node-role">{n.role || 'Agent'}</span><strong>{n.placeholder ? 'Not set up yet' : (n.name || n.role)}</strong></div></div>
-                  <div className="node-model">{n.placeholder ? `${name} has not opened this project yet.` : runsOn(n)}</div>
+                  <div className="node-model">{n.placeholder ? `${name} has not opened this project yet.` : readiness(n)}</div>
                   <div className="node-bottom">{who?.legacy || n.placeholder ? <span>Read-only</span> : <LiveAgentBadge projectId={linked.project.id} userId={t.userId} agentId={n.id}/>}<span className="node-bottom-actions"><span>{who?.legacy ? 'Reference' : 'Their tree'}</span></span></div>
                 </div>
               );
@@ -137,7 +137,7 @@ export function TeamOverlay({ graph, linked, view, onOpen, onPerson, managerAt, 
           <dl>
             <dt>Belongs to</dt><dd>{owner?.legacy ? 'Nobody (earlier shared tree)' : memberLabel(view, owner?.member)}</dd>
             <dt>Role</dt><dd>{shown.role || '—'}</dd>
-            <dt>Runs on</dt><dd>{runsOn(shown)}</dd>
+            <dt>Availability</dt><dd>{readiness(shown)}</dd><dt>Capabilities</dt><dd>{shown.capabilities?.join(", ") || "No shared capability metadata."}</dd>
             {shown.effort && <><dt>Effort</dt><dd>{shown.effort}</dd></>}
             {Number.isFinite(shown.priority) && <><dt>Priority</dt><dd>{shown.priority}</dd></>}
           </dl>
@@ -184,6 +184,24 @@ function TeamChat({ chat, view, onSend, onSort }) {
   </div>;
 }
 
+function SharedPlaybookStatus({ localProjectId }) {
+  const [shared, setShared] = useState(null);
+  useEffect(() => {
+    const api = window.orqestra?.team;
+    if (!localProjectId || !api?.projectOrchestration) return undefined;
+    let active = true;
+    const show = (value) => { if (active) setShared(value?.shared ?? null); };
+    void api.projectOrchestration(localProjectId).then(show).catch(() => undefined);
+    const stop = api.subscribeOrchestration?.(() => {
+      void api.orchestrationSnapshot(localProjectId).then(show).catch(() => undefined);
+    });
+    return () => { active = false; stop?.(); };
+  }, [localProjectId]);
+  if (!shared) return null;
+  const book = shared.resources.find(({ key, status }) => key === "vf7.playbook" && status === "active");
+  return <p className="team-muted" role="status">{book ? "Shared playbook v" + book.version : "Shared playbook"} · {shared.status}</p>;
+}
+
 export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onChecklist }) {
   const { team, project } = linked;
   const presence = view.presence?.[project.id];
@@ -215,7 +233,8 @@ export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onChe
         </section>
         <section>
           <h3>Connected through</h3>
-          <p className="team-muted">{bridgeBackend(view.server)}. Each person runs their own Manager and agents; only presence, run briefs and the team chat are shared here.</p>
+          <p className="team-muted">{bridgeBackend(view.server)}. Each person runs their own Manager and agents. This project shares coordination and approved resources.</p>
+          <SharedPlaybookStatus key={project.id} localProjectId={project.link?.localProjectId}/>
         </section>
         <section>
           <h3>People</h3>

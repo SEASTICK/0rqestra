@@ -71,6 +71,7 @@ export interface PresenceDeps {
   onChecklist?: (projectId: string) => void;
   // The shared agent tree changed (or the channel joined again): read it again.
   onTree?: (projectId: string) => void;
+  onOrchestration?: (projectId: string) => void;
   // The project's workspace log has new entries (a "workspace_changed" broadcast: files or the team's
   // work, phase 4), or the channel was (re)joined, so entries missed meanwhile must be read: catch up.
   onWorkspace?: (projectId: string) => void;
@@ -474,6 +475,7 @@ export class PresenceHub {
             this.deps.onChat?.(ch.projectId);
             this.deps.onChecklist?.(ch.projectId);
             this.deps.onTree?.(ch.projectId);
+            this.deps.onOrchestration?.(ch.projectId);
             this.deps.onWorkspace?.(ch.projectId);
           }
           if (ch.kind === "inbox") {
@@ -504,6 +506,7 @@ export class PresenceHub {
         if (ch.kind === "briefs" && payload.event === "message_added") this.deps.onChat?.(ch.projectId);
         if (ch.kind === "briefs" && payload.event === "checklist_changed") this.deps.onChecklist?.(ch.projectId);
         if (ch.kind === "briefs" && (payload.event === "tree_changed" || payload.event === "member_tree_changed")) this.deps.onTree?.(ch.projectId);
+        if (ch.kind === "briefs" && payload.event === "decision_changed") this.deps.onOrchestration?.(ch.projectId);
         if (ch.kind === "briefs" && payload.event === "workspace_changed") this.deps.onWorkspace?.(ch.projectId);
         return;
       case "presence_diff": {

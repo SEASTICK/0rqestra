@@ -6,13 +6,21 @@
 
 import crypto from "node:crypto";
 import path from "node:path";
+import fs from "node:fs";
+import os from "node:os";
+import { AccessService } from "../../access/access-service";
+import { AccessStore } from "../../access/access-store";
+import { VirtualResources } from "../../workspace/virtual-resources";
+import { Workspaces } from "../../workspace";
+import { SharedOrchestration, relevantShared, resourceKey, sharedBook } from "./shared-orchestration";
+import { buildMessage, toPayload } from "./bridge-live";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { SharedTaskCoordinator } from "../shared-tasks";
+import { SharedTaskCoordinator, parseView, type SharedTaskView } from "../shared-tasks";
 
 type Rpc = (fn: string, args: Record<string, unknown>) => Promise<unknown>;
 interface Harness {
-  createDatabase(db: string): Promise<{ psql: (sql: string) => Promise<string>; drop: () => Promise<string> }>;
+  createDatabase(db: string, beforeMigration?: (file: string, psql: (sql: string) => Promise<string>) => Promise<void>): Promise<{ psql: (sql: string) => Promise<string>; drop: () => Promise<string> }>;
   rpcAs(psql: (sql: string) => Promise<string>, user: string): Rpc;
   USERS: Record<"a" | "b" | "v" | "x", string>;
   PROJECTS: Record<"p1" | "p2", string>;
@@ -50,7 +58,17 @@ async function put(rpc: Rpc, user: string, file: string, content: string, base: 
 describe.skipIf(!enabled)("phase 8 multiplayer coordination (real PostgreSQL)", () => {
   beforeAll(async () => {
     h = (await import(pathToFileURL(path.resolve(__dirname, "../../../../../../supabase/tests/local/pg-harness.mjs")).href)) as Harness;
-    db = await h.createDatabase(DB);
+    db = await h.createDatabase(DB, async (file, sql) => {
+      if (file !== "20261206171811_shared_orchestration_resources.sql") return;
+      await sql("insert into auth.users (id, email) values ('af000000-0000-4000-8000-000000000001', 'before@example.test');" +
+        "insert into public.teams (id, name, owner_id) values ('af000000-0000-4000-8000-000000000002', 'Preexisting team', 'af000000-0000-4000-8000-000000000001');" +
+        "insert into public.shared_projects (id, team_id, name, repo_owner, repo_name, created_by) values " +
+        "('af000000-0000-4000-8000-000000000003', 'af000000-0000-4000-8000-000000000002', 'Preexisting tree', 'acme', 'preexisting', 'af000000-0000-4000-8000-000000000001');" +
+        "insert into public.member_trees (project_id, user_id, tree, version) values ('af000000-0000-4000-8000-000000000003', " +
+        "'af000000-0000-4000-8000-000000000001', '{\"nodes\":[{\"id\":\"manager\",\"name\":\"Original\",\"agent\":{\"provider\":\"fixture-private\"}}],\"edges\":[]}', 7);" +
+        "insert into public.project_trees (project_id, tree, version) values ('af000000-0000-4000-8000-000000000003', " +
+        "'{\"nodes\":[{\"id\":\"legacy\",\"name\":\"Legacy\",\"model\":\"fixture-legacy\"}],\"edges\":[]}', 3);");
+    });
     P = h.PROJECTS.p1;
     a = h.rpcAs(db.psql, h.USERS.a);
     b = h.rpcAs(db.psql, h.USERS.b);
@@ -160,4 +178,181 @@ describe.skipIf(!enabled)("phase 8 multiplayer coordination (real PostgreSQL)", 
     const sent = await db.psql(`select count(*) from realtime.sent where event = 'decision_changed'`);
     expect(Number(sent.split(/\r?\n/).filter(Boolean).pop())).toBeGreaterThan(0);
   });
-});
+
+  it("preserves exact admin-only preimages and denies destructive client grants", async () => {
+    const preimages = await db.psql("select jsonb_agg(original_row order by source_table) from private.phase7_tree_preimages;");
+    expect(preimages).toContain("fixture-private");
+    expect(preimages).toContain("fixture-legacy");
+    const projections = await db.psql("select jsonb_agg(jsonb_build_object('tree',tree,'version',version)) from (" +
+      "select tree,version from public.member_trees where project_id = 'af000000-0000-4000-8000-000000000003' union all " +
+      "select tree,version from public.project_trees where project_id = 'af000000-0000-4000-8000-000000000003') t;");
+    expect(JSON.parse(projections)).toEqual([
+      { tree: { nodes: [{ id: "manager", name: "Original" }], edges: [] }, version: 7 },
+      { tree: { nodes: [{ id: "legacy", name: "Legacy" }], edges: [] }, version: 3 },
+    ]);
+    const privileges = await db.psql("select has_table_privilege('authenticated','public.shared_tasks','TRUNCATE'), " +
+      "has_table_privilege('authenticated','public.shared_decisions','TRUNCATE'), " +
+      "has_table_privilege('authenticated','private.phase7_tree_preimages','SELECT'), " +
+      "has_table_privilege('service_role','private.phase7_tree_preimages','SELECT');");
+    expect(privileges).toBe("f|f|f|f");
+  });
+
+  it("uses one versioned resource history across two local clients with authenticated snapshots", async () => {
+
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "orq-two-client-")));
+    let online = true, editorMember = true;
+    const notices: { bytes: number; status: string }[] = [];
+    let taskView: SharedTaskView | null = null;
+    const link = (local: string) => local === "local" ? P : null;
+    const owner = new SharedOrchestration({ link, rpc: a,
+      membership: (projectId) => ({ projectId, userId: h.USERS.a, role: "owner", tasks: taskView }),
+      notice: (projectId, key, version, status) => {
+        const payload = toPayload(buildMessage({ projectId, from: h.USERS.a, to: [h.USERS.b], kind: "decision", ref: key, version, title: "Shared project resource " + status }));
+        notices.push({ bytes: Buffer.byteLength(JSON.stringify(payload)), status });
+        if (online) editor.invalidate(projectId);
+      },
+    });
+    const editor = new SharedOrchestration({ link,
+      rpc: (fn, args) => online ? b(fn, args) : Promise.reject(new Error("offline")),
+      membership: (projectId) => editorMember ? { projectId, userId: h.USERS.b, role: "member", tasks: taskView } : null,
+    });
+    const rules = [{ role: "Database", capabilities: ["database" as const], permissions: [], review: [], instructions: "Review contracts." }];
+    try {
+      await Promise.all([owner.load("local"), editor.load("local")]);
+      expect(owner.view("local")?.resources).toEqual(editor.view("local")?.resources);
+      const syncStarted = performance.now();
+      await owner.save("local", "vf7.playbook", null, { kind: "playbook", rules });
+      await editor.load("local");
+      const syncMs = Math.round(performance.now() - syncStarted);
+      expect(sharedBook(editor.view("local"))).toEqual({ version: 1, rules });
+      await refused(() => editor.save("local", "vf7.playbook", 1, { kind: "playbook", rules: [] }), "playbook_owner_required");
+      await refused(() => viewer("write_shared_orchestration", { p_project_id: P, p_key: "vf7.playbook", p_base: 1, p_document: { kind: "playbook", rules }, p_tasks: [] }), "project_read_only");
+      await refused(() => outsider("shared_orchestration_view", { p_project_id: P }), "not_project_member");
+      const proposal = resourceKey("proposal", "editor-proposal");
+      await editor.save("local", proposal, null, { kind: "proposal", rules: [], base: 1 });
+      online = false;
+      await editor.load("local");
+      expect(editor.view("local")).toMatchObject({ status: "offline", resources: [] });
+      await owner.save("local", "vf7.playbook", 1, { kind: "playbook", rules });
+      await expect(owner.save("local", "vf7.playbook", 1, { kind: "playbook", rules: [] })).rejects.toThrow("Another editor changed");
+      online = true;
+      await editor.load("local");
+      expect(sharedBook(editor.view("local"))?.version).toBe(2);
+
+      const decision = resourceKey("decision", "contract-decision");
+      await owner.save("local", decision, null, { kind: "decision", category: "api", title: "API contract", summary: "Use a stable result object.", sources: [] });
+      const sourceTask = "vf7-source", target = "vf7-target";
+      await a("publish_shared_tasks", { p_project_id: P, p_tasks: [{ key: sourceTask, title: "API contract", paths: ["api.mjs"], depends_on: [] }] });
+      await b("publish_shared_tasks", { p_project_id: P, p_tasks: [{ key: target, title: "API consumer", paths: ["consumer.mjs"], depends_on: [sourceTask] }] });
+      const attempt = () => b("claim_shared_task", { p_project_id: P, p_key: target, p_run_id: "vf7-target", p_ttl_seconds: 120 });
+      expect(await attempt()).toMatchObject({ status: "blocked" });
+      const claim = await a("claim_shared_task", { p_project_id: P, p_key: sourceTask, p_run_id: "vf7-source", p_ttl_seconds: 120 }) as { claim_token: string; task: { version: number } };
+      expect(await b("claim_shared_task", { p_project_id: P, p_key: sourceTask, p_run_id: "vf7-other", p_ttl_seconds: 120 })).toMatchObject({ status: "taken" });
+      await a("update_shared_task_state", { p_project_id: P, p_key: sourceTask, p_claim_token: claim.claim_token, p_base_version: claim.task.version,
+        p_state: { agent_role: "Database", verification: "passed", areas: ["playbook:v2", "capability:database"] } });
+      await a("finish_task_claim", { p_project_id: P, p_key: sourceTask, p_claim_token: claim.claim_token, p_outcome: "done" });
+      expect(await attempt()).toMatchObject({ status: "claimed" });
+        taskView = parseView(await b("shared_task_view", { p_project_id: P }));
+
+      const workspaces = new Workspaces(root, { checkoutFor: () => null, grantedFolders: () => [], repoOf: () => null });
+      const dir = workspaces.dir("clientB", "team-run");
+      const code = "export const contract = 1;\n";
+      fs.writeFileSync(path.join(dir, "api.mjs"), code);
+      const access = new AccessService(new AccessStore(root), (id) => workspaces.dir(id, "team-run"));
+      const resources = new VirtualResources(workspaces.resolver.resolve("clientB", "team-run"), access);
+      const sources = [{ path: "api.mjs", version: sha(code) }];
+      const assessment = { template: "database", version: 1, criteria: ["Use a stable result object."] };
+      const memory = resourceKey("memory", "verified-contract");
+      const handoff = resourceKey("handoff", "verified-contract-to-B");
+      const evidence = { title: "API contract", category: "api", sourceTask, sources, assessment, decisions: { [decision]: 1 } };
+      await refused(() => editor.save("local", resourceKey("memory", "unowned"), null, { kind: "memory", ...evidence }), "verified_task_required");
+      await owner.save("local", memory, null, { kind: "memory", ...evidence });
+      await owner.save("local", handoff, null, { kind: "handoff", ...evidence }, [target]);
+      await editor.load("local");
+      const task = { id: "local", shared: target, needs: [sourceTask], title: "API consumer", goal: "Use API contract", role: "Developer",
+        dependsOn: [], deliverables: ["consumer.mjs"] };
+      const scope = new Set(["api.mjs"]);
+      const selected = () => relevantShared(editor.view("local"), task, scope, resources);
+      const receivingContext = selected();
+      expect(receivingContext.map((entry) => entry.ref)).toEqual(expect.arrayContaining(["/memory/shared/" + memory, "/shared/resources/" + handoff]));
+      expect(relevantShared(editor.view("local"), task, scope).map((entry) => entry.ref)).toEqual(["/shared/decisions/" + decision]);
+      expect(relevantShared(editor.view("local"), { ...task, shared: "different" }, scope, resources).some(({ ref }) => ref.endsWith(handoff))).toBe(false);
+      fs.writeFileSync(path.join(dir, "api.mjs"), "export const contract = 2;\n");
+      expect(selected().map((entry) => entry.ref)).toEqual(["/shared/decisions/" + decision]);
+      fs.writeFileSync(path.join(dir, "api.mjs"), code);
+      await owner.save("local", decision, 1, null);
+      await editor.load("local");
+      expect(selected()).toEqual([]);
+      await owner.save("local", memory, 1, null);
+      await editor.load("local");
+      expect(editor.view("local")?.resources.find(({ key }) => key === memory)).toMatchObject({ status: "revoked", document: null });
+      editorMember = false;
+      editor.forget(P);
+      expect(editor.view("local")).toBeNull();
+
+      const tree = { nodes: [{ id: "research", name: "Research", role: "Researcher", agent: { apiKey: "PRIVATE" }, instructions: "PRIVATE",
+        skills: ["PRIVATE"], capabilities: ["research"] }], edges: [] };
+      const literal = JSON.stringify(tree).replace(/'/g, "''");
+      await as(h.USERS.a, "select outcome from public.save_member_tree('" + P + "', '" + literal + "'::jsonb, 0)");
+      const treeSeen = await as(h.USERS.b, "select tree from public.member_trees where project_id = '" + P + "' and user_id = '" + h.USERS.a + "'");
+      expect(treeSeen).toContain("research");
+      expect(treeSeen).not.toContain("PRIVATE");
+      console.info("phase7-two-client", { syncMs, notices: notices.length, noticeBytes: notices.map(({ bytes }) => bytes),
+        handoffChars: JSON.stringify(receivingContext.find(({ ref }) => ref.endsWith(handoff))).length,
+        memoryChars: JSON.stringify(receivingContext.find(({ ref }) => ref.endsWith(memory))).length,
+        decisionChars: JSON.stringify(receivingContext.find(({ ref }) => ref.endsWith(decision))).length,
+        duplicateClaimsRejected: 1, dependencyGate: "blocked then claimed", successfulHandoff: 1, sharedMemoryReuse: 1, additionalModelCalls: 0 });
+    } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
+  }, 120_000);
+
+  it("opens only the invited workspace and orchestration to an accepted friend", async () => {
+    const row = async <T>(user: string, query: string): Promise<T> =>
+      JSON.parse((await as(user, query)).split(/\r?\n/).at(-1)!);
+    const friend = h.USERS.x;
+    const request = await row<{ request_id: string }>(h.USERS.a,
+      "select row_to_json(r) from public.send_friend_request('outsider') r");
+    expect(await row<string>(friend, `select to_json(public.respond_friend_request('${request.request_id}', true))`)).toBe("accepted");
+
+    async function expectClosed(projectId: string) {
+      expect(await row<number>(friend, `select to_json(count(*)) from public.shared_projects where id = '${projectId}'`)).toBe(0);
+      await refused(() => outsider("shared_orchestration_view", { p_project_id: projectId }), "not_project_member");
+      await refused(() => outsider("shared_task_view", { p_project_id: projectId }), "not_project_member");
+      await refused(() => outsider("workspace_changes", { p_project_id: projectId, p_since: 0 }), "not_project_member");
+    }
+
+    await expectClosed(P);
+    await refused(() => a("invite_friend_to_project", { p_project_id: P, p_user_id: friend }), "project_team_has_other_projects");
+
+    const { invite_id: invite, project_id: project } = await row<{ invite_id: string; project_id: string }>(h.USERS.a,
+      `select row_to_json(r) from public.start_project_together('Friends prototype', null, null, '${friend}') r`);
+    await a("set_project_workspace", { p_project_id: project, p_kind: "managed", p_quota_bytes: 4 * 1024 * 1024 });
+    expect(await row<{ project_id: string }>(friend, "select row_to_json(r) from public.list_project_invites() r"))
+      .toMatchObject({ project_id: project });
+    await expectClosed(project);
+    await refused(() => b("respond_project_invite", { p_invite_id: invite, p_accept: true }), "invite_not_found");
+    const accept = () => row<string>(friend, `select to_json(public.respond_project_invite('${invite}', true))`);
+    expect(await accept()).toBe(project);
+    expect(await accept()).toBe(project);
+    expect(await row<number>(friend, `select to_json(count(*)) from public.shared_projects where id = '${project}'`)).toBe(1);
+    expect(await outsider("workspace_changes", { p_project_id: project, p_since: 0 })).toMatchObject({ files: true });
+    expect(await outsider("shared_task_view", { p_project_id: project })).toHaveProperty("tasks");
+    await a("write_shared_orchestration", {
+      p_project_id: project, p_key: "vf7.playbook", p_base: null, p_document: { kind: "playbook", rules: [] }, p_tasks: [],
+    });
+    expect(await outsider("shared_orchestration_view", { p_project_id: project })).toEqual([
+      expect.objectContaining({ key: "vf7.playbook", version: 1 }),
+    ]);
+    await expectClosed(P);
+  });
+
+  it("disables hosted orchestration without deleting resources or reopening private tree fields", async () => {
+    const rollback = path.resolve(__dirname, "../../../../../../supabase/rollback/20261206171811_phase7_disable_hosted_orchestration.sql");
+    await db.psql(fs.readFileSync(rollback, "utf8"));
+    await refused(() => a("shared_orchestration_view", { p_project_id: P }), "permission denied");
+    const old = await a("shared_decision_view", { p_project_id: P });
+    expect(old).toHaveProperty("decisions");
+    const preserved = await db.psql("select (select count(*) from private.phase7_tree_preimages), " +
+      `(select count(*) from public.shared_decisions where project_id = '${P}' and key = 'vf7.playbook'), ` +
+      "(select count(*) from pg_trigger where tgname = 'member_trees_public_fields');");
+    expect(preserved).toBe("2|2|1");
+  });});

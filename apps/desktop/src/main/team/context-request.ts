@@ -1,3 +1,4 @@
+import { WORKSPACE_FILES, type VirtualResources } from "../workspace/virtual-resources";
 import { ancestors, fileOwner, safeRelativePath, type Plan, type PlanTask } from "./plan";
 import type { ContextNeed, ReturnBrief } from "./return-brief";
 import { listFiles, readFiles } from "./workspace";
@@ -9,7 +10,7 @@ import { listFiles, readFiles } from "./workspace";
 // research before the task does (researchedFiles).
 
 export type Resolution =
-  | { kind: "provided"; key: string; label: string; content: string }
+  | { kind: "provided"; key: string; label: string; content: string; workspaceFile?: { path: string; version: string } }
   | { kind: "route"; key: string; taskId: string; question: string }
   // Outside the task's approved scope: not given; the agent is told, and the Manager chat shows it.
   | { kind: "refused"; key: string; message: string }
@@ -20,9 +21,19 @@ export const needKey = (need: ContextNeed): string => `${need.kind}:${need.task 
 
 // The files a task may read: its own deliverables, those of the tasks before it, and the files its
 // handoff refers to. Nothing else, whatever it asks for.
+export function readablePaths(plan: Plan, task: PlanTask): string[] {
+  return [...task.deliverables, ...(task.extra ?? []), ...ancestors(plan, task).flatMap((t) => t.deliverables), ...(task.handoff?.references ?? []).flatMap((r) => (r.file ? [r.file] : []))];
+}
+
+export function discoverableWorkspaceFiles(plan: Plan, task: PlanTask, existing: string[]): Set<string> {
+  const prior = new Set(ancestors(plan, task).map((ancestor) => ancestor.id));
+  const laterFiles = new Set(plan.tasks.filter((owner) => owner.id !== task.id && !prior.has(owner.id))
+    .flatMap((owner) => owner.deliverables.map((file) => file.toLowerCase())));
+  return new Set(existing.filter((file) => !laterFiles.has(file.toLowerCase())));
+}
+
 export function readableFiles(plan: Plan, task: PlanTask): Set<string> {
-  const files = [...task.deliverables, ...(task.extra ?? []), ...ancestors(plan, task).flatMap((t) => t.deliverables), ...(task.handoff?.references ?? []).flatMap((r) => (r.file ? [r.file] : []))];
-  return new Set(files.map((f) => f.toLowerCase()));
+  return new Set(readablePaths(plan, task).map((f) => f.toLowerCase()));
 }
 
 // The plan is made before research runs, so research can find that a change needs more files than the plan
@@ -46,7 +57,7 @@ export function researchedFiles(text: string, existing: string[], plan: Plan, ta
   return out;
 }
 
-export function resolveNeed(plan: Plan, task: PlanTask, need: ContextNeed, workspace: string, briefs: Map<string, ReturnBrief>, maxChars: number): Resolution {
+export function resolveNeed(plan: Plan, task: PlanTask, need: ContextNeed, workspace: string, briefs: Map<string, ReturnBrief>, maxChars: number, virtual?: VirtualResources, mayRead = true): Resolution {
   const key = needKey(need);
   const before = ancestors(plan, task);
   const isBefore = (id: string | null) => Boolean(id && before.some((t) => t.id === id));
@@ -54,6 +65,23 @@ export function resolveNeed(plan: Plan, task: PlanTask, need: ContextNeed, works
   const askTask = (named: string | null) => (isBefore(named) ? named! : task.dependsOn[0] ?? null);
 
   if (need.kind === "file") {
+    const refused = { kind: "refused" as const, key, message: "The requested workspace file is unavailable to this task." };
+    if (virtual && !mayRead) return refused;
+    const prefix = `${WORKSPACE_FILES}/`;
+    const qualified = need.ref.startsWith(prefix);
+    const range = /#L(\d{1,6})(?:-L?(\d{1,6}))?$/.exec(need.ref);
+    if (virtual && (qualified || range)) {
+      const file = safeRelativePath(need.ref.slice(qualified ? prefix.length : 0, range?.index));
+      const allowed = new Set(readablePaths(plan, task));
+      const owner = file && fileOwner(plan, file);
+      if (!file || !allowed.has(file) || (owner && owner.id !== task.id && !isBefore(owner.id))) return refused;
+      const [reference] = virtual.listResources(new Set([file]));
+      if (!reference) return refused;
+      const read = virtual.readResource(reference, allowed, maxChars, range ? { lines: [Number(range[1]), Number(range[2] ?? range[1])] } : undefined);
+      if (!read) return refused;
+      const label = `${file}${range?.[0] ?? ""}`;
+      return { kind: "provided", key, label: `the file ${label}`, content: `--- ${label} ---\n${read.content}`, workspaceFile: { path: file, version: read.version } };
+    }
     const file = safeRelativePath(need.ref);
     if (!file) return { kind: "refused", key, message: `"${need.ref}" is not a plain relative file in the project.` };
     const exists = listFiles(workspace).some((f) => f.toLowerCase() === file.toLowerCase());

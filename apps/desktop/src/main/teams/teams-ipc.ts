@@ -27,7 +27,8 @@ import { gitSpawner } from "./shared-checkout";
 import { reposFolder } from "../github/repos-folder";
 import { GithubClient } from "../github/github";
 import { JoinStore } from "./project-join";
-import { BridgeLive } from "./multiplayer/bridge-live";
+import { BridgeLive, buildMessage, toPayload, wireId } from "./multiplayer/bridge-live";
+import { SharedOrchestration } from "./multiplayer/shared-orchestration";
 
 // Electron wiring for Teams. Every request is accepted only from the app's own window. The window
 // never sends a folder path: folders are chosen in the app's folder menu (main lists them, the window sends an id), and the window
@@ -44,6 +45,7 @@ const readFile = (file: string): string | null => {
 
 export interface TeamsWiring {
   service: TeamsService;
+  orchestration: SharedOrchestration;
   // The Supabase project this app uses, or null when none is set up (or it was refused).
   backend: () => { url: string; publishableKey: string } | null;
   // Team run events from main/team, for work briefs (phase 3) and releasing reservations (phase 5).
@@ -114,6 +116,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       onChat: (projectId) => void service.refreshChat(projectId),
       onChecklist: (projectId) => void service.refreshChecklist(projectId),
       onTree: (projectId) => void service.refreshTrees(projectId),
+      onOrchestration: (projectId) => orchestration.invalidate(projectId),
       onWorkspace: (projectId) => service.workspaceChanged(projectId),
       onFriends: (presence) => service.setFriendsPresence(presence),
     });
@@ -181,6 +184,27 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     callsLeft: () => 1,
     onChange: (projectId) => sendToWindow("teams:bridge", { projectId, messages: bridgeLive.view(projectId).map((e) => ({ ...e.message, disposition: e.disposition, at: e.at })) }),
   });
+  const orchestration = new SharedOrchestration({
+    link: (id) => service.sharedLinkFor(id)?.sharedProjectId ?? null,
+    membership: (projectId) => {
+      const team = service.view().teams.find((item) => item.projects.some((project) => project.id === projectId));
+      const user = team?.members.find(({ isYou }) => isYou);
+      if (!user || user.userId !== service.currentUserId()) return null;
+      return { projectId, userId: user.userId, role: user.role,
+        tasks: team?.projects.find(({ id }) => id === projectId)?.sharedTasks ?? null };
+    },
+    rpc: (fn, args) => service.orchestrationRpc(fn, args),
+    changed: (projectId) => sendToWindow("teams:orchestration", { projectId }),
+    notice: (projectId, key, version, status) => {
+      const team = service.view().teams.find((item) => item.projects.some((project) => project.id === projectId));
+      const from = service.currentUserId();
+      if (!live?.isLive(projectId) || !from || !team) return;
+      const to = team.members.filter(({ userId }) => userId !== from).slice(0, 16).map(({ userId }) => userId);
+      if (!to.length) return;
+      const message = buildMessage({ projectId, from, to, kind: "decision", ref: key, version, title: "Shared project resource " + status });
+      void live.publish(projectId, "bridge.message", toPayload(message), wireId(message.id)).catch(() => undefined);
+    },
+  });
   const live: LiveSyncClient | null = liveUrl
     ? new LiveSyncClient({
         url: liveUrl,
@@ -189,7 +213,14 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
         onEvent: (event) => {
           if (event.kind === "live.test") return sendToWindow("teams:live", { type: "event", event });
           // Phase 8: a structured message from another member's team, checked and kept; never acted on by an AI.
-          if (event.kind === "bridge.message") return void bridgeLive.receive(event);
+          if (event.kind === "bridge.message") {
+            const accepted = bridgeLive.receive(event);
+            // The version on a revocation can equal the last announcement. The durable decision event
+            // also invalidates it. A replayed notice can only request a fresh, authorized snapshot.
+            if (event.payload.type === "decision" && typeof event.payload.ref === "string" && event.payload.ref.startsWith("vf7.") &&
+              (accepted.accepted || accepted.why === "stale")) orchestration.invalidate(event.projectId);
+            return;
+          }
           if (event.kind === "checklist.changed") {
             const itemId = typeof event.payload.itemId === "string" ? event.payload.itemId : "";
             const version = typeof event.payload.version === "number" ? event.payload.version : 0;
@@ -205,13 +236,15 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
           for (const [projectId, p] of Object.entries(state.projects)) {
             workStore.setLive(projectId, state.connection === "live" && p === "live");
             // Access ended: nothing of the project's live work stays shown.
-            if (p === "forbidden") { workStore.forget(projectId); bridgeLive.forget(projectId); }
+            if (p === "forbidden") { workStore.forget(projectId); bridgeLive.forget(projectId); orchestration.forget(projectId); }
           }
         },
         // Joined again after a connection loss: read the current checklist and briefs, and send this
         // computer's current agent status again (stable ids, so nothing is shown twice).
         onJoined: (projectId, first) => {
           workPublisher.rejoined(projectId);
+          void orchestration.refresh(projectId);
+          void service.refreshTrees(projectId);
           if (!first) {
             void service.refreshChecklist(projectId);
             void service.refreshBriefs(projectId);
@@ -222,6 +255,8 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
           void service.refreshBriefs(projectId);
           void service.refreshChat(projectId);
           void service.refreshChecklist(projectId);
+          orchestration.invalidate(projectId);
+          void service.refreshTrees(projectId);
           sendToWindow("teams:live", { type: "resync", projectId });
         },
       })
@@ -807,8 +842,10 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     void coordinator.releaseAll();
     void sharedTasks.releaseAll();
   });
+  const taskReports = new Map<string, Promise<void>>();
   return {
     service,
+    orchestration,
     backend: () => {
       const c = config();
       return c.ok ? { url: c.config.url, publishableKey: c.config.publishableKey } : null;
@@ -850,10 +887,23 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       if (event.type === "run-finished") {
         const outcome = event.status === "done" ? "done" : event.status === "stopped" ? "stopped" : "failed";
         void registry.setStatusFor(info.localProjectId, info.runId, outcome).finally(() => coordinator.onRunFinished(info.runId));
-        void sharedTasks.onRunFinished(info.runId);
+        const pending = taskReports.get(info.runId);
+        taskReports.delete(info.runId);
+        void (pending ?? Promise.resolve()).finally(() => sharedTasks.onRunFinished(info.runId));
       }
       // A task done finishes its shared-task claim at once, so teammates' tasks that need it may start.
-      if (event.type === "task") void sharedTasks.onTask(info.runId, event.taskId, event.status, { blocker: event.reason?.title ?? null });
+      if (event.type === "task" && ["working", "done", "failed", "blocked", "unverified"].includes(event.status)) {
+        const task = info.plan.tasks.find(({ id }) => id === event.taskId);
+        const areas = task ? [
+          ...task.requires?.map((capability) => "capability:" + capability) ?? [],
+          ...(task.sharedPlaybookVersion ? ["playbook:v" + task.sharedPlaybookVersion] : []),
+        ] : undefined;
+        const queued = (taskReports.get(info.runId) ?? Promise.resolve()).then(() => sharedTasks.onTask(info.runId, event.taskId, event.status, {
+          ...(event.agentName ? { agentName: event.agentName } : {}), ...(event.agentRole ? { agentRole: event.agentRole } : {}),
+          ...(areas ? { areas } : {}), blocker: event.reason?.kind ? event.reason.kind.replace(/_/g, " ") : null,
+        })).catch(() => undefined);
+        taskReports.set(info.runId, queued);
+      }
       // Live Sync phase 2: agent status and activity for teammates (never output: see team-service.ts).
       try {
         workPublisher.onRunEvent(info, event);

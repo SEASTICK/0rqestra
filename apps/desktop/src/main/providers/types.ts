@@ -1,3 +1,4 @@
+import type { SpecialistIntegration } from "../capabilities/tool-catalog";
 import type { Attachment } from "../attachments";
 // What the chat needs from a provider tool, independent of which tool it is. The first adapters
 // drive the user's own subscription tools (Claude Code, Codex, Gemini CLI); API-key adapters can be added
@@ -62,6 +63,7 @@ export interface ChatRequest {
   // Phase 4 (manager-context.ts): the team runs' structured results, for the Manager's compact project status, and
   // the task details it asked for (from the same results, no model call).
   coordination?: import("../manager-context").Coordination;
+  projectProtocol?: string;
   detail?: string;
   // Shared router injected by the trusted main process; never accepted from renderer IPC.
   router?: import("../intelligent-routing").IntelligentRouter;
@@ -199,6 +201,7 @@ export interface ChatHandle {
 
 export interface ProviderAdapter {
   readonly id: ToolId;
+  readonly specialistIntegration?: SpecialistIntegration;
   status(): Promise<ProviderStatus>;
   chat(request: ChatRequest): ChatHandle;
 }

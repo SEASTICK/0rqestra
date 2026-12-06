@@ -1,3 +1,4 @@
+import { publicMemberTree } from "./multiplayer/public-member-tree";
 import crypto from "node:crypto";
 import type { BackupInfo, HistoryEntry } from "../workspace/workspace-sync";
 import { parseView as parseSharedTaskView, sharedTasksText, type SharedTaskView } from "./shared-tasks";
@@ -341,9 +342,7 @@ const TREE_MESSAGES: Record<string, string> = {
 };
 // Only nodes and edges are shared; anything else in a tree stays on each computer.
 export function treeGraph(raw: unknown): { nodes: unknown[]; edges: unknown[] } | null {
-  const v = (raw ?? null) as { nodes?: unknown; edges?: unknown } | null;
-  if (!v || typeof v !== "object" || !Array.isArray(v.nodes) || !Array.isArray(v.edges)) return null;
-  return { nodes: v.nodes.filter((n) => n && typeof n === "object" && typeof (n as { id?: unknown }).id === "string").slice(0, 500), edges: v.edges.filter((e) => e && typeof e === "object").slice(0, 2000) };
+  return publicMemberTree(raw);
 }
 
 export function isMissingTable(error: unknown): boolean {
@@ -596,12 +595,17 @@ export class TeamsService {
   // A reservation or task register call for the coordinator (Teams phase 5, Live Sync phase 3), with the session's token.
   async reservationRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
     if (!["acquire_reservation", "renew_reservation", "expand_reservation", "release_reservation", "resume_reservation", "register_planned_work", "set_registry_status",
-      "publish_shared_tasks", "claim_shared_task", "renew_task_claim", "resume_task_claim", "finish_task_claim", "withdraw_shared_tasks", "shared_task_view"].includes(fn)) throw new Error("Unknown reservation call.");
+      "publish_shared_tasks", "claim_shared_task", "renew_task_claim", "resume_task_claim", "finish_task_claim", "withdraw_shared_tasks", "shared_task_view", "update_shared_task_state"].includes(fn)) throw new Error("Unknown reservation call.");
     try {
       return await this.call((api, token) => api.rpc(token, fn, args));
     } catch (error) {
       throw new Error(friendlyError(error), { cause: error });
     }
+  }
+
+  orchestrationRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
+    if (fn !== "shared_orchestration_view" && fn !== "write_shared_orchestration") throw new Error("Unknown orchestration call.");
+    return this.call((api, token) => api.rpc(token, fn, args));
   }
 
   // Reads the active briefs again (a brief changed, or the connection came back) and updates the

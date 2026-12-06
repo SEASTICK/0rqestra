@@ -1,3 +1,4 @@
+import type { MemoryEvidence } from "./orchestration-context";
 import { createHash } from "node:crypto";
 import { capabilitiesOf, isCapability, PRIMARY_ROLES, ROLE_CAPABILITIES, type Capability } from "./assignment";
 import { acceptanceOf } from "./checkpoint";
@@ -127,6 +128,7 @@ export interface MissionResult {
   summary: string;
   changed: string[];
   verification: VerificationItem[];
+  memory?: MemoryEvidence;
   blockers: string[];
   followUps: string[];
 }

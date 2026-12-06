@@ -1,6 +1,6 @@
 import { TOOL_DISPLAY, type ChatTurn, type ManagerSkills, type TeamMember } from "./types";
 import { isSpecialistWork } from "../manager-role";
-import { compactHistory, DETAIL_OPEN, planningTeamExtras, statusSection, teamLines, type Coordination } from "../manager-context";
+import { compactHistory, DETAIL_OPEN, managerFolderView, planningTeamExtras, type Coordination } from "../manager-context";
 
 // Phase 1 keeps the conversation in 0rqestra and sends recent turns with each message, instead of
 // relying on each tool's own session store. That works the same for every provider, survives a
@@ -97,7 +97,10 @@ export const TEAM_RULES = [
   "work does not need; the user sees the change in the chat.",
 ].join("\n");
 
+const CAPABILITY_PLAN_RULE = 'Only when the user or approved context gives the exact ID, use handoff.requiredSkills or handoff.reviewSkills for mandatory skill IDs, and handoff.tools for required /tools/ or /resources/connectors/ references. A plan cannot grant access.';
+
 export const PLAN_RULES = [
+  CAPABILITY_PLAN_RULE,
   TEAM_RULES,
   "Rules for a plan: never give a task to the Manager; 1 to 8 tasks; every file",
   "in deliverables belongs to exactly one task; use plain relative file names such as index.html or src/app.js; do not add",
@@ -259,13 +262,13 @@ const GENERAL_RULE = "This is Ask anything: answer directly. Keep code short; fo
 // The Manager's own skills (Capabilities), apart from its agents' skills: names and short descriptions,
 // so it can say what it has. Full instructions only for a skill the user invoked by name (/id).
 export const MAX_MANAGER_SKILL_CHARS = 20_000;
-export function managerSkillsSection(manager: ManagerSkills | undefined): string {
+export function managerSkillsSection(manager: ManagerSkills | undefined, metadataOnly = false): string {
   const skills = manager?.skills ?? [];
   const lines = [skills.length
     ? `Your own skills (you, the Manager; set in Capabilities, not your agents' skills):\n${skills.map((s) => `- ${s.name} (/${s.id}): ${s.description.slice(0, 160) || "no description"}`).join("\n")}`
     : "Your own skills (you, the Manager): none are on in Capabilities."];
   if (skills.length) {
-    lines.push("This list is what you know about them; the full instructions load when the user invokes one as /id. A skill does not give you tools or access, and does not mean its command-line tool is installed.");
+    lines.push(metadataOnly ? "Use these skill references when planning. Specialists load the instructions for their assigned work." : "This list is what you know about them; the full instructions load when the user invokes one as /id. A skill does not give you tools or access, and does not mean its command-line tool is installed.");
   }
   if (manager?.instructions?.trim()) {
     lines.push(`Your standing instructions${manager.name ? ` as ${manager.name}` : ""} (from your saved Manager profile; follow them in every reply unless the user asks otherwise, and they never change what you or your agents may access):
@@ -312,6 +315,7 @@ export const COMPACT_PLAN_FORMAT = [
   "</orqestra-plan>",
 ].join("\n");
 export const COMPACT_PLAN_RULES = [
+  CAPABILITY_PLAN_RULE,
   "Plan rules: 1 to 8 tasks, never one for the Manager. Each task has a role and \"requires\" (one of",
   "code, research, review, security-review, test, database or debug; split work that needs several), a goal of one or two sentences (what, not how),",
   "deliverables (plain relative file names, each file in one task; a report goes to notes/<task id>.md), dependsOn only when it",
@@ -340,17 +344,18 @@ const STRICT_PLAN = [
   "The user reads the plan and starts it; nothing runs before that.",
 ].join("\n");
 
-export interface ManagerExtra { coordination?: Coordination; detail?: string }
+export interface ManagerExtra { coordination?: Coordination; detail?: string; projectProtocol?: string }
 export interface PromptPart { name: "system" | "agents" | "skills" | "memory" | "history" | "status" | "results" | "user"; text: string }
 
 // The strict Manager's prompt as named parts (also used to measure each part, phase 4).
 export function managerPromptParts(history: ChatTurn[], text: string, team: TeamMember[], teamNow: string | null | undefined, mode: "auto" | "plan", memory: string[], manager: ManagerSkills | undefined, extra: ManagerExtra = {}): PromptPart[] {
-  const status = statusSection(extra.coordination);
+  const folders = managerFolderView(team, extra.coordination);
+  const status = folders["/tasks"];
   const plan = mode === "plan" || wantsTeamWork(text, history) || isSpecialistWork(text);
   const planner = hasWorkingPlanner(team);
   const system = [STRICT_CORE, STRICT_QUESTIONS, plan ? (planner ? HANDOFF : STRICT_PLAN) : STRICT_LIGHT, ...(!plan && status && !extra.detail ? [STRICT_DETAIL] : [])].join("\n\n");
   const extras = plan ? planningTeamExtras(team) : null;
-  const ownSkills = manager && (manager.skills.length || manager.instructions || manager.invoked?.length || manager.name) ? managerSkillsSection(manager) : null;
+  const ownSkills = manager && (manager.skills.length || manager.instructions || manager.invoked?.length || manager.name) ? managerSkillsSection({ ...manager, invoked: [], skills: manager.skills.slice(0, 6).map((skill) => ({ ...skill, description: "" })) }, true) : null;
   const { recent, earlier } = compactHistory(history, Boolean(status));
   const conversation = [
     ...(earlier.length ? [`Earlier requests from the user:\n${earlier.map((e) => `- ${e}`).join("\n")}`] : []),
@@ -358,7 +363,7 @@ export function managerPromptParts(history: ChatTurn[], text: string, team: Team
   ].join("\n\n");
   const parts: PromptPart[] = [
     { name: "system", text: system },
-    { name: "agents", text: [teamLines(team), extras].filter(Boolean).join("\n") },
+    { name: "agents", text: [folders["/orchestration/index"], extras, extra.projectProtocol].filter(Boolean).join("\n") },
     ...(ownSkills ? [{ name: "skills" as const, text: ownSkills }] : []),
     { name: "memory", text: memorySection(memory) },
     ...(conversation ? [{ name: "history" as const, text: conversation }] : []),

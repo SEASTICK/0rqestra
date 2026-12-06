@@ -1,3 +1,5 @@
+import { memoryRef } from "../team/orchestration-context";
+import type { MissionResult } from "../team/mission";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -127,6 +129,11 @@ export class ChangeLedger {
   result(projectId: string, runId: string, taskId: string, result: unknown): void {
     const data = this.load(projectId);
     const r = this.run(data, runId);
+    const previous = r.results?.[taskId] as MissionResult | undefined;
+    const incoming = result as MissionResult;
+    if (previous?.memory?.revoked && incoming?.memory && previous.version === incoming.version) {
+      result = { ...incoming, memory: { ...incoming.memory, revoked: true } };
+    }
     r.results = { ...(r.results ?? {}), [taskId]: result };
     this.save(projectId, data);
   }
@@ -135,6 +142,23 @@ export class ChangeLedger {
     const data = this.load(projectId);
     this.run(data, runId).finished = status;
     this.save(projectId, data);
+  }
+
+  missionMemory(projectId: string): MissionResult[] {
+    return Object.values(this.load(projectId).runs).reverse().filter((run) => {
+      const state = (run.results?.integration as { state?: unknown } | undefined)?.state;
+      return Boolean(run.finished) && state !== "failed" && state !== "blocked";
+    })
+      .flatMap((run) => Object.values(run.results ?? {}) as MissionResult[])
+      .filter((result) => result?.memory?.projectId === projectId);
+  }
+
+  revokeMemory(projectId: string, ref: string): boolean {
+    const result = this.missionMemory(projectId).find((item) => memoryRef(item) === ref);
+    if (!result?.memory || result.memory.revoked) return false;
+    result.memory.revoked = true;
+    this.save(projectId, this.load(projectId));
+    return true;
   }
 
   runRecord(projectId: string, runId: string): RunRecord {

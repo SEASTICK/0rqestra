@@ -1146,3 +1146,17 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .node-model .node-logo{margin-right:5px}
 .node-now-on{display:inline-flex;align-items:center}
 .addai-card header .ai-logo{margin-top:2px}
+
+.form-fields .orchestration-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.form-fields .orchestration-toggle input[type="checkbox"] {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ancestors, safeRelativePath, type Plan, type PlanTask } from "./plan";
 import { splitAnswer } from "./return-brief";
+import { DEFAULT_PLAYBOOK, parsePlaybook, type DecisionCategory, type ManagerPlaybook } from "./orchestration-context";
 
 // Structured agent communication, completed (Lightweight Manager, phase 6). Plain code, no model call:
 //
@@ -42,6 +43,8 @@ export interface UserQuestion {
   answer?: string;
   at: string;
   answeredAt?: string;
+  visibility?: "project";
+  category?: DecisionCategory;
   // The input files the question was about, with their versions when it was answered: a later change makes the
   // decision stale, so it is asked again instead of reused.
   basis: Record<string, string | null>;
@@ -77,6 +80,7 @@ export function routeQuestion(question: string, options: string[]): "simple" | "
 // Survives a restart, so a pending question and its answer are never lost. Nothing here is shared between projects.
 export class ProjectDecisions {
   private readonly cache = new Map<string, UserQuestion[]>();
+  private readonly playbooks = new Map<string, ManagerPlaybook>();
   constructor(private readonly dir: string | null) {}
 
   private file(projectId: string): string | null {
@@ -88,7 +92,15 @@ export class ProjectDecisions {
     if (cached) return cached;
     const f = this.file(projectId);
     let list: UserQuestion[] = [];
-    try { if (f && fs.existsSync(f)) list = (JSON.parse(fs.readFileSync(f, "utf8")) as UserQuestion[]).filter((q) => q && q.projectId === projectId && typeof q.key === "string"); } catch { list = []; }
+    try {
+      if (f && fs.existsSync(f)) {
+        const disk = JSON.parse(fs.readFileSync(f, "utf8")) as UserQuestion[] | { questions: UserQuestion[]; playbook?: ManagerPlaybook };
+        list = (Array.isArray(disk) ? disk : disk.questions).filter((q) => q && q.projectId === projectId && typeof q.key === "string");
+        if (!Array.isArray(disk) && disk.playbook && Number.isSafeInteger(disk.playbook.version) && disk.playbook.version >= 1) {
+          this.playbooks.set(projectId, { version: disk.playbook.version, rules: parsePlaybook(disk.playbook.rules) });
+        }
+      }
+    } catch { /* Older or unreadable files fall back to local defaults. */ }
     this.cache.set(projectId, list);
     return list;
   }
@@ -97,7 +109,34 @@ export class ProjectDecisions {
     this.cache.set(projectId, kept);
     const f = this.file(projectId);
     if (!f) return;
-    try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(`${f}.tmp`, JSON.stringify(kept)); fs.renameSync(`${f}.tmp`, f); } catch { /* kept in memory for this session */ }
+    try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(`${f}.tmp`, JSON.stringify(this.playbooks.has(projectId) ? { questions: kept, playbook: this.playbooks.get(projectId) } : kept)); fs.renameSync(`${f}.tmp`, f); } catch { /* kept in memory for this session */ }
+  }
+
+  playbook(projectId: string): ManagerPlaybook {
+    this.load(projectId);
+    return this.playbooks.get(projectId) ?? DEFAULT_PLAYBOOK;
+  }
+
+  updatePlaybook(projectId: string, version: unknown, rules: unknown): ManagerPlaybook {
+    const current = this.playbook(projectId);
+    if (version !== current.version) throw new Error("The project playbook changed. Reload it before saving.");
+    const next = { version: current.version + 1, rules: parsePlaybook(rules) };
+    this.playbooks.set(projectId, next);
+    this.save(projectId, this.load(projectId));
+    return next;
+  }
+
+  share(projectId: string, key: string, shared: boolean, category: DecisionCategory = "decision"): UserQuestion | null {
+    const q = this.get(projectId, key);
+    if (q?.status !== "answered") return null;
+    if ((q.visibility === "project") === shared && (!shared || q.category === category)) return q;
+    if (shared) {
+      q.visibility = "project";
+      q.category = category;
+    } else delete q.visibility;
+    q.revision = (q.revision ?? 0) + 1;
+    this.save(projectId, this.load(projectId));
+    return q;
   }
 
   all(projectId: string): UserQuestion[] { return [...this.load(projectId)]; }
@@ -166,8 +205,8 @@ export class ProjectDecisions {
 
   // An earlier answer that still holds: the same question, answered, and none of the files it was about changed since.
   valid(projectId: string, key: string, versions: (paths: string[]) => Map<string, string | null>): UserQuestion | null {
-    const q = this.load(projectId).filter((x) => x.key === key && x.status === "answered").at(-1);
-    if (!q) return null;
+    const q = this.get(projectId, key);
+    if (q?.status !== "answered") return null;
     const files = Object.keys(q.basis);
     if (!files.length) return q;
     const now = versions(files);

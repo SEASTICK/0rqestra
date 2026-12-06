@@ -1,3 +1,4 @@
+import { relativeParts, resolveForRead } from "../access/paths";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -17,6 +18,7 @@ export interface SkillRecord {
   source: string;
   files: number;
   importedAt: string;
+  version?: string;
 }
 
 export interface SkillPreview {
@@ -68,6 +70,7 @@ export function skillIdFor(name: string): string {
 
 export class SkillStore {
   private staged = new Map<string, Staged>();
+  private loaded = new Map<string, { stamp: string; instructions: string }>();
 
   constructor(private readonly dir: string, private readonly now: () => number = Date.now) {}
 
@@ -96,11 +99,69 @@ export class SkillStore {
     const record = this.list().find((s) => s.id === id);
     if (!record) return null;
     try {
-      const markdown = fs.readFileSync(path.join(this.skillsDir, id, "SKILL.md"), "utf8");
-      return { record, instructions: parseSkill(markdown, record.name).body };
+      const file = this.resourcePath(id, "SKILL.md");
+      if (!file) return null;
+      const stat = fs.lstatSync(file, { bigint: true });
+      if (stat.size > BigInt(MAX_SKILL_MD)) return null;
+      const stamp = [record.version ?? record.importedAt, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+      const cached = this.loaded.get(id);
+      if (cached?.stamp === stamp) return { record, instructions: cached.instructions };
+      const instructions = parseSkill(fs.readFileSync(file, "utf8"), record.name).body;
+      this.loaded.delete(id);
+      this.loaded.set(id, { stamp, instructions });
+      if (this.loaded.size > 24) this.loaded.delete(this.loaded.keys().next().value!);
+      return { record, instructions };
     } catch {
       return null;
     }
+  }
+
+  hasInstructions(id: string): boolean {
+    return SKILL_ID.test(id) && this.resourcePath(id, "SKILL.md") !== null;
+  }
+
+  resources(id: string): string[] {
+    if (!SKILL_ID.test(id) || !this.list().some((skill) => skill.id === id)) return [];
+    const root = path.join(this.skillsDir, id);
+    const files: string[] = [];
+    const walk = (directory: string, prefix: string, depth: number) => {
+      if (depth > 4 || files.length >= MAX_FILES) return;
+      for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+        if (files.length >= MAX_FILES || entry.isSymbolicLink() || !SEGMENT.test(entry.name)) continue;
+        const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) walk(path.join(directory, entry.name), rel, depth + 1);
+        else if (rel !== "SKILL.md" && /\.(?:md|txt|json|ya?ml|csv)$/i.test(rel)) files.push(rel);
+      }
+    };
+    try {
+      if (!this.resourcePath(id, "SKILL.md")) return [];
+      walk(root, "", 0);
+      return files;
+    } catch { return []; }
+  }
+
+  resource(id: string, relative: string): string | null {
+    if (relative === "SKILL.md" || !this.resources(id).includes(relative)) return null;
+    const file = this.resourcePath(id, relative);
+    try {
+      return file && fs.statSync(file).size <= MAX_SKILL_MD ? fs.readFileSync(file, "utf8").slice(0, 12_000) : null;
+    } catch { return null; }
+  }
+
+  private resourcePath(id: string, ref: string): string | null {
+    const parts = relativeParts(ref);
+    if (!parts?.length || parts.some((part) => !SEGMENT.test(part))) return null;
+    try {
+      const skills = path.join(fs.realpathSync.native(this.dir), "skills");
+      const root = path.join(skills, id);
+      if (fs.lstatSync(skills).isSymbolicLink() || fs.lstatSync(root).isSymbolicLink()) return null;
+      let file = root;
+      for (const part of parts) {
+        file = path.join(file, part);
+        if (fs.lstatSync(file).isSymbolicLink()) return null;
+      }
+      return fs.lstatSync(file).isFile() && resolveForRead(root, ref) === file ? file : null;
+    } catch { return null; }
   }
 
   // ---- Importing: stage (preview), then install (copy) -------------------------------------
@@ -174,7 +235,11 @@ export class SkillStore {
     }
     fs.rmSync(target, { recursive: true, force: true });
     fs.renameSync(tmp, target);
-    const record: SkillRecord = { id, name: s.name, description: s.description, source: s.source, files: s.files.length, importedAt: new Date(this.now()).toISOString() };
+    const hash = crypto.createHash("sha256");
+    for (const file of s.files) hash.update(file.rel).update("\0").update(file.data).update("\0");
+    this.loaded.delete(id);
+    const record: SkillRecord = { id, name: s.name, description: s.description, source: s.source,
+      files: s.files.length, importedAt: new Date(this.now()).toISOString(), version: hash.digest("hex") };
     this.writeJson("skills.json", [...all.filter((r) => r.id !== id), record]);
     this.staged.delete(selectionId as string);
     return record;
@@ -257,6 +322,7 @@ export class SkillStore {
   // for it. Unknown ids are dropped.
   allowedFor(agentKey: string | undefined, projectSkills: string[] = []): SkillRecord[] {
     const ids = new Set([...(agentKey ? this.installedOn(agentKey) : []), ...projectSkills]);
+    if (agentKey) for (const id of this.disabledOn(agentKey)) ids.delete(id);
     return this.list().filter((s) => ids.has(s.id));
   }
 }

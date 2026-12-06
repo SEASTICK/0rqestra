@@ -1,3 +1,5 @@
+import { splitSharedScope } from "../teams/shared-tasks";
+import type { SharedOrchestration } from "../teams/multiplayer/shared-orchestration";
 import fs from "node:fs";
 import path from "node:path";
 import { app, dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
@@ -37,6 +39,8 @@ export function registerTeamIpc(
   // Stop pressed while a start still waits for coordination (Live Sync phase 3).
   cancelGate?: (runId: string) => void,
   router?: IntelligentRouter,
+  projectDecisions?: ProjectDecisions,
+  orchestration?: SharedOrchestration,
 ): void {
   const base = () => app.getPath("userData");
   const cwd = () => {
@@ -45,7 +49,7 @@ export function registerTeamIpc(
     return dir;
   };
   // Team runs and direct requests write to the project's staging folder (workspace/resolver.ts, "team-run").
-  const service = new TeamService(adapters, (projectId) => workspaceDir(base(), projectId, "team-run"), cwd, observe, teamNow, new CheckpointStore(path.join(base(), "team-checkpoints")), new ProjectDecisions(path.join(base(), "team-decisions")), router);
+  const service = new TeamService(adapters, (projectId) => workspaceDir(base(), projectId, "team-run"), cwd, observe, teamNow, new CheckpointStore(path.join(base(), "team-checkpoints")), projectDecisions ?? new ProjectDecisions(path.join(base(), "team-decisions")), router, orchestration);
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
   };
@@ -59,7 +63,22 @@ export function registerTeamIpc(
       const window = getWindow();
       if (window && !window.isDestroyed() && window.webContents === sender && !sender.isDestroyed()) sender.send("team:event", { runId: prepared.runId, event: { type: "coordination", state: notice.state, message: notice.message } });
     };
-    const decision = gate ? await gate({ runId: prepared.runId, localProjectId: prepared.projectId, plan: prepared.plan }, notify) : { kind: "solo" as const };
+    let decision = gate ? await gate({ runId: prepared.runId, localProjectId: prepared.projectId, plan: prepared.plan }, notify) : { kind: "solo" as const };
+    if (gate && decision.kind === "conflict" && prepared.plan.tasks.length > 1) {
+      const view = orchestration?.view(prepared.projectId)?.tasks ?? null;
+      const { waiting, scope } = splitSharedScope(prepared.plan, decision.conflicts ?? [], view);
+      if (waiting.size && scope.tasks.length) {
+        const independent = await gate({ runId: prepared.runId, localProjectId: prepared.projectId, plan: scope }, notify);
+        if (independent.kind === "granted") {
+          const allowed = new Set(scope.tasks.map(({ id }) => id));
+          prepared.plan.tasks = prepared.plan.tasks.map((task) => allowed.has(task.id) ? task : {
+            ...task, coordinationDeferred: waiting.get(task.id) ?? "Waiting for work on a blocked dependency.",
+          });
+          decision = independent;
+          notify({ state: "confirmed", message: "Independent tasks can start. Conflicting and dependent tasks remain blocked." });
+        } else decision = independent.kind === "solo" ? decision : independent;
+      }
+    }
     if (decision.kind !== "solo" && decision.kind !== "granted") return { ok: false, reason: decision.kind, message: decision.message, ...(decision.kind === "conflict" && decision.conflicts ? { conflicts: decision.conflicts } : {}) };
     try {
       const runId = service.launch(prepared, (id, teamEvent) => {
@@ -74,6 +93,11 @@ export function registerTeamIpc(
   };
   ipcMain.handle("team:start", async (event, payload: unknown) => {
     guard(event);
+    const localId = (payload as { projectId?: unknown } | null)?.projectId;
+    if (typeof localId === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(localId)) {
+      const context = await orchestration?.load(localId);
+      if (context?.status === "offline") throw new Error("Refresh the shared project before starting a new team run.");
+    }
     return launch(event.sender, service.prepare(payload));
   });
   // A request the user gives one agent directly, from its panel in the tree.
@@ -116,6 +140,18 @@ export function registerTeamIpc(
   ipcMain.handle("team:questions", (event, projectId: unknown) => {
     guard(event);
     return service.questions(projectId);
+  });
+  ipcMain.handle("team:orchestration-snapshot", (event, projectId: unknown) => {
+    guard(event);
+    return service.projectOrchestration(projectId, false);
+  });
+  ipcMain.handle("team:project-orchestration", (event, projectId: unknown) => {
+    guard(event);
+    return service.projectOrchestration(projectId);
+  });
+  ipcMain.handle("team:change-orchestration", (event, payload: unknown) => {
+    guard(event);
+    return service.changeOrchestration(payload);
   });
   ipcMain.handle("team:decisions", (event, projectId: unknown) => {
     guard(event);

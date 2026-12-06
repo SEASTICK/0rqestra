@@ -1,3 +1,4 @@
+import { splitSharedScope } from "./shared-tasks";
 // Universal Workspace phase 5 without a database: keys, claim order, the Manager's compact view, and the
 // claim lease (renew, resume after a lost connection, lost for good) against a scripted server.
 // The same flows against a real PostgreSQL: shared-tasks.pg.test.ts.
@@ -129,4 +130,16 @@ describe("claim lease", () => {
     const down = new SharedTaskCoordinator({ rpc: async () => { throw new Error("fetch failed"); }, linkFor: () => ({ sharedProjectId: "p", userId: "u" }), setTimer: () => null, clearTimer: () => {} });
     expect(await down.claimRun({ runId: "r", localProjectId: "l", plan })).toMatchObject({ kind: "unavailable", message: expect.stringMatching(/not started/) });
   });
+});
+
+it("keeps independent work in the existing reservation path when a teammate overlaps", () => {
+  const plan = { goal: "two areas", products: [], tasks: [
+    { id: "api", role: "Builder", title: "API", goal: "API", deliverables: ["src/api.ts"], dependsOn: [] },
+    { id: "consumer", role: "Builder", title: "Consumer", goal: "Consumer", deliverables: ["src/consumer.ts"], dependsOn: ["api"] },
+    { id: "docs", role: "Researcher", title: "Docs", goal: "Docs", deliverables: ["notes/ui.md"], dependsOn: [] },
+  ] };
+  const split = splitSharedScope(plan, [{ name: "Other", task: "Their API", branch: null,
+    overlaps: [{ yours: "src/api.ts", theirs: "src/" }] }], null);
+  expect([...split.waiting.keys()]).toEqual(["api"]);
+  expect(split.scope.tasks.map(({ id }) => id)).toEqual(["docs"]);
 });

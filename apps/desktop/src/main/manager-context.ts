@@ -163,6 +163,12 @@ export function planningTeamExtras(team: TeamMember[]): string | null {
   return lines.length ? lines.join("\n") : null;
 }
 
+// The Manager has a coordination view of these folders. Specialist resource and tool reads
+// remain in the runner, so neither the workspace index nor raw evidence enters this view.
+export function managerFolderView(team: TeamMember[], coordination: Coordination | undefined) {
+  return { "/orchestration/index": teamLines(team), "/tasks": statusSection(coordination) };
+}
+
 // ---- The conversation, bounded ---------------------------------------------------------------------------
 
 export const RECENT_TURNS = 6;
