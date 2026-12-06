@@ -3,7 +3,7 @@
 // root. The tool honours that test root only when it does not run as root, so when these tests run as root
 // (a container), the tool is started as "nobody". Linux only (bash, flock, GNU tar), so CI's macOS and
 // Windows runs skip it; the live-server workflow runs it on Ubuntu.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -406,5 +406,64 @@ describe.skipIf(!linuxOnly || sh("bash", ["-c", "command -v visudo"]).status !==
       const tool = "/usr/local/sbin/orqestra-live-deploy";
       expect(rules).toContain(`orqdeploy-${env} ALL=(root) NOPASSWD: ${tool} deploy ${env} *, ${tool} rollback ${env}, ${tool} status ${env}`);
     }
+  });
+});
+
+// caddy-validate.sh: setup-environments.sh validates the Caddyfile with caddy.service's environment, because the
+// main site's address is {$LIVE_HOST} from that environment and a root shell does not have it. The stand-in caddy
+// fails like Caddy 2.6.2 does when LIVE_HOST is missing, and shows that the environment comes from the process.
+describe.skipIf(!linuxOnly)("caddy validation with the service environment", () => {
+  const fakeCaddy = `#!/bin/bash
+echo '{"level":"info","msg":"using provided configuration"}' >&2
+[ -n "\${LIVE_HOST:-}" ] || { echo "Error: adapting config using caddyfile: $3:5: unrecognized global option: reverse_proxy" >&2; exit 1; }
+grep -q bogus "$3" && { echo "Error: unrecognized directive: bogus" >&2; exit 1; }
+exit 0
+`;
+  let dir: string;
+  let service: ReturnType<typeof spawn>;
+  const run = (pid: string, extraEnv: Record<string, string> = {}) =>
+    spawnSync("bash", [join(DEPLOY, "caddy-validate.sh"), join(dir, "Caddyfile")], {
+      encoding: "utf8",
+      env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, CADDY_PID: pid, ...extraEnv },
+    });
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "caddy-validate-"));
+    mkdirSync(join(dir, "bin"));
+    writeFileSync(join(dir, "bin", "caddy"), fakeCaddy);
+    chmodSync(join(dir, "bin", "caddy"), 0o755);
+    writeFileSync(join(dir, "Caddyfile"), "{$LIVE_HOST} {\n\treverse_proxy 127.0.0.1:8787\n}\n");
+    service = spawn("sleep", ["60"], { env: { PATH: process.env.PATH, LIVE_HOST: "live.example" }, stdio: "ignore" });
+    await new Promise((r) => setTimeout(r, 100));
+  });
+  afterEach(() => {
+    service.kill();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("passes with the running service's environment", () => {
+    const r = run(String(service.pid));
+    expect(r.stderr).toBe("");
+    expect(r.status).toBe(0);
+  });
+
+  it("uses only the service's environment, not the calling shell's", () => {
+    const r = run(String(service.pid), { LIVE_HOST: "" });
+    expect(r.status).toBe(0);
+  });
+
+  it("fails without the service and shows Caddy's error, not its info lines", () => {
+    const r = run("0");
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("caddy is not running");
+    expect(r.stderr).toContain("unrecognized global option: reverse_proxy");
+    expect(r.stderr).not.toContain('"level":"info"');
+  });
+
+  it("still fails on a real error in the configuration", () => {
+    writeFileSync(join(dir, "Caddyfile"), "{$LIVE_HOST} {\n\tbogus\n}\n");
+    const r = run(String(service.pid));
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("unrecognized directive: bogus");
   });
 });
