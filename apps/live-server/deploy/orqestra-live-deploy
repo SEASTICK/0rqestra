@@ -1,0 +1,281 @@
+#!/bin/bash
+# Trusted deploy tool for the Live Event Server on the droplet. Installed as root from a reviewed copy
+# of main (setup-environments.sh puts it in /usr/local/sbin/orqestra-live-deploy, mode 755, owned by
+# root). The CI deploy users may run it only through sudo, and only for their own environment.
+#
+#   orqestra-live-deploy deploy   <dev|commercial> gh-<commit>   < bundle.tar.gz
+#   orqestra-live-deploy rollback <dev|commercial>
+#   orqestra-live-deploy status   <dev|commercial>
+#
+# What a deploy key can and cannot do through this tool:
+# - It sends a source bundle (bytes on stdin). Nothing in the bundle is executed on the host: no
+#   script from it runs, its Dockerfile is ignored, and the image is built with the trusted
+#   Dockerfile in /usr/local/share/orqestra-live. The bundle only decides what the container runs,
+#   and the container runs as an unprivileged user, read-only, without capabilities, on 127.0.0.1.
+# - It cannot choose paths, ports, image names, env files or the Supabase project: those come from
+#   the fixed table below, keyed by the environment, which the SSH forced command and sudoers pin.
+# - The bundle is checked before anything is unpacked: size limits, only regular files and folders,
+#   only known paths, no "..", no absolute names, no links.
+# - Every deploy is start-tested on a separate port first, and the running service is switched only
+#   when the new image answers /healthz with the right environment. If the switched service does not
+#   come up, the previous image is restored automatically.
+#
+# Testing: when the tool does NOT run as root, ORQ_LIVE_TEST_ROOT prefixes every path and the PATH
+# is kept, so the tests can use a sandbox with stand-ins for docker, systemctl and curl. As root both
+# are ignored and PATH is fixed.
+set -euo pipefail
+umask 022
+
+if [ "$(id -u)" = 0 ]; then
+  ROOT=""
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  export PATH
+  AS_ROOT=1
+else
+  ROOT="${ORQ_LIVE_TEST_ROOT:-}"
+  [ -n "$ROOT" ] || { echo "orqestra-live-deploy: run as root (through sudo)" >&2; exit 2; }
+  AS_ROOT=""
+fi
+
+MAX_BUNDLE_BYTES=$((20 * 1024 * 1024))     # compressed, as sent
+MAX_UNPACKED_BYTES=$((60 * 1024 * 1024))   # after gunzip
+MAX_ENTRIES=2000
+KEEP=3                                     # bundles and images kept per environment
+
+die() { echo "refused: $*" >&2; exit 2; }
+fail() { echo "failed: $*" >&2; exit 1; }
+say() { echo "[$ENVIRONMENT] $*"; }
+
+usage() { die "usage: orqestra-live-deploy deploy <dev|commercial> gh-<commit> | rollback <env> | status <env>"; }
+
+ACTION="${1:-}"
+ENVIRONMENT="${2:-}"
+case "$ACTION" in
+  deploy) [ "$#" -eq 3 ] || usage; TAG="$3" ;;
+  rollback|status) [ "$#" -eq 2 ] || usage; TAG="" ;;
+  *) usage ;;
+esac
+
+# The fixed table. Dev is Edwin's original setup and keeps its names and ports.
+case "$ENVIRONMENT" in
+  dev)
+    SERVICE=orqestra-live; REPO=orqestra-live; CONF="$ROOT/etc/orqestra-live"
+    PORT=8787; CHECK_PORT=8788; PROJECT_REF=wlwspolislzdkdqukdfd ;;
+  commercial)
+    SERVICE=orqestra-live-commercial; REPO=orqestra-live-commercial; CONF="$ROOT/etc/orqestra-live-commercial"
+    PORT=8789; CHECK_PORT=8790; PROJECT_REF=pcvfhmoedimxzpvsybkh ;;
+  *) usage ;;
+esac
+CHECK_NAME="$SERVICE-check"
+STATE="$ROOT/var/lib/orqestra-live/$ENVIRONMENT"
+TRUSTED="$ROOT/usr/local/share/orqestra-live"
+
+if [ -n "$TAG" ]; then
+  [[ "$TAG" =~ ^gh-[0-9a-f]{7,40}$ ]] || die "the tag must be gh-<commit>"
+fi
+
+# One action at a time per environment; dev and commercial do not wait for each other.
+mkdir -p "$ROOT/run/lock"
+exec 9>"$ROOT/run/lock/orqestra-live-$ENVIRONMENT.lock"
+flock -w 600 9 || fail "another deploy of $ENVIRONMENT is still running"
+
+health() { # health <port>: prints the body when the server answers for this environment
+  local body
+  body="$(curl -fsS --max-time 3 "http://127.0.0.1:$1/healthz" 2>/dev/null)" || return 1
+  if [[ "$body" != *"\"environment\":\"$ENVIRONMENT\""* ]]; then
+    # Images from before the environment field (Edwin's first dev images) are dev servers.
+    [ "$ENVIRONMENT" = dev ] && [[ "$body" == *'"ok":true'* && "$body" != *'"environment"'* ]] || return 1
+  fi
+  printf '%s\n' "$body"
+}
+
+wait_health() { # wait_health <port> <tries>
+  local i
+  for ((i = 0; i < $2; i++)); do
+    health "$1" >/dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
+
+current_image() { sed -n 's/^IMAGE=//p' "$CONF/image" 2>/dev/null | head -n 1; }
+previous_image() { sed -n 's/^IMAGE=//p' "$CONF/image.previous" 2>/dev/null | head -n 1; }
+
+valid_image() { [[ "$1" =~ ^$REPO:[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]]; }
+
+# The env file is written by an administrator, never by a deploy. It must point at this environment's
+# own Supabase project, so a dev server can never be started against the commercial project or back.
+check_env_file() {
+  local file="$CONF/env" url live
+  [ -f "$file" ] && [ ! -L "$file" ] || fail "$file is missing (run setup-environments.sh)"
+  if [ -n "$AS_ROOT" ]; then
+    [ "$(stat -c '%u %a' "$file")" = "0 600" ] || fail "$file must be owned by root with mode 600"
+  fi
+  url="$(sed -n 's/^SUPABASE_URL=//p' "$file" | tail -n 1)"
+  live="$(sed -n 's/^LIVE_ENVIRONMENT=//p' "$file" | tail -n 1)"
+  [ "${url%/}" = "https://$PROJECT_REF.supabase.co" ] || fail "SUPABASE_URL in $file is not the $ENVIRONMENT project"
+  if [ "$ENVIRONMENT" = dev ]; then
+    [ -z "$live" ] || [ "$live" = dev ] || fail "LIVE_ENVIRONMENT in $file must be dev"
+  else
+    [ "$live" = "$ENVIRONMENT" ] || fail "LIVE_ENVIRONMENT in $file must be $ENVIRONMENT"
+  fi
+  if grep -Eq '^[A-Z_]*(SECRET|SERVICE_ROLE)[A-Z_]*=|sb_secret_' "$file"; then
+    fail "$file holds a secret key; the server needs only the publishable key"
+  fi
+}
+
+switch_to() { # switch_to <image>: makes <image> the running one and keeps the old one as previous
+  local old
+  old="$(current_image)"
+  [ -n "$old" ] && [ "$old" != "$1" ] && printf 'IMAGE=%s\n' "$old" > "$CONF/image.previous"
+  printf 'IMAGE=%s\n' "$1" > "$CONF/image.next"
+  mv -f "$CONF/image.next" "$CONF/image"
+  systemctl enable "$SERVICE" >/dev/null 2>&1 || true
+  systemctl restart "$SERVICE"
+}
+
+status() {
+  say "service $SERVICE on 127.0.0.1:$PORT"
+  say "image    $(current_image || true)"
+  say "previous $(previous_image || true)"
+  if body="$(health "$PORT")"; then say "health   $body"; else say "health   not answering for $ENVIRONMENT"; return 1; fi
+}
+
+rollback() {
+  local prev cur
+  prev="$(previous_image)"
+  cur="$(current_image)"
+  [ -n "$prev" ] || fail "no previous image for $ENVIRONMENT"
+  valid_image "$prev" || fail "image.previous does not name a $REPO image"
+  check_env_file
+  printf 'IMAGE=%s\n' "$prev" > "$CONF/image.next"
+  mv -f "$CONF/image.next" "$CONF/image"
+  # Swap, so a second rollback goes forward again.
+  [ -n "$cur" ] && printf 'IMAGE=%s\n' "$cur" > "$CONF/image.previous"
+  systemctl restart "$SERVICE"
+  wait_health "$PORT" 20 || fail "$SERVICE did not answer after the rollback to $prev"
+  say "rolled back to $prev"
+}
+
+# Only these paths may be in a bundle (see bundle.sh). Everything else is refused.
+allowed_path() {
+  case "$1" in
+    package.json|package-lock.json|tsconfig.base.json) return 0 ;;
+    apps/|apps/live-server/) return 0 ;;
+    apps/live-server/package.json|apps/live-server/tsconfig.json|apps/live-server/tsconfig.build.json) return 0 ;;
+    apps/live-server/Dockerfile|apps/live-server/Dockerfile.dockerignore) return 0 ;;
+    apps/live-server/src/*|apps/live-server/deploy/*) return 0 ;;
+  esac
+  return 1
+}
+
+check_listing() { # check_listing <tar file>: names and types only, before anything is unpacked
+  local names types count name
+  names="$(tar --quoting-style=escape -tf "$1")" || fail "the bundle is not a tar archive"
+  count="$(printf '%s\n' "$names" | wc -l)"
+  [ "$count" -le "$MAX_ENTRIES" ] || die "the bundle has more than $MAX_ENTRIES entries"
+  while IFS= read -r name; do
+    [[ "$name" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] || die "unexpected name in the bundle: $name"
+    [[ "/$name/" != *"/../"* && "/$name/" != *"/./"* ]] || die "relative path in the bundle: $name"
+    allowed_path "$name" || die "path not allowed in the bundle: $name"
+  done <<< "$names"
+  # Type letter per entry: '-' regular file, 'd' folder. Links, devices and fifos are refused.
+  types="$(tar --quoting-style=escape -tvf "$1" | cut -c1 | sort -u | tr -d '\n')"
+  [[ "$types" =~ ^[-d]+$ ]] || die "the bundle may only hold regular files and folders"
+}
+
+deploy() {
+  local image="$REPO:$TAG" work bundle unpacked size src
+  check_env_file
+  [ -f "$TRUSTED/Dockerfile" ] || fail "$TRUSTED/Dockerfile is missing (run setup-environments.sh)"
+  mkdir -p "$STATE/builds"
+  chmod 700 "$STATE"
+  work="$(mktemp -d "$STATE/builds/$TAG.XXXXXX")"
+  bundle="$work/bundle.tar.gz"
+  unpacked="$work/bundle.tar"
+
+  # Read at most MAX_BUNDLE_BYTES + 1 so an oversized upload is noticed instead of cut short.
+  head -c "$((MAX_BUNDLE_BYTES + 1))" > "$bundle"
+  size="$(stat -c %s "$bundle")"
+  [ "$size" -gt 0 ] || die "empty bundle"
+  [ "$size" -le "$MAX_BUNDLE_BYTES" ] || die "the bundle is larger than $MAX_BUNDLE_BYTES bytes"
+  # gunzip stops with an error both when the stream is broken and when head stops reading at the limit.
+  local gz=0
+  gzip -dc < "$bundle" 2>/dev/null | head -c "$((MAX_UNPACKED_BYTES + 1))" > "$unpacked" || gz=1
+  size="$(stat -c %s "$unpacked")"
+  [ "$size" -le "$MAX_UNPACKED_BYTES" ] || die "the unpacked bundle is larger than $MAX_UNPACKED_BYTES bytes"
+  [ "$gz" = 0 ] || die "the bundle is not valid gzip"
+  check_listing "$unpacked"
+
+  # Unpack without root rights (as nobody) into a fresh folder, then hand the tree to root so the
+  # unprivileged side cannot change it during the build.
+  src="$work/src"
+  mkdir "$src"
+  if [ -n "$AS_ROOT" ]; then
+    # nobody gets only the folder it unpacks into (entered here as root, so the root-only folders
+    # above it stay closed) and the archive as stdin.
+    chown nobody:nogroup "$src"
+    (cd "$src" && setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs -- \
+      tar --no-same-owner --no-same-permissions -xf - < "$unpacked")
+    chown -R root:root "$src"
+    chmod -R go-w,u+rwX,go+rX "$src"
+  else
+    tar --no-same-owner --no-same-permissions -xf "$unpacked" -C "$src"
+  fi
+  [ -z "$(find "$src" ! -type f ! -type d -print -quit)" ] || die "the unpacked bundle holds something other than files and folders"
+  rm -f "$bundle" "$unpacked"
+
+  say "building $image with the trusted Dockerfile"
+  docker build --pull=false -f "$TRUSTED/Dockerfile" -t "$image" "$src"
+
+  say "start test on 127.0.0.1:$CHECK_PORT"
+  docker rm -f "$CHECK_NAME" >/dev/null 2>&1 || true
+  docker run -d --name "$CHECK_NAME" --env-file "$CONF/env" -p "127.0.0.1:$CHECK_PORT:8080" \
+    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+    --memory 256m --pids-limit 128 "$image" >/dev/null
+  if ! wait_health "$CHECK_PORT" 15; then
+    docker logs --tail 30 "$CHECK_NAME" >&2 || true
+    docker rm -f "$CHECK_NAME" >/dev/null 2>&1 || true
+    fail "the new image did not pass the start test; $SERVICE was not changed"
+  fi
+  docker rm -f "$CHECK_NAME" >/dev/null 2>&1 || true
+
+  say "switching $SERVICE to $image"
+  switch_to "$image"
+  if ! wait_health "$PORT" 20; then
+    echo "the switched service did not answer; restoring the previous image" >&2
+    if [ -n "$(previous_image)" ]; then
+      printf 'IMAGE=%s\n' "$(previous_image)" > "$CONF/image.next"
+      mv -f "$CONF/image.next" "$CONF/image"
+      systemctl restart "$SERVICE" || true
+      wait_health "$PORT" 20 && fail "$image failed after the switch; $(current_image) is running again"
+    fi
+    fail "$image failed after the switch and no previous image answered either"
+  fi
+  say "deployed $image"
+  prune
+}
+
+prune() {
+  local keep_cur keep_prev n=0 img dir
+  # Bundles: keep the newest few for inspection.
+  while IFS= read -r dir; do
+    n=$((n + 1))
+    [ "$n" -le "$KEEP" ] || rm -rf -- "$dir"
+  done < <(ls -1dt "$STATE"/builds/gh-* 2>/dev/null || true)
+  # Images: never the current or previous one; of the rest, keep the newest few. Only gh-* tags of this
+  # environment's repository are touched (test-instance.sh's test-* tags are left alone).
+  keep_cur="$(current_image)"; keep_prev="$(previous_image)"; n=0
+  while IFS= read -r img; do
+    [[ "$img" =~ ^$REPO:gh-[0-9a-f]{7,40}$ ]] || continue
+    [ "$img" = "$keep_cur" ] || [ "$img" = "$keep_prev" ] && continue
+    n=$((n + 1))
+    [ "$n" -lt "$KEEP" ] || docker image rm "$img" >/dev/null 2>&1 || true
+  done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' "$REPO" 2>/dev/null || true)
+}
+
+case "$ACTION" in
+  deploy) deploy ;;
+  rollback) rollback ;;
+  status) status ;;
+esac

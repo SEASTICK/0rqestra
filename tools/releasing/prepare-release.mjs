@@ -76,8 +76,24 @@ if (channel === "commercial") {
     console.error("COMMERCIAL_SUPABASE_PUBLISHABLE_KEY must be the project's publishable key (sb_publishable_…).");
     process.exit(1);
   }
-  // Only the customer backend: nothing else from Dev's file (such as a Live server) comes along.
-  writeJson(teamsPath, { supabaseUrl: url, publishableKey: key });
+  // The customer app's own Live Sync server (COMMERCIAL_LIVE_URL, or "liveUrl" in commercial-backend.json). Optional:
+  // without it the customer app has no Live Sync. Never Orqestra Dev's server: nothing else from Dev's file comes along.
+  const live = (process.env.COMMERCIAL_LIVE_URL?.trim() || String(file.liveUrl ?? "").trim()).replace(/\/+$/, "");
+  const out = { supabaseUrl: url, publishableKey: key };
+  if (live) {
+    const liveHost = URL.canParse(live) ? new URL(live) : null;
+    if (!liveHost || liveHost.protocol !== "wss:" || liveHost.username || liveHost.password || liveHost.search || liveHost.hash || !["", "/", "/v1/live"].includes(liveHost.pathname)) {
+      console.error("COMMERCIAL_LIVE_URL must be the customer Live Sync server's wss:// address.");
+      process.exit(1);
+    }
+    const devLive = String(dev.liveUrl ?? "").trim();
+    if (devLive && URL.canParse(devLive) && new URL(devLive).host === liveHost.host) {
+      console.error("COMMERCIAL_LIVE_URL is Orqestra Dev's Live Sync server. The customer app needs its own.");
+      process.exit(1);
+    }
+    out.liveUrl = `wss://${liveHost.host}`;
+  }
+  writeJson(teamsPath, out);
 }
 writeJson(pkgPath, pkg);
 writeJson(configPath, config);

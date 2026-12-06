@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import http from "node:http";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import { silentLogger, type Logger } from "./log.js";
+import type { LiveEnvironment } from "./config.js";
 import { CLOSE, FEATURES, LIVE_PATH, MAX_FRAME_BYTES, PROTOCOL_VERSION, canPublish, parseClientMessage, visibleTo, type ClientMessage, type LiveEvent, type Role } from "./protocol.js";
 import { ReplayBuffer } from "./replay.js";
 import { AuthError, type Verifier } from "./supabase-auth.js";
@@ -18,6 +19,9 @@ import { AuthError, type Verifier } from "./supabase-auth.js";
 
 export interface LiveServerOptions {
   verifier: Verifier;
+  // Which app's server this is (config.ts). Sent in "ready" and /healthz, so an app can refuse the other
+  // environment's server. Default: dev.
+  environment?: LiveEnvironment;
   port?: number;
   host?: string;
   logger?: Logger;
@@ -95,6 +99,7 @@ const MAX_TIMER_MS = 2_147_000_000;
 
 export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServer> {
   const log = opts.logger ?? silentLogger;
+  const environment: LiveEnvironment = opts.environment ?? "dev";
   const now = opts.now ?? Date.now;
   const authTimeoutMs = opts.authTimeoutMs ?? 10_000;
   const heartbeatIntervalMs = opts.heartbeatIntervalMs ?? 15_000;
@@ -280,7 +285,7 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
     if (conn.expiryTimer) clearTimeout(conn.expiryTimer);
     conn.expiryTimer = setTimeout(() => close(conn, CLOSE.sessionExpired, "session_expired"), Math.min(Math.max(0, session.expiresAt - now()), MAX_TIMER_MS));
     if (first) log("info", "authenticated", { conn: conn.id, user: session.userId });
-    send(conn, { type: "ready", protocol: PROTOCOL_VERSION, userId: session.userId, epoch, expiresAt: session.expiresAt, features: [...FEATURES] });
+    send(conn, { type: "ready", protocol: PROTOCOL_VERSION, environment, userId: session.userId, epoch, expiresAt: session.expiresAt, features: [...FEATURES] });
   };
 
   const join = async (conn: Conn, projectId: string, since: { epoch: string; seq: number } | undefined) => {
@@ -373,7 +378,7 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
   const httpServer = http.createServer((req, res) => {
     if (req.method === "GET" && (req.url === "/healthz" || req.url === "/")) {
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-      res.end(JSON.stringify({ ok: true, service: "0rqestra-live", protocol: PROTOCOL_VERSION, features: [...FEATURES] }));
+      res.end(JSON.stringify({ ok: true, service: "0rqestra-live", environment, protocol: PROTOCOL_VERSION, features: [...FEATURES] }));
       return;
     }
     res.writeHead(404, { "Content-Type": "application/json" });

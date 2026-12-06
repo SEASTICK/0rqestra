@@ -16,7 +16,7 @@ import { SharedTaskCoordinator } from "./shared-tasks";
 import { gitRunner } from "./git-checkout";
 import { PresenceHub, type PresenceTarget, type SocketLike } from "./presence";
 import { LinkStore, SessionStore } from "./local-store";
-import { loadLiveUrl } from "./live-config";
+import { dropStaleLiveUrl, resolveLiveUrl } from "./live-config";
 import { LiveSyncClient, type LiveSocket } from "./live-sync";
 import { LiveWorkPublisher, LiveWorkStore } from "./live-work";
 import { WorkLogPublisher } from "./work-log";
@@ -72,7 +72,7 @@ export function setCheckoutGrant(fn: (localProjectId: string, folder: string) =>
 }
 
 // refuseHosts: Supabase projects this app must never use (the customer app refuses Orqestra Dev's).
-export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, opts: { refuseHosts?: readonly string[] } = {}): TeamsWiring {
+export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, opts: { refuseHosts?: readonly string[]; flavor?: "dev" | "commercial" } = {}): TeamsWiring {
   const dir = () => path.join(app.getPath("userData"), "teams");
   const config = () =>
     loadTeamsConfig({
@@ -150,12 +150,21 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   const activity = new ActivityMonitor({ idleSeconds: () => powerMonitor.getSystemIdleTime(), onChange: (active) => hub?.setActive(active) });
   // Live Sync phase 1: the Live Event Server connection, only when a server is configured. It follows
   // the same shared projects as presence; without it (or when the server is down) nothing else changes.
-  const liveUrl = loadLiveUrl({
-    env: process.env,
-    readFile,
-    userFile: path.join(app.getPath("userData"), "teams-config.json"),
-    bundledFile: path.join(app.getAppPath(), "teams-config.json"),
-  });
+  const liveUserFile = path.join(app.getPath("userData"), "teams-config.json");
+  const liveConfig = resolveLiveUrl({ env: process.env, readFile, userFile: liveUserFile, bundledFile: path.join(app.getAppPath(), "teams-config.json"), packaged: app.isPackaged });
+  // An installed app uses only the address its release ships: an older address left in the user's own settings
+  // (from an earlier version or by hand) is removed, so an update never keeps it.
+  if (liveConfig.staleUserUrl) {
+    const cleaned = dropStaleLiveUrl(readFile(liveUserFile));
+    if (cleaned !== null) {
+      try {
+        fs.writeFileSync(liveUserFile, cleaned);
+      } catch {
+        /* ignored anyway: the installed app never reads it */
+      }
+    }
+  }
+  const liveUrl = liveConfig.url;
   const sendToWindow = (channel: string, message: unknown) => {
     const window = getWindow();
     if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(channel, message);
@@ -184,6 +193,8 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   const live: LiveSyncClient | null = liveUrl
     ? new LiveSyncClient({
         url: liveUrl,
+        expectEnvironment: opts.flavor === "commercial" ? "commercial" : "dev",
+        onRefused: (reason) => console.warn(`Live Sync is off: ${reason}`),
         createSocket: (u) => new WebSocket(u) as unknown as LiveSocket,
         getToken: () => service.accessToken(),
         onEvent: (event) => {

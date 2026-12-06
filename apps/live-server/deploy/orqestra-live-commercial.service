@@ -1,0 +1,25 @@
+# systemd unit for the commercial Live Event Server, next to Edwin's dev one on the same droplet.
+# Own container name, port (127.0.0.1:8789), config folder (/etc/orqestra-live-commercial) and image
+# repository (orqestra-live-commercial:<tag>), so it is deployed and rolled back on its own.
+[Unit]
+Description=0rqestra Live Event Server (commercial)
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/orqestra-live-commercial/image
+ExecStartPre=-/usr/bin/docker rm -f orqestra-live-commercial
+ExecStart=/usr/bin/docker run --rm --name orqestra-live-commercial \
+  --env-file /etc/orqestra-live-commercial/env \
+  -p 127.0.0.1:8789:8080 \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  --memory 384m --pids-limit 192 \
+  --log-driver journald \
+  ${IMAGE}
+ExecStop=/usr/bin/docker stop -t 10 orqestra-live-commercial
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -79,7 +79,7 @@ export async function startFakeSupabase(publishableKey = "sb_publishable_test"):
     requests,
     token(userId, ttlSeconds = 3600) {
       const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
-      const token = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ sub: userId, exp, role: "authenticated", n: crypto.randomUUID() })}.${crypto.randomBytes(16).toString("base64url")}`;
+      const token = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ iss: `http://127.0.0.1:${port}/auth/v1`, sub: userId, exp, role: "authenticated", n: crypto.randomUUID() })}.${crypto.randomBytes(16).toString("base64url")}`;
       sessions.set(token, { userId, exp, signedOut: false });
       return token;
     },
