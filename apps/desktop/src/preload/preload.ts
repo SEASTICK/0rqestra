@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 // Sandboxed preloads cannot require local modules, so channel names and the flag are repeated here.
+const liveListeners = new Set<(message: unknown) => void>();
+let liveHooked = false;
+
 contextBridge.exposeInMainWorld("orqestra", {
   getAppInfo: () => ipcRenderer.invoke("app:get-info"),
   notifications: {
@@ -239,9 +242,18 @@ contextBridge.exposeInMainWorld("orqestra", {
     liveState: () => ipcRenderer.invoke("teams:live-state"),
     // Live Sync phase 2: teammates' agents and the activity feed of a shared project.
     liveWork: (sharedProjectId: string) => ipcRenderer.invoke("teams:live-work", String(sharedProjectId)),
+    // Several parts of the window listen (the connection line and teammates' agents), so every
+    // listener gets each message; one channel handler is registered for all of them.
     onLive: (listener: (message: unknown) => void) => {
-      ipcRenderer.removeAllListeners("teams:live");
-      ipcRenderer.on("teams:live", (_event, message: unknown) => listener(message));
+      liveListeners.add(listener);
+      if (!liveHooked) {
+        liveHooked = true;
+        ipcRenderer.removeAllListeners("teams:live");
+        ipcRenderer.on("teams:live", (_event, message: unknown) => {
+          for (const fn of liveListeners) fn(message);
+        });
+      }
+      return () => void liveListeners.delete(listener);
     },
   },
   // An agent's Capabilities tab (main/capabilities): skills on this computer and which agent has them,
