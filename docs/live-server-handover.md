@@ -43,7 +43,7 @@ In this order, stopping at the first problem, and nothing before the last step c
 6. It prints only the two public keys.
 
 Needs `gh` and the Windows OpenSSH client. The workflow `live-server-script-check.yml` tests the script on a
-Windows runner under Windows PowerShell 5.1 and PowerShell 7, with fake `gh`, `ssh-keygen` and `ssh-keyscan`
+Windows runner under Windows PowerShell 5.1 and PowerShell 7, with fake `gh`, `ssh` and `ssh-keygen`
 (`tools/live-server/test/`): no credentials, no calls to GitHub's API, no environment changes.
 
 Until section B is done on the droplet, a deploy (also the automatic one after a push to `main` that changes

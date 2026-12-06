@@ -1,6 +1,6 @@
 <#
   Tests setup-github-environments.ps1 on Windows without network, credentials or real GitHub changes.
-  gh, ssh-keygen and ssh-keyscan are replaced by the fakes in .\fakes (Node scripts); all "GitHub" state is a
+  gh, ssh and ssh-keygen are replaced by the fakes in .\fakes (Node scripts); all "GitHub" state is a
   JSON file per test case. Runs under Windows PowerShell 5.1 and PowerShell 7 (the script is started with the
   same PowerShell that runs this file). Exit code 0 when every check passes.
 #>
@@ -16,7 +16,7 @@ New-Item -ItemType Directory -Path $root | Out-Null
 $failures = New-Object System.Collections.ArrayList
 $checks = 0
 $fakeVars = @('FAKE_GH_STATE', 'FAKE_LOG', 'FAKE_GH_FAIL', 'FAKE_GH_LOGIN', 'FAKE_GH_SIGNED_OUT', 'FAKE_GH_NOT_ADMIN',
-  'FAKE_GH_NO_REVIEWERS', 'FAKE_GH_NO_BRANCH_POLICY', 'FAKE_GH_EXTRA_BRANCH', 'FAKE_HOSTKEY', 'FAKE_KEYSCAN')
+  'FAKE_GH_NO_REVIEWERS', 'FAKE_GH_NO_BRANCH_POLICY', 'FAKE_GH_EXTRA_BRANCH', 'FAKE_HOSTKEY', 'FAKE_SSH')
 $scanLine = '201.79.3.175 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEHOSTKEY'
 
 Write-Host "PowerShell $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition)) at $psExe"
@@ -127,7 +127,7 @@ try {
   foreach ($call in $r.Calls) {
     $a = @($call.args)
     if ($call.tool -eq 'ssh-keygen' -and $a -notcontains '-l' -and $firstKey -lt 0) { $firstKey = $idx }
-    if (($call.tool -eq 'gh' -and ($a -contains 'LIVE_ENV_KNOWN_HOSTS' -or ($a[0] -eq 'api' -and ($a -join ' ') -match 'environments'))) -or $call.tool -eq 'ssh-keyscan' -or ($call.tool -eq 'ssh-keygen' -and $a -contains '-l')) { $lastBefore = $idx }
+    if (($call.tool -eq 'gh' -and ($a -contains 'LIVE_ENV_KNOWN_HOSTS' -or ($a[0] -eq 'api' -and ($a -join ' ') -match 'environments'))) -or $call.tool -eq 'ssh' -or ($call.tool -eq 'ssh-keygen' -and $a -contains '-l')) { $lastBefore = $idx }
     $idx++
   }
   Check $n ($firstKey -gt $lastBefore -and $lastBefore -ge 0) 'protection, host key and known_hosts all happen before the first key'
@@ -203,7 +203,7 @@ try {
   $n = 'no-reviewers'; $c = New-Case $n
   $r = Invoke-Setup $c @() @{ FAKE_GH_NO_REVIEWERS = '1' }
   Check-StoppedBeforeKeys $n $c $r 'no required reviewer'
-  Check $n (@($r.Calls | Where-Object { $_.tool -eq 'ssh-keyscan' }).Count -eq 0) 'did not even scan the host key'
+  Check $n (@($r.Calls | Where-Object { $_.tool -eq 'ssh' }).Count -eq 0) 'did not even scan the host key'
 
   $n = 'no-branch-policy'; $c = New-Case $n
   $r = Invoke-Setup $c @() @{ FAKE_GH_NO_BRANCH_POLICY = '1' }
@@ -220,14 +220,15 @@ try {
   Check $n ($null -eq (Get-Secret $c 'live-dev' 'LIVE_ENV_KNOWN_HOSTS')) 'stored no known_hosts'
 
   $n = 'hostkey-unreachable'; $c = New-Case $n
-  $r = Invoke-Setup $c @() @{ FAKE_KEYSCAN = 'empty' }
+  $r = Invoke-Setup $c @() @{ FAKE_SSH = 'unreachable' }
   Check-StoppedBeforeKeys $n $c $r 'Could not read exactly one ed25519 host key'
+  Check $n ($r.Output -match 'Connection timed out') 'shows what ssh said'
 
   # 9. Working folder permissions -> stop before any key ----------------------------------------------------------
   $n = 'icacls-fails'; $c = New-Case $n
   $r = Invoke-Setup $c @() @{} (Join-Path $here 'fakes-icacls-fail')
   Check-StoppedBeforeKeys $n $c $r 'icacls could not restrict'
-  Check $n (@($r.Calls | Where-Object { $_.tool -eq 'ssh-keyscan' }).Count -eq 0) 'did not scan the host key'
+  Check $n (@($r.Calls | Where-Object { $_.tool -eq 'ssh' }).Count -eq 0) 'did not scan the host key'
 
   $n = 'icacls-noop'; $c = New-Case $n
   $r = Invoke-Setup $c @() @{} (Join-Path $here 'fakes-icacls-noop')

@@ -1,6 +1,6 @@
 name: Live server setup script check
 
-# Tests tools/live-server/setup-github-environments.ps1 on Windows with fake gh, ssh-keygen and ssh-keyscan.
+# Tests tools/live-server/setup-github-environments.ps1 on Windows with fake gh, ssh and ssh-keygen.
 # No secrets, no network calls to GitHub's API and no changes to any environment.
 on:
   pull_request:
