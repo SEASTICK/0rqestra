@@ -90,6 +90,9 @@ jobs:
             }' "$E2E_DIR"
           sudo -E env "PATH=$PATH" E2E_NODE="$(command -v node)" tools/e2e/run.sh prepare
 
+      - name: Both app instances start
+        run: sudo -E env "PATH=$PATH" tools/e2e/run.sh launch
+
       - name: Dev and Commercial are separate
         run: |
           sudo "$(command -v node)" tools/e2e/separation.mjs apps/desktop/teams-config.json tools/releasing/commercial-backend.json "$E2E_DIR/creds/a.json" \
@@ -108,7 +111,7 @@ jobs:
         if: always()
         run: |
           [ -d "$E2E_DIR/out" ] || { echo "::error::The test did not start."; exit 1; }
-          node tools/e2e/report.mjs "$E2E_DIR"
+          node tools/e2e/report.mjs "$E2E_DIR" launch separation seed pair scenario
 
       # Logs only (they contain no email addresses or passwords); screenshots stay on the runner because this
       # repository is public.

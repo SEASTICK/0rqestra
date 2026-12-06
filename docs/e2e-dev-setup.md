@@ -44,6 +44,7 @@ ordinary data of the two test accounts. A and B stay friends between runs.
 
 | Phase | Checks |
 |---|---|
+| Launch | Both app instances open their window as two separate users, and Electron can use the system keyring |
 | Separation | A Dev session works on the Dev Live Sync server, and is refused by the commercial backend and the commercial Live Sync server |
 | Sign-in | Both accounts sign in and their sessions are stored encrypted with the system keyring |
 | Pairing | Friends, a new shared project with a Cloud workspace, invitation, "Accept & Join Project" |

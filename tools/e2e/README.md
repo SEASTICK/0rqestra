@@ -12,10 +12,11 @@ The GitHub workflow [e2e-dev.yml](../../.github/workflows/e2e-dev.yml) runs it a
 
 | File | What it does |
 |---|---|
-| `run.sh <phase>` | Runs a phase with both instances (as root): `prepare`, `seed`, `pair`, `scenario` |
+| `run.sh <phase>` | Runs a phase with both instances (as root): `prepare`, `launch` (no accounts), `seed`, `pair`, `scenario` |
 | `instance.sh` | One instance: HOME, D-Bus, keyring, virtual screen, then `drive.cjs` |
 | `drive.cjs` | Launches the app and runs a step script; prints `CHECK PASS/FAIL` lines; email addresses never reach a log |
 | `lib.cjs` | Hand-offs, the workspace folder from the app's link file, UI helpers |
+| `steps/launch.cjs` | Without accounts: the window opens and the keyring works (also run on pull requests) |
 | `steps/seed.cjs` | Password sign-in stored the way the app stores a session (the app itself signs in with an emailed code); gives the account a username if it has none |
 | `steps/pair-*.cjs` | Friends (skipped when already), a new shared project with a Cloud workspace, invitation and joining |
 | `steps/scenario-*.cjs` | Team chat, checklist, file sync, simultaneous edits, network cut and recovery |

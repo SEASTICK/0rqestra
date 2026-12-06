@@ -14,6 +14,7 @@ const EXPECTED = {
     "separation: the other backend refuses the session",
     "separation: the other Live Sync server refuses the session",
   ],
+  launch: ["a: the window opens", "a: the system keyring is available", "b: the window opens", "b: the system keyring is available"],
   seed: ["a: signed in (session stored with the system keyring)", "a: has a username", "b: signed in (session stored with the system keyring)", "b: has a username"],
   pair: ["A and B are friends", "A creates a shared project with a Cloud workspace", "B accepts the invitation and gets the project with its files", "B is a member of the project, seen by A"],
   scenario: [

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run.sh <prepare|seed|pair|scenario>: runs one phase of the two-user test with both app instances.
+# run.sh <prepare|launch|seed|pair|scenario>: runs one phase of the two-user test with both app instances.
 # Must run as root (it switches to the two test users and cuts user B's network with iptables).
 # Settings come from the environment (see tools/e2e/README.md):
 #   E2E_DIR       work folder (user-data folders, logs, hand-off files)       required
@@ -11,7 +11,7 @@
 #   E2E_NODE, E2E_PROXY, E2E_CA, STEP_TIMEOUT, MAINLOG                         optional
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-phase="${1:?usage: run.sh <prepare|seed|pair|scenario>}"
+phase="${1:?usage: run.sh <prepare|launch|seed|pair|scenario>}"
 : "${E2E_DIR:?}" "${E2E_APP:?}" "${E2E_ELECTRON:?}" "${E2E_USER_A:?}" "${E2E_USER_B:?}"
 cut_match="${E2E_CUT:--p tcp --dport 443}"
 env_file="$E2E_DIR/env.sh"
@@ -38,7 +38,8 @@ if [ "$phase" = prepare ]; then
   chmod 700 "$E2E_DIR/ud/a" "$E2E_DIR/home-a" "$E2E_DIR/ud/b" "$E2E_DIR/home-b"
   for inst in a b; do
     user_var="E2E_USER_${inst^^}"
-    [ -f "$E2E_DIR/creds/$inst.json" ] || { echo "missing $E2E_DIR/creds/$inst.json"; exit 1; }
+    # The launch check runs without accounts; the sign-in step reports missing credentials itself.
+    [ -f "$E2E_DIR/creds/$inst.json" ] || continue
     chown "${!user_var}" "$E2E_DIR/creds/$inst.json"
     chmod 600 "$E2E_DIR/creds/$inst.json"
   done
@@ -55,6 +56,7 @@ if [ "$phase" = prepare ]; then
 fi
 
 case "$phase" in
+  launch) steps_a=steps/launch.cjs; steps_b=steps/launch.cjs ;;
   seed) steps_a=steps/seed.cjs; steps_b=steps/seed.cjs ;;
   pair) steps_a=steps/pair-a.cjs; steps_b=steps/pair-b.cjs ;;
   scenario) steps_a=steps/scenario-a.cjs; steps_b=steps/scenario-b.cjs ;;
