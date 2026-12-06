@@ -65,32 +65,54 @@ export function directSpecialists(team: TeamMember[], ready: (tool: ToolId) => b
 }
 
 // What of the Manager's reply is shown with a team: fenced code blocks and file markup are left out, so the chat can
-// never carry code the Manager wrote. A streaming filter (deltas) and the same rule for the finished text.
+// never carry code the Manager wrote. Visual blocks (a chart, graph, 3D surface, figure or diagram) stay: they are data
+// the window draws itself (ui/visuals.mjs VISUAL_LANGS), never run, and the Manager is asked to write them
+// (visual-format.ts). A streaming filter (deltas) and the same rule for the finished text.
 export const CODE_LEFT_OUT = "\n[Code left out: with an agent team the Manager does not write code. Ask for it, and the Manager hands it to the team.]\n";
+export const VISUAL_BLOCKS: ReadonlySet<string> = new Set(["plot", "plot3d", "chart", "figure", "mermaid"]);
+const visualFence = (info: string) => VISUAL_BLOCKS.has(info.trim().split(/\s+/)[0]!.toLowerCase());
 
 export function withoutSpecialistOutput(text: string): string {
   return text
-    .replace(/```[\s\S]*?(```|$)/g, CODE_LEFT_OUT)
+    .replace(/```([^\n`]*)[\s\S]*?(```|$)/g, (block, info: string) => (visualFence(info) ? block : CODE_LEFT_OUT))
     .replace(/<orqestra-(file|edit)\b[^>]*>[\s\S]*?(<\/orqestra-\1>|$)/g, CODE_LEFT_OUT)
     .replace(new RegExp(`(${CODE_LEFT_OUT.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*)+`, "g"), CODE_LEFT_OUT);
 }
 
 export class CoordinatorFilter {
   private pending = "";
-  private inFence = false;
-  // A delta in, the part that may be shown out (possibly empty). Text that could be the start of a fence is held.
+  private mode: "text" | "code" | "visual" = "text";
+  // A delta in, the part that may be shown out (possibly empty). Text that could be the start of a fence is held, and
+  // an opening fence is held until its first line says whether it is a visual block.
   push(delta: string): string {
     this.pending += delta;
     let out = "";
     for (;;) {
       const at = this.pending.indexOf("```");
       if (at < 0) break;
-      if (!this.inFence) out += this.pending.slice(0, at) + CODE_LEFT_OUT;
-      this.inFence = !this.inFence;
-      this.pending = this.pending.slice(at + 3);
+      if (this.mode === "text") {
+        const lineEnd = this.pending.indexOf("\n", at + 3);
+        if (lineEnd < 0) {
+          out += this.pending.slice(0, at);
+          this.pending = this.pending.slice(at);
+          return out;
+        }
+        if (visualFence(this.pending.slice(at + 3, lineEnd))) {
+          out += this.pending.slice(0, lineEnd + 1);
+          this.mode = "visual";
+        } else {
+          out += this.pending.slice(0, at) + CODE_LEFT_OUT;
+          this.mode = "code";
+        }
+        this.pending = this.pending.slice(lineEnd + 1);
+      } else {
+        if (this.mode === "visual") out += this.pending.slice(0, at + 3);
+        this.mode = "text";
+        this.pending = this.pending.slice(at + 3);
+      }
     }
     const keep = this.pending.endsWith("``") ? 2 : this.pending.endsWith("`") ? 1 : 0;
-    if (!this.inFence) out += this.pending.slice(0, this.pending.length - keep);
+    if (this.mode !== "code") out += this.pending.slice(0, this.pending.length - keep);
     this.pending = this.pending.slice(this.pending.length - keep);
     return out;
   }

@@ -152,6 +152,21 @@ describe("code the Manager writes anyway is never shown", () => {
     expect(shown).not.toContain("secret");
     expect(shown).toContain("Slut");
   });
+
+  it("keeps visual blocks, which the window draws as data, also when split over deltas", () => {
+    const reply = 'Graf:\n```chart\n{"type":"line","x":[1,2],"series":[{"name":"y","y":[1,4]}]}\n```\nKod:\n```js\nconst secret = 1;\n```\n```plot3d\n{"z":"sin(x)*cos(y)"}\n```\nSlut';
+    const cleaned = withoutSpecialistOutput(reply);
+    expect(cleaned).toContain('```chart\n{"type":"line"');
+    expect(cleaned).toContain('```plot3d\n{"z":"sin(x)*cos(y)"}\n```');
+    expect(cleaned).not.toContain("secret");
+    const f = new CoordinatorFilter();
+    const deltas = ["Graf:\n``", "`ch", "art\n{\"type\":\"line\"", ",\"x\":[1,2]}\n`", "``\nKod:\n```", "js\nconst sec", "ret = 1;\n```\nSlut"];
+    const shown = deltas.map((d) => f.push(d)).join("");
+    expect(shown).toContain('```chart\n{"type":"line","x":[1,2]}\n```');
+    expect(shown).not.toContain("secret");
+    expect(shown).toContain(CODE_LEFT_OUT.trim());
+    expect(shown.endsWith("Slut")).toBe(true);
+  });
 });
 
 describe("ChatService with a team", () => {
