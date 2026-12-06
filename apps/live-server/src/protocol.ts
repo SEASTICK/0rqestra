@@ -8,7 +8,7 @@
 //   { type: "ping" }                              application heartbeat, answered with "pong"
 //
 // Server -> client
-//   { type: "ready", userId, epoch, expiresAt, features }
+//   { type: "ready", userId, epoch, expiresAt, features, environment }   (environment: "dev" | "commercial")
 //                                                 features: what this server accepts beyond protocol 1's first
 //                                                 form (FEATURES); a client sends optional fields only when listed
 //   { type: "joined", projectId, role, epoch, seq, replayed }

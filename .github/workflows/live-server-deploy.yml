@@ -1,62 +1,130 @@
 name: Deploy Live Event Server
 
-# Deploys apps/live-server to the 0rqestra droplet when main changes it, after its tests pass.
-# The deploy key may only run /usr/local/bin/orqestra-live-deploy on the droplet (a forced command),
-# which start-tests the new image before switching; a rollback is deploy.sh --rollback on the droplet.
-# Until the repository secrets LIVE_DEPLOY_SSH_KEY and LIVE_DEPLOY_KNOWN_HOSTS exist, the deploy step
-# is skipped. See apps/live-server/README.md, "Deploy on push to main".
+# Tests apps/live-server on pull requests and on main, and deploys it to the droplet, which runs two
+# separate servers: dev (Orqestra Dev) and commercial (Orqestra). See apps/live-server/deploy/README.md.
+#
+# - A push to main that changes the server deploys DEV only.
+# - COMMERCIAL is deployed, rolled back or checked only by hand: Actions -> this workflow -> Run workflow
+#   (target: commercial). The live-commercial environment should require a reviewer (repository settings).
+# - Each target uses its own GitHub environment (live-dev, live-commercial) with its own secrets:
+#   LIVE_ENV_DEPLOY_KEY (private half of that environment's deploy key) and LIVE_ENV_KNOWN_HOSTS (the
+#   droplet's host key line). Set them as environment secrets, never as repository secrets, so a dev key
+#   can never be used for commercial. Until they exist, the deploy job only prints a notice.
+# - Actions are pinned to commit SHAs (resolved from the official release tags); update them deliberately.
+# - On the droplet each key may only run /usr/local/bin/orqestra-live-ssh <its environment> (sshd forced
+#   command), which allows "deploy gh-<commit>", "rollback" and "status" and nothing else.
 
 on:
   push:
     branches: [main]
     paths: ['apps/live-server/**', '.github/workflows/live-server-deploy.yml']
+  pull_request:
+    paths: ['apps/live-server/**', '.github/workflows/live-server-deploy.yml']
   workflow_dispatch:
+    inputs:
+      target:
+        description: Which server
+        type: choice
+        options: [dev, commercial]
+        default: dev
+      action:
+        description: What to do
+        type: choice
+        options: [deploy, rollback, status]
+        default: deploy
 
 permissions:
   contents: read
 
-concurrency:
-  group: live-server-deploy
-  cancel-in-progress: false
-
 jobs:
   test:
+    if: github.event_name != 'workflow_dispatch' || inputs.action == 'deploy'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - run: npm run typecheck -w @0rqestra/live-server
+      # Includes src/deploy-tools.test.ts: the droplet's deploy tool and SSH forced command in a sandbox.
       - run: npx vitest run apps/live-server
 
   deploy:
     needs: test
+    # Only from main. Rollback and status do not wait for tests; a deploy needs them green.
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+      (needs.test.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.action != 'deploy'))
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    environment: ${{ github.event_name == 'push' && 'live-dev' || format('live-{0}', inputs.target) }}
+    concurrency:
+      # One run per server at a time; dev and commercial never wait for each other.
+      group: live-server-${{ github.event_name == 'push' && 'dev' || inputs.target }}
+      cancel-in-progress: false
     env:
-      HAS_KEY: ${{ secrets.LIVE_DEPLOY_SSH_KEY != '' && secrets.LIVE_DEPLOY_KNOWN_HOSTS != '' }}
+      TARGET: ${{ github.event_name == 'push' && 'dev' || inputs.target }}
+      ACTION: ${{ github.event_name == 'push' && 'deploy' || inputs.action }}
+      HAS_KEY: ${{ secrets.LIVE_ENV_DEPLOY_KEY != '' && secrets.LIVE_ENV_KNOWN_HOSTS != '' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Deploy key not set up yet
         if: env.HAS_KEY != 'true'
-        run: echo "::notice::LIVE_DEPLOY_SSH_KEY / LIVE_DEPLOY_KNOWN_HOSTS are not set; the Live Event Server was not deployed."
-      - name: Deploy to the droplet
+        run: echo "::notice::live-$TARGET has no LIVE_ENV_DEPLOY_KEY / LIVE_ENV_KNOWN_HOSTS yet; nothing was sent to the droplet."
+      - name: Run on the droplet
         if: env.HAS_KEY == 'true'
         env:
-          KEY: ${{ secrets.LIVE_DEPLOY_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.LIVE_DEPLOY_KNOWN_HOSTS }}
+          KEY: ${{ secrets.LIVE_ENV_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.LIVE_ENV_KNOWN_HOSTS }}
           HOST: ${{ vars.LIVE_DEPLOY_HOST || '201.79.3.175' }}
+        # The remote command is built here on purpose (SC2029); the forced command validates it again.
         run: |
+          set -euo pipefail
+          case "$TARGET:$ACTION" in
+            dev:*|commercial:*) ;;
+            *) echo "unknown target"; exit 2 ;;
+          esac
           umask 077
           mkdir -p ~/.ssh
-          printf '%s\n' "$KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$KEY" > ~/.ssh/live_deploy
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          sh apps/live-server/deploy/bundle.sh | ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "root@$HOST" "gh-${GITHUB_SHA::12}"
-          rm -f ~/.ssh/deploy_key
-      - name: Check the deployed service
-        if: env.HAS_KEY == 'true'
-        run: curl -fsS --retry 5 --retry-delay 3 "${{ vars.LIVE_HEALTH_URL || 'https://201-79-3-175.sslip.io/healthz' }}"
+          trap 'rm -f ~/.ssh/live_deploy' EXIT
+          ssh_opts=(-i ~/.ssh/live_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=20)
+          if [ "$ACTION" = deploy ]; then
+            # shellcheck disable=SC2029
+            sh apps/live-server/deploy/bundle.sh | ssh "${ssh_opts[@]}" "orqdeploy-$TARGET@$HOST" "deploy gh-${GITHUB_SHA::12}"
+          else
+            # shellcheck disable=SC2029
+            ssh "${ssh_opts[@]}" "orqdeploy-$TARGET@$HOST" "$ACTION" < /dev/null
+          fi
+      - name: Check the public address
+        if: env.HAS_KEY == 'true' && env.ACTION != 'status'
+        env:
+          HEALTH_URL: ${{ vars.LIVE_HEALTH_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "$HEALTH_URL" ]; then
+            if [ "$TARGET" = dev ]; then HEALTH_URL=https://201-79-3-175.sslip.io/healthz; else HEALTH_URL=https://commercial.201-79-3-175.sslip.io/healthz; fi
+          fi
+          body="$(curl -fsS --retry 5 --retry-delay 3 --retry-all-errors "$HEALTH_URL")"
+          echo "$body"
+          # After a deploy the new server must say ok, name its environment and offer agent.model. After a rollback
+          # the older image only has to say ok and name its environment; dev images from before that field are
+          # accepted for dev only.
+          TARGET="$TARGET" ACTION="$ACTION" BODY="$body" python3 -c '
+          import json, os, sys
+          b = json.loads(os.environ["BODY"]); t = os.environ["TARGET"]
+          env = b.get("environment")
+          if os.environ["ACTION"] == "deploy":
+              ok = b.get("ok") is True and env == t and "agent.model" in (b.get("features") or [])
+          else:
+              ok = b.get("ok") is True and (env == t or (t == "dev" and env is None))
+          sys.exit(0 if ok else f"the server answered for {env!r}, expected {t!r}")
+          '

@@ -36,12 +36,12 @@ const TIMEOUT_MS = 8_000;
 
 // Reads a JWT's claims without trusting them. Only used to reject an expired token early and, after
 // Supabase has accepted the token, to learn when it expires.
-export function readClaims(token: string): { sub?: string; exp?: number } {
+export function readClaims(token: string): { sub?: string; exp?: number; iss?: string } {
   const part = token.split(".")[1];
   if (!part) return {};
   try {
     const c = JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as Record<string, unknown>;
-    return { ...(typeof c.sub === "string" ? { sub: c.sub } : {}), ...(typeof c.exp === "number" ? { exp: c.exp } : {}) };
+    return { ...(typeof c.sub === "string" ? { sub: c.sub } : {}), ...(typeof c.exp === "number" ? { exp: c.exp } : {}), ...(typeof c.iss === "string" ? { iss: c.iss } : {}) };
   } catch {
     return {};
   }
@@ -88,6 +88,9 @@ export function supabaseVerifier(opts: { url: string; publishableKey: string; fe
     async verify(token) {
       const claims = readClaims(token);
       if (typeof claims.exp === "number" && claims.exp * 1000 <= now()) throw new AuthError("session_expired", "The session has expired.");
+      // A token issued by another Supabase project (the other environment's app) is refused at once. Supabase Auth
+      // would refuse it too (it checks the signature); this only saves the call and says why.
+      if (claims.iss !== undefined && claims.iss.replace(/\/+$/, "") !== `${base}/auth/v1`) throw new AuthError("invalid_session", "The session belongs to another Orqestra environment.");
       const { body } = await get("/auth/v1/user", token);
       const id = body.id;
       if (!isUuid(id)) throw new AuthError("invalid_session", "Supabase did not return a user.");

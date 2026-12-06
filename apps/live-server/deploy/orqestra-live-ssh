@@ -1,0 +1,26 @@
+#!/bin/bash
+# Forced command for the CI deploy keys (one Unix user and one key per environment). sshd runs it for
+# every connection with that key, whatever the client asked for; the client's request is only read
+# from SSH_ORIGINAL_COMMAND and must be one of:
+#   deploy gh-<commit>     (the source bundle on stdin)
+#   rollback
+#   status
+# The environment is NOT taken from the client: it is the argument in authorized_keys / sshd's
+# ForceCommand, and sudoers lets each deploy user run the root tool for its own environment only.
+# Installed as /usr/local/bin/orqestra-live-ssh (root:root 755) by setup-environments.sh.
+set -euo pipefail
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ENVIRONMENT="${1:-}"
+case "$ENVIRONMENT" in dev|commercial) ;; *) echo "refused: no environment" >&2; exit 2 ;; esac
+# The Unix user must match the environment too (orqdeploy-dev / orqdeploy-commercial).
+[ "$(id -un)" = "orqdeploy-$ENVIRONMENT" ] || { echo "refused: wrong user for $ENVIRONMENT" >&2; exit 2; }
+
+read -r -a WORDS <<< "${SSH_ORIGINAL_COMMAND:-}"
+case "${WORDS[0]:-}:${#WORDS[@]}" in
+  deploy:2)
+    [[ "${WORDS[1]}" =~ ^gh-[0-9a-f]{7,40}$ ]] || { echo "refused: expected deploy gh-<commit>" >&2; exit 2; }
+    exec sudo -n /usr/local/sbin/orqestra-live-deploy deploy "$ENVIRONMENT" "${WORDS[1]}" ;;
+  rollback:1) exec sudo -n /usr/local/sbin/orqestra-live-deploy rollback "$ENVIRONMENT" < /dev/null ;;
+  status:1) exec sudo -n /usr/local/sbin/orqestra-live-deploy status "$ENVIRONMENT" < /dev/null ;;
+  *) echo "refused: allowed commands are 'deploy gh-<commit>', 'rollback' and 'status'" >&2; exit 2 ;;
+esac

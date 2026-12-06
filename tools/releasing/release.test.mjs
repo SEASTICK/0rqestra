@@ -225,6 +225,26 @@ describe("release scripts", () => {
     expect(JSON.parse(fs.readFileSync(path.join(desktop, "teams-config.json"), "utf8")).supabaseUrl).toBe("https://other9.supabase.co");
   });
 
+  it("prepare-release gives the customer app its own Live Sync server and never Dev's", () => {
+    fakeRepo("key");
+    const desktop = path.join(dir, "apps/desktop");
+    fs.writeFileSync(path.join(desktop, "app-flavor.json"), "{}");
+    const dev = JSON.stringify({ supabaseUrl: "https://dev.supabase.co", publishableKey: "dev", liveUrl: "wss://201-79-3-175.sslip.io" });
+    const build = (env) => {
+      fs.writeFileSync(path.join(desktop, "teams-config.json"), dev);
+      return spawnSync(process.execPath, [path.join(here, "prepare-release.mjs"), "commercial", "0.5.0", dir], { encoding: "utf8", env: childEnv({ COMMERCIAL_SUPABASE_URL: "https://shop123.supabase.co", COMMERCIAL_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_x", ...env }) });
+    };
+    const written = () => JSON.parse(fs.readFileSync(path.join(desktop, "teams-config.json"), "utf8"));
+    // Without one, the customer app has no Live Sync (and never Dev's).
+    expect(build({}).status).toBe(0);
+    expect(written()).toEqual({ supabaseUrl: "https://shop123.supabase.co", publishableKey: "sb_publishable_x" });
+    expect(build({ COMMERCIAL_LIVE_URL: "wss://commercial.201-79-3-175.sslip.io" }).status).toBe(0);
+    expect(written()).toEqual({ supabaseUrl: "https://shop123.supabase.co", publishableKey: "sb_publishable_x", liveUrl: "wss://commercial.201-79-3-175.sslip.io" });
+    for (const bad of ["wss://201-79-3-175.sslip.io", "wss://201-79-3-175.sslip.io/v1/live", "ws://live.example.com", "https://live.example.com", "wss://live.example.com/?t=1", "wss://u:p@live.example.com"]) {
+      expect(build({ COMMERCIAL_LIVE_URL: bad }).status).toBe(1);
+    }
+  });
+
   it("prepare-release refuses to build without a public key or with bad arguments", () => {
     fakeRepo("");
     expect(prepare("stable", "0.4.0").status).toBe(1);

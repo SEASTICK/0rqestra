@@ -100,6 +100,12 @@ export interface LiveSyncOptions {
   backoffBaseMs?: number;
   backoffMaxMs?: number;
   publishTimeoutMs?: number;
+  // Which environment's server this app may use (its flavor: "dev" or "commercial"). The server says its environment
+  // in "ready"; a server of the other environment is left at once and not tried again. A server that names no
+  // environment (one from before environments) is accepted only by Orqestra Dev, whose server it was.
+  expectEnvironment?: "dev" | "commercial";
+  // Called once when the server is refused for being the wrong environment (the client then stays off).
+  onRefused?: (reason: string) => void;
 }
 
 export const MAX_TEST_MESSAGE_CHARS = 500;
@@ -374,7 +380,14 @@ export class LiveSyncClient {
   private handle(frame: Frame): void {
     const projectId = str(frame.projectId);
     switch (frame.type) {
-      case "ready":
+      case "ready": {
+        const expected = this.opts.expectEnvironment;
+        const said = typeof frame.environment === "string" ? frame.environment : null;
+        if (expected && (said ? said !== expected : expected !== "dev")) {
+          this.stop();
+          this.opts.onRefused?.(`The Live Sync server is for ${said ?? "an unknown environment"}, not ${expected}.`);
+          break;
+        }
         this.ready = true;
         this.features = new Set(Array.isArray(frame.features) ? frame.features.filter((f): f is string => typeof f === "string").slice(0, 50) : []);
         this.attempt = 0;
@@ -382,6 +395,7 @@ export class LiveSyncClient {
         this.startHeartbeat();
         for (const id of this.wanted) this.join(id);
         break;
+      }
       case "joined": {
         if (!this.wanted.has(projectId)) {
           this.send({ type: "leave", projectId });
