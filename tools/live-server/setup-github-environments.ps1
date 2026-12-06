@@ -180,7 +180,8 @@ try {
       $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $sid -and
       $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::FullControl) -eq [Security.AccessControl.FileSystemRights]::FullControl })
   if (-not $acl.AreAccessRulesProtected -or $foreign.Count -gt 0 -or $mine.Count -eq 0) {
-    Stop-Script "The working folder $work is not private (inherited: $(-not $acl.AreAccessRulesProtected), other accounts: $($foreign.Count)). No key was created."
+    $others = ($foreign | ForEach-Object { "$($_.IdentityReference) $($_.AccessControlType) $($_.FileSystemRights)$(if ($_.IsInherited) { ' (inherited)' })" }) -join '; '
+    Stop-Script "The working folder $work is not private (inheritance blocked: $($acl.AreAccessRulesProtected); other accounts: $others). No key was created."
   }
   Ok 'working folder is readable by you only'
 
