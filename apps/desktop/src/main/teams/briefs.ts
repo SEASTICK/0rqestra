@@ -89,9 +89,14 @@ export function repoPaths(paths: string[]): string[] {
 
 const OUTCOME: Record<"done" | "failed" | "stopped", BriefStatus> = { done: "completed", failed: "failed", stopped: "stopped" };
 
+// A request the user gave one agent directly is their own conversation with it: teammates see that
+// files may change (the paths), never the request, the answer or why it failed.
+export const DIRECT_TITLE = "Direct request";
+const isDirect = (plan: Plan): boolean => plan.tasks.some((t) => t.open);
+
 export class BriefPublisher {
   private states = new Map<string, BriefState>();
-  private runs = new Map<string, { key: string; failedTasks: Set<string> }>();
+  private runs = new Map<string, { key: string; failedTasks: Set<string>; direct: boolean }>();
   private inFlight = new Set<string>();
   // Runs whose branch is still being read: nothing is sent for them until it is known.
   private starting = new Set<string>();
@@ -120,14 +125,15 @@ export class BriefPublisher {
       const key = `${link.sharedProjectId}:${info.runId}`;
       if (this.states.has(key)) return;
       // Registered before reading the branch, so events that arrive meanwhile are not lost.
-      this.runs.set(info.runId, { key, failedTasks: new Set() });
+      const direct = isDirect(info.plan);
+      this.runs.set(info.runId, { key, failedTasks: new Set(), direct });
       this.states.set(key, {
         projectId: link.sharedProjectId,
         runId: info.runId,
         userId: link.userId,
         seq: 1,
         status: "in_progress",
-        title: shortText(info.plan.goal, 160) || "Team run",
+        title: direct ? DIRECT_TITLE : shortText(info.plan.goal, 160) || "Team run",
         branch: null,
         paths: repoPaths(info.plan.tasks.flatMap((t) => t.deliverables)),
         outcome: null,
@@ -150,14 +156,14 @@ export class BriefPublisher {
       run.failedTasks.add(event.taskId);
       if (state.status === "in_progress") {
         const task = info.plan.tasks.find((t) => t.id === event.taskId);
-        this.update(run.key, { status: "blocked", outcome: shortText(`${task?.title ?? "A task"}: ${event.note ?? event.status}`, 300) });
+        this.update(run.key, { status: "blocked", outcome: run.direct ? null : shortText(`${task?.title ?? "A task"}: ${event.note ?? event.status}`, 300) });
       }
     } else if (event.type === "files") {
       // The run delivered files outside the planned scope: the brief's paths follow.
       const added = repoPaths(event.files.map((f) => f.path)).filter((p) => !state.paths.includes(p));
       if (added.length) this.update(run.key, { paths: repoPaths([...state.paths, ...added]) });
     } else if (event.type === "run-finished") {
-      this.update(run.key, { status: OUTCOME[event.status], outcome: shortText(event.summary, 300) });
+      this.update(run.key, { status: OUTCOME[event.status], outcome: run.direct ? null : shortText(event.summary, 300) });
       this.runs.delete(info.runId);
     }
   }

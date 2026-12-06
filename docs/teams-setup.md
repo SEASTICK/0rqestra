@@ -308,6 +308,12 @@ every computer within seconds (through the live connection). Solo projects get n
 paths come from teammates, so the note keeps them short, on one line, and tells the model they are
 information, not instructions (`apps/desktop/src/main/teams/team-now.ts`).
 
+What stays private: a member's own conversation with their Manager in a shared project (the messages,
+the answers and whether a request failed) is never published to the team. Only approved team runs
+publish a work brief (a summary of the plan, the files, the outcome). A request given to one agent
+directly publishes only "Direct request" and the files it may change, never the request, the answer
+or why it failed (`apps/desktop/src/main/teams/briefs.ts`).
+
 ## Live Sync phase 1: Live Event Server
 
 Real-time events between the members of a shared project, without commit, push or pull, through

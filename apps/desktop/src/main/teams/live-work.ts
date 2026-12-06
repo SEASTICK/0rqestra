@@ -19,7 +19,7 @@
 import crypto from "node:crypto";
 import type { Plan } from "../team/plan";
 import type { TaskStatus, TeamEvent } from "../team/runner";
-import { shortText } from "./briefs";
+import { DIRECT_TITLE, shortText } from "./briefs";
 import { isProviderId } from "../providers/types";
 import type { ReceivedWorkEvent, WorkSnapshot } from "./live-sync";
 
@@ -28,7 +28,7 @@ export const ACTIVE_STATUSES: readonly TaskStatus[] = ["working", "waiting_conte
 export type ActivityAction = "run_started" | "task_started" | "task_done" | "task_failed" | "task_blocked" | "task_stopped" | "run_done" | "run_failed" | "run_stopped";
 const ACTIONS: readonly ActivityAction[] = ["run_started", "task_started", "task_done", "task_failed", "task_blocked", "task_stopped", "run_done", "run_failed", "run_stopped"];
 
-export const DIRECT_TITLE = "Direct request";
+export { DIRECT_TITLE };
 const SHORT_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const PROVIDER = /^[a-z][a-z0-9-]{0,39}$/;
 // The twelve families of the project view (ui/project-tree.mjs FAMILIES), in their fixed order.
