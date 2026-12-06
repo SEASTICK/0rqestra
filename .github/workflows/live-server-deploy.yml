@@ -53,6 +53,21 @@ jobs:
       - run: npm run typecheck -w @0rqestra/live-server
       # Includes src/deploy-tools.test.ts: the droplet's deploy tool and SSH forced command in a sandbox.
       - run: npx vitest run apps/live-server
+      # Builds the image exactly as the droplet does: the trusted Dockerfile with the upload bundle as context.
+      # The image is then started with public test values and must answer /healthz as dev with agent.model.
+      - name: Build and start-test the trusted image
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/bundle"; mkdir -p "$src"
+          sh apps/live-server/deploy/bundle.sh | tar -xzf - -C "$src"
+          docker build -f apps/live-server/deploy/trusted.Dockerfile -t orqestra-live:ci "$src"
+          docker run -d --name live-ci -p 127.0.0.1:18787:8080 -e LIVE_ENVIRONMENT=dev \
+            -e SUPABASE_URL=https://wlwspolislzdkdqukdfd.supabase.co -e SUPABASE_PUBLISHABLE_KEY=sb_publishable_ci_placeholder \
+            orqestra-live:ci
+          for i in $(seq 1 30); do body="$(curl -fsS --max-time 2 http://127.0.0.1:18787/healthz || true)"; [ -n "$body" ] && break; sleep 1; done
+          echo "healthz: $body"
+          docker rm -f live-ci >/dev/null
+          echo "$body" | grep -q '"ok":true' && echo "$body" | grep -q '"environment":"dev"' && echo "$body" | grep -q 'agent.model'
 
   deploy:
     needs: test
