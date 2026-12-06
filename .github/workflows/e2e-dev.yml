@@ -1,0 +1,126 @@
+name: Two-user test (Orqestra Dev)
+
+# Track B of docs/e2e-two-user-plan.md: two instances of the Orqestra Dev app, built from the chosen commit, each with
+# its own operating-system user and its own Dev test account, work together in a shared project: friends, invitation,
+# team chat, shared checklist, file sync both ways, simultaneous edits, and a network cut on one of them.
+# Also checks that a Dev session is refused by the commercial backend and the commercial Live Sync server.
+# No AI calls, no paid resources. The test accounts come from the GitHub environment "e2e-dev" (docs/e2e-dev-setup.md).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-dev
+  cancel-in-progress: false
+
+jobs:
+  two-users:
+    name: Two users on Orqestra Dev
+    runs-on: ubuntu-24.04
+    environment: e2e-dev
+    timeout-minutes: 50
+    env:
+      E2E_DIR: /opt/orq-e2e
+      E2E_USER_A: orq-e2e-a
+      E2E_USER_B: orq-e2e-b
+      E2E_APP: ${{ github.workspace }}/apps/desktop
+      E2E_ELECTRON: ${{ github.workspace }}/node_modules/electron/dist/electron
+      STEP_TIMEOUT: "900000"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check that the test accounts are set up
+        env:
+          A_EMAIL: ${{ secrets.E2E_A_EMAIL }}
+          A_PASSWORD: ${{ secrets.E2E_A_PASSWORD }}
+          B_EMAIL: ${{ secrets.E2E_B_EMAIL }}
+          B_PASSWORD: ${{ secrets.E2E_B_PASSWORD }}
+        run: |
+          missing=""
+          [ -n "$A_EMAIL" ] || missing="$missing E2E_A_EMAIL"
+          [ -n "$A_PASSWORD" ] || missing="$missing E2E_A_PASSWORD"
+          [ -n "$B_EMAIL" ] || missing="$missing E2E_B_EMAIL"
+          [ -n "$B_PASSWORD" ] || missing="$missing E2E_B_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::The environment e2e-dev is missing:$missing. See docs/e2e-dev-setup.md."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install the desktop libraries, a virtual screen and a keyring
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb gnome-keyring dbus-x11 libnss3 libgbm1 libgtk-3-0t64 libasound2t64
+          # Ubuntu 24.04 blocks the user namespaces Chromium's sandbox uses.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Build Orqestra Dev
+        run: |
+          npm ci
+          npm run build -w @0rqestra/desktop
+          npm ci --prefix tools/e2e --no-audit --no-fund
+          echo "Testing $(node -p "require('./apps/desktop/package.json').build.productName") $(node -p "require('./apps/desktop/package.json').version") at $(git rev-parse --short HEAD)"
+
+      - name: Two test users on this machine
+        env:
+          A_EMAIL: ${{ secrets.E2E_A_EMAIL }}
+          A_PASSWORD: ${{ secrets.E2E_A_PASSWORD }}
+          B_EMAIL: ${{ secrets.E2E_B_EMAIL }}
+          B_PASSWORD: ${{ secrets.E2E_B_PASSWORD }}
+          A_USERNAME: ${{ vars.E2E_A_USERNAME || 'orq_e2e_a' }}
+          B_USERNAME: ${{ vars.E2E_B_USERNAME || 'orq_e2e_b' }}
+        run: |
+          sudo useradd -m "$E2E_USER_A"
+          sudo useradd -m "$E2E_USER_B"
+          # Both users read the checkout (the built app, Electron and the harness).
+          sudo chmod o+x /home/runner /home/runner/work
+          sudo mkdir -p "$E2E_DIR/creds"
+          # The credentials go from the environment straight into files only root and the instance's user can read.
+          sudo --preserve-env=A_EMAIL,A_PASSWORD,B_EMAIL,B_PASSWORD,A_USERNAME,B_USERNAME "$(command -v node)" -e '
+            const fs = require("fs");
+            for (const i of ["A", "B"]) {
+              const c = { email: process.env[i + "_EMAIL"], password: process.env[i + "_PASSWORD"], username: process.env[i + "_USERNAME"] };
+              fs.writeFileSync(`${process.argv[1]}/creds/${i.toLowerCase()}.json`, JSON.stringify(c), { mode: 0o600 });
+            }' "$E2E_DIR"
+          sudo -E env "PATH=$PATH" E2E_NODE="$(command -v node)" tools/e2e/run.sh prepare
+
+      - name: Dev and Commercial are separate
+        run: |
+          sudo "$(command -v node)" tools/e2e/separation.mjs apps/desktop/teams-config.json tools/releasing/commercial-backend.json "$E2E_DIR/creds/a.json" \
+            | sudo tee "$E2E_DIR/out/separation-a.log"
+
+      - name: Sign in both test accounts
+        run: sudo -E env "PATH=$PATH" tools/e2e/run.sh seed
+
+      - name: Friends, shared project and invitation
+        run: sudo -E env "PATH=$PATH" tools/e2e/run.sh pair
+
+      - name: Working together (chat, checklist, files, network cut)
+        run: sudo -E env "PATH=$PATH" tools/e2e/run.sh scenario
+
+      - name: Result
+        if: always()
+        run: |
+          [ -d "$E2E_DIR/out" ] || { echo "::error::The test did not start."; exit 1; }
+          node tools/e2e/report.mjs "$E2E_DIR"
+
+      # Logs only (they contain no email addresses or passwords); screenshots stay on the runner because this
+      # repository is public.
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-dev-logs
+          path: /opt/orq-e2e/out/*.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Remove the credentials
+        if: always()
+        run: sudo rm -rf "$E2E_DIR/creds"
