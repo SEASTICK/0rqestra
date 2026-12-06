@@ -8,32 +8,66 @@ Rules throughout:
 
 - **Keys:** no private key or secret in chat, git, logs or screenshots. Public keys and host keys are fine.
 - **Cost:** no new paid resources. Same droplet; the commercial host is a free sslip.io name.
-- **Databases:** no Supabase changes. Section E only reads.
+- **Databases:** no Supabase changes. Section E only reads. No migration until the fingerprints are
+  analysed and Philip has approved the final plan.
 - **Dev server:** Edwin's container `orqestra-live` is not touched by the setup. It is rebuilt only by
   the first Dev deploy in section D.
 
-## A. Keys and GitHub environments (on Philip's own computer)
+## A. Protect the environments first, then the keys (on Philip's own computer)
 
-Needs `gh` signed in as SEASTICK. The private keys go from file to GitHub and are never printed.
+Needs `gh` signed in as SEASTICK. Do the steps in this order: the environments are locked to `main`, and
+commercial requires approval, **before** any private key is stored in them.
+
+**A1. Create the environments with protection.** Both may only deploy from `main`; `live-commercial`
+also waits for Philip's approval.
+
+```bash
+me="$(gh api user --jq .id)"
+gh api -X PUT repos/SEASTICK/0rqestra/environments/live-dev --input - <<JSON
+{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+JSON
+gh api -X PUT repos/SEASTICK/0rqestra/environments/live-commercial --input - <<JSON
+{"reviewers": [{"type": "User", "id": $me}], "prevent_self_review": false,
+ "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+JSON
+for env in live-dev live-commercial; do
+  gh api -X POST "repos/SEASTICK/0rqestra/environments/$env/deployment-branch-policies" -f name=main -f type=branch
+done
+```
+
+`live-dev` may already exist: GitHub creates it, unprotected and without secrets, the first time the
+workflow runs on main. The `PUT` above then adds the protection. `prevent_self_review` is false because Philip both starts and approves commercial deploys; with it on,
+nobody could approve them.
+
+**A2. Check the protection.** Do not continue until both show `main` only, and commercial shows Philip as
+required reviewer:
+
+```bash
+for env in live-dev live-commercial; do
+  echo "== $env"
+  gh api "repos/SEASTICK/0rqestra/environments/$env" \
+    --jq '{branch_policy: .deployment_branch_policy, rules: [.protection_rules[] | {type, reviewers: [.reviewers[]?.reviewer.login]}]}'
+  gh api "repos/SEASTICK/0rqestra/environments/$env/deployment-branch-policies" --jq '[.branch_policies[].name]'
+done
+```
+
+Expected: `custom_branch_policies: true` and `["main"]` for both, and for `live-commercial` a
+`required_reviewers` rule with `SEASTICK`.
+
+**A3. Keys.** The private keys go from file to GitHub and are never printed.
 
 ```bash
 cd "$(mktemp -d)"
 ssh-keygen -q -t ed25519 -N '' -C live-deploy-dev -f live-deploy-dev
 ssh-keygen -q -t ed25519 -N '' -C live-deploy-commercial -f live-deploy-commercial
-for env in live-dev live-commercial; do
-  gh api -X PUT "repos/SEASTICK/0rqestra/environments/$env" \
-    -F 'deployment_branch_policy[protected_branches]=false' -F 'deployment_branch_policy[custom_branch_policies]=true'
-  gh api -X POST "repos/SEASTICK/0rqestra/environments/$env/deployment-branch-policies" -f name=main
-done
 gh secret set LIVE_ENV_DEPLOY_KEY --env live-dev < live-deploy-dev
 gh secret set LIVE_ENV_DEPLOY_KEY --env live-commercial < live-deploy-commercial
 rm -f live-deploy-dev live-deploy-commercial
 cat live-deploy-dev.pub live-deploy-commercial.pub
 ```
 
-1. In Settings → Environments → `live-commercial`, add Philip as a required reviewer.
-2. Give the two `.pub` lines (public) to Claude in Chrome for section B.
-3. Never add these secrets at repository level.
+1. Give the two `.pub` lines (public) to Claude in Chrome for section B.
+2. Never add these secrets at repository level.
 
 ## B. On the droplet, as root (DigitalOcean console or SSH to 201.79.3.175)
 
@@ -52,8 +86,16 @@ cat live-deploy-dev.pub live-deploy-commercial.pub
    Expect the sections trusted tools, sudoers, deploy users, sshd, commercial server, caddy and check,
    and dev answering on 8787 with "(unchanged)". A failed `visudo`, `sshd -t` or `caddy validate` check
    restores the old file and stops.
-3. If `/root/.ssh/authorized_keys` has a line with `command="/usr/local/bin/orqestra-live-deploy"` (the
-   old root deploy key), delete that line. The setup already made the command refuse.
+3. **Keep Edwin's existing root key line** in `/root/.ssh/authorized_keys` until Philip has talked with
+   Edwin. Do not delete or edit it. The setup has already replaced the command it forces,
+   `/usr/local/bin/orqestra-live-deploy`, with a shim that refuses every deploy (the old file is kept as
+   `orqestra-live-deploy.before-<time>`). Only report which options the line has, without the key itself:
+   ```bash
+   grep -n 'orqestra-live-deploy' /root/.ssh/authorized_keys | sed -E 's/(ssh-[a-z0-9-]+|ecdsa-[a-z0-9-]+) [A-Za-z0-9+\/=]+.*/\1 <key omitted>/'
+   ```
+   If the line lacks `restrict` (or `no-port-forwarding,no-pty`), that key can still open an SSH session
+   as root that runs only the refusing shim but may forward ports. That is the residual risk until the
+   line is changed together with Edwin.
 4. Check:
    - `sshd -T -C user=orqdeploy-dev,host=x,addr=1.2.3.4 | grep forcecommand` shows `/usr/local/bin/orqestra-live-ssh dev`.
    - The same for `user=root` shows `none`.
@@ -106,5 +148,3 @@ The next commercial app release points at the commercial server. Make it only af
 5. Do not run any migration. The Commercial plan is in
    [commercial-database-parity.md](commercial-database-parity.md), and nothing in Dev changes without a
    separate decision.
-
-The fingerprint file is in PR #71. Until that PR is merged, take it from the branch `claude/commercial-db-parity-plan`.

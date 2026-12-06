@@ -93,11 +93,13 @@ All on the droplet as root, from a clone or bundle of **reviewed main** (never f
    ```
    It validates sudoers with `visudo -c`, sshd with `sshd -t` and Caddy with `caddy validate` before
    each reload, and restores the old file when a check fails.
-3. Remove the old root deploy key line (forced command `/usr/local/bin/orqestra-live-deploy`) from
-   `/root/.ssh/authorized_keys` if it exists. The setup already replaced that command with a shim that
-   refuses, so the old key is harmless until then.
+3. Leave an existing root key line with the forced command `/usr/local/bin/orqestra-live-deploy` in
+   `/root/.ssh/authorized_keys` until it has been agreed with its owner (Edwin). The setup already
+   replaced that command with a shim that refuses every deploy. If the line lacks `restrict`, it can
+   still forward ports as root; that is a known residual risk until the line is changed.
 4. In GitHub (Settings → Environments) create `live-dev` and `live-commercial`, each with deployment
-   branches limited to `main`, and give `live-commercial` a required reviewer. In each, add the
+   branches limited to `main`, and give `live-commercial` a required reviewer. Check that protection
+   before any key is added (see the handover, section A). Then add to each the
    **environment** secrets `LIVE_ENV_DEPLOY_KEY` (the private key file's content for that environment)
    and `LIVE_ENV_KNOWN_HOSTS` (`ssh-keyscan -t ed25519 201.79.3.175`, checked against the droplet's own
    `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`). Then delete the private key files.
