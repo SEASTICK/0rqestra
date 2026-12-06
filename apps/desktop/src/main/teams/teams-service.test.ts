@@ -182,6 +182,39 @@ describe("Teams, phase 1", () => {
     expect((await a2.refresh()).teams[0]!.projects[0]!.link).toMatchObject({ state: "missing" });
   });
 
+  it("links this computer's copy when a Cloud workspace setup was cut off before the link was saved", async () => {
+    const remote = path.join(tmp, `remote-${crypto.randomUUID()}`);
+    const a = computer("a", server, () => server.now, { workspaceDir: (id) => path.join(remote, id), autoSync: false });
+    await signIn(a.service, "a@example.test");
+    const made = await a.service.createWorkspaceProject({ localProjectId: "local-a", name: "Cloud test", kind: "managed" });
+    const links = new LinkStore(path.join(a.dir, "links.json"));
+    const mirrorPath = links.all()[0]!.path;
+    expect(mirrorPath).toBe(path.join(remote, made.sharedProjectId, "files"));
+    // What an interrupted setup leaves behind: the workspace is ready on the server, the link has no folder.
+    links.put({ ...links.all()[0]!, path: "" });
+    expect(a.service.workspaceFor("local-a")).toBeNull();
+
+    const again = a.restart();
+    await again.service.refresh();
+    expect(links.all()[0]!.path).toBe(mirrorPath);
+    expect(again.service.workspaceFor("local-a")).toMatchObject({ sharedProjectId: made.sharedProjectId, kind: "managed", path: mirrorPath });
+  });
+
+  it("leaves a link without a folder alone while the project has no ready workspace", async () => {
+    const remote = path.join(tmp, `remote-${crypto.randomUUID()}`);
+    const a = computer("a", server, () => server.now, { workspaceDir: (id) => path.join(remote, id), autoSync: false });
+    await signIn(a.service, "a@example.test");
+    const made = await a.service.createWorkspaceProject({ localProjectId: "local-a", name: "Cloud test", kind: "managed" });
+    const links = new LinkStore(path.join(a.dir, "links.json"));
+    links.put({ ...links.all()[0]!, path: "" });
+    server.workspaces.get(made.sharedProjectId)!.status = "provisioning";
+
+    const again = a.restart();
+    await again.service.refresh();
+    expect(links.all()[0]!.path).toBe("");
+    expect(again.service.workspaceFor("local-a")).toBeNull();
+  });
+
   it("refuses revoked and expired invites", async () => {
     const a = computer("a", server);
     const b = computer("b", server);

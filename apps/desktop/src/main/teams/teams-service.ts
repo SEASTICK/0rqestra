@@ -2017,7 +2017,8 @@ export class TeamsService {
     if (!this.deps.workspaceDir || !this.session) return this.stopSyncs();
     const me = this.session.user.id;
     const wanted = new Set<string>();
-    for (const link of this.myLinks()) {
+    for (const stored of this.myLinks()) {
+      const link = stored.path ? stored : this.linkMirror(stored);
       if (!link.path || !this.isMirror(link.path)) continue;
       const found = this.sharedProject(link.sharedProjectId);
       const ws = found?.project.workspace;
@@ -2044,6 +2045,22 @@ export class TeamsService {
     for (const [id, x] of this.syncs) if (!wanted.has(id)) {
       x.controller?.stop();
       this.syncs.delete(id);
+    }
+  }
+
+  // A link saved without a folder (the owner's workspace setup was cut off before it finished, or this
+  // member joined before the owner added a workspace) gets this computer's copy once the project's
+  // workspace is ready, so automatic sync starts. The copy is filled from the workspace, not seeded.
+  private linkMirror(link: CheckoutLink): CheckoutLink {
+    const ws = this.sharedProject(link.sharedProjectId)?.project.workspace;
+    if (!ws || ws.status !== "ready" || ws.revoked.includes(this.session?.user.id ?? "")) return link;
+    try {
+      const folder = this.mirror(link.sharedProjectId).filesDir;
+      this.saveLink(link.localProjectId, link.sharedProjectId, link.teamId, link.repoKey, folder);
+      this.deps.grantCheckout?.(link.localProjectId, folder);
+      return { ...link, path: folder };
+    } catch {
+      return link;
     }
   }
 
