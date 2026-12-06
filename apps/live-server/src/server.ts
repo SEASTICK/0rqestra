@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import http from "node:http";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import { silentLogger, type Logger } from "./log.js";
-import { CLOSE, LIVE_PATH, MAX_FRAME_BYTES, PROTOCOL_VERSION, canPublish, parseClientMessage, visibleTo, type ClientMessage, type LiveEvent, type Role } from "./protocol.js";
+import { CLOSE, FEATURES, LIVE_PATH, MAX_FRAME_BYTES, PROTOCOL_VERSION, canPublish, parseClientMessage, visibleTo, type ClientMessage, type LiveEvent, type Role } from "./protocol.js";
 import { ReplayBuffer } from "./replay.js";
 import { AuthError, type Verifier } from "./supabase-auth.js";
 
@@ -280,7 +280,7 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
     if (conn.expiryTimer) clearTimeout(conn.expiryTimer);
     conn.expiryTimer = setTimeout(() => close(conn, CLOSE.sessionExpired, "session_expired"), Math.min(Math.max(0, session.expiresAt - now()), MAX_TIMER_MS));
     if (first) log("info", "authenticated", { conn: conn.id, user: session.userId });
-    send(conn, { type: "ready", protocol: PROTOCOL_VERSION, userId: session.userId, epoch, expiresAt: session.expiresAt });
+    send(conn, { type: "ready", protocol: PROTOCOL_VERSION, userId: session.userId, epoch, expiresAt: session.expiresAt, features: [...FEATURES] });
   };
 
   const join = async (conn: Conn, projectId: string, since: { epoch: string; seq: number } | undefined) => {
@@ -373,7 +373,7 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
   const httpServer = http.createServer((req, res) => {
     if (req.method === "GET" && (req.url === "/healthz" || req.url === "/")) {
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-      res.end(JSON.stringify({ ok: true, service: "0rqestra-live", protocol: PROTOCOL_VERSION }));
+      res.end(JSON.stringify({ ok: true, service: "0rqestra-live", protocol: PROTOCOL_VERSION, features: [...FEATURES] }));
       return;
     }
     res.writeHead(404, { "Content-Type": "application/json" });

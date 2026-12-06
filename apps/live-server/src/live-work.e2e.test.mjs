@@ -120,6 +120,7 @@ function app(userId, port) {
       published.push({ kind, payload });
       return c.publish(p, kind, payload, id);
     },
+    sendsModel: () => c.supports("agent.model"),
     onLocal: (_p, e) => store.apply(e),
   });
   // The user changes a checklist item through the app (the server's change function, then a re-read).
@@ -205,6 +206,23 @@ describe("Live Sync phase 2: agent status, activity and checklist between two ap
     // Neither app lists its own agents as a teammate's.
     expect(alice.store.view(P1).agents.every((x) => x.userId === BOB)).toBe(true);
     expect(bob.store.view(P1).agents.every((x) => x.userId === ALICE)).toBe(true);
+  });
+
+  it("a teammate's agent shows the model it really runs on, through the server and in the late joiner's state", async () => {
+    const alice = app(ALICE, server.port);
+    alice.c.setProjects([P1]);
+    await until(() => alice.live(), 5000, "Alice live");
+    expect(alice.c.supports("agent.model")).toBe(true);
+    const info = { runId: "run_m", localProjectId: "local", plan: plan("Write report") };
+    const aliceTask = startRun(alice, "run_m", "Write report", "alice");
+    aliceTask("t1", "working");
+    alice.pub.onRunEvent(info, { type: "output", taskId: "t1", agentId: "alice-builder", kind: "work", attempt: 1, text: "", done: false, tool: "claude", model: "claude-sonnet-5-5" });
+    await until(() => alice.published.some((x) => x.payload.model === "claude-sonnet-5-5"), 3000, "Alice publishes the model");
+    // Bob joins afterwards: the server's state carries the model too.
+    const bob = app(BOB, server.port);
+    bob.c.setProjects([P1]);
+    await until(() => agent(bob, ALICE, "alice-builder")?.model === "claude-sonnet-5-5", 3000, "Bob sees Alice's model");
+    expect(agent(bob, ALICE, "alice-builder")).toMatchObject({ provider: "claude", status: "working" });
   });
 
   it("a checklist change shows the same value in both apps, and incoming changes are not sent back", async () => {

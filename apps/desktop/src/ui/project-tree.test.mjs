@@ -245,3 +245,21 @@ describe('scale', () => {
     });
   }
 });
+
+describe('engine sub-agents in the tree (phase 3)', () => {
+  it('hangs a sub-agent from the agent that started it, across families', () => {
+    const agents = [
+      { id: 'a1', parentId: null, depth: 0, name: 'Lead', kind: 'lead', lead: true, model: 'claude-sonnet-5-5', status: 'working', startedAt: 1, at: 1 },
+      { id: 'a2', parentId: 'a1', depth: 1, name: 'Writer 1', kind: 'worker', model: 'gpt-6.1-sol', task: 'Draft', status: 'working', startedAt: 2, at: 2 },
+      { id: 'a3', parentId: 'a2', depth: 2, name: 'Researcher 1.1', kind: 'worker', model: 'gemini-3.8-flash', task: 'Sources', status: 'working', startedAt: 3, at: 3 },
+    ];
+    const tree = projectTree({ messages: [{ id: 'm1', kind: 'assistant', status: 'streaming', text: '', agents: [...agents, { id: 'a4', parentId: 'a1', depth: 1, name: 'Reviewer 2', kind: 'reviewer', model: 'claude-opus-5-5', status: 'working', startedAt: 4, at: 4 }] }], now: 10 });
+    const box = (id) => tree.work.find((w) => w.id === `agent:m1:${id}`);
+    expect(box('a3')).toMatchObject({ family: 'gemini', parent: 'agent:m1:a2' });
+    expect(box('a2')).toMatchObject({ family: 'openai', parent: 'agent:m1:a1', state: 'work' });
+    expect(box('a4')).toMatchObject({ family: 'claude', state: 'review' });
+    const layout = treeLayout(tree);
+    expect(layout.edges.some((e) => e.from === 'agent:m1:a2' && e.to === 'agent:m1:a3')).toBe(true);
+    expect(layout.pos['agent:m1:a3'].y).toBeGreaterThan(layout.pos['agent:m1:a2'].y);
+  });
+});

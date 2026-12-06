@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Plan } from "../team/plan";
 import type { TeamEvent } from "../team/runner";
-import { DIRECT_TITLE, LiveWorkPublisher, LiveWorkStore, stableId, taskAction } from "./live-work";
+import { DIRECT_TITLE, LiveWorkPublisher, LiveWorkStore, parseAgentStatus, stableId, taskAction } from "./live-work";
 import type { ReceivedWorkEvent } from "./live-sync";
 
 const SHARED = "11111111-1111-4111-8111-111111111111";
@@ -23,7 +23,7 @@ const started: TeamEvent = {
   ],
 };
 
-function harness(opts: { live?: boolean; linked?: boolean } = {}) {
+function harness(opts: { live?: boolean; linked?: boolean; model?: boolean } = {}) {
   const sent: { projectId: string; kind: string; payload: Record<string, unknown>; id: string }[] = [];
   const local: ReceivedWorkEvent[] = [];
   let live = opts.live ?? true;
@@ -38,6 +38,7 @@ function harness(opts: { live?: boolean; linked?: boolean } = {}) {
       return { seq: sent.length };
     },
     onLocal: (_p, e) => local.push(e),
+    ...(opts.model !== undefined ? { sendsModel: () => opts.model === true } : {}),
     now: () => clock,
     setTimer: (fn) => {
       timers.push(fn);
@@ -159,6 +160,59 @@ describe("LiveWorkPublisher", () => {
   });
 });
 
+describe("LiveWorkPublisher: the model of an agent", () => {
+  const output = (over: Partial<Extract<TeamEvent, { type: "output" }>> = {}): TeamEvent => ({ type: "output", taskId: "t1", agentId: "builder-1", kind: "work", attempt: 1, text: "", done: false, tool: "claude", model: "claude-sonnet-5-5", ...over });
+
+  it("sends the model and tool an agent really runs on when the server accepts them", async () => {
+    const h = harness({ model: true });
+    h.pub.onRunEvent(info, started);
+    h.pub.onRunEvent(info, { type: "task", taskId: "t1", status: "working", agentId: "builder-1", attempt: 1, tool: "claude" });
+    h.pub.onRunEvent(info, output());
+    // Streamed parts of the same call change nothing.
+    h.pub.onRunEvent(info, output({ text: "more" }));
+    await h.flush();
+    const t1 = h.sent.filter((s) => s.kind === "agent.status" && s.payload.taskId === "t1");
+    expect(t1).toHaveLength(1);
+    expect(t1[0]!.payload).toMatchObject({ model: "claude-sonnet-5-5", provider: "claude", status: "working" });
+    // A review call's model belongs to the reviewer, not to the task's agent.
+    h.pub.onRunEvent(info, output({ kind: "review", model: "gpt-6" }));
+    await h.flush();
+    expect(h.sent.filter((s) => s.kind === "agent.status" && s.payload.taskId === "t1")).toHaveLength(1);
+  });
+
+  it("leaves them out for an older server, which refuses unknown fields", async () => {
+    for (const model of [false, undefined]) {
+      const h = harness(model === undefined ? {} : { model });
+      h.pub.onRunEvent(info, started);
+      h.pub.onRunEvent(info, output());
+      await h.flush();
+      for (const s of h.sent.filter((x) => x.kind === "agent.status")) {
+        expect(Object.keys(s.payload).sort()).toEqual(["agentId", "agentName", "attempt", "rev", "role", "runId", "status", "summary", "taskId", "title"]);
+      }
+    }
+  });
+
+  it("forgets the model when a backup agent on another tool takes over", async () => {
+    const h = harness({ model: true });
+    h.pub.onRunEvent(info, started);
+    h.pub.onRunEvent(info, output());
+    h.pub.onRunEvent(info, { type: "switch", taskId: "t1", fromId: "builder-1", fromName: "Builder", fromTool: "claude", toId: "builder-2", toName: "Builder 2", toTool: "codex", reason: "limit", resetsAt: null, step: "started" });
+    await h.flush();
+    const last = h.sent.filter((s) => s.kind === "agent.status" && s.payload.taskId === "t1").at(-1)!;
+    expect(last.payload.model).toBeUndefined();
+    expect(last.payload).toMatchObject({ agentId: "builder-2", provider: "codex" });
+  });
+});
+
+describe("parseAgentStatus: optional fields", () => {
+  const base = { runId: "r1", taskId: "t1", agentId: "a1", agentName: "Builder", role: "Builder", status: "working", title: "T", summary: "", attempt: 1, rev: 3 };
+  it("keeps a valid model, tool and family, and drops malformed ones without losing the status", () => {
+    expect(parseAgentStatus({ ...base, model: "gemini-3.8-flash", provider: "orqestra-ai", family: "gemini" })).toMatchObject({ model: "gemini-3.8-flash", provider: "orqestra-ai", family: "gemini" });
+    const bad = parseAgentStatus({ ...base, model: "x".repeat(121), provider: "Bad Tool", family: "others" });
+    expect(bad).toEqual(base);
+  });
+});
+
 describe("LiveWorkStore", () => {
   const ev = (kind: "agent.status" | "activity", payload: Record<string, unknown>, over: Partial<ReceivedWorkEvent> = {}): ReceivedWorkEvent => ({
     projectId: SHARED,
@@ -186,6 +240,14 @@ describe("LiveWorkStore", () => {
     store.apply(ev("agent.status", st({ taskId: "t2", rev: 15, status: "working", title: "Next task" })));
     expect(store.view(SHARED).agents[0]).toMatchObject({ status: "working", title: "Next task" });
     expect(changes.length).toBeGreaterThan(0);
+  });
+
+  it("carries a teammate agent's model, tool and family to the view", () => {
+    const store = new LiveWorkStore({ selfId: () => ME, now: () => NOW });
+    store.apply(ev("agent.status", st({ model: "claude-sonnet-5-5", provider: "orqestra-ai", family: "claude" })));
+    expect(store.view(SHARED).agents[0]).toMatchObject({ model: "claude-sonnet-5-5", provider: "orqestra-ai", family: "claude" });
+    store.apply(ev("agent.status", st({ agentId: "sam-old", rev: 11 })));
+    expect(store.view(SHARED).agents.find((a) => a.agentId === "sam-old")).not.toHaveProperty("model");
   });
 
   it("does not list this user's own agents as teammates'", () => {

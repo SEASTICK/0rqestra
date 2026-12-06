@@ -74,7 +74,10 @@ export function directWork(request: ChatRequest, o: DirectOptions): ChatHandle {
     } else if (e.type === "step") {
       push(`${atLineStart ? "" : "\n"}${e.text}${e.name === "Lead" ? "" : ` · ${e.name}`}\n`);
       atLineStart = true;
-    } else if (e.type === "agent" && e.name !== "Lead") {
+    } else if (e.type === "agent") {
+      queue.push({ type: "agent", agent: { id: e.agentId, parentId: e.parentId, depth: e.depth, name: e.name, role: e.role, kind: e.kind, model: e.model, task: e.task, status: e.status } });
+    }
+    if (e.type === "agent" && e.name !== "Lead") {
       const line = e.status === "working" ? `**${e.name}** starts on ${e.model}.` : `**${e.name}** ${e.status === "done" ? "is done" : `stopped (${e.status})`}.`;
       push(`${atLineStart ? "" : "\n"}\n${line}\n\n`);
       atLineStart = true;
