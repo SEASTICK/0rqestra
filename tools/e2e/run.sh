@@ -94,4 +94,13 @@ wait "$pid_a" || true
 wait "$pid_b" || true
 touch "$E2E_DIR/sync/stop-watch"
 wait "$watcher" || true
-grep -h -E '^\[(a|b)\] (CHECK|STEP ERROR|HARD TIMEOUT)' "$E2E_DIR/out/$phase-a.log" "$E2E_DIR/out/$phase-b.log" || true
+for inst in a b; do
+  log="$E2E_DIR/out/$phase-$inst.log"
+  if grep -q -E '^\[(a|b)\] CHECK' "$log" 2>/dev/null; then
+    grep -h -E '^\[(a|b)\] (CHECK|STEP ERROR|HARD TIMEOUT)' "$log" || true
+  else
+    # The instance never got to its checks: show why (the app's own output is in the log only with MAINLOG=1).
+    echo "instance $inst reported no checks; the end of its log:"
+    tail -n 25 "$log" 2>/dev/null | sed "s/^/  [$inst] /"
+  fi
+done
