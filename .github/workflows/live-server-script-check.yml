@@ -19,24 +19,24 @@ permissions:
 
 jobs:
   test:
-    name: Script test (${{ matrix.shell }})
+    name: Script test
     runs-on: windows-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shell: [powershell, pwsh]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Run the tests
-        shell: ${{ matrix.shell }}
-        env:
-          GH_TOKEN: ''
-          GITHUB_TOKEN: ''
+      - name: Windows PowerShell 5.1
+        shell: powershell
         run: |
           $PSVersionTable.PSVersion
           node --version
+          & .\tools\live-server\test\test-setup-github-environments.ps1
+          exit $LASTEXITCODE
+      - name: PowerShell 7
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $PSVersionTable.PSVersion
           & .\tools\live-server\test\test-setup-github-environments.ps1
           exit $LASTEXITCODE
