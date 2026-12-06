@@ -1,6 +1,8 @@
 # End-to-end test with two users: run plan
 
-Status: tracks A and D done on 6 December 2026 (final run on `main` at `72b42f9`); started on `main` at `dbbf2b7` (app version 0.2.0 in `apps/desktop/package.json`;
+Status: tracks A and D done on 6 December 2026 (final run on `main` at `72b42f9`); track B automated and ready to run
+once Philip has set up the Dev test accounts ([e2e-dev-setup.md](e2e-dev-setup.md)); track C ready for Philip and Edwin
+([e2e-track-c-checklist.md](e2e-track-c-checklist.md)). Started on `main` at `dbbf2b7` (app version 0.2.0 in `apps/desktop/package.json`;
 Edwin published Dev `v0.2.1` from `2102af5`). Results are filled in under each track as they come in.
 
 Rules for the whole test: real apps and real accounts, no made-up results. Existing cost caps stay as they are
@@ -41,15 +43,19 @@ test account (sign-up needs a real email confirmation).
 
 ## Track B: Dev, the same two-app run on a GitHub Actions runner (automated)
 
-The harness from track A, pointed at Orqestra Dev (`wlwspolislzdkdqukdfd` and `201-79-3-175.sslip.io`), runs as a
-manual workflow. Credentials come from a new GitHub Environment `e2e-dev` (free), set by Philip with
-`gh secret set` from his computer; they never pass through the chat. No AI calls in this track.
-Also checks separation: a Dev token is refused by the commercial Live Sync server and the commercial backend.
+The harness from track A, now in the repository ([tools/e2e](../tools/e2e/README.md)), pointed at Orqestra Dev
+(`wlwspolislzdkdqukdfd` and `201-79-3-175.sslip.io`), runs as the manual workflow "Two-user test (Orqestra Dev)".
+Credentials come from the GitHub Environment `e2e-dev` (free), stored by Philip's setup script from his computer; they
+never pass through the chat. No AI calls in this track. Also checks separation: a Dev session works on the Dev Live
+Sync server and is refused by the commercial Live Sync server and the commercial backend. Setup:
+[e2e-dev-setup.md](e2e-dev-setup.md).
 
 ## Track C: the AI engine on a real, larger project (Philip and Edwin, Dev)
 
 The only part that needs people, because the Dev engine uses their own Claude Code and Codex subscriptions.
-About 30 to 45 minutes, both in the same shared Dev project on two computers, app 0.2.x from the same commit.
+About an hour, both in the same shared Dev project on two computers, with Orqestra Dev 0.2.2 installed from the
+release run itself (built from the same commit as the customer app, not yet published), so the tested build is the
+one that is approved.
 
 1. Philip asks for a realistic project in the shared project, for example "a small booking web app with a REST API,
    a SQLite database, a front end, tests and a README". Orqestra picks the Lead and the other models.
@@ -130,10 +136,31 @@ Also fixed in #83: a plan without a goal was dropped, and the team's cost was mi
 
 A larger realistic project is not possible within A's budget, so it is tested in track C.
 
-### Track B and C
+### Fixed after tracks A and D
 
-Not run yet. Track B needs a GitHub Environment `e2e-dev` with Dev test accounts (Philip sets it from his own
-computer). Track C needs Philip and Edwin; the checklist is in [e2e-track-c-checklist.md](e2e-track-c-checklist.md).
+- **A member's private Manager chat reached the team** ([#87](https://github.com/SEASTICK/0rqestra/pull/87)): Team
+  catch-up told the other member that a teammate's private AI request had failed for budget reasons. A request in the
+  private Manager chat is no longer published at all, and a direct run is shared only as "Direct request", without its
+  text, answer or reason for failing. Checked in the real app with both test accounts: no new shared row after a
+  private request, and nothing about it in the other member's catch-up.
+- **The reviewer rejected work for not running tests it cannot run** ([#88](https://github.com/SEASTICK/0rqestra/pull/88)):
+  the reviewer has no tools, so tests that were not run are reported as not verified, not as a fault in the work. The
+  same task that had been rejected three times was approved on the first attempt (0.0017 USD), and a new complete task
+  (a Python module with pytest tests, 27 s, 0.0038 USD) was approved on the first attempt; its 14 tests pass when run.
+  Both on the commercial test account; caps unchanged.
+
+### Track B: the automated two-user test
+
+The harness in [tools/e2e](../tools/e2e/README.md) was run in this session against Commercial with fresh user-data
+folders (as on a new runner): all 28 checks passed (sign-in, friends, a new shared project with a Cloud workspace,
+invitation, chat, checklist, file sync, simultaneous edits, network cut and recovery, the missed message delivered
+once). The separation check was tried with the roles swapped: the Dev Live Sync server refused a commercial session
+(`invalid_session`) and the commercial server accepted it; the Dev backend is not reachable from this session. Against
+Dev it runs on GitHub's runner once the `e2e-dev` environment exists.
+
+### Track C
+
+Not run yet: needs Philip and Edwin, see [e2e-track-c-checklist.md](e2e-track-c-checklist.md).
 
 ### Observations, not fixed (not faults that block the release)
 
@@ -141,5 +168,4 @@ computer). Track C needs Philip and Edwin; the checklist is in [e2e-track-c-chec
 - Some Commercial texts still say "0rqestra" (for example "0rqestra Cloud comes later" in Manage, although the
   managed workspace works).
 - The team router does not take the account's remaining budget into account; the gateway refuses instead.
-- A team catch-up message tells the other member that a teammate's private AI request failed for budget reasons.
 - The plan card labelled a Python module as "Website".

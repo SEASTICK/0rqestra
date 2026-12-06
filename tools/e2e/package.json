@@ -1,0 +1,8 @@
+{
+  "name": "orqestra-e2e",
+  "private": true,
+  "description": "Two-user end-to-end test of the desktop app (tools/e2e/README.md). Not part of the npm workspaces.",
+  "dependencies": {
+    "playwright-core": "1.63.0"
+  }
+}
