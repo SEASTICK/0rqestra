@@ -1,4 +1,4 @@
-import { isCapability, isReport, ROLE_CAPABILITIES, type Capability } from "./assignment";
+import { isCapability, isReport, ROLE_CAPABILITIES, type Capability, type Permission } from "./assignment";
 
 // A plan from the Manager: tasks for the roles in the tree, their order, and the files each one
 // delivers. Everything here comes from a model and then from the window, so it is validated before
@@ -34,6 +34,9 @@ export interface Handoff {
   verify: string;
   // Skills the task needs (ids); loaded only for an agent that has them (Capabilities).
   skills?: string[];
+  reviewSkills?: string[];
+  requiredSkills?: string[];
+  tools?: string[];
 }
 
 export interface PlanTask {
@@ -73,6 +76,10 @@ export interface PlanTask {
   // files, and which reviews it must pass ("review", "security-review"; default a code review). The runner chooses a
   // qualified agent for each in code.
   requires?: Capability[];
+  // Main-only project policy. Incoming model plans cannot set this field.
+  playbookPermissions?: Permission[];
+  sharedPlaybookVersion?: number;
+  coordinationDeferred?: string;
   review?: Capability[];
   // Phase 6 (mission.ts): set by the runner, never by a plan: the follow-up a specialist proposed after this task's
   // origin passed review, with the result version it builds on and its de-duplication key.
@@ -189,6 +196,10 @@ function parseHandoff(raw: unknown, id: string): Handoff | undefined {
   const rawRefs = h.references ?? [];
   if (!Array.isArray(rawRefs)) throw new Error(`Task ${id}'s references must be a list.`);
   const skills = Array.isArray(h.skills) ? [...new Set(h.skills.filter((s): s is string => typeof s === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(s)))].slice(0, 6) : [];
+  const requiredSkills = Array.isArray(h.requiredSkills) ? [...new Set(h.requiredSkills.filter((s): s is string => typeof s === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(s)))].slice(0, 6) : [];
+  const reviewSkills = Array.isArray(h.reviewSkills) ? [...new Set(h.reviewSkills.filter((s): s is string => typeof s === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(s)))].slice(0, 6) : [];
+  const tools = Array.isArray(h.tools) ? [...new Set(h.tools.filter((ref): ref is string => typeof ref === "string" &&
+    /^\/(?:tools|resources\/connectors)\/[a-zA-Z0-9_-]{1,80}$/.test(ref)))].slice(0, 6) : [];
   const references = rawRefs.flatMap((r: unknown): Reference[] => {
     const v = (r ?? {}) as Record<string, unknown>;
     const why = typeof v.why === "string" ? v.why.trim().slice(0, 400) : "";
@@ -208,6 +219,9 @@ function parseHandoff(raw: unknown, id: string): Handoff | undefined {
     acceptance: list(h.acceptance, `Task ${id}'s acceptance criteria`),
     verify: str(h.verify, 600) ?? "",
     ...(skills.length ? { skills } : {}),
+    ...(reviewSkills.length ? { reviewSkills } : {}),
+    ...(requiredSkills.length ? { requiredSkills } : {}),
+    ...(tools.length ? { tools } : {}),
   };
 }
 

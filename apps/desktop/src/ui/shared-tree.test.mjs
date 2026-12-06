@@ -8,8 +8,8 @@ const e = (from, to) => ({ id: `${from}-${to}`, from, to });
 
 describe('shared tree', () => {
   it('shares nodes and edges only, without saved-agent links', () => {
-    const t = sharedTree({ nodes: [{ ...a, profileId: 'p1' }], edges: [e('manager', 'a')], skills: ['x'] });
-    expect(t).toEqual({ nodes: [a], edges: [e('manager', 'a')] });
+    const t = sharedTree({ nodes: [m, { ...a, profileId: 'p1', agent: { apiKey: 'secret' }, instructions: 'private', skills: ['private'] }], edges: [e('manager', 'a')], skills: ['x'] });
+    expect(t).toEqual({ nodes: [m, a], edges: [e('manager', 'a')] });
   });
 
   it('compares trees regardless of order', () => {

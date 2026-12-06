@@ -13,10 +13,13 @@ describe('migration environments', () => {
     expect(checkManifest(files, manifest)).toEqual([]);
   });
 
-  it('keeps the gateway out of Dev and everything else in both projects', () => {
+  it('keeps gateway migrations Commercial-only and the Phase 7 prototype Dev-only', () => {
     const { migrations } = JSON.parse(readFileSync(join(dir, '..', 'migration-environments.json'), 'utf8'));
     for (const [file, entry] of Object.entries(migrations)) {
-      expect(entry.environments, file).toEqual(file.includes('_ai_gateway_') ? ['commercial'] : ['dev', 'commercial']);
+      const expected = file === '20261206171811_shared_orchestration_resources.sql'
+        ? ['dev']
+        : file.includes('_ai_gateway_') ? ['commercial'] : ['dev', 'commercial'];
+      expect(entry.environments, file).toEqual(expected);
     }
   });
 

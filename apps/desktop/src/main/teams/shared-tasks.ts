@@ -17,7 +17,7 @@
 // No model calls: the rules are deterministic. Only coordination metadata leaves the computer.
 
 import type { Plan } from "../team/plan";
-import { normalizeRepoPath, WriteRefused, type Conflict, type Rpc, type WriteGuard } from "./reservations";
+import { normalizeRepoPath, pathsOverlap, WriteRefused, type Conflict, type Rpc, type WriteGuard } from "./reservations";
 
 export interface SharedTask {
   key: string;
@@ -55,6 +55,31 @@ export type ClaimGate =
   | { kind: "unavailable"; message: string };
 
 type Timer = unknown;
+
+export function splitSharedScope(plan: Plan, conflicts: Conflict[], view: SharedTaskView | null) {
+  const paths = conflicts.flatMap(({ overlaps }) => overlaps.map(({ yours }) => yours));
+  const remote = new Map((view?.tasks ?? []).map((task) => [task.key, task]));
+  const internal = new Set(plan.tasks.flatMap(({ shared }) => shared ? [shared] : []));
+  const waiting = new Map<string, string>();
+  for (const task of plan.tasks) {
+    const held = task.shared ? remote.get(task.shared) : undefined;
+    const unavailable = task.needs?.find((key) => !internal.has(key) && remote.has(key) && remote.get(key)?.status !== "done");
+    const reserved = task.deliverables.some((file) => {
+      const path = normalizeRepoPath(file);
+      return path && paths.some((other) => pathsOverlap(path, other));
+    });
+    if (reserved) waiting.set(task.id, "A teammate holds an overlapping file reservation.");
+    else if (held?.status === "claimed") waiting.set(task.id, "The shared task is already claimed.");
+    else if (unavailable) waiting.set(task.id, "Waiting for shared dependency " + unavailable + ".");
+  }
+  const deferred = new Set(waiting.keys());
+  for (const task of dependencyOrder(plan.tasks)) {
+    if (task.dependsOn.some((id) => deferred.has(id)) || task.needs?.some((key) => plan.tasks.some(({ id, shared }) => shared === key && deferred.has(id)))) {
+      deferred.add(task.id);
+    }
+  }
+  return { waiting, scope: { ...plan, tasks: plan.tasks.filter(({ id }) => !deferred.has(id)) } };
+}
 
 export interface SharedTaskDeps {
   rpc: Rpc;
@@ -416,12 +441,14 @@ export class SharedTaskCoordinator {
   // A task of a run changed status (the runner's events): done finishes its claim at once. Phase 8: the task's
   // verification state and blocker go to the shared registry first (deterministic, no model call), so the other
   // teams see who works on what, what is verified and what is blocked.
-  async onTask(runId: string, taskId: string, status: string, extra: { agentName?: string | null; blocker?: string | null } = {}): Promise<void> {
+  async onTask(runId: string, taskId: string, status: string, extra: { agentName?: string | null; agentRole?: string | null; blocker?: string | null; areas?: string[] } = {}): Promise<void> {
     const run = this.runs.get(runId);
     const verification = ({ done: "passed", failed: "failed", blocked: "blocked", unverified: "not_run" } as Record<string, string>)[status];
     if (run && (verification || status === "working")) {
       await run.report(taskId, {
         ...(extra.agentName !== undefined ? { agent_name: extra.agentName } : {}),
+        ...(extra.agentRole !== undefined ? { agent_role: extra.agentRole } : {}),
+        ...(extra.areas ? { areas: extra.areas } : {}),
         verification: verification ?? "not_run",
         blockers: status === "blocked" && extra.blocker ? [extra.blocker.slice(0, 160)] : [],
       });

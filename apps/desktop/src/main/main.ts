@@ -1,3 +1,4 @@
+import { ProjectDecisions } from "./team/communication";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
@@ -164,7 +165,8 @@ registerCapabilitiesIpc(isFromMainWindow, () => mainWindow);
 let teamNow: (projectId: string) => string | null = () => null;
 // The customer app's quick check of uncertain messages (hybrid assessment, docs/routing.md): Orqestra AI's cheapest model.
 const complexityAdvisor = orqestraAI ? (message: string, opts?: { sharedProjectId?: string }) => orqestraAI.judgeComplexity(message, opts) : null;
-const chatService = registerChatIpc(isFromMainWindow, () => mainWindow, providerAdapters, (projectId) => teamNow(projectId), replyNotifications, intelligentRouter, complexityAdvisor);
+const projectDecisions = new ProjectDecisions(path.join(app.getPath("userData"), "team-decisions"));
+const chatService = registerChatIpc(isFromMainWindow, () => mainWindow, providerAdapters, (projectId) => teamNow(projectId), replyNotifications, intelligentRouter, complexityAdvisor, projectDecisions, async (id) => (await teamsWiring?.orchestration.load(id)) ?? null);
 registerConnectionsIpc(isFromMainWindow, connections, () => chatService.invalidate());
 registerAccountsIpc(isFromMainWindow, () => mainWindow, providerAdapters, () => chatService.invalidate());
 const teams = registerTeamsIpc(isFromMainWindow, () => mainWindow, { refuseHosts: FLAVOR.flavor === "commercial" ? DEV_BACKEND_HOSTS : [], flavor: FLAVOR.flavor === "commercial" ? "commercial" : "dev" });
@@ -221,7 +223,7 @@ registerDocsIpc(isFromMainWindow, () => mainWindow, (id) => {
   const r = workspaces.resolver.resolve(id, "direct");
   return r.source === "app" ? null : r.dir;
 });
-registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter);
+registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration);
 
 if (!smoke) {
   app.on("window-all-closed", () => app.quit());

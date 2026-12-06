@@ -64,6 +64,14 @@ contextBridge.exposeInMainWorld("orqestra", {
     agents: (payload: unknown) => ipcRenderer.invoke("team:agents", payload),
     questions: (projectId: string) => ipcRenderer.invoke("team:questions", String(projectId)),
     answer: (payload: unknown) => ipcRenderer.invoke("team:answer", payload),
+    subscribeOrchestration: (listener: () => void) => {
+      const relay = () => listener();
+      ipcRenderer.on("teams:orchestration", relay);
+      return () => { ipcRenderer.removeListener("teams:orchestration", relay); };
+    },
+    projectOrchestration: (projectId: string) => ipcRenderer.invoke("team:project-orchestration", String(projectId)),
+    orchestrationSnapshot: (projectId: string) => ipcRenderer.invoke("team:orchestration-snapshot", String(projectId)),
+    changeOrchestration: (payload: unknown) => ipcRenderer.invoke("team:change-orchestration", payload),
     decisions: (projectId: string) => ipcRenderer.invoke("team:decisions", String(projectId)),
     changeDecision: (payload: unknown) => ipcRenderer.invoke("team:decision-change", payload),
     // Apps the team built, run in a locked container (main/sandbox).

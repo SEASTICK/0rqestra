@@ -17,7 +17,7 @@ export function psqlRunner(db) {
   const port = process.env.PG_PORT ?? "5432";
   return (sql, database = db) =>
     new Promise((resolve, reject) => {
-      const p = spawn(bin, ["-h", "localhost", "-p", port, "-U", "postgres", "-d", database, "-v", "ON_ERROR_STOP=1", "-q", "-At", "-f", "-"], { stdio: ["pipe", "pipe", "pipe"] });
+      const p = spawn(bin, ["-h", process.env.PG_HOST ?? "localhost", "-p", port, "-U", "postgres", "-d", database, "-v", "ON_ERROR_STOP=1", "-q", "-At", "-f", "-"], { stdio: ["pipe", "pipe", "pipe"] });
       let out = "";
       let err = "";
       p.stdout.on("data", (d) => (out += d));
@@ -37,13 +37,16 @@ export const PROJECTS = { p1: "10000000-0000-4000-8000-000000000001", p2: "10000
 const TEAMS = { t1: "20000000-0000-4000-8000-000000000001", t2: "20000000-0000-4000-8000-000000000002" };
 
 // Creates the database, the Supabase stand-in, every migration in order, and two teams.
-export async function createDatabase(db) {
+export async function createDatabase(db, beforeMigration) {
   const psql = psqlRunner(db);
   await psql(`drop database if exists ${db}`, "postgres");
   await psql(`create database ${db}`, "postgres");
   await psql(fs.readFileSync(path.join(here, "stub.sql"), "utf8"));
   const files = fs.readdirSync(path.join(root, "supabase/migrations")).filter((f) => f.endsWith(".sql")).sort();
-  for (const f of files) await psql(fs.readFileSync(path.join(root, "supabase/migrations", f), "utf8"));
+  for (const f of files) {
+    await beforeMigration?.(f, psql);
+    await psql(fs.readFileSync(path.join(root, "supabase/migrations", f), "utf8"));
+  }
   const U = USERS;
   await psql(`
     insert into auth.users (id, email) values ('${U.a}', 'edwin@example.test'), ('${U.b}', 'seastick@example.test'), ('${U.v}', 'viewer@example.test'), ('${U.x}', 'outsider@example.test');

@@ -59,12 +59,16 @@ export function writeFiles(root: string, files: { path: string; content: string 
 
 // The version (SHA-256 of the bytes) of each path as it is now, or null where there is no file. Used to
 // check, right before publishing an agent's answer, that nobody changed a file since the agent saw it.
+export function fileVersion(bytes: Buffer): string {
+  return crypto.createHash("sha256").update(bytes).digest("hex");
+}
+
 export function fileVersions(root: string, paths: string[]): Map<string, string | null> {
   const out = new Map<string, string | null>();
   for (const rel of paths) {
     let version: string | null;
     try {
-      version = crypto.createHash("sha256").update(fs.readFileSync(inside(root, rel))).digest("hex");
+      version = fileVersion(fs.readFileSync(inside(root, rel)));
     } catch {
       version = null;
     }

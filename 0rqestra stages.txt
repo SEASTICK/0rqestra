@@ -680,3 +680,166 @@ Tracked before real adapters are introduced
     workflowStatus, and workflowRespond, plus the liveRun / liveWorkflow state and branches
     that depend on them. Real adapters must come through the reviewed engine and preload API,
     not through these template paths.
+
+Virtual Folder Structure – fas 1
+  [x] Dokumentera aktiv gren, HEAD och lokalt utgångsläge.
+  [x] Granska MCPFS-discovery, metadata, namespace, lazy loading, cache och risker.
+  [x] Kartlägg källor, identiteter, laddning, provider-overhead och behörigheter.
+  [x] Återanvänd dokumenterad historisk evidens med jämförbarhetsgränser.
+  [x] Kör befintliga deterministiska tester och dokumentera utfallet.
+  [x] Dokumentera minimalt fas 2-förslag och acceptanskriterier.
+  [ ] Verifiera länkskydd i en miljö som tillåter testfixturerna (fyra EPERM).
+  [ ] Godkänn fas 2 innan implementation påbörjas.
+  Evidens: docs/virtual-folder-fas1-architecture-audit.md
+
+Virtual Folder Structure – slutkontroll före fas 2
+  [x] Skilj originalrevision 3198afd från Manager-/Workspace-grenen acde333.
+  [x] Jämför Git-testinventering, tidigare Manager-mätningar och multiplayer-evidens.
+  [x] Kör hela Vitest-sviten på acde333 (1 528 passerade, 12 EPERM, 25 överhoppade).
+  [x] Revidera fas 2-förslaget så att WorkspaceRegistry, WorkspaceResolver och AccessService återanvänds.
+  [ ] Lås målrevision och spara reproducerbar liten/stor baslinjefixture före ändring.
+  [ ] Verifiera kvarvarande länkskydd i runtime utan att räkna EPERM som pass.
+  [ ] Bekräfta målbygge, samma projekt och tvåkontosynlighet inklusive reconnect före delad exponering.
+  [ ] Invänta uttryckligt godkännande för fas 2.
+
+Virtual Folder Structure – fas 1.1
+  [x] Lokal gren och HEAD verifierade mot GitHub; nyare main identifierad utan merge.
+  [x] Två isolerade benchmarkfall och förväntat rött startläge verifierade.
+  [x] Historiska mätningar, mätluckor och förslag för tillfällig instrumentering dokumenterade.
+  [x] Riktade Windows-tester: 153 passerade, fyra EPERM. 25 tidigare överhoppade förklarade.
+  [x] Lokal Live Sync och driftens hälsoroute kontrollerade; tvåkontoprotokoll dokumenterat.
+  [ ] Verifiera länkfixturer i kompatibel miljö.
+  [ ] Godkänn eventuell testinstrumentering och kör jämförbar baslinje före mätpåverkande ändringar.
+  [ ] Verifiera två konton i samma delade Dev-projekt före delad exponering.
+  [ ] Godkänn målrevision och lokal skrivskyddad fas 2; delade resurser är No-Go.
+  Evidens: docs/virtual-folder-fas1-architecture-audit.md och docs/virtual-folder-benchmark-baseline.md
+
+Virtual Folder Structure – sista verifiering
+  [x] Jämför acde333 med main 5686615 från aktuella GitHub-referenser.
+  [x] Kör om A och B med riktig TeamRun och skriptade adapters; bifoga körbar testharness.
+  [x] Mät läsningar, samma-version-omläsning, exakt helfilsöverlapp och lokal tid.
+  [x] Kör riktade tester igen: 153 passerade och fyra EPERM före säkerhetsassertions.
+  [x] Dokumentera exakt Dev-build och tvåkontoprotokoll för snapshot, agentträd, live och reconnect.
+  [ ] Mät faktisk Manager-/Developer-/Reviewer-usage och provider-cache på fixerad modellkonfiguration.
+  [ ] Verifiera oförändrade länkassertions i kompatibel miljö.
+  [ ] Verifiera båda riktningarna med riktiga konton före delad exponering.
+  [ ] Invänta godkännande av lokal skrivskyddad fas 2 på acde333.
+
+Virtual Folder Structure – fas 2
+  [x] Implementera lokal, skrivskyddad /workspace/files med listResources och readResource.
+  [x] Återanvänd WorkspaceResolver, AccessService, planbehörighet och SHA-256-version.
+  [x] Återkör A/B med samma verifiering; byteidentiska prompts, 15/51 filläsningar.
+  [x] Sex resolverprov inklusive filbyte, scope, Windows-junction och hard link.
+  [ ] Verifiera kvarvarande symlänkassertions och macOS före produktionsgodkännande.
+  [ ] Säkra verklig modellbaslinje före senare optimeringar.
+  [ ] Verifiera tvåkontosynlighet före delad exponering.
+  [ ] Invänta godkännande för fas 3.
+  Evidens: docs/virtual-folder-fas2-universal-virtual-folder-structure.md
+
+Virtual Folder Structure – fas 2 slutverifiering
+  [x] Spåra delta per funktion och fil: fyra/sexton nya reviewkontroller, en/fem undvikna omläsningar.
+  [x] Kör hela Vitest-sviten efter slutlig behörighetsspärr: 1 534 pass, 12 kända EPERM, 25 överhoppade.
+  [x] Kör full typecheck och lint. Riktade Manager-, Reviewer- och resursprov: 59/59.
+  [x] Bekräfta byteidentiska prompts och oförändrade skriptade anrop för båda fixturerna.
+  [x] Dokumentera återanvändbara byggstenar och rekommenderad första omfattning för fas 3.
+  [ ] Verifiera kvarvarande symlänkassertions och macOS/Windows innan produktionsgodkännande.
+  [ ] Invänta godkännande innan fas 3.
+
+Virtual Folder Structure – fas 3
+  [x] Folder Management: /index över befintlig resolver, AccessService och workspace-ID:n.
+  [x] Deterministisk fil-, text-, symbol-, beroende- och testupptäckt för specialister.
+  [x] Återanvänd versionerad metadata, ompröva aktuella grants och hantera filändringar vid fråga.
+  [x] Benchmark: 15 → 14 och 51 → 48 läsningar från fas 2; samma prompts och verifieringsutfall.
+  [x] Typkontroll, lint och 96 riktade tester passerade.
+  [ ] Fas 4: prova ranking och behörighetsfiltrerat urval på större projekt efter godkännande.
+  [ ] Senare Orchestration Index: länka playbooks, roller, uppgifter, handoffs och bedömningsmallar till Folder Management och befintlig behörighet.
+  [ ] Verifiera kvarvarande plattforms-/länkfall innan produktion och tvåkontosynlighet innan delad exponering.
+  Evidens: docs/virtual-folder-fas3-intelligent-file-discovery.md
+
+Virtual Folder Structure – fas 4
+  [x] Lägg till uppdragsbundna specialistvyer och en metadataorienterad Manager-vy.
+  [x] Härled Role and Capability Index från befintlig roster, May, Can Do och runnerstatus.
+  [x] Använd samma kvalificering och reservpolicy i ordinarie urval och rollindex.
+  [x] Kör 110 riktade tester, typecheck och lint; verifiera båda benchmarkfallen och större discovery.
+  [ ] Fas 5: utöka kompakta skill- och verktygsreferenser efter godkännande.
+  [ ] Fas 6: Shared Manager Playbook och bedömningsmallar via Folder Management och Orchestration Index.
+  [ ] Fas 7: synkronisera uttryckligen delad indexmetadata efter tvåkontoverifiering.
+  Evidens: docs/virtual-folder-fas4-agent-specific-folder-views.md
+
+Virtual Folder Structure – fas 5
+  [x] Lägg till behörighetsfiltrerad katalog för skills, verktyg och anslutna resurser.
+  [x] Återanvänd SkillStore, AccessService, task scope och befintligt deterministiskt kandidatval.
+  [x] Verifiera verklig lokal kontroll och skriptad plugin-/MCP-väg med selektivt schema.
+  [x] Kör typkontroll, lint, riktade prov och fas 4-fixturerna utan nya obligatoriska modellanrop.
+  [ ] Fas 6: Shared Manager Playbook och assessments ovanpå stabila referenser, efter godkännande.
+  [ ] Verifiera verkliga externa connectorintegrationer när en godkänd integration finns.
+  Evidens: docs/virtual-folder-fas5-intelligent-skills-plugins-mcp.md
+
+Virtual Folder Structure – riktad förbättring av fas 4 och 5
+  [x] Förbered upp till fyra relevanta resursreferenser med befintligt index, uppgiftsscope och aktuell behörighet.
+  [x] Ta bort den generella hänvisningen på 84 tecken och behåll det oberoende granskningsunderlaget.
+  [x] Verifiera åtta agentkonfigurationer, specialisering, reserv, kö, återkallad behörighet och fortsatt körning för oberoende uppdrag.
+  [x] Verifiera verklig publik MCP-katalog, schema, ett skrivskyddat anrop och nekad åtkomst via TeamRun med skriptad specialistadapter.
+  [x] Återkör fixturerna med 14/48 läsningar, 11/41 omläsningar, 3 979/19 864 prompttecken och 1/1 respektive 3/3 verifieringar.
+  [x] Verifiera discovery på 200 desktop-main-filer. Fas 5-demon gick från 10 till 9 skriptade anrop och från 4 till 3 kontextförfrågningar.
+  [x] Kör typkontroll och lint samt verifiera 154 riktade testfall.
+  [ ] Verifiera återstående länkassertions. Ett riktat Windows-fall blockerades av EPERM och räknas inte som godkänt.
+  [ ] Verifiera leverantörsbunden MCP med Codex och Claude samt Supabase med en agent- och projektavgränsad OAuth-anslutning.
+  [ ] Verifiera tvåkontosynlighet före delad exponering och mät faktiska modelltoken inom befintliga abonnemang.
+  [ ] Invänta godkännande innan fas 6.
+  Evidens: docs/virtual-folder-fas4-agent-specific-folder-views.md och docs/virtual-folder-fas5-intelligent-skills-plugins-mcp.md
+
+Virtual Folder Structure – fas 6
+  [x] Koppla versionerad projektplaybook och uppdragsbundna assessments till befintligt kandidatval, oberoende Reviewer och MissionResult.
+  [x] Utöka /orchestration, /context, /tasks, /shared och /memory med stabila lokala referenser.
+  [x] Återanvänd verifierat projektminne från befintlig resultatlogg, ompröva källor och beslut samt ge användaren lokal återkallelse.
+  [x] Verifiera adaptivt urval på fyra eller åtta referenser, Manager-isolering, tidigare handoffs och Solo Mode.
+  [x] Demonstrera fördelning, reserv, blockerad parallell uppgift och omgranskning med skriptade adapters.
+  [x] Återkör fixturerna: 14/48 → 12/44 filläsningar och 11/41 → 9/37 omläsningar; verifiering 1/1 och 3/3.
+  [x] Mät en undviken kontextförfrågan i den skriptade minnesupprepningen.
+  [x] Kör typkontroll, lint, offline desktop-bygge och 170 riktade tester. Ett externt opt-in-prov överhoppat.
+  [ ] Verifiera lokalt gränssnitt manuellt och kör kvarvarande länksäkerhets- och plattformstester.
+  [ ] Tvåkontoverifiering före synkronisering av uttryckligen projektgodkända resurser.
+  [ ] Faktisk token- och cachebenchmark hör till fas 9.
+  [ ] Invänta godkännande av fas 7.
+  Evidens: docs/virtual-folder-fas6-intelligent-context-playbook-assessments.md
+
+Virtual Folder Structure – fas 7
+  [x] Återanvänd Manager Bridge, Live Sync, medlemskap, shared_tasks och filreservationer för synkade orkestreringsreferenser.
+  [x] Förbered och verifiera lokal migration för versionsbundna playbooks, beslut, verifierat minne, handoffs och assessmentmetadata.
+  [x] Filtrera delade agentträd till visningsmetadata och bevara lokala team, providers, skills och behörigheter.
+  [x] Verifiera två lokala klienter, versionskonflikt, dubbelt claim, reservation, beroende, återanslutning och återkallelse.
+  [x] Kontrollera UI i isolerad Electron-profil samt kör smoke, desktop-bygge, typkontroll, lint och 100 riktade tester.
+  [x] Kör om benchmark: 12/44 läsningar och 9/37 omläsningar, 4 255/20 692 prompttecken, 2/6 skriptade anrop.
+  [x] Inspektera driftens Supabase-RLS, trädrader och live-server. Bekräfta att serverimagen behöver uppdateras.
+  [x] Förbered och verifiera migrationsarkiv, privilegieändring och SQL-rollback med åtta lokala PostgreSQL-tester.
+  [x] Paketera live-servern lokalt och verifiera bygg samt 22 protokoll-, Bridge- och Live Sync-tester.
+  [x] Fas 7.2: tillämpa godkänd migration 20261206171811 på befintligt Supabase-projekt.
+  [x] Fas 7.2: distribuera godkänd fas7-acde333 på befintlig DigitalOcean-värd.
+  [ ] Bekräfta Edwins profilnamn och ett befintligt testprojekt där båda har åtkomst.
+  [ ] Dokumentera faktisk tvåkontolatens i båda riktningarna och verifiera noll ytterligare AI-anrop för synk.
+  [ ] Kör matchande Dev-buildar med Edwin och SEASTICK före verifiering av delade resurser i drift.
+  [ ] Kör kvarvarande länk- och plattformstester före produktionsgodkännande.
+  [ ] Invänta godkännande av fas 8.
+  Evidens: docs/virtual-folder-fas7-multiplayer-folder-orchestration-sync.md
+
+Virtual Folder Structure – fas 7.1 Friends-kompatibilitet
+  [x] Följ Friends-inbjudan via befintlig medlemsrad, projektbehörighet, Workspace Sync, Manager Bridge och Live Sync.
+  [x] Verifiera lokalt att vänskap och väntande inbjudan saknar projektåtkomst samt att accept öppnar rätt projekt.
+  [x] Kör nio PostgreSQL-testfall, 93 övriga riktade testfall, typkontroll och lint.
+  [x] Jämför aktuell main och lokal prototyp. Bekräfta byteidentisk migration och fas7-acde333 för matchande Dev-buildar.
+  [x] Supabase och DigitalOcean godkända och aktiverade i fas 7.2.
+  [ ] Kör Friends-inbjudan och hela fas 7-matrisen med Edwin och SEASTICK. Mät driftlatens och verifiera modellräknarna på båda klienterna.
+  Evidens: docs/virtual-folder-fas7-multiplayer-folder-orchestration-sync.md
+
+Virtual Folder Structure – fas 7.2 Hosted Multiplayer Activation
+  [x] Kontrollera tidigare godkända checksummor för SQL, rollback och serverkällpaket.
+  [x] Tillämpa migrationen på PostgreSQL 17.12. Bekräfta identiska projekt- och uppgiftsrader samt verifierat privat arkiv för 12 medlemsträd.
+  [x] Verifiera RLS, RPC-privilegier, Friends-inbjudan och projektisolering med tillfälligt driftprov som rullades tillbaka.
+  [x] Verifiera drift-RPC:er för playbook, beslut, assessments, minne, handoff, ägarskap, reservationer, versionskonflikter, beroenden och återkallelse.
+  [x] Hälsotesta och distribuera fas7-acde333. Bekräfta körande image, HTTPS, Bridge-stöd, befintlig autentiseringskonfiguration och rollbacktagg.
+  [x] Verifiera publik WSS-uppkoppling samt avvisad ogiltig session och oinloggad projektanslutning.
+  [x] Bygg matchande Windows x64 Dev-paket och kör paketerat Electron-smoke.
+  [ ] Fas 7.3: Edwin och SEASTICK verifierar inloggad riktad leverans, återanslutning och snapshot på befintlig drift.
+  [ ] Fas 7.3: mät klientlatens i båda riktningarna och räkna AI-anrop i de riktiga klienterna.
+  Evidens: docs/virtual-folder-fas7-multiplayer-folder-orchestration-sync.md

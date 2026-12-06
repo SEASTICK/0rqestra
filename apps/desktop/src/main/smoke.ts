@@ -79,6 +79,12 @@ async function runChecks(
   };
   record("sender-validated IPC round trip works", info.electronVersion === process.versions.electron, info);
 
+  const projectContext = await contents.executeJavaScript(
+    "window.orqestra.team.projectOrchestration('phase7-smoke')",
+  ) as { playbook?: { version?: number }; shared?: unknown };
+  record("project orchestration opens through the desktop preload", projectContext.playbook?.version === 1 && projectContext.shared === null,
+    { version: projectContext.playbook?.version, shared: projectContext.shared });
+
   const popupBlocked = (await contents.executeJavaScript(
     "window.open('https://example.invalid/') === null",
   )) as boolean;

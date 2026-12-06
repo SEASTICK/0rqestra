@@ -165,6 +165,141 @@ function ApplyChanges({ api, projectId, view, notify, onView, suggestion }) {
 }
 
 // onBack: opened from a run's Review changes; returns there with the same run.
+function ProjectOrchestration({ projectId, notify }) {
+  const api = window.orqestra?.team;
+  const [view, setView] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [role, setRole] = useState('Database');
+  const [ruleText, setRuleText] = useState('');
+  const [required, setRequired] = useState('');
+  const [security, setSecurity] = useState(false);
+  const [mayRun, setMayRun] = useState(false);
+  const [category, setCategory] = useState("decision");
+  const [target, setTarget] = useState("");
+  const [draftBase, setDraftBase] = useState(undefined);
+  const open = Boolean(view);
+  useEffect(() => {
+    if (!open || !api?.subscribeOrchestration) return undefined;
+    let active = true;
+    const stop = api.subscribeOrchestration(() => {
+      // A server refresh emits this event, so read the existing snapshot instead of refreshing again.
+      void api.orchestrationSnapshot(projectId).then((value) => { if (active) setView(value); }).catch(() => undefined);
+    });
+    return () => { active = false; stop?.(); };
+  }, [api, open, projectId]);
+  async function change(action) {
+    setBusy(true);
+    try {
+      const updated = await action();
+      setView(updated ?? await api.projectOrchestration(projectId));
+    } catch (error) {
+      notify?.(errorText(error));
+    } finally { setBusy(false); }
+  }
+  if (!api?.projectOrchestration) return null;
+  const save = (rules) => {
+    if (draftBase === undefined) setDraftBase(view.shared?.resources.find(({ key }) => key === "vf7.playbook")?.version ?? null);
+    return change(() => api.changeOrchestration({ projectId, action: "playbook", version: view.playbook.version, rules }));
+  };
+  const context = view?.shared;
+  const book = context?.resources.find(({ key }) => key === "vf7.playbook");
+  const canShare = context?.status === "ready" && context.role !== "viewer";
+  const baseVersion = book?.version ?? null;
+  const myProposal = context?.resources.find((entry) => entry.document?.kind === "proposal" &&
+    entry.owner === context.userId && entry.document.base === baseVersion);
+  const draftStale = draftBase !== undefined && draftBase !== baseVersion;
+  const sharedChange = (data) => change(() => api.changeOrchestration({ projectId, ...data }));
+  const add = () => {
+    const capabilities = required.split(',').map((value) => value.trim()).filter(Boolean);
+    void save([...view.playbook.rules, { role: role.trim(), instructions: ruleText,
+      capabilities, permissions: mayRun ? ['run'] : [], review: security ? ['security-review'] : [] }]);
+  };
+  return <section className="access-section">
+    <h3>Project playbook and memory</h3>
+    <button className="button" type="button" disabled={busy} onClick={() => void change(() => api.projectOrchestration(projectId))}>{view ? 'Refresh' : 'Open project context'}</button>
+    {view && <>
+      {context && <>
+        <h4>Shared project · {context.status}</h4>
+        <p className="agent-muted">{book?.status === 'active' ? 'Approved playbook v' + book.version : 'No approved shared playbook.'}</p>
+        {book?.document?.kind === 'playbook' && <details><summary>Approved shared rules</summary>
+          {book.document.rules.map((rule, index) => <p key={index}>{[rule.role, ...rule.capabilities, ...rule.permissions, ...rule.review, rule.instructions].filter(Boolean).join(' · ')}</p>)}
+        </details>}
+        {canShare && draftStale && <button className="button" type="button" disabled={busy}
+          onClick={() => setDraftBase(baseVersion)}>Use current shared version as draft base</button>}
+        {canShare && context.role === 'owner' && <button className="button" type="button" disabled={busy || draftStale}
+          onClick={() => void sharedChange({ action: 'share-playbook', base: book?.version ?? null })}>Approve local rules for the shared project</button>}
+        {canShare && context.role === 'member' && <button className="button" type="button" disabled={busy || draftStale}
+          onClick={() => void sharedChange({ action: 'propose-playbook', base: baseVersion, proposalBase: myProposal?.version ?? null })}>Propose local rules</button>}
+        {context.resources.filter((entry) => entry.document?.kind === 'proposal').map((entry) => <details key={entry.key}>
+          <summary>{entry.document.base === (book?.version ?? null) ? 'Pending playbook proposal' : 'Outdated playbook proposal'}</summary>
+          {entry.document.rules.map((rule, index) => <p key={index}>{[rule.role, ...rule.capabilities, ...rule.permissions, ...rule.review, rule.instructions].filter(Boolean).join(' · ')}</p>)}
+          {canShare && context.role === 'owner' && entry.document.base === (book?.version ?? null) && <button className="button" type="button" disabled={busy}
+            onClick={() => void sharedChange({ action: 'approve-proposal', key: entry.key, version: entry.version })}>Approve proposal</button>}
+        </details>)}
+        {context.resources.filter((entry) => entry.document?.kind !== 'proposal').slice(0, 30).map((entry) => <div key={entry.key} className="setup-actions">
+          <span>{entry.document?.title || (entry.key === 'vf7.playbook' ? 'Shared Playbook' : entry.key)} · v{entry.version} · {entry.status === 'active' ? 'synchronized' : 'revoked'}</span>
+          {canShare && entry.status === 'active' && (context.role === 'owner' || context.userId === entry.owner) &&
+            <button type="button" className="button" disabled={busy} onClick={() => void sharedChange({
+              action: 'revoke-shared', key: entry.key, base: entry.version,
+            })}>Revoke shared resource</button>}
+        </div>)}
+        {context.tasks?.tasks?.length > 0 && <label>Dependent shared task for handoffs
+          <select value={target} onChange={(event) => setTarget(event.target.value)}>
+            <option value="">Choose a task</option>
+            {context.tasks.tasks.map((task) => <option key={task.key} value={task.key}>{task.title} · {task.status}</option>)}
+          </select>
+        </label>}
+      </>}
+      <h4>Local playbook v{view.playbook.version}</h4>
+      {view.playbook.rules.map((rule, index) => <div key={index} className="setup-actions">
+        <span>{[rule.role, ...rule.capabilities, ...rule.review, ...rule.permissions, rule.instructions].filter(Boolean).join(' · ')}</span>
+        <button className="button" type="button" disabled={busy} onClick={() => void save(view.playbook.rules.filter((_, n) => n !== index))}>Remove rule</button>
+      </div>)}
+      <div className="form-fields">
+        <label>Role or * for all specialists<input value={role} onChange={(event) => setRole(event.target.value)} maxLength={40}/></label>
+        <label>Required capabilities, comma-separated<input value={required} onChange={(event) => setRequired(event.target.value)} placeholder="database, test"/></label>
+        <label>Workflow instruction<input value={ruleText} onChange={(event) => setRuleText(event.target.value)} maxLength={180}/></label>
+        <label className="orchestration-toggle"><input type="checkbox" checked={security} onChange={(event) => setSecurity(event.target.checked)}/> Require independent security review</label>
+        <label className="orchestration-toggle"><input type="checkbox" checked={mayRun} onChange={(event) => setMayRun(event.target.checked)}/> Require an agent already allowed to run checks</label>
+      </div>
+      <button className="button" type="button" disabled={busy || !role.trim() || (!ruleText.trim() && !required.trim() && !security && !mayRun)} onClick={add}>Add project rule</button>
+      <h4>Approved decisions</h4>
+      {!view.decisions.some((decision) => decision.status === 'answered') && <p className="agent-muted">No answered decisions.</p>}
+      {view.decisions.some((decision) => decision.status === "answered" && decision.visibility !== "project") && <label>Category for project reuse
+        <select value={category} onChange={(event) => setCategory(event.target.value)}>
+          {Object.entries({ decision: "Architecture decision", api: "API contract", database: "Database contract", finding: "Finding",
+            convention: "Convention", limitation: "Known limitation", bug: "Resolved bug", pattern: "Implementation pattern" })
+            .map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+        </select>
+      </label>}
+      {view.decisions.filter((decision) => decision.status === 'answered').map((decision) => <div key={decision.key} className="setup-actions">
+        <span>{decision.question}</span>
+        <button className="button" type="button" disabled={busy} onClick={() => void change(async () => {
+          await api.changeDecision({ projectId, key: decision.key, category, action: decision.visibility === 'project' ? 'privatize' : 'share' });
+        })}>{decision.visibility === 'project' ? 'Make private' : 'Approve for local reuse'}</button>
+        {canShare && <button type="button" className="button" disabled={busy} onClick={() => void sharedChange({
+          action: "publish-decision", key: decision.key,
+        })}>Share approved decision</button>}
+      </div>)}
+      <h4>Project memory</h4>
+      {!view.memory.length && <p className="agent-muted">No verified results are available yet.</p>}
+      {view.memory.map((entry) => <div key={entry.ref} className="setup-actions">
+        <span>{entry.summary} · {entry.status}</span>
+        {entry.status !== 'revoked' && <button className="button" type="button" disabled={busy} onClick={() => void change(() => api.changeOrchestration({
+          projectId, action: 'revoke-memory', ref: entry.ref,
+        }))}>Revoke local memory</button>}
+        {entry.status === "verified" && canShare && <>
+          <button type="button" className="button" disabled={busy} onClick={() => void sharedChange({ action: "publish-memory", ref: entry.ref })}>Share verified memory</button>
+          <button type="button" className="button" disabled={busy} onClick={() => void sharedChange({ action: "publish-assessment", ref: entry.ref })}>Share assessment</button>
+          {target && <button type="button" className="button" disabled={busy} onClick={() => void sharedChange({
+            action: "publish-handoff", ref: entry.ref, target,
+          })}>Share handoff to selected task</button>}
+        </>}
+      </div>)}
+    </>}
+  </section>;
+}
+
 export function ComputerAccess({ project, Icon, notify, onClose, onBack }) {
   const { api, view, busy, run, setView } = useAccess(project.id, notify);
   if (!api) return <div><h2 id="dialog-title">Computer access</h2></div>;
@@ -187,6 +322,7 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack }) {
           <SharedWorkspace project={project} notify={notify}/>
           <WorkspaceLocations projectId={project.id} notify={notify}/>
         </section>
+        <ProjectOrchestration key={project.id} projectId={project.id} notify={notify}/>
         <section className="access-section">
           <h3>Granted folders</h3>
           {!view.folders.length && <p className="agent-muted">No folders yet.</p>}

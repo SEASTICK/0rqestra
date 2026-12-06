@@ -1,10 +1,18 @@
+import { relevantShared, sharedBook, type SharedContext } from "../teams/multiplayer/shared-orchestration";
+import { taskKey } from "../teams/shared-tasks";
+import { applyPlaybook, assessmentOf, decisionRef, decisionVersion, decisionView, DECISIONS_REF, DISTRIBUTION_REF, MEMORY_REF, memoryMatch, memoryRef, orchestrationResource, PLAYBOOK_REF, ASSESSMENT_REF, relevantDecisions, specialistProtocol, WORKFLOW_REF, type ManagerPlaybook, type MemorySource } from "./orchestration-context";
+import { catalogFor, FIXED_CHECK_SCHEMA, searchCapabilities, type CapabilityEntry, type CapabilityScope } from "../capabilities/tool-catalog";
+import { WORKSPACE_FILES } from "../workspace/virtual-resources";
+import { isAgentFolderRef, normalizeFolderRef, PROJECT_VIEW, readAgentFolder, RoleIndex } from "../workspace/agent-folders";
+import { formatIndexHits, RESOURCE_INDEX, ResourceIndex, type IndexSource } from "../workspace/resource-index";
+import type { VirtualResources } from "../workspace/virtual-resources";
 import type { ComputerGate } from "../access/access-service";
 import { adapterOf, isConnectionId, type AdapterSet, type ChatEvent, type ProviderId, type ToolId, type Usage } from "../providers/types";
 import { ancestors, safeRelativePath, type Plan, type PlanTask } from "./plan";
 import { deliveryProblems, parseFiles, parseReview, reviewPrompt, workerPrompt, type AgentRef, type LoadedSkill } from "./prompts";
-import { loadSkill } from "../capabilities/registry";
+import { loadSkill, skillsFor, skillStore, type SkillSummary } from "../capabilities/registry";
 import { resolveHandoff, type ResolvedHandoff, type TaskOutput } from "./handoff";
-import { followUpPrompt, needKey, parseAnswer, researchedFiles, resolveNeed } from "./context-request";
+import { discoverableWorkspaceFiles, followUpPrompt, needKey, parseAnswer, readablePaths, researchedFiles, resolveNeed } from "./context-request";
 import { completeBrief, parseBrief, parseNeeds, type ContextNeed, type ReturnBrief } from "./return-brief";
 import { routeModel, routingNeed, type RoutingMode, type ToolModel } from "./routing";
 import { IntelligentRouter, modelTier, type RoutingCandidate, type RoutingOutcome, type RoutingTask } from "../intelligent-routing";
@@ -12,7 +20,7 @@ import { UsageLedger, type CallKind, type UsageEntry, type UsageTotals } from ".
 import { AgentLocks, capabilitiesOf, missingText, permissionsOf, qualified, qualifies, taskNeeds, type Capability, type TaskNeeds } from "./assignment";
 import { outputProblems, unifiedDiff } from "./diff";
 import { applyAnswerEdits } from "./edits";
-import { fileVersions, listFiles, readFiles, writeFiles } from "./workspace";
+import { fileVersion, fileVersions, listFiles, readFiles, writeFiles } from "./workspace";
 import { isStuck, ProviderFailure, providerReason, TOOL_NAME, toolLabel, type ReservationConflict, type TaskReason } from "./recovery";
 import { checkpointPrompt, makeCheckpoint, type CheckpointStep, type RunState, type TaskCheckpoint } from "./checkpoint";
 import { codeFiles, fileReader, graphExcerpts, graphInstructions, graphQuestion, isDiscovery, isGraphSkill, relatedTests, wantsGraph, wantsTests, type GraphProvider, type GraphStatus } from "./graph";
@@ -25,7 +33,7 @@ import { applyEdits } from "./edits";
 import { changesText, skillsText } from "./prompts";
 import { answerReviewerNeed, bottlenecks, SLOW_FIRST_OUTPUT_MS, type Bottleneck, type ReviewStats } from "./review";
 import { attachmentHeader, handoffText } from "./handoff";
-import { admitFollowUp, buildResult, followUpFormat, missionHeader, missionIdOf, missionOf, parseFollowUps, validateMission, verificationLine, type FollowUpProposal, type MissionResult } from "./mission";
+import { admitFollowUp, buildResult, isVerified, followUpFormat, missionHeader, missionIdOf, missionOf, parseFollowUps, validateMission, verificationLine, type FollowUpProposal, type MissionResult } from "./mission";
 
 // Runs an approved plan with the agents in the tree. Plain code, no AI: the order, the limits, the
 // retries and the choice of agent are decided here (docs/backend-plan.md, phase 3).
@@ -64,12 +72,13 @@ export const DISCOVERY_ROUNDS = 4;
 export const FINAL_TURN = "No more requests: answer now with the files this task delivers, from what you found. Mark what you could not check in your brief as unresolved.";
 export const MAX_COMPUTER_ROUNDS = 8;
 // "<granted folder id>/path": folder ids are made by main/access (newId("f")).
+const INDEX_EVIDENCE_REFUSED = "Indexed workspace evidence is no longer available to this agent at the observed version.";
 const GRANTED_REF = /^f[0-9a-z]{6,}(\/|$)/i;
 
 export type TeamEvent =
   | { type: "run-started"; tasks: { id: string; title: string; role: string; agentId: string; agentName: string; deliverables: string[] }[] }
   // reason: why a failed or blocked task stopped, and what helps next (recovery.ts).
-  | { type: "task"; taskId: string; status: TaskStatus; agentId: string | null; attempt: number; note?: string; reason?: TaskReason; tool?: ToolId }
+  | { type: "task"; taskId: string; status: TaskStatus; agentId: string | null; attempt: number; note?: string; reason?: TaskReason; tool?: ToolId; agentName?: string; agentRole?: string }
   // Retry: the run continues with these tasks again (and the ones waiting for them).
   | { type: "run-resumed"; taskIds: string[] }
   | { type: "review"; taskId: string; reviewerId: string; approved: boolean; problems: string[] }
@@ -142,6 +151,8 @@ export interface RunOptions {
   loadSkill?: (id: string) => { name: string; instructions: string } | null;
   // Computer access (main/access): reading granted folders and running approved checks, per agent.
   computer?: ComputerGate;
+  virtualResources?: VirtualResources;
+  indexSources?: (agent: TeamAgent, metadataOnly?: boolean) => IndexSource[];
   // Checkpoints (checkpoint.ts): saved after each step and before an agent switch, on this computer.
   checkpoints?: { save(state: RunState): void };
   // A run saved before the app restarted: finished tasks keep their output, the others continue
@@ -169,6 +180,10 @@ export interface RunOptions {
   // questions to the person go to the Manager as before, and nothing is reused.
   projectId?: string;
   decisions?: ProjectDecisions;
+  playbook?: ManagerPlaybook;
+  sharedContext?: () => SharedContext | null;
+  refreshSharedContext?: () => Promise<SharedContext | null>;
+  memory?: (projectId: string) => MissionResult[];
   // Phase 7 (execution.ts): how many requests each provider takes from this run at once (defaults per tool).
   providerLimits?: Partial<Record<string, number>>;
   // Phase 7.1 (review.ts): after how long without output a provider request is reported as slow.
@@ -285,6 +300,9 @@ export class TeamRun {
   private readonly checksRun = new Map<string, { label: string; ok: boolean }[]>();
   private readonly reviewNotes = new Map<string, string[]>();
   private readonly results = new Map<string, MissionResult>();
+  private readonly reviewBasis = new Map<string, MemorySource[]>();
+  private readonly usedDecisions = new Map<string, Map<string, number>>();
+  private readonly usedSharedDecisions = new Map<string, Map<string, number>>();
   private readonly followUpKeys = new Set<string>();
   private readonly followUpsOf = new Map<string, string[]>();
   // Phase 6 (communication.ts): what specialists shared with which tasks (read with their next request), and the
@@ -302,6 +320,7 @@ export class TeamRun {
   private readonly claims = new FileClaims();
   private readonly gate: ProviderGate;
   private readonly memo = new ContextMemo();
+  private readonly resourceIndex = new ResourceIndex();
   private readonly readSeen = new Map<string, Map<string, string | null>>();
   private readonly codeWriters = new Map<string, string>();
   private readonly writerOf = new Map<string, string>();
@@ -324,6 +343,8 @@ export class TeamRun {
   constructor(options: RunOptions) {
     // Strict Manager role (manager-role.ts): the Manager is never a worker, reviewer or backup, also when an agent
     // list reaches the runner some other way (a restored run, a retry, a backup chain).
+    const playbook = options.playbook;
+    if (playbook?.rules.length) options.plan.tasks = options.plan.tasks.map((task) => applyPlaybook(task, playbook));
     this.o = { ...options, agents: withoutManager(options.agents) };
     this.limits = { ...DEFAULT_LIMITS, ...options.limits };
     // A panel task asks every connected AI each round: give the run room for those requests.
@@ -425,7 +446,8 @@ export class TeamRun {
     if (reason && (status === "blocked" || status === "failed")) this.reasonOf.set(task.id, reason.kind);
     else this.reasonOf.delete(task.id);
     const tool = agentId && ["working", "done", "unverified"].includes(status) ? this.toolNow.get(task.id) : undefined;
-    this.o.emit({ type: "task", taskId: task.id, status, agentId, attempt, ...(note ? { note } : {}), ...(reason ? { reason } : {}), ...(tool ? { tool } : {}) });
+    const actor = agentId ? this.team().find((member) => member.id === agentId) : undefined;
+    this.o.emit({ type: "task", taskId: task.id, status, agentId, attempt, ...(actor ? { agentName: actor.name, agentRole: actor.role } : {}), ...(note ? { note } : {}), ...(reason ? { reason } : {}), ...(tool ? { tool } : {}) });
     // A decision point (orchestration.ts): only for a task's own blocker the rules cannot settle, once per fingerprint.
     // Everything else (queue, dependency, retry, backup, a changed file) is routine and never reaches the Manager.
     if (["done", "unverified", "failed", "blocked"].includes(status)) this.publishResult(task, status, note, reason);
@@ -450,6 +472,18 @@ export class TeamRun {
       blockers: reason && (status === "failed" || status === "blocked") ? [reason.title] : [], followUps: this.followUpsOf.get(task.id) ?? [],
       blockedChecks: this.blockedChecks.get(task.id) ?? [],
     });
+    const sources = this.reviewBasis.get(task.id);
+    const decisionVersions = Object.fromEntries(this.usedDecisions.get(task.id) ?? []);
+    if (!task.open && this.o.projectId && this.o.memory && sources?.length && isVerified(result) && this.decisionsCurrent(decisionVersions)) {
+      const category = assessmentOf(task).id;
+      result.memory = {
+        projectId: this.o.projectId, title: task.title, role: task.role, capabilities: task.requires ?? [],
+        category: category === "database" ? "database" : category === "researcher" ? "finding" : "solution",
+        sources, criteria: task.handoff?.acceptance.slice(0, 2).map((criterion) => criterion.slice(0, 120)) ?? [],
+        decisionVersions, sharedDecisionVersions: Object.fromEntries(this.usedSharedDecisions.get(task.id) ?? []),
+        ...(this.o.sharedContext?.() && this.o.runId ? { sharedTask: taskKey(this.o.runId, task) } : {}), at: new Date().toISOString(), visibility: "project",
+      };
+    }
     this.results.set(task.id, result);
     this.o.emit({ type: "result", result: { ...result, line: verificationLine(result.verification) } });
   }
@@ -487,11 +521,12 @@ export class TeamRun {
         }
         continue;
       }
-      this.o.plan.tasks.push(a.task);
+      const added = this.o.playbook ? applyPlaybook(a.task, this.o.playbook) : a.task;
+      this.o.plan.tasks.push(added);
       this.followUpKeys.add(a.key);
       this.followUpsOf.set(taskId, [...(this.followUpsOf.get(taskId) ?? []), a.task.id]);
       this.o.emit({ type: "task-added", task: { id: a.task.id, title: a.task.title, role: a.task.role, deliverables: a.task.deliverables, dependsOn: a.task.dependsOn, origin: { taskId, version, by, why: a.task.origin!.why } } });
-      this.set(a.task, "waiting", null, 0, `Follow-up proposed by ${by} after task ${taskId}.`);
+      this.set(added, "waiting", null, 0, `Follow-up proposed by ${by} after task ${taskId}.`);
       const r = this.results.get(taskId);
       if (r) { const next = { ...r, followUps: this.followUpsOf.get(taskId)! }; this.results.set(taskId, next); this.o.emit({ type: "result", result: { ...next, line: verificationLine(next.verification) } }); }
     }
@@ -660,8 +695,6 @@ The user answered: ${q.answer}`);
   }
 
   private async askNow(agent: TeamAgent, prompt: string, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }): Promise<string> {
-    this.calls += 1;
-    const seq = this.ledger.open();
     // The task's model when the Manager chose one and this agent's tool offers it; else the agent's own.
     const managerChose = Boolean(meta.model && agent.models?.includes(meta.model));
     let model = managerChose ? meta.model! : agent.model;
@@ -681,7 +714,29 @@ The user answered: ${q.answer}`);
         effort = routed.effort ?? (effort && efforts.includes(effort) ? effort : null);
       } else if (routed.effort && !effort) effort = routed.effort;
     }
+    if (this.o.playbook && planTask && !planTask.open && (meta.kind === "worker" || meta.kind === "review")) {
+      if (this.o.sharedContext?.()?.resources.some(({ document }) => document && document.kind !== "playbook" && document.kind !== "proposal")) {
+        await this.o.refreshSharedContext?.();
+        if (this.stopped) throw new Stopped();
+      }
+      const current = this.team().find((member) => member.id === agent.id);
+      const panelSeat = meta.kind === "review" && planTask.panel && agent.id === "panel-" + agent.tool &&
+        this.o.panelTools?.includes(agent.tool as ProviderId) && !this.o.agents.some(({ id }) => id === agent.id);
+      if (!current && !panelSeat) throw new Error("The agent is no longer in this project's team.");
+      if (meta.kind === "worker" && (!current || !qualifies(current, needsOf(planTask)))) throw new Error("The agent no longer meets this task's requirements.");
+      if (meta.kind === "review" && current && this.o.virtualResources && !this.mayReadWorkspace(current)) {
+        throw new Error("The reviewer no longer has read permission for the workspace files.");
+      }
+      const extra = current ? this.orchestrationPrompt(planTask, current, meta.kind === "review")
+        : "Assessment " + specialistProtocol(planTask, this.o.playbook, agent, true).assessment;
+      if (extra) {
+        prompt += "\n\n" + extra;
+        meta.sections = { ...meta.sections, orchestration: extra.length + 2 };
+      }
+    }
     const handle = adapterOf(this.o.adapters, agent.tool).chat({ provider: agent.tool, model, effort, history: [], text: prompt, cwd: this.o.cwd, raw: true });
+    this.calls += 1;
+    const seq = this.ledger.open();
     this.active.add(handle);
     let last: ChatEvent | null = null;
     let text = "";
@@ -758,20 +813,28 @@ The user answered: ${q.answer}`);
   }
 
   // The team as it is now, never with the Manager (phase 2) and never anyone else after a change (phase 3).
+  private mayReadWorkspace(agent: TeamAgent): boolean {
+    const current = this.team().find((member) => member.id === agent.id);
+    return Boolean(current && permissionsOf(current).includes("read"));
+  }
+
   private team(): TeamAgent[] {
     return withoutManager(this.o.agentsNow?.() ?? this.o.agents);
   }
 
   // Who may do a task, in the order they are chosen (assignment.ts): qualified by capability and permission, the
   // agent the person or the Manager named first, the usage-spread rule kept (balanceWorkers).
+  private roleIndex(): RoleIndex<TeamAgent> {
+    return new RoleIndex(this.team(), {
+      projectId: this.o.projectId ?? null,
+      assignment: (id) => this.locks.owner(id)?.replace(/:review$/, "") ?? null,
+      unavailable: (agent) => this.exhausted.has(agent.tool as ToolId) ||
+        (agent.ready === false && this.team().some((member) => member.id === agent.id && member.backupMode === "auto")),
+    });
+  }
+
   private candidates(task: PlanTask): TeamAgent[] {
-    const all = qualified(this.team(), needsOf(task));
-    // A configured backup is used only after its primary's usage limit (the person's decision, phase 3; phase 5 item
-    // 6): while the primary qualifies and its tool has not reached its limit in this run, the backup does not take the
-    // primary's work, also when the primary is busy (the task waits in the queue). A backup the task names, or the
-    // only qualified agent, works as usual.
-    const reserve = (a: TeamAgent) => all.some((p) => p.id !== a.id && (p.backups ?? []).includes(a.id) && !this.exhausted.has(p.tool));
-    const list = all.filter((a) => a.id === task.agentId || !reserve(a));
+    const list = this.roleIndex().candidates(task, needsOf(task), (agent) => this.matchesTaskCapabilities(task, agent));
     const named = task.agentId ? list.find((a) => a.id === task.agentId) : task.agent ? list.find((a) => a.name.toLowerCase() === task.agent!.toLowerCase()) : undefined;
     const ordered = named ? [named, ...list.filter((a) => a !== named)] : list;
     const balanced = balanceWorkers(ordered, this.o.usageLeft?.() ?? {});
@@ -784,7 +847,8 @@ The user answered: ${q.answer}`);
   // none of them can work. The agent the person chose on Retry, or a named agent, is waited for when busy.
   private assign(task: PlanTask): { agent: TeamAgent; workers: TeamAgent[] } | { queued: string } | { missing: string; unavailable: boolean } {
     const workers = this.candidates(task);
-    if (!workers.length) return { missing: missingText(this.team(), needsOf(task)), unavailable: false };
+    if (!workers.length) return { missing: missingText(this.team(), needsOf(task)) ||
+      "No qualified agent has the skills or tools required by this task.", unavailable: false };
     const able = workers.filter((a) => a.ready !== false && !this.exhausted.has(a.tool));
     if (!able.length) return { missing: `${workers.map((a) => a.name).join(", ")} can do this work but cannot work now (signed out, or out of usage). Sign one in, wait for its limit to reset, or add an agent.`, unavailable: true };
     const pinned = this.pin.get(task.id);
@@ -851,7 +915,7 @@ The user answered: ${q.answer}`);
     // reference that cannot be resolved stops the task here: no agent is asked without it.
     // A discovery task may get files from the code graph as references first (no model call).
     await this.useGraph(task, workers[0]);
-    let resolved = resolveHandoff(plan, task, workspace, this.outputs, budget);
+    let resolved = resolveHandoff(plan, task, workspace, this.outputs, budget, this.o.virtualResources, this.mayReadWorkspace(assigned.agent));
     this.addGraphSource(task, resolved);
     this.addResearchedFiles(task, resolved);
     this.addCommunication(task, resolved);
@@ -908,7 +972,17 @@ The user answered: ${q.answer}`);
     const primary = workers[0]!;
     const maxAttempts = task.panel ? Math.max(this.limits.maxAttempts, PANEL_ROUNDS) : this.limits.maxAttempts;
     // What the agent sees now is the version its answer is based on.
-    if (!this.seen.has(task.id)) this.seen.set(task.id, fileVersions(workspace, task.open ? existing : [...task.deliverables, ...(task.extra ?? [])]));
+    if (!this.seen.has(task.id)) {
+      const targets = task.open ? existing : [...task.deliverables, ...(task.extra ?? [])];
+      const verified = new Map(resolved.attachments.flatMap((attachment) => attachment.version
+        ? [[attachment.path, attachment.version] as const] : []));
+      const versions = fileVersions(workspace, targets.filter((file) => !verified.has(file)));
+      for (const file of targets) {
+        const version = verified.get(file);
+        if (version) versions.set(file.toLowerCase(), version);
+      }
+      this.seen.set(task.id, versions);
+    }
     // The AI of the last attempt: a retry goes to another AI when the pool has one, for a fresh look.
     let lastTool: string | null = null;
     let rebasedNote: string | null;
@@ -925,20 +999,21 @@ The user answered: ${q.answer}`);
       // qualified agent; with none, only this task (and the ones waiting for it) is blocked.
       if (attempt > 1 || pinned) {
         const now = this.team();
-        const fit = (a: TeamAgent) => { const cur = now.find((x) => x.id === a.id); return cur && cur.ready !== false && qualifies(cur, needsOf(task)) ? cur : null; };
+        const fit = (a: TeamAgent) => { const cur = now.find((x) => x.id === a.id); return cur && cur.ready !== false && qualifies(cur, needsOf(task)) && this.matchesTaskCapabilities(task, cur) ? cur : null; };
         const replacement = fit(next) ?? workers.map(fit).find((a): a is TeamAgent => Boolean(a)) ?? null;
         const check = mayAttempt({ attempt, maxAttempts, callsLeft: this.callLimit - this.calls, stopped: this.stopped, qualified: Boolean(replacement) });
         if (!check.ok && check.why === "stopped") throw new Stopped();
         if (!check.ok && check.why === "budget") throw new Error(`The limit of ${this.limits.maxCalls} agent requests for this run is reached.`);
         if (!check.ok && check.why === "permission") {
-          const missing = missingText(now, needsOf(task));
+          const missing = missingText(now, needsOf(task)) || "A required skill or tool is unavailable to the qualified agents.";
           this.carry.set(task.id, { problems, files: current });
           this.set(task, "blocked", null, attempt, missing, { kind: "agent_missing", title: `No agent in the team may do this task now. ${missing}`, detail: missing, role: task.role });
           return;
         }
         next = replacement!;
       }
-      const worker = this.seat(await this.hold(task, next, attempt), attempt > 1 && lastTool ? [lastTool] : [], task, attempt);
+      const held = await this.hold(task, next, attempt);
+      const worker: TeamAgent = task.handoff?.tools?.length ? held : this.seat(held, attempt > 1 && lastTool ? [lastTool] : [], task, attempt);
       lastTool = worker.tool;
       this.toolNow.set(task.id, worker.tool);
       this.workingOn.set(task.id, worker.id);
@@ -961,10 +1036,17 @@ The user answered: ${q.answer}`);
         const extra = [missionHeader(missionOf(plan, task, this.o.runId ?? "run"), resolved.earlier.length > 0 || resolved.provided.length > 0), followUpFormat(task, plan, this.team()), shareFormat(plan, task)].filter(Boolean).join("\n");
         const workSkills = this.skills(task, worker, "work");
         const sent = problems.length || resumeNote ? current : [];
-        const base = withComputer(workerPrompt(plan, task, worker, resolved, problems, sent, { context: openContext, files: existing }, workSkills), this.o.computer?.describe(worker.agentKey));
+        const workerContext = this.indexHandoff(worker, resolved, workSkills);
+        const indexed = [this.resourceHint(task, worker, workerContext),
+          this.capabilityHint(task, worker, workSkills.length > 0),
+        ].filter(Boolean).join("\n");
+        const base = withComputer(workerPrompt(plan, task, worker, workerContext, problems, sent, { context: openContext, files: existing }, workSkills), this.o.computer?.describe(worker.agentKey));
         const prompt = extra ? `${base}\n\n${extra}` : base;
         const full = resumeNote ? `${prompt}\n\n${resumeNote}` : prompt;
-        text = await this.ask(worker, full, { taskId: task.id, kind: "worker", attempt, model: task.model, sections: workSections(full.length, plan, task, resolved, { skills: workSkills, problems, current: sent, open: openContext, resume: resumeNote, extra }) });
+        if ((resolved.virtualReads || resolved.attachments.some((a) => a.version)) && !this.mayReadWorkspace(worker)) {
+          throw new Error("The agent no longer has read permission for the workspace files.");
+        }
+        text = await this.ask(worker, indexed ? `${full}\n\n${indexed}` : full, { taskId: task.id, kind: "worker", attempt, model: task.model, sections: workSections(full.length + (indexed ? indexed.length + 2 : 0), plan, task, workerContext, { skills: workSkills, problems, current: sent, open: openContext, resume: resumeNote, extra }) });
       } catch (error) {
         if (error instanceof Stopped) throw error;
         // Phase 7: the provider refused the request for having too many at once. One fewer at once with that provider
@@ -1108,13 +1190,14 @@ The user answered: ${q.answer}`);
       // Right before publishing: every file must still be the version the agent saw. A file that changed
       // meanwhile is not overwritten; the task stops so it can be redone on the newer version.
       const seen = this.seen.get(task.id)!;
-      const now = fileVersions(workspace, outgoing.map((f) => f.path));
+      const reads = this.readSeen.get(task.id) ?? new Map<string, string | null>();
+      const targets = new Set(outgoing.map(({ path }) => path));
+      const now = fileVersions(workspace, [...targets]);
+      const cachedReads = fileVersions(workspace, [...reads.keys()].filter((file) => !targets.has(file)));
       let changed = outgoing.map((f) => f.path).filter((p) => seen.has(p.toLowerCase()) && seen.get(p.toLowerCase()) !== now.get(p.toLowerCase()));
       // Phase 7: a file this task builds on (a reference, an import) that changed while it worked: its answer may rest on
       // the old version (a functional dependency between different files), so it is redone like a changed own file.
-      const reads = this.readSeen.get(task.id) ?? new Map<string, string | null>();
-      const readsNow = fileVersions(workspace, [...reads.keys()]);
-      const changedReads = [...reads].filter(([p, v]) => readsNow.get(p) !== v).map(([p]) => p);
+      const changedReads = [...reads].filter(([p, v]) => (targets.has(p) ? now : cachedReads).get(p.toLowerCase()) !== v).map(([p]) => p);
       // Phase 7: changes given as edit blocks are applied again to the newer version; when every one still applies, the
       // two changes are compatible and are integrated here, in code. Otherwise the specialist redoes it (below).
       if (changed.length && !changedReads.length) {
@@ -1149,7 +1232,7 @@ The user answered: ${q.answer}`);
         this.notices.push(`${task.title}: ${message}`);
         lastReason = { kind: "stale_version", title: `${changed.join(", ")} changed while the agent worked, so nothing was written.`, detail: message, agentId: worker.id, agentName: worker.name };
         if (attempt < maxAttempts) {
-          resolved = resolveHandoff(plan, task, workspace, this.outputs, handoffBudget);
+          resolved = resolveHandoff(plan, task, workspace, this.outputs, handoffBudget, this.o.virtualResources, this.mayReadWorkspace(worker));
           this.addGraphSource(task, resolved);
           this.addResearchedFiles(task, resolved);
           this.addCommunication(task, resolved);
@@ -1161,6 +1244,10 @@ The user answered: ${q.answer}`);
           continue;
         }
         this.set(task, "blocked", worker.id, attempt, `${message} Retry to redo the task on the current files.`, lastReason);
+        return;
+      }
+      if (!this.matchesTaskCapabilities(task, worker)) {
+        this.set(task, "blocked", worker.id, attempt, "A required skill or tool is no longer available for this task.");
         return;
       }
       this.o.snapshot?.before(outgoing.map((f) => f.path));
@@ -1208,6 +1295,7 @@ The user answered: ${q.answer}`);
       this.blockedChecks.delete(task.id);
       // Phase 7.1: an earlier approval never carries over to new code; this version is reviewed again.
       this.approvedBy.delete(task.id);
+      this.reviewBasis.delete(task.id);
       if (!panel.length) {
         this.finishWorkerRouting(task.id, attempt, null);
         this.keepBrief(task, brief);
@@ -1261,19 +1349,85 @@ The user answered: ${q.answer}`);
           this.reviewStats.reviews += 1;
           const started = Date.now();
           try {
-          const reviewBase = withComputer(reviewPrompt(plan, task, reviewer, worker, changes, reviewResolved, checks, brief, this.skills(task, reviewer, "review"), slotKinds, this.reviewNotes.get(task.id) ?? [], this.checksRun.get(task.id) ?? []), this.o.computer?.describe(reviewer.agentKey));
-          let reviewText = await this.ask(reviewer, reviewBase, { taskId: task.id, kind: "review", attempt, sections: reviewSections(reviewBase.length, plan, task, reviewResolved, changes, checks, this.reviewNotes.get(task.id) ?? []) });
+          const verifyReviewSources = (record = false) => {
+            const resources = this.o.virtualResources;
+            const canRecord = record && this.o.memory && resources && !task.open && this.mayReadWorkspace(reviewer) &&
+              !reviewResolved.indexNotes?.some(({ workspaceId }) => workspaceId !== "app") &&
+              !reviewResolved.attachments.some(({ path }) => GRANTED_REF.test(path)) &&
+              !reviewResolved.externalEvidence;
+            if (!canRecord && !reviewResolved.virtualReads && !reviewResolved.attachments.some((a) => a.version)) return;
+            if (!this.mayReadWorkspace(reviewer)) throw new Error("The reviewer no longer has read permission for the workspace files.");
+            const reviewVersions = new Map(this.readSeen.get(task.id));
+            for (const change of changes) reviewVersions.set(change.path, fileVersion(Buffer.from(change.content)));
+            const paths = new Set(reviewVersions.keys());
+            const before = canRecord ? this.workspaceStamps(paths) : undefined;
+            const currentVersions = fileVersions(workspace, [...paths]);
+            if ([...reviewVersions].some(([file, version]) => currentVersions.get(file.toLowerCase()) !== version)) {
+              throw new Error("Workspace files changed while the review was queued. Rebuild the handoff before reviewing.");
+            }
+            if (before && paths.size <= 16) {
+              const after = this.workspaceStamps(paths);
+              const basis = [...paths].flatMap((path) => {
+                const stamp = after.get(path);
+                const version = currentVersions.get(path.toLowerCase());
+                return stamp && stamp === before.get(path) && version ? [{ path, version, stamp }] : [];
+              });
+              if (basis.length === paths.size) this.reviewBasis.set(task.id, basis);
+              else this.reviewBasis.delete(task.id);
+            }
+          };
+          verifyReviewSources();
+          const reviewSkills = this.skills(task, reviewer, "review");
+          const reviewContext = this.indexHandoff(reviewer, reviewResolved, reviewSkills);
+          const reviewBase = withComputer(reviewPrompt(plan, task, reviewer, worker, changes, reviewContext, checks, brief, reviewSkills, slotKinds, this.reviewNotes.get(task.id) ?? [], this.checksRun.get(task.id) ?? []), this.o.computer?.describe(reviewer.agentKey));
+          const reviewerHints = [this.resourceHint(task, reviewer, reviewContext, true),
+            this.capabilityHint(task, reviewer),
+          ].filter(Boolean).join("\n");
+          const reviewerPromptText = reviewerHints ? `${reviewBase}\n\n${reviewerHints}` : reviewBase;
+          const folderReplies: ResolvedHandoff[] = [];
+          let reviewText = await this.ask(reviewer, reviewerPromptText, { taskId: task.id, kind: "review", attempt, sections: reviewSections(reviewerPromptText.length, plan, task, reviewContext, changes, checks, this.reviewNotes.get(task.id) ?? []) });
           // A reviewer with computer access may read the checkout or run an approved check, then review. Any reviewer that
           // asks for a file of the task, or an item the author was given (#n), gets it in code (phase 7.1), within the task.
           for (let round = 0; round < 2; round += 1) {
-            const wants = parseNeeds(reviewText).filter((n) => (this.o.computer && (n.kind === "computer" || n.kind === "check" || n.kind === "search")) || n.kind === "file");
+            const wants = parseNeeds(reviewText).filter((n) => (n.kind === "check" && n.ref.startsWith("/tools/")) || (this.o.virtualResources && n.kind === "search" && n.ref.startsWith(RESOURCE_INDEX)) || (this.o.computer && (n.kind === "computer" || n.kind === "check" || n.kind === "search")) || n.kind === "file");
             if (!wants.length) break;
             this.ledger.contextRequests += wants.length;
             this.reviewStats.contextRequests += wants.length;
             const answers: string[] = [];
-            for (const need of wants) answers.push(need.kind === "file" && !(this.o.computer && GRANTED_REF.test(need.ref)) ? answerReviewerNeed(need.ref, resolved.provided, (p) => this.reviewReadable(task, p)) : await this.computerNeed(task, reviewer, need.kind === "file" ? { ...need, kind: "computer" } : need));
-            reviewText = await this.ask(reviewer, `${reviewBase}\n\n## What you asked for\n${answers.join("\n\n")}\n\nNow give your review.`, { taskId: task.id, kind: "review", attempt });
+            const currentFolderReplies: ResolvedHandoff[] = [];
+            const folderKeys = new Set<string>();
+            for (const need of wants) {
+              if (!task.open) {
+                const capabilityReply: ResolvedHandoff = { handoff: reviewResolved.handoff, attachments: [], earlier: [], problems: [], provided: [], dependents: [] };
+                if (await this.answerCapabilityNeed(task, reviewer, need, capabilityReply)) {
+                  if (capabilityReply.externalEvidence) reviewResolved.externalEvidence = true;
+                  folderReplies.push(capabilityReply);
+                  currentFolderReplies.push(capabilityReply);
+                  continue;
+                }
+              }
+              if (this.o.virtualResources && !task.open && (need.kind === "search" || need.kind === "file") && isAgentFolderRef(need.ref)) {
+                const key = needKey({ ...need, ref: normalizeFolderRef(need.ref) });
+                if (folderKeys.has(key)) continue;
+                folderKeys.add(key);
+                const reply: ResolvedHandoff = { handoff: reviewResolved.handoff, attachments: [], earlier: [], problems: [], provided: [], dependents: [] };
+                if (need.kind === "search" && need.ref.startsWith(RESOURCE_INDEX)) this.giveIndexResult(task, reviewer, need, reply, true);
+                else this.giveFolderResult(task, reviewer, need, reply, true);
+                if (reply.virtualReads) reviewResolved.virtualReads = true;
+                folderReplies.push(reply);
+                currentFolderReplies.push(reply);
+              } else {
+                if (need.kind === "computer" || need.kind === "search" || GRANTED_REF.test(need.ref)) reviewResolved.externalEvidence = true;
+                answers.push(need.kind === "file" && !(this.o.computer && GRANTED_REF.test(need.ref)) ? answerReviewerNeed(need.ref, reviewContext.provided, (p) => this.reviewReadable(task, p)) : await this.computerNeed(task, reviewer, need.kind === "file" ? { ...need, kind: "computer" } : need));
+              }
+            }
+            if (this.indexHandoff(reviewer, reviewResolved, reviewSkills).provided.length !== reviewContext.provided.length) throw new Error(INDEX_EVIDENCE_REFUSED);
+            for (const reply of currentFolderReplies) answers.push(...this.indexHandoff(reviewer, reply, reviewSkills).provided);
+            reviewText = await this.ask(reviewer, `${reviewerPromptText}\n\n## What you asked for\n${answers.join("\n\n")}\n\nNow give your review.`, { taskId: task.id, kind: "review", attempt });
           }
+          verifyReviewSources(true);
+          this.indexHandoff(reviewer, reviewResolved);
+          for (const reply of folderReplies) this.indexHandoff(reviewer, reply);
           return { reviewer, kinds: slotKinds, review: parseReview(reviewText), error: null as Error | null };
           } finally { this.reviewStats.execMs += Date.now() - started; this.locks.release(base.id, owner); }
         } catch (error) {
@@ -1286,7 +1440,24 @@ The user answered: ${q.answer}`);
       const answered = results.filter((r) => r.review);
       if (!answered.length) {
         this.finishWorkerRouting(task.id, attempt, null);
+        if (results.some((r) => r.error?.message === INDEX_EVIDENCE_REFUSED)) {
+          this.keepBrief(task, brief);
+          this.set(task, "unverified", worker.id, attempt, INDEX_EVIDENCE_REFUSED);
+          return;
+        }
         problems = results.map((r) => `${r.reviewer.name}: ${r.error?.message ?? "no review"}`);
+        if (reviewResolved.virtualReads || reviewResolved.attachments.some((a) => a.version)) {
+          resolved = resolveHandoff(plan, task, workspace, this.outputs, handoffBudget, this.o.virtualResources, this.mayReadWorkspace(worker));
+          if (resolved.problems.length) {
+            this.set(task, "blocked", worker.id, attempt, resolved.problems.join(" "));
+            return;
+          }
+          this.addGraphSource(task, resolved);
+          this.addResearchedFiles(task, resolved);
+          this.addCommunication(task, resolved);
+          this.noteReads(task, resolved);
+          asked.clear();
+        }
         continue;
       }
       for (const r of answered) this.o.emit({ type: "review", taskId: task.id, reviewerId: r.reviewer.id, approved: r.review!.approved, problems: r.review!.problems });
@@ -1351,7 +1522,7 @@ The user answered: ${q.answer}`);
     const agents = this.team();
     // A backup must meet the same requirements as the task (capability and permission, phase 3) besides the rule it
     // always had (same role); when to use one is unchanged: after a usage limit, in the order the person set.
-    const configured = (primary.backups ?? []).map((id) => agents.find((a) => a.id === id)).filter((a): a is TeamAgent => Boolean(a) && a!.role === task.role && a!.id !== primary.id && qualifies(a!, needsOf(task)));
+    const configured = (primary.backups ?? []).map((id) => agents.find((a) => a.id === id)).filter((a): a is TeamAgent => Boolean(a) && a!.role === task.role && a!.id !== primary.id && qualifies(a!, needsOf(task)) && this.matchesTaskCapabilities(task, a!));
     const skipped: string[] = [];
     let next: TeamAgent | null = null;
     for (const b of configured) {
@@ -1458,8 +1629,9 @@ The user answered: ${q.answer}`);
   private noteReads(task: PlanTask, resolved: ResolvedHandoff): void {
     if (task.open) return;
     const writes = new Set(writeSet(task));
-    const paths = resolved.attachments.map((a) => a.path).filter((p) => !writes.has(p.toLowerCase()) && !GRANTED_REF.test(p));
-    this.readSeen.set(task.id, fileVersions(this.o.workspace, paths));
+    const sources = resolved.attachments.filter((a) => !writes.has(a.path.toLowerCase()) && !GRANTED_REF.test(a.path));
+    const fallback = fileVersions(this.o.workspace, sources.filter((a) => !a.version).map((a) => a.path));
+    this.readSeen.set(task.id, new Map(sources.map((a) => [a.path, a.version ?? fallback.get(a.path.toLowerCase()) ?? null])));
   }
 
   // Phase 7: why a task may not start next to the running ones (execution.ts clashWith), or null.
@@ -1575,7 +1747,10 @@ The user answered: ${q.answer}`);
   // Codex and Gemini all read it at once. An AI with no agent in the tree reviews as "<AI> reviewer".
   private reviewersFor(task: PlanTask, worker: TeamAgent): { reviewers: TeamAgent[]; kinds: Map<string, Capability[]>; missing: string[]; options: Map<string, TeamAgent[]> } {
     const agents = this.team();
-    const usable = (a: TeamAgent) => a.ready !== false && !this.exhausted.has(a.tool);
+    const reviewSkills = task.handoff?.reviewSkills ?? [];
+    const usable = (a: TeamAgent) => a.ready !== false && !this.exhausted.has(a.tool) &&
+      (!this.o.playbook || !this.o.virtualResources || this.mayReadWorkspace(a)) &&
+      reviewSkills.every((id) => this.liveSkills(a).some((skill) => skill.id === id));
     const wanted: Capability[] = task.review?.length ? task.review : ["review"];
     const kinds = new Map<string, Capability[]>();
     const missing: string[] = [];
@@ -1602,7 +1777,7 @@ The user answered: ${q.answer}`);
       const ordered = [...list.filter((a) => a.tool !== worker.tool), ...list.filter((a) => a.tool === worker.tool)];
       options.set(r.id, [r, ...ordered.filter((a) => a.id !== r.id)]);
     }
-    if (!task.panel) return { reviewers, kinds, missing, options };
+    if (!task.panel || reviewSkills.length) return { reviewers, kinds, missing, options };
     // A panel task: one reviewer per connected AI (Claude, Codex, Gemini), each with the review capability when the
     // tree has one on that AI. An AI with no such agent reviews as "<AI> reviewer".
     const usual = reviewers[0] ?? null;
@@ -1620,9 +1795,13 @@ The user answered: ${q.answer}`);
 
   private skills(task: PlanTask, agent: TeamAgent, kind: "work" | "review"): LoadedSkill[] {
     const note = kind === "work" ? this.graphNotes.get(task.id) : undefined;
-    const wanted = task.handoff?.skills ?? [];
+    const own = this.liveSkills(agent);
+    const named = kind === "review" ? task.handoff?.reviewSkills ?? task.handoff?.skills ?? [] : [...(task.handoff?.skills ?? []), ...(task.handoff?.requiredSkills ?? [])];
+    const taskWords = ` ${`${task.title} ${task.goal}`.toLowerCase().replace(/[^a-z0-9]+/g, " ")} `;
+    const inferred = kind === "work" && !named.length
+      ? [...own].sort((a, b) => b.id.length - a.id.length || a.id.localeCompare(b.id)).find((skill) => skill.id.length >= 5 && taskWords.includes(` ${skill.id.replace(/-/g, " ")} `)) : undefined;
+    const wanted = [...new Set(inferred ? [inferred.id] : named)];
     if (!wanted.length && !note) return [];
-    const own = agent.skills ?? [];
     const allowed = new Set(own.map((s) => s.id));
     const load = this.o.loadSkill ?? loadSkill;
     const loaded: LoadedSkill[] = note ? [note] : [];
@@ -1653,7 +1832,7 @@ The user answered: ${q.answer}`);
     // Reading a real codebase takes more looks than asking an earlier task.
     // A task with many source files gets more rounds: they are handed over in batches of up to six.
     const batches = Math.ceil(Math.max(0, (task.handoff?.references.length ?? 0) - 6) / 6);
-    const maxRounds = task.discovery ? Math.max(DISCOVERY_ROUNDS, MAX_CONTEXT_ROUNDS + batches) : Math.max(this.o.computer ? MAX_COMPUTER_ROUNDS : MAX_CONTEXT_ROUNDS, MAX_CONTEXT_ROUNDS + batches);
+    const maxRounds = task.discovery ? Math.max(DISCOVERY_ROUNDS, MAX_CONTEXT_ROUNDS + batches) : Math.max(this.o.computer || task.handoff?.tools?.length ? MAX_COMPUTER_ROUNDS : MAX_CONTEXT_ROUNDS, MAX_CONTEXT_ROUNDS + batches);
     // Discovery can always ask for one more file: after its last round it gets one turn to answer with what
     // it found, its gaps listed as unresolved, before the task escalates (item 5 benchmark, task D, round 6).
     if (task.discovery && round === maxRounds + 1) {
@@ -1668,7 +1847,8 @@ The user answered: ${q.answer}`);
     const userAsks: ContextNeed[] = [];
     for (let need of needs) {
       if ((need.kind === "question" || need.kind === "decision") && !need.options?.length) { const options = optionsFromText(need.ref); if (options.length) need = { ...need, ref: withoutOptions(need.ref), options }; }
-      const key = needKey(need);
+      const key = needKey(need.kind === "file" && this.o.virtualResources
+        ? { ...need, ref: normalizeFolderRef(need.ref) } : need);
       if (asked.has(key)) {
         // A question it was told to look up itself and asks again: the granted folders did not have it, so the person is asked.
         // Phase 7 (found in the real app): likewise a decision asked again after the plan's text was given as its answer
@@ -1678,13 +1858,24 @@ The user answered: ${q.answer}`);
         continue;
       }
       asked.add(key);
+      if (!task.open && await this.answerCapabilityNeed(task, worker, need, resolved)) continue;
+      if (this.o.virtualResources && !task.open && need.kind === "file" && isAgentFolderRef(need.ref) && !need.ref.startsWith(RESOURCE_INDEX)) {
+        this.giveFolderResult(task, worker, need, resolved);
+        continue;
+      }
+      if ((need.kind === "search" || need.kind === "file") && need.ref.startsWith(RESOURCE_INDEX)) {
+        this.giveIndexResult(task, worker, need, resolved);
+        continue;
+      }
       if (need.kind === "computer" || need.kind === "check" || need.kind === "search") {
+        if (need.kind !== "check") resolved.externalEvidence = true;
         resolved.provided.push(await this.computerNeed(task, worker, need));
         continue;
       }
       // A file asked for inside a granted folder ("<folder id>/path") is a computer read, whatever kind
       // the agent wrote: agents often call it a file.
       if (this.o.computer && need.kind === "file" && GRANTED_REF.test(need.ref)) {
+        resolved.externalEvidence = true;
         resolved.provided.push(await this.computerNeed(task, worker, { ...need, kind: "computer" }));
         continue;
       }
@@ -1701,12 +1892,18 @@ The user answered: ${q.answer}`);
         const earlier = this.o.decisions.valid(this.o.projectId, questionKey(need.ref, need.options ?? []), (paths) => fileVersions(workspace, paths));
         if (earlier) { resolved.provided.push(`You asked: ${need.ref}\nThe user decided earlier: ${earlier.answer}`); continue; }
       }
-      const r = resolveNeed(plan, task, need, workspace, briefs, contextBudget([worker], this.limits.contextChars));
+      const r = resolveNeed(plan, task, need, workspace, briefs, contextBudget([worker], this.limits.contextChars), this.o.virtualResources, this.mayReadWorkspace(worker));
       if (r.kind === "provided") {
         const given = `You asked for ${r.label}${need.why ? ` (${need.why})` : ""}:\n${r.content}`;
         resolved.provided.push(given);
+        if (r.workspaceFile) {
+          resolved.virtualReads = true;
+          const reads = this.readSeen.get(task.id) ?? new Map<string, string | null>();
+          if (!reads.has(r.workspaceFile.path)) reads.set(r.workspaceFile.path, r.workspaceFile.version);
+          this.readSeen.set(task.id, reads);
+        }
         // Phase 7: a project file given on request is kept for a later start of this task (while it is unchanged).
-        if (need.kind === "file") this.memo.add(task.id, { label: key, text: given, files: Object.fromEntries(fileVersions(workspace, [need.ref])), access: accessFingerprint(worker, this.o.computer?.describe(worker.agentKey)) });
+        if (need.kind === "file" && safeRelativePath(need.ref)) this.memo.add(task.id, { label: key, text: given, files: r.workspaceFile ? { [r.workspaceFile.path]: r.workspaceFile.version } : Object.fromEntries(fileVersions(workspace, [need.ref])), access: accessFingerprint(worker, this.o.computer?.describe(worker.agentKey)) });
       }
       else if (r.kind === "refused") {
         resolved.provided.push(`Not given: ${r.message}${need.kind === "question" || need.kind === "finding" ? " Do not ask this again: decide it yourself with the facts you have, state your assumption under \"unresolved\" in your brief, and deliver." : ""}`);
@@ -1740,11 +1937,414 @@ The user answered: ${q.answer}`);
     return null;
   }
 
+  private indexHandoff(agent: TeamAgent, resolved: ResolvedHandoff, loaded: LoadedSkill[] = []): ResolvedHandoff {
+    const notes = resolved.indexNotes ?? [];
+    const folderNotes = resolved.folderNotes?.filter((note) => note.agentId === agent.id) ?? [];
+    const capabilityNotes = resolved.capabilityNotes?.filter((note) => note.agentId === agent.id) ?? [];
+    if (!notes.length && !folderNotes.length && !capabilityNotes.length) return resolved;
+    const mayRead = this.mayReadWorkspace(agent);
+    const external = new Map((mayRead ? this.o.indexSources?.(agent, true) ?? [] : []).map((source) => [source.id, source.resources]));
+    const provided = [...resolved.provided];
+    for (const note of capabilityNotes) {
+      const current = this.team().find((member) => member.id === agent.id);
+      const task = this.o.plan.tasks.find((candidate) => candidate.id === note.taskId);
+      if (!current || !task) continue;
+      const allowed = this.canUseCapability(task, current, note.ref);
+      if (!allowed || this.capabilityVersion(current, note.ref, allowed) !== note.version) continue;
+      const duplicate = loaded.some(({ id, instructions }) => id === note.skillInstructions &&
+        note.content.slice(note.content.indexOf("\n") + 1) === instructions.slice(0, 12_000));
+      provided.push(duplicate ? note.ref + " instructions are already included." : note.content);
+    }
+    for (const note of folderNotes) {
+      const current = this.team().find((member) => member.id === agent.id);
+      const task = this.o.plan.tasks.find((candidate) => candidate.id === note.taskId);
+      if (current && task) provided.push(this.folderViewText(task, current, note.ref, note.review));
+    }
+    for (const note of notes) {
+      const resources = note.workspaceId === "app" && mayRead ? this.o.virtualResources : external.get(note.workspaceId);
+      if (note.file && (!resources || resources.listResources(new Set([note.file.path]))[0]?.stamp !== note.file.stamp)) {
+        throw new Error(INDEX_EVIDENCE_REFUSED);
+      }
+      if (resources) provided.push(note.content);
+    }
+    return { ...resolved, provided };
+  }
+
+  private discoverySources(task: PlanTask, agent: TeamAgent, review = false, appOnly = false): IndexSource[] {
+    const resources = this.o.virtualResources;
+    if (!resources || task.open || !this.mayReadWorkspace(agent)) return [];
+    const plan = this.o.plan;
+    const paths = discoverableWorkspaceFiles(plan, task, task.discovery && !review
+      ? listFiles(this.o.workspace) : readablePaths(plan, task));
+    return [{ id: "app", resources, paths }, ...(review || appOnly ? [] : this.o.indexSources?.(agent) ?? [])];
+  }
+
+  private resourceHint(task: PlanTask, agent: TeamAgent, resolved: ResolvedHandoff, review = false): string {
+    const current = this.team().find((member) => member.id === agent.id);
+    if (!current) return "";
+    const sources = this.discoverySources(task, current, review, !task.discovery);
+    if (!sources.length) return "";
+    const listed = new Set([...resolved.attachments.map(({ path }) => path), ...task.deliverables,
+      ...(task.handoff?.references ?? []).flatMap(({ file }) => file ? [file] : [])].map((file) => file.toLowerCase()));
+    const priorEvidence = resolved.provided.join("\n");
+    const eligible = sources.map((source) => ({
+      ...source, paths: source.id === "app" ? new Set([...source.paths].filter((file) => !listed.has(file.toLowerCase()))) : source.paths,
+    }));
+    const mission = [task.title, task.goal, ...(task.handoff?.acceptance ?? [])].join(" ");
+    const scope = task.deliverables.length + (task.extra?.length ?? 0) + (task.handoff?.references.length ?? 0);
+    const limit = scope >= 6 && contextBudget([current], this.limits.contextChars) >= 12_000 ? 8 : 4;
+    const refs = this.resourceIndex.search(eligible, "path:" + mission)
+      .map(({ ref }) => ref).filter((ref) => !priorEvidence.includes(ref)).slice(0, limit);
+    if (task.discovery && !review) {
+      return [
+        "Local Resource Index: use a search need for /index/path:<term>, /index/text:<term>, /index/symbol:<name>, /index/deps:<file> or /index/tests:<file>. Use a file need for a returned reference.",
+        ...(refs.length ? ["Relevant file references: " + refs.join(", ")] : []),
+      ].join("\n");
+    }
+    return refs.length ? "Relevant file references (request only if needed): " + refs.join(", ") : "";
+  }
+
+  private capabilityHint(task: PlanTask, agent: TeamAgent, hasSkills = false): string {
+    const current = this.team().find((member) => member.id === agent.id);
+    if (!current || task.open) return "";
+    const assigned = task.handoff?.tools ?? [];
+    const entries = assigned.length || this.o.computer
+      ? this.capabilityState(task, current).entries.filter((entry) => entry.available)
+      : [];
+    const hints = entries.filter((entry) => assigned.includes(entry.ref)).slice(0, 4).map((entry) => {
+      const usage = entry.kind === "resource" ? "file need" : entry.origin === "app" ? "check need (fixed arguments)" : "file need " + entry.ref + "/schema if needed, then check need";
+      return entry.ref + " (" + entry.name + "; " + usage + ")";
+    });
+    return [
+      ...(hints.length ? ["Assigned capabilities: " + hints.join(", ")] : []),
+      ...(entries.some((entry) => entry.origin === "app" && !assigned.includes(entry.ref)) ? ["Approved checks: request /tools with a file need."] : []),
+      ...(hasSkills ? ["Additional assigned skill resources: file need /skills."] : []),
+    ].join("\n");
+  }
+  private workspaceStamps(paths: ReadonlySet<string>): Map<string, string> {
+    return new Map(this.o.virtualResources?.listResources(paths)
+      .map(({ path, stamp }) => [path.slice(WORKSPACE_FILES.length + 1), stamp]));
+  }
+
+  private relatedDecisions(task: PlanTask, agent: TeamAgent): UserQuestion[] {
+    const { decisions, projectId, virtualResources } = this.o;
+    if (!decisions || !projectId) return [];
+    const scope = new Set(readablePaths(this.o.plan, task));
+    const query = [task.title, task.goal, ...scope].join(" ");
+    return relevantDecisions(decisions.decided(projectId).filter((q) => decisions.get(projectId, q.key) === q), query, (q) => {
+      const paths = Object.keys(q.basis);
+      if (!paths.length) return true;
+      if (!virtualResources || !this.mayReadWorkspace(agent) || !paths.every((file) => scope.has(file) && q.basis[file])) return false;
+      const allowed = new Set(paths);
+      const references = virtualResources.listResources(allowed);
+      return references.length === paths.length && references.every((file) => {
+        const version = q.basis[file.path.slice(WORKSPACE_FILES.length + 1)];
+        return Boolean(version && virtualResources.readResource(file, allowed, 1, { version }));
+      });
+    });
+  }
+
+  private decisionsCurrent(versions: Record<string, number> = {}): boolean {
+    const { decisions, projectId } = this.o;
+    return Object.entries(versions).every(([key, version]) => {
+      const current = projectId ? decisions?.get(projectId, key) : undefined;
+      return current?.status === "answered" && current.visibility === "project" && decisionVersion(current) === version;
+    });
+  }
+
+  private memoriesFor(task: PlanTask, agent: TeamAgent, ref?: string) {
+    const { projectId, memory, virtualResources } = this.o;
+    if (!projectId || !memory || !virtualResources || !this.mayReadWorkspace(agent)) return [];
+    const scope = new Set(readablePaths(this.o.plan, task));
+    const candidates = memory(projectId).filter((result) => isVerified(result) && result.memory?.projectId === projectId &&
+      this.decisionsCurrent(result.memory.decisionVersions) &&
+      (!ref || memoryRef(result) === ref))
+      .map((result) => ({ result, score: memoryMatch(result, task, agent, scope) }))
+      .filter(({ score }) => score > 0).sort((a, b) => b.score - a.score).slice(0, 8);
+    if (!candidates.length) return [];
+    const stamps = this.workspaceStamps(new Set(candidates.flatMap(({ result }) => result.memory!.sources.map(({ path }) => path))));
+    const chosen = new Map<string, (typeof candidates)[number]["result"]>();
+    for (const { result } of candidates) {
+      const entry = result.memory!;
+      if (!entry.sources.every(({ path, stamp }) => stamps.get(path) === stamp)) continue;
+      const key = entry.category + ":" + entry.sources.map(({ path }) => path).sort().join(",");
+      if (!chosen.has(key)) chosen.set(key, result);
+      if (chosen.size >= 2) break;
+    }
+    return [...chosen.values()].map((result) => ({
+      ref: memoryRef(result), category: result.memory!.category, summary: result.memory!.title,
+      ...(result.memory!.criteria?.length ? { reviewedCriteria: result.memory!.criteria } : {}),
+      sources: result.memory!.sources.map(({ path }) => "/index/app/" + path),
+      evidence: result.verification.filter(({ by, state }) => by !== "agent" && state === "passed")
+        .map(({ by }) => by).filter((by, index, list) => list.indexOf(by) === index),
+    }));
+  }
+
+  private orchestrationPrompt(task: PlanTask, agent: TeamAgent, review: boolean): string {
+    const { playbook } = this.o;
+    if (!playbook) return "";
+    const protocol = specialistProtocol(task, playbook, agent, review);
+    const approved = this.relatedDecisions(task, agent);
+    if (!review && approved.length) {
+      const used = this.usedDecisions.get(task.id) ?? new Map<string, number>();
+      for (const q of approved) {
+        const version = decisionVersion(q);
+        used.set(q.key, used.has(q.key) && used.get(q.key) !== version ? -1 : version);
+      }
+      this.usedDecisions.set(task.id, used);
+    }
+    const decisions = approved.map((q) => decisionView(q));
+    const memory = review ? [] : this.memoriesFor(task, agent);
+    const shared = this.sharedEntries(task, agent).filter((entry) => !review || "decision" in entry || entry.kind !== "memory");
+    if (!review) {
+      const used = this.usedSharedDecisions.get(task.id) ?? new Map<string, number>();
+      for (const item of shared) if ("decision" in item) {
+        const key = item.ref.split("/").at(-1)!;
+        used.set(key, used.has(key) && used.get(key) !== item.version ? -1 : item.version);
+      }
+      this.usedSharedDecisions.set(task.id, used);
+    }
+    return [
+      ...(protocol.playbook.length ? ["Project workflow v" + playbook.version + ": " + protocol.playbook.join(" ")] : []),
+      "Assessment " + protocol.assessment,
+      ...(decisions.length ? ["Approved project decisions (context only): " + JSON.stringify(decisions)] : []),
+      ...(memory.length ? ["Previously reviewed project work (context only; verify this assignment independently): " + JSON.stringify(memory)] : []),
+      ...(shared.length ? ["Shared project evidence (context only): " + JSON.stringify(shared)] : []),
+    ].join("\n");
+  }
+
+  private sharedEntries(task: PlanTask, agent: TeamAgent) {
+    const view = this.o.sharedContext?.() ?? null;
+    if (!view) return [];
+    return relevantShared(view, task, new Set(readablePaths(this.o.plan, task)), this.mayReadWorkspace(agent) ? this.o.virtualResources : undefined);
+  }
+
+  private liveSkills(agent: TeamAgent): SkillSummary[] {
+    const current = this.team().find((member) => member.id === agent.id);
+    if (!current) return [];
+    return skillStore() ? skillsFor(current.agentKey, current.projectSkills, true) : current.skills ?? [];
+  }
+
+  private capabilityState(task: PlanTask, agent: TeamAgent) {
+    const permissions = permissionsOf(agent);
+    const integration = agent.ready === false ? undefined : adapterOf(this.o.adapters, agent.tool).specialistIntegration;
+    const scope = this.o.projectId && agent.agentKey
+      ? { projectId: this.o.projectId, taskId: task.id, agentKey: agent.agentKey, provider: agent.tool, role: agent.role, capabilities: capabilitiesOf(agent) } satisfies CapabilityScope : undefined;
+    return { integration, scope, entries: catalogFor({
+      mayRead: permissions.includes("read"), mayRun: permissions.includes("run"), computer: this.o.computer,
+      agentKey: agent.agentKey, integration, scope,
+    }).filter((entry) => entry.origin === "app" || task.handoff?.tools?.includes(entry.ref)) };
+  }
+
+  private matchesTaskCapabilities(task: PlanTask, agent: TeamAgent): boolean {
+    const skills = task.handoff?.requiredSkills ?? [];
+    if (skills.length && !skills.every((id) => this.liveSkills(agent).some((skill) => skill.id === id))) return false;
+    const tools = task.handoff?.tools ?? [];
+    if (!tools.length) return true;
+    const entries = this.capabilityState(task, agent).entries;
+    return tools.every((ref) => entries.some((entry) => entry.ref === ref && entry.available));
+  }
+
+  private canUseCapability(task: PlanTask, agent: TeamAgent, ref: string): CapabilityEntry | true | undefined {
+    if (ref.startsWith("/skills/")) {
+      return this.liveSkills(agent).some((skill) => skill.id === ref.split("/")[2]) || undefined;
+    }
+    const entry = this.capabilityState(task, agent).entries.find((item) => item.ref === ref);
+    return entry?.available ? entry : undefined;
+  }
+
+  private capabilityVersion(agent: TeamAgent, ref: string, entry: CapabilityEntry | true): string | undefined {
+    return entry === true ? this.liveSkills(agent).find((skill) => skill.id === ref.split("/")[2])?.version : entry.version;
+  }
+
+  private async answerCapabilityNeed(task: PlanTask, agent: TeamAgent, need: ContextNeed, resolved: ResolvedHandoff): Promise<boolean> {
+    const search = need.kind === "search" ? /^\/index\/(skills|tools|resources):(.*)$/.exec(need.ref) : null;
+    if (search) {
+      const namespace = search[1] === "resources" ? "resources/connectors" : search[1];
+      this.giveFolderResult(task, agent, { ...need, ref: `/${namespace}/search/${search[2]}` }, resolved);
+      return true;
+    }
+    const ref = need.ref;
+    if (need.kind === "file" && /^\/(?:skills|tools|resources\/connectors)(?:\/search\/.*)?$/.test(ref)) {
+      this.giveFolderResult(task, agent, need, resolved);
+      return true;
+    }
+    const schema = need.kind === "file" && ref.startsWith("/tools/") && ref.endsWith("/schema");
+    const connector = need.kind === "file" && /^\/resources\/connectors\/[\w-]+$/.test(ref);
+    const check = need.kind === "check" && /^\/tools\/[\w-]+$/.test(ref);
+    const skill = need.kind === "file" && /^\/skills\/[a-z\d-]+(?:\/(?!search\/).+)?$/.test(ref) && !ref.startsWith("/skills/search/");
+    if (!schema && !connector && !check && !skill) return false;
+    const current = this.team().find((member) => member.id === agent.id);
+    const key = schema ? ref.slice(0, -"/schema".length) : ref;
+    const allowed = current && this.canUseCapability(task, current, key);
+    let content: string | null = null;
+    try {
+      if (current && allowed === true) {
+        const [, , id, ...parts] = ref.split("/");
+        const info = this.liveSkills(current).find((item) => item.id === id)!;
+        const store = skillStore();
+        content = parts.length === 0 ? JSON.stringify({ ...info, resources: store?.resources(info.id).map((file) => `/skills/${info.id}/${file}`) ?? [] })
+          : parts.join("/") === "instructions" ? (this.o.loadSkill ?? loadSkill)(info.id)?.instructions ?? null
+          : store?.resource(info.id, parts.join("/")) ?? null;
+      } else if (current && typeof allowed === "object") {
+        const { integration, scope } = this.capabilityState(task, current);
+        if (schema) {
+          const value = allowed.origin === "app" ? FIXED_CHECK_SCHEMA : scope ? integration?.schema(scope, allowed.id) : undefined;
+          content = value === undefined ? null : JSON.stringify(value);
+        } else if (allowed.origin === "app" && check) {
+          content = await this.computerNeed(task, current, { ...need, ref: allowed.id });
+        } else if (scope && integration) {
+          resolved.externalEvidence = true;
+          const result = await integration.use(scope, allowed.id);
+          if (check) this.checksRun.set(task.id, [...(this.checksRun.get(task.id) ?? []), { label: allowed.name, ok: result.ok }].slice(-6));
+          content = result.ok ? result.text : "The approved capability reported a failure.";
+        }
+      }
+    } catch { /* No configuration, credentials or provider error body enters a prompt. */ }
+    const version = current && allowed ? this.capabilityVersion(current, key, allowed) : undefined;
+    if (content !== null) (resolved.capabilityNotes ??= []).push({
+      taskId: task.id, agentId: agent.id, ref: key, ...(version ? { version } : {}),
+      ...(skill && ref.endsWith("/instructions") ? { skillInstructions: ref.split("/")[2]! } : {}), content: `--- ${ref} ---\n${content.slice(0, 12_000)}`,
+    });
+    else resolved.provided.push("Not given: that capability is unavailable or not permitted for this task.");
+    return true;
+  }
+
+  private giveFolderResult(task: PlanTask, agent: TeamAgent, need: ContextNeed, resolved: ResolvedHandoff, review = false): void {
+    const current = this.team().find((member) => member.id === agent.id);
+    if (!current) {
+      resolved.provided.push("Not given: that folder is unavailable to this agent.");
+      return;
+    }
+    const ref = need.ref;
+    if (ref.startsWith(`${PROJECT_VIEW}/`) || ref.startsWith(RESOURCE_INDEX)) {
+      const file = normalizeFolderRef(ref);
+      this.giveIndexResult(task, current, { ...need, ref: file }, resolved, review);
+      return;
+    }
+    (resolved.folderNotes ??= []).push({ agentId: current.id, taskId: task.id, ref, review });
+  }
+
+  private folderViewText(task: PlanTask, current: TeamAgent, ref: string, review: boolean): string {
+    const sources = this.o.virtualResources && !task.open && this.mayReadWorkspace(current);
+    const skills = this.liveSkills(current)
+      .map(({ id, name }) => ({ id, name }));
+    const tools = this.capabilityState(task, current).entries.filter(({ kind }) => kind === "tool").map((entry) => ({ id: entry.id, label: entry.name }));
+    const matches = /^\/(skills|tools|resources\/connectors)(?:\/search\/(.*))?$/.exec(ref);
+    if (matches) {
+      const [, kind, query] = matches;
+      const taskRefs = task.handoff?.tools ?? [];
+      const skills = this.liveSkills(current).map((skill) => ({
+        ...skill, ref: `/skills/${skill.id}`, installed: true, assigned: true, available: true,
+        required: task.handoff?.requiredSkills?.includes(skill.id) ?? false,
+      }));
+      const entries = kind === "skills" ? skills : this.capabilityState(task, current).entries
+        .filter((entry) => entry.kind === (kind === "tools" ? "tool" : "resource"))
+        .map((entry) => ({ ...entry, installed: true, assigned: true, required: taskRefs.includes(entry.ref) }));
+      return `${ref}\n${JSON.stringify(searchCapabilities(entries, query ?? ""))}`;
+    }
+    const { playbook } = this.o;
+    if (playbook) {
+      const shared = this.o.sharedContext?.() ?? null;
+      if (shared && (ref === "/orchestration/shared" || ref === "/orchestration/shared/playbook" ||
+        ref.startsWith("/memory/shared") || ref.startsWith("/shared/resources") || ref.startsWith("/shared/decisions/vf7."))) {
+        const entries = this.sharedEntries(task, current);
+        const currentBook = sharedBook(shared);
+        const value = ref === "/orchestration/shared/playbook" && currentBook?.version === playbook.version
+          ? orchestrationResource(PLAYBOOK_REF, task, playbook, this.results.get(task.id), current, review)
+          : ref === "/orchestration/shared" ? {
+            status: shared.status, version: currentBook?.version ?? null, pinnedVersion: playbook.version,
+            resources: entries.map(({ ref }) => ref),
+          } : ref === "/memory/shared" || ref === "/shared/resources"
+            ? entries.filter((entry) => entry.ref.startsWith(ref + "/")).map(({ ref }) => ref)
+            : entries.find((entry) => entry.ref === ref) ?? null;
+        return value === null ? "Not given: that resource is unavailable to this task." : ref + "\n" + JSON.stringify(value);
+      }
+      const related = ref === DECISIONS_REF || ref.startsWith(DECISIONS_REF + "/") ? this.relatedDecisions(task, current) : [];
+      const dependency = ref.startsWith("/tasks/") && !ref.includes("/", "/tasks/".length)
+        ? ancestors(this.o.plan, task).find(({ id }) => ref === "/tasks/" + id) : undefined;
+      const value = dependency ? {
+        id: dependency.id, status: this.status.get(dependency.id) ?? "waiting",
+        verified: Boolean(this.results.get(dependency.id) && isVerified(this.results.get(dependency.id)!)),
+        ...(sources ? { files: (this.outputs.get(dependency.id)?.files ?? []).map((file) => "/index/app/" + file) } : {}),
+      } : ref === MEMORY_REF ? this.memoriesFor(task, current).map(({ ref, category }) => ({ ref, category }))
+        : ref.startsWith(MEMORY_REF + "/") ? this.memoriesFor(task, current, ref)[0] ?? null
+        : ref === DECISIONS_REF ? related.map(({ key }) => decisionRef(key))
+        : ref.startsWith(DECISIONS_REF + "/") ? related.filter(({ key }) => decisionRef(key) === ref).map((q) => decisionView(q))[0] ?? null
+        : ref === "/tasks/" + task.id + "/handoff" ? {
+          task: task.id, dependsOn: task.dependsOn.map((id) => "/tasks/" + id), deliverables: sources ? task.deliverables : [],
+          handoff: this.visibleShares(task).map(({ from, topic, version }) => ({ taskId: from, topic, version })),
+          result: "/tasks/" + task.id + "/assessment",
+        } : orchestrationResource(ref, task, playbook, this.results.get(task.id), current, review);
+      if (value !== undefined) return value === null ? "Not given: that resource is unavailable to this task." : ref + "\n" + JSON.stringify(value);
+    }
+    const output = readAgentFolder(ref, {
+      actor: current,
+      task: { id: task.id, title: task.title, role: task.role, status: this.status.get(task.id) ?? "waiting", dependsOn: task.dependsOn },
+      context: { goal: task.goal, acceptance: task.handoff?.acceptance ?? [], ...(task.handoff?.verify ? { verify: task.handoff.verify } : {}),
+        ...(playbook ? { assessment: "/tasks/" + task.id + "/assessment", handoff: "/tasks/" + task.id + "/handoff" } : {}) },
+      ...(sources ? {
+        listProject: () => {
+          const app = this.discoverySources(task, current, review, true)[0];
+          return app?.resources.listResources(app.paths).slice(0, 12).map(({ path, stamp }) => ({ ref: `${PROJECT_VIEW}${path.slice(WORKSPACE_FILES.length)}`, stamp })) ?? [];
+        },
+        listResources: () => [{ workspaceId: "app", ref: "/index/app/" },
+          ...(review ? [] : this.o.indexSources?.(current, true) ?? []).map(({ id }) => ({ workspaceId: id, ref: `/index/${id}/` })), ...(this.capabilityState(task, current).entries.some((entry) => entry.kind === "resource") ? [{ ref: "/resources/connectors" }] : [])],
+      } : {}),
+      skills, tools, shared: this.visibleShares(task).slice(0, 8).map(({ from, topic }) => ({ taskId: from, topic })),
+      orchestration: (path) => {
+        const roles = this.roleIndex();
+        const view = roles.read(path, { taskId: task.id,
+          requesterCapabilities: { skills: this.liveSkills(current).slice(0, 8).map((skill) => skill.id),
+            availableTools: this.capabilityState(task, current).entries.filter((entry) => entry.kind === "tool" && entry.available).slice(0, 8).map(({ ref }) => ref) },
+          eligible: roles.candidates(task, needsOf(task), (member) => this.matchesTaskCapabilities(task, member))
+          .filter((member) => member.ready !== false && !this.exhausted.has(member.tool)).map((member) => member.id) });
+        return playbook && path === "/orchestration/index" ? {
+          ...view as object, playbook: PLAYBOOK_REF, workflows: WORKFLOW_REF, distribution: DISTRIBUTION_REF,
+          assessment: ASSESSMENT_REF, tasks: "/tasks", handoff: "/tasks/" + task.id + "/handoff",
+          decisions: DECISIONS_REF, ...(sources ? { memory: MEMORY_REF } : {}),
+          ...(this.o.sharedContext?.() ? { shared: "/orchestration/shared" } : {}),
+        } : view;
+      },
+    });
+    return output === null ? "Not given: that folder is unavailable to this agent." : `${ref}\n${JSON.stringify(output)}`;
+  }
+
+  private giveIndexResult(task: PlanTask, agent: TeamAgent, need: ContextNeed, resolved: ResolvedHandoff, review = false): void {
+    const sources = this.discoverySources(task, agent, review);
+    if (need.kind === "search") {
+      const hits = this.resourceIndex.search(sources, need.ref.slice(RESOURCE_INDEX.length));
+      if (!hits.length) resolved.provided.push("No available resource matched.");
+      for (const workspaceId of new Set(hits.map((hit) => hit.resource.workspaceId))) {
+        (resolved.indexNotes ??= []).push({ workspaceId,
+          content: `Local resource matches:\n${formatIndexHits(hits.filter((hit) => hit.resource.workspaceId === workspaceId))}` });
+      }
+      if (hits.length) resolved.virtualReads = true;
+      return;
+    }
+    const read = this.resourceIndex.read(sources, need.ref, Math.min(12_000, contextBudget([agent], this.limits.contextChars)));
+    if (!read) {
+      resolved.provided.push("Not given: the requested resource is unavailable to this task.");
+      return;
+    }
+    resolved.virtualReads = true;
+    if (read.workspaceId === "app") {
+      const reads = this.readSeen.get(task.id) ?? new Map<string, string | null>();
+      if (!reads.has(read.relative)) reads.set(read.relative, read.version);
+      this.readSeen.set(task.id, reads);
+    }
+    (resolved.indexNotes ??= []).push({ workspaceId: read.workspaceId, file: { path: read.relative, stamp: read.stamp },
+      content: `--- ${need.ref} ---\n${read.content}` });
+  }
+
   // A read of a granted folder or an approved check. Without access it is refused and noted; the
   // permission is checked by main/access at this moment, so a revoke during the run applies at once.
   private async computerNeed(task: PlanTask, agent: TeamAgent, need: ContextNeed): Promise<string> {
     const gate = this.o.computer;
-    const r = !gate ? { ok: false as const, message: "No computer access in this project." }
+    const current = this.team().find((member) => member.id === agent.id);
+    const r = need.kind === "check" && (!current || !permissionsOf(current).includes("run"))
+      ? { ok: false as const, message: "This agent may not run checks." }
+      : !gate ? { ok: false as const, message: "No computer access in this project." }
       : need.kind === "check" ? await gate.check(agent.agentKey, agent.name, need.ref)
       : need.kind === "search" ? gate.search(agent.agentKey, agent.name, need.ref)
       : gate.read(agent.agentKey, agent.name, need.ref);
@@ -1782,7 +2382,10 @@ The user answered: ${q.answer}`);
     this.lastTeam = teamSignature(agents);
     for (const t of plan.tasks) {
       const gap = lacking.find((u) => u.task.id === t.id);
-      if (gap) this.set(t, "blocked", null, 0, gap.missing, { kind: "agent_missing", title: `No agent in the team may do this task (${t.title}). ${gap.missing}`, detail: gap.missing, role: t.role });
+      if (t.coordinationDeferred) this.set(t, "blocked", null, 0, t.coordinationDeferred, {
+        kind: "reservation", title: t.coordinationDeferred, detail: "Retry when the shared dependency or reservation clears.",
+      }, t.dependsOn.some((id) => plan.tasks.some((before) => before.id === id && before.coordinationDeferred)) ? "dependency" : "own");
+      else if (gap) this.set(t, "blocked", null, 0, gap.missing, { kind: "agent_missing", title: `No agent in the team may do this task (${t.title}). ${gap.missing}`, detail: gap.missing, role: t.role });
       else this.set(t, "waiting", null, 0);
     }
     if (lacking.length) this.notices.push(`No agent in the team may do: ${lacking.map((u) => `${u.task.title} (${u.missing.replace(/\.$/, "")})`).join("; ")}. Add or change an agent, then Retry`);
@@ -1805,7 +2408,7 @@ The user answered: ${q.answer}`);
     if (lacking.length) throw new Error(lacking[0]!.missing);
     if (options.switchTo) {
       const to = withoutManager(agents).find((a) => a.id === options.switchTo);
-      if (!to || to.role !== task.role || !qualifies(to, needsOf(task))) throw new Error("That backup agent does not have this task's role, capability or permission.");
+      if (!to || to.role !== task.role || !qualifies(to, needsOf(task)) || !this.matchesTaskCapabilities(task, to)) throw new Error("That backup agent does not have this task's role, capability or permission.");
       this.pin.set(taskId, to.id);
       this.resumed.add(taskId);
     }

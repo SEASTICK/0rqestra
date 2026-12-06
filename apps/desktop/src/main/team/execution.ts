@@ -232,18 +232,29 @@ export function integrationCheck(o: { files: string[]; read: (p: string) => stri
   const writtenCode = [...o.written.keys()].filter(isCode);
   if (!writtenCode.length) return { state: "not_run", checked: 0, problems: [], note: "No code files were written in this run." };
   const scope = new Set(writtenCode);
+  // Reuse the same source inside this synchronous check for imports and exported names.
+  const source = new Map<string, string | null>();
+  const readScoped = (file: string): string | null => {
+    if (source.has(file)) return source.get(file) ?? null;
+    const content = o.read(file);
+    if (scope.has(file)) source.set(file, content);
+    return content;
+  };
   // Unchanged project files that import a written file.
   for (const f of all) {
     if (scope.has(f) || !isCode(f)) continue;
     const c = o.read(f);
-    if (c && importsOf(f, c, all).some((t) => o.written.has(t))) scope.add(f);
+    if (c && importsOf(f, c, all).some((t) => o.written.has(t))) {
+      scope.add(f);
+      source.set(f, c);
+    }
   }
   const problems: IntegrationProblem[] = [];
   let checked = 0;
   const cache = new Map<string, ExportInfo | null>();
-  const exportsFor = (t: string) => { if (!cache.has(t)) { const c = o.read(t); cache.set(t, c === null ? null : exportsOf(c)); } return cache.get(t)!; };
+  const exportsFor = (t: string) => { if (!cache.has(t)) { const c = readScoped(t); cache.set(t, c === null ? null : exportsOf(c)); } return cache.get(t)!; };
   for (const f of scope) {
-    const content = o.read(f);
+    const content = readScoped(f);
     if (content === null) continue;
     const mine = o.written.get(f) ?? null;
     for (const spec of importSpecifiers(content).filter(isRelative)) {

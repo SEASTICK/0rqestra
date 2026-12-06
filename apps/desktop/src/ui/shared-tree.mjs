@@ -1,22 +1,9 @@
-// The agent tree of a shared project, as it is kept on the server for every member: nodes and edges.
-// What stays on each computer: anything else in the graph (skills, product positions) and a node's
-// link to a saved agent on the Agents page (profileId), which only exists on the computer that saved it.
+import { publicMemberTree } from '../main/teams/multiplayer/public-member-tree.ts';
 
-const LOCAL_NODE_KEYS = ['profileId'];
-
-function cleanNode(n) {
-  const out = { ...n };
-  for (const k of LOCAL_NODE_KEYS) delete out[k];
-  return out;
-}
-
+// Each member publishes a display tree. The private configuration remains on their own computer.
 export function sharedTree(graph) {
-  return {
-    nodes: (graph?.nodes || []).filter((n) => n && typeof n.id === 'string').map(cleanNode),
-    edges: (graph?.edges || []).filter((e) => e && typeof e === 'object'),
-  };
+  return publicMemberTree(graph) ?? { nodes: [], edges: [] };
 }
-
 // A stable text for comparing trees (key order does not matter).
 function stable(value) {
   if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
@@ -70,12 +57,12 @@ export function mergeTrees(base, local, remote) {
 export function applyTree(graph, tree) {
   const t = sharedTree(tree);
   const old = new Map((graph?.nodes || []).map((n) => [n.id, n]));
-  const nodes = t.nodes.map((n) => {
+  const nodes = t.nodes.map((node) => {
+    const n = { ...node };
+    delete n.available;
     const mine = old.get(n.id);
     if (!mine) return n;
-    const keep = {};
-    for (const k of LOCAL_NODE_KEYS) if (mine[k] !== undefined) keep[k] = mine[k];
-    return { ...n, ...keep };
+    return { ...mine, ...n, ...(mine.capabilities ? { capabilities: mine.capabilities } : {}) };
   });
   return { ...(graph || {}), nodes, edges: t.edges };
 }

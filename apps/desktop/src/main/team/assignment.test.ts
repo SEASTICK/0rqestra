@@ -170,6 +170,33 @@ describe("the team run", () => {
     expect(r.finished.calls).toBe(10);
   });
 
+  it("routes specialist missions across eight configured agents while an independent capability stays blocked", async () => {
+    const claude = new Tool("claude"), codex = new Tool("codex");
+    const team = [MANAGER, agent("frontend", "Developer", 1, "codex", { capabilities: ["code"] }),
+      agent("tests", "Developer", 2, "codex", { capabilities: ["code", "test"] }),
+      agent("rev", "Reviewer", 1, "claude"), agent("db", "Database", 1, "codex", { ready: false, backups: ["backup"], backupMode: "auto" }),
+      agent("research", "Researcher", 1, "codex"), agent("custom", "Data Analyst", 1, "codex", {
+        capabilities: ["debug"], permissions: ["read", "report"],
+      }), agent("backup", "Database", 2, "codex", { skills: [{ id: "db-check", name: "DB check", description: "Approved check" }] })];
+    const start = performance.now();
+    const r = await run([
+      task("frontend", "Developer", "app.js", { requires: ["code"] }),
+      task("tests", "Developer", "app.test.js", { requires: ["test"], dependsOn: ["frontend"] }),
+      task("research", "Researcher", "notes/research.md"),
+      task("custom", "Data Analyst", "notes/custom.md", { requires: ["debug"] }),
+      task("db", "Database", "schema.sql", { handoff: { deliverable: "delivers schema.sql", requiredSkills: ["db-check"] } }),
+      task("blocked", "Database", "missing.sql", { handoff: { requiredSkills: ["unavailable-skill"], tools: ["/tools/absent"] } }),
+    ], team, { claude, codex });
+    const assignments = Object.fromEntries(["frontend", "tests", "research", "custom", "db"].map((id) => [id, whoDid(r, id)]));
+    expect(assignments).toEqual({ frontend: ["frontend"], tests: ["tests"], research: ["research"], custom: ["custom"], db: ["backup"] });
+    expect(whoDid(r, "blocked")).toEqual([]);
+    expect(Object.keys(assignments).map((id) => r.last(id).status)).toEqual(Array(5).fill("done"));
+    expect(claude.calls.every(({ review }) => review)).toBe(true);
+    expect(r.finished.calls).toBe(10);
+    console.info("assignment-demo", { assignments, completed: 5, blocked: 1, calls: r.finished.calls,
+      durationMs: Math.round(performance.now() - start) });
+  });
+
   it("chooses the higher-priority qualified agent, and skips a higher-priority agent without the permission", async () => {
     const claude = new Tool("claude"), codex = new Tool("codex");
     const team = [agent("dev0", "Developer", 0, "codex", { permissions: ["read", "report"] }), agent("dev2", "Developer", 2, "claude"), agent("dev1", "Developer", 1, "codex"), agent("rev", "Reviewer", 1, "claude")];

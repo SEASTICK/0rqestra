@@ -1,12 +1,13 @@
+import { memoryRef } from "../team/orchestration-context";
 import { readableFile } from "../pdf/pdf-text";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { unifiedDiff } from "../team/diff";
-import { readFiles } from "../team/workspace";
+import { fileVersion, inside, readFiles } from "../team/workspace";
 import { AccessStore, type AgentAccess } from "./access-store";
-import { AccessDenied, liveRoot, resolveForRead, writeInside } from "./paths";
+import { AccessDenied, liveRoot, relativeParts, resolveForRead, writeInside } from "./paths";
 import { ChangeLedger, type ChangeEntry, type TaskOutcome } from "./change-ledger";
 import { gitRunner } from "../teams/git-checkout";
 import { folderOutline, SKIP } from "./folder-info";
@@ -27,9 +28,22 @@ export interface ComputerGate {
   search(agentKey: string | undefined, agentName: string, query: string): { ok: true; label: string; content: string } | { ok: false; message: string };
   // The folders the agent may read, for the code graph and for refs ("<id>/<path>").
   folders(agentKey: string | undefined): { id: string; path: string }[];
+  checks?(agentKey: string | undefined): { id: string; label: string }[];
   check(agentKey: string | undefined, agentName: string, commandId: string): Promise<{ ok: true; label: string; content: string } | { ok: false; message: string }>;
   // Files a task delivered to the workspace, which the user may later apply to a granted folder.
   delivered(taskId: string, agentKey: string | undefined, agentName: string, paths: string[]): void;
+}
+
+export interface WorkspaceGrant { folderId: string; agentKey: string | undefined }
+
+export function matchingLines(text: string, needle: string, limit = 3): { line: number; text: string }[] {
+  const matches: { line: number; text: string }[] = [];
+  if (text.includes("\0")) return matches;
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length && matches.length < limit; i++) {
+    if (lines[i]!.toLowerCase().includes(needle)) matches.push({ line: i + 1, text: lines[i]!.trim().slice(0, 160) });
+  }
+  return matches;
 }
 
 export interface AccessEvent { projectId: string; at: string; agent: string; action: "read" | "list" | "check" | "apply" | "commit" | "push"; target: string; allowed: boolean; detail: string }
@@ -65,6 +79,11 @@ const CHECK_TIMEOUT_MS = 10 * 60_000;
 const SECRET_ENV = /(key|token|secret|password|passwd|credential|auth|cookie|session)/i;
 
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
+
+function workspaceFileStamp(st: fs.BigIntStats): string {
+  if (!st.isFile() || st.ino === 0n || st.nlink !== 1n) throw new AccessDenied("Unavailable workspace file.");
+  return [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(":");
+}
 
 export class AccessService {
   private readonly previews = new Map<string, Preview>();
@@ -148,6 +167,71 @@ export class AccessService {
     return [...(this.log.get(projectId) ?? [])].reverse();
   }
 
+  // App-owned project files are authorized by the run's approved task scope. Computer grants
+  // authorize separate folders and are never consulted as a fallback for these references.
+  private grantedWorkspace(projectId: string, workspace: string, grant: WorkspaceGrant): boolean {
+    return this.store.agent(projectId, grant.agentKey).read &&
+      this.store.project(projectId).folders.some((f) => f.id === grant.folderId && f.path === workspace);
+  }
+
+  grantedWorkspaceFiles(projectId: string, workspace: string, grant: WorkspaceGrant, max: number): string[] {
+    if (!this.grantedWorkspace(projectId, workspace, grant)) return [];
+    try {
+      return Array.from(this.searchableFiles(liveRoot(workspace), max), (item) => item.relative);
+    } catch {
+      return [];
+    }
+  }
+
+  inspectWorkspaceFile(projectId: string, workspace: string, relative: string, grant?: WorkspaceGrant): { file: string; stamp: string; size: number } {
+    if (!(grant ? this.grantedWorkspace(projectId, workspace, grant) : this.workspaceFor(projectId) === workspace) || !relativeParts(relative)?.length) throw new AccessDenied("Unavailable workspace file.");
+    const root = liveRoot(workspace);
+    const file = inside(root, relative);
+    const real = resolveForRead(root, relative);
+    if (real !== file) throw new AccessDenied("Unavailable workspace file.");
+    const st = fs.lstatSync(file, { bigint: true });
+    return { file, stamp: workspaceFileStamp(st), size: Number(st.size) };
+  }
+
+  readWorkspaceFile(projectId: string, workspace: string, relative: string, stamp: string, maxChars: number, version?: string, lines?: readonly [number, number], grant?: WorkspaceGrant): { content: string; version: string } {
+    const current = this.inspectWorkspaceFile(projectId, workspace, relative, grant);
+    if (current.stamp !== stamp) throw new AccessDenied("Workspace file changed.");
+    const limit = /\.pdf$/i.test(relative) ? 80_000_000 : 2_000_000;
+    if (current.size > limit) throw new AccessDenied("Workspace file is too large.");
+    const fd = fs.openSync(current.file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
+    try {
+      const verify = () => {
+        if (workspaceFileStamp(fs.fstatSync(fd, { bigint: true })) !== stamp ||
+            this.inspectWorkspaceFile(projectId, workspace, relative, grant).stamp !== stamp) {
+          throw new AccessDenied("Workspace file changed.");
+        }
+      };
+      verify();
+      const bytes = Buffer.alloc(current.size);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const length = fs.readSync(fd, bytes, offset, bytes.length - offset, offset);
+        if (!length) throw new AccessDenied("Workspace file changed.");
+        offset += length;
+      }
+      verify();
+      const digest = fileVersion(bytes);
+      if (version !== undefined && version !== digest) throw new AccessDenied("Workspace file changed.");
+      let content = readableFile(bytes, relative);
+      if (lines) {
+        const [from, to] = lines;
+        const source = content.split(/\r?\n/);
+        if (from > source.length) throw new AccessDenied("Unavailable workspace line range.");
+        content = source.slice(from - 1, Math.min(to, from + RANGE_LINES - 1))
+          .map((line, index) => `${from + index}: ${line}`).join("\n");
+        maxChars = Math.min(maxChars, RANGE_CHARS);
+      }
+      return { content: content.length > maxChars ? `${content.slice(0, maxChars)}\n[... cut to fit ...]` : content, version: digest };
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+
   gateFor(projectId: string, runId = ""): ComputerGate {
     return {
       delivered: (taskId, agentKey, agentName, paths) => this.recordFiles(projectId, runId, taskId, agentKey, agentName, paths),
@@ -155,6 +239,8 @@ export class AccessService {
       read: (agentKey, agentName, ref) => this.read(projectId, agentKey, agentName, ref),
       search: (agentKey, agentName, query) => this.search(projectId, agentKey, agentName, query),
       folders: (agentKey) => (this.store.agent(projectId, agentKey).read ? this.store.project(projectId).folders.map((f) => ({ id: f.id, path: f.path })) : []),
+      checks: (agentKey) => this.store.agent(projectId, agentKey).commands
+        ? this.store.project(projectId).commands.map(({ id, label }) => ({ id, label })) : [],
       check: (agentKey, agentName, commandId) => this.check(projectId, agentKey, agentName, commandId, runId),
     };
   }
@@ -181,7 +267,7 @@ export class AccessService {
     }
     if (access.commands && p.commands.length) {
       lines.push("You may run these checks the user approved. Ask with a need of kind \"check\" whose ref is the check id; you get its output and exit code:");
-      for (const c of p.commands) lines.push(`- ${c.id}: ${c.label} (\`${c.command}\` in ${c.cwd || "."} of ${c.folderId})`);
+      lines.push("Request /tools with a file need to discover permitted checks.");
     }
     return lines.join("\n");
   }
@@ -247,31 +333,20 @@ export class AccessService {
     for (const folder of this.store.project(projectId).folders) {
       let root: string;
       try { root = liveRoot(folder.path); } catch { continue; }
-      const walk = (dir: string, prefix: string, depth: number) => {
-        if (depth > 12 || hits.length >= SEARCH_HITS || scanned >= SEARCH_FILES) return;
-        let entries: fs.Dirent[];
-        try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
-        for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-          if (hits.length >= SEARCH_HITS || scanned >= SEARCH_FILES) return;
-          if (e.isSymbolicLink() || SKIP.has(e.name) || e.name === "graphify-out" || /^\.env(\.|$)/i.test(e.name)) continue;
-          const rel = prefix ? `${prefix}/${e.name}` : e.name;
-          const full = path.join(dir, e.name);
-          if (e.isDirectory()) { walk(full, rel, depth + 1); continue; }
-          if (!e.isFile()) continue;
-          scanned += 1;
-          const ref = `${folder.id}/${rel}`;
-          if (rel.toLowerCase().includes(needle)) files.push(ref);
-          let text: string;
-          try { if (fs.statSync(full).size > 1_000_000) continue; text = fs.readFileSync(full, "utf8"); } catch { continue; }
-          if (text.includes("\u0000")) continue;
-          let inFile = 0;
-          const lines = text.split(/\r?\n/);
-          for (let i = 0; i < lines.length && inFile < 3 && hits.length < SEARCH_HITS; i += 1) {
-            if (lines[i]!.toLowerCase().includes(needle)) { hits.push(`${ref}#L${i + 1}: ${lines[i]!.trim().slice(0, 160)}`); inFile += 1; }
-          }
+      for (const { relative, file } of this.searchableFiles(root, SEARCH_FILES - scanned)) {
+        if (hits.length >= SEARCH_HITS) break;
+        scanned++;
+        const ref = `${folder.id}/${relative}`;
+        if (relative.toLowerCase().includes(needle)) files.push(ref);
+        let text: string;
+        try {
+          if (fs.statSync(file).size > 1_000_000) continue;
+          text = fs.readFileSync(file, "utf8");
+        } catch { continue; }
+        for (const hit of matchingLines(text, needle, Math.min(3, SEARCH_HITS - hits.length))) {
+          hits.push(`${ref}#L${hit.line}: ${hit.text}`);
         }
-      };
-      walk(root, "", 0);
+      }
     }
     this.record({ projectId, agent: agentName, action: "read", target: `search: ${q}`, allowed: true, detail: `${files.length} files, ${hits.length} lines` });
     const parts = [
@@ -279,6 +354,24 @@ export class AccessService {
       hits.length ? `Lines that match (at most 3 per file):\n${hits.join("\n")}` : "",
     ].filter(Boolean);
     return { ok: true, label: `the search for "${q}"`, content: parts.length ? `${parts.join("\n\n")}${hits.length >= SEARCH_HITS ? "\n[... more matches: search for something more specific ...]" : ""}` : `Nothing in the readable folders contains "${q}".` };
+  }
+
+  private *searchableFiles(root: string, max: number): Generator<{ relative: string; file: string }> {
+    let count = 0;
+    function* walk(dir: string, prefix: string, depth: number): Generator<{ relative: string; file: string }> {
+      if (count >= max || depth > 12) return;
+      let entries: fs.Dirent[];
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+        if (count >= max) return;
+        if (entry.isSymbolicLink() || SKIP.has(entry.name) || entry.name === "graphify-out" || /^\.env(\.|$)/i.test(entry.name)) continue;
+        const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+        const file = path.join(dir, entry.name);
+        if (entry.isDirectory()) yield* walk(file, relative, depth + 1);
+        else if (entry.isFile()) { count++; yield { relative, file }; }
+      }
+    }
+    yield* walk(root, "", 0);
   }
 
   // Runs an approved command in its folder. Stops at once when access is revoked while it runs.
@@ -376,6 +469,28 @@ export class AccessService {
     const record = this.ledger.runRecord(projectId, runId);
     const only = typeof taskId === "string" ? taskId : null;
     return { runId, results: Object.fromEntries(Object.entries(record.results ?? {}).filter(([id]) => !only || id === only)), details: (record.details ?? []).filter((d) => !only || d.taskId === only), checks: record.checks, finished: record.finished ?? null };
+  }
+
+  missionMemory(projectId: string) {
+    return this.ledger.missionMemory(projectId);
+  }
+
+  memoryOverview(projectId: string, decisionCurrent: (key: string, version: number) => boolean) {
+    const workspace = this.workspaceFor(projectId);
+    return this.missionMemory(projectId).slice(0, 40).map((result) => {
+      const memory = result.memory!;
+      const current = !memory.revoked && Object.entries(memory.decisionVersions ?? {}).every(([key, version]) => decisionCurrent(key, version)) &&
+        memory.sources.every(({ path, stamp }) => {
+        if (!workspace) return false;
+        try { return this.inspectWorkspaceFile(projectId, workspace, path).stamp === stamp; } catch { return false; }
+      });
+      return { ref: memoryRef(result), summary: memory.title, category: memory.category, at: memory.at,
+        status: memory.revoked ? "revoked" : current ? "verified" : "outdated" };
+    });
+  }
+
+  revokeMemory(projectId: string, ref: string): boolean {
+    return this.ledger.revokeMemory(projectId, ref);
   }
 
   // Undo put the run's files back in the workspace, so none of them is waiting any more.

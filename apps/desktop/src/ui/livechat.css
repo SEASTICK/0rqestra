@@ -1210,3 +1210,17 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .chat-aura-glow-gold{width:40%;height:36%;right:12%;top:52%;background:radial-gradient(circle,light-dark(rgba(214,166,69,.16),rgba(214,166,69,.18)),transparent 70%);animation:chat-aura-breathe 18s ease-in-out infinite reverse}
 @keyframes chat-aura-breathe{0%,100%{transform:translate(0,0) scale(1);opacity:.75}50%{transform:translate(4%,-3%) scale(1.08);opacity:1}}
 @media (prefers-reduced-motion:reduce){.chat-aura,.chat-aura-ribbon,.chat-aura-glow{animation:none}.chat-aura{transition:opacity .2s linear}}
+
+.form-fields .orchestration-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.form-fields .orchestration-toggle input[type="checkbox"] {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}

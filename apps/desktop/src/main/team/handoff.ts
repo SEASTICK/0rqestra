@@ -1,6 +1,7 @@
 import { ancestors, fileOwner, type Handoff, type Plan, type PlanTask } from "./plan";
 import { briefText, type ReturnBrief } from "./return-brief";
 import { listFiles, readFiles } from "./workspace";
+import { WORKSPACE_FILES, type VirtualResources } from "../workspace/virtual-resources";
 
 // Turns a task's handoff into what its agent reads (Stage 1 of task-specific handoffs). The handoff
 // comes from the approved plan; the runner resolves its references here, once the tasks they come
@@ -19,6 +20,7 @@ export interface TaskOutput {
 export interface Attachment {
   path: string;
   content: string;
+  version?: string;
   source: string;
   why: string;
   full: boolean;
@@ -34,6 +36,11 @@ export interface ResolvedHandoff {
   problems: string[];
   // Details the agent asked for and got while doing the task (Stage 2).
   provided: string[];
+  virtualReads?: boolean;
+  externalEvidence?: boolean;
+  capabilityNotes?: { taskId: string; agentId: string; ref: string; content: string; version?: string; skillInstructions?: string }[];
+  folderNotes?: { agentId: string; taskId: string; ref: string; review: boolean }[];
+  indexNotes?: { workspaceId: string; content: string; file?: { path: string; stamp: string } }[];
   // The tasks that use this task's result, so the agent can tag its findings for them.
   dependents: { id: string; title: string }[];
 }
@@ -62,11 +69,22 @@ export function legacyHandoff(plan: Plan, task: PlanTask, existing: string[]): H
   };
 }
 
-export function resolveHandoff(plan: Plan, task: PlanTask, workspace: string, outputs: Map<string, TaskOutput>, maxChars: number): ResolvedHandoff {
-  const existing = listFiles(workspace);
-  const have = new Set(existing.map((f) => f.toLowerCase()));
-  const handoff = task.handoff ?? legacyHandoff(plan, task, existing);
+export function resolveHandoff(plan: Plan, task: PlanTask, workspace: string, outputs: Map<string, TaskOutput>, maxChars: number, virtualResources?: VirtualResources, mayRead = true): ResolvedHandoff {
+  const virtual = task.handoff && !task.open ? virtualResources : undefined;
   const before = new Set(ancestors(plan, task).map((t) => t.id));
+  const owned = (file: string) => {
+    const owner = fileOwner(plan, file);
+    return !owner || owner.id === task.id || before.has(owner.id);
+  };
+  const allowed = new Set(virtual ? [
+    ...task.deliverables,
+    ...task.handoff!.references.flatMap((ref) => ref.file && owned(ref.file) ? [ref.file] : []),
+  ] : []);
+  const resources = new Map(virtual?.listResources(mayRead ? allowed : new Set()).map((ref) => [ref.path.slice(WORKSPACE_FILES.length + 1), ref]));
+  const existing = virtual ? [...resources.keys()] : listFiles(workspace);
+  const have = new Set(existing.map((f) => virtual ? f : f.toLowerCase()));
+  const exists = (file: string) => have.has(virtual ? file : file.toLowerCase());
+  const handoff = task.handoff ?? legacyHandoff(plan, task, existing);
   const problems: string[] = [];
   const attachments: Attachment[] = [];
   const earlier: string[] = [];
@@ -74,7 +92,14 @@ export function resolveHandoff(plan: Plan, task: PlanTask, workspace: string, ou
   const attach = (path: string, source: string, why: string, full: boolean) => {
     if (attachments.some((a) => a.path.toLowerCase() === path.toLowerCase())) return;
     const room = Math.max(0, maxChars - used);
-    const [read] = room > 0 ? readFiles(workspace, [path], full ? room : Math.min(room, EXCERPT_CHARS)) : [];
+    const limit = full ? room : Math.min(room, EXCERPT_CHARS);
+    const resource = resources.get(path);
+    const checked = limit > 0 && resource ? virtual?.readResource(resource, allowed, limit) : null;
+    const read = virtual ? checked : limit > 0 ? readFiles(workspace, [path], limit)[0] : undefined;
+    if (virtual && limit > 0 && !read) {
+      problems.push(`${path} could not be read at the listed version.`);
+      return;
+    }
     if (!read) {
       // Said out loud, never dropped silently.
       attachments.push({ path, content: `[Not included yet: the prompt is full. Ask for it with <orqestra-need>{"kind":"file","ref":"${path}","why":"..."}</orqestra-need> (up to 6 files per request) when you need it, one batch after another.]`, source, why, full });
@@ -82,7 +107,7 @@ export function resolveHandoff(plan: Plan, task: PlanTask, workspace: string, ou
     }
     const content = full ? read.content : read.content.replace(/\n\[\.\.\. cut to fit \.\.\.\]$/, "\n[... excerpt: the start of the file ...]");
     used += content.length;
-    attachments.push({ path, content, source, why, full });
+    attachments.push({ path, content, source, why, full, ...(checked ? { version: checked.version } : {}) });
   };
   const describe = (id: string) => {
     const out = outputs.get(id);
@@ -103,21 +128,21 @@ export function resolveHandoff(plan: Plan, task: PlanTask, workspace: string, ou
     const owner = fileOwner(plan, file);
     if (owner && owner.id === task.id) {
       // The task's own file: its current content, if it already exists, so it can be changed.
-      if (have.has(file.toLowerCase())) attach(file, "your current version", ref.why, true);
+      if (exists(file)) attach(file, "your current version", ref.why, true);
       continue;
     }
     if (owner && !before.has(owner.id)) {
       problems.push(`${file} belongs to task ${owner.id}, which this task does not depend on.`);
       continue;
     }
-    if (!have.has(file.toLowerCase())) {
+    if (!exists(file)) {
       problems.push(owner ? `${file} should have been delivered by task ${owner.id}, but it is not in the project folder.` : `${file} is not in the project folder.`);
       continue;
     }
     attach(file, owner ? `from task ${owner.id}` : "a project file", ref.why, ref.full);
   }
   // Its own files, if they exist, so the agent changes them instead of starting over.
-  for (const own of task.deliverables) if (have.has(own.toLowerCase())) attach(own, "your current version", "", true);
+  for (const own of task.deliverables) if (exists(own)) attach(own, "your current version", "", true);
   // The tasks it directly depends on, in a line each.
   for (const d of task.dependsOn) {
     const line = describe(d);

@@ -1,3 +1,6 @@
+import { sharedBook, sharedManagerDecisions, type SharedContext } from "./teams/multiplayer/shared-orchestration";
+import { managerProtocol } from "./team/orchestration-context";
+import type { ProjectDecisions } from "./team/communication";
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { sharedLimits } from "./providers/limits-store";
@@ -82,7 +85,7 @@ export function parseSend(value: unknown): SendPayload {
   // No team at all (Ask anything) is not the same as a project whose team has no agents yet.
   const team = v.team === undefined ? undefined : parseTeamMembers(v.team);
   // The Manager's own skills, only in a project (Ask anything has no Manager tree).
-  const manager = team && v.manager && typeof v.manager === "object" ? managerSkills(v.manager as Record<string, unknown>, v.text) : undefined;
+  const manager = team && v.manager && typeof v.manager === "object" ? managerSkills(v.manager as Record<string, unknown>, v.text, !isTeamConfigured(team, v.teamConfigured === true)) : undefined;
   const attachments = v.attachments ?? [];
   if (!Array.isArray(attachments) || attachments.length > MAX_PER_MESSAGE || !attachments.every((a) => typeof a === "string")) throw new Error("Invalid attachments.");
   const memory = v.memory ?? [];
@@ -92,10 +95,10 @@ export function parseSend(value: unknown): SendPayload {
 
 // What the Manager may use, read from the skill store now (so a skill added, turned off or removed
 // counts from the next message). Full instructions load only for a skill the message invokes as /id.
-export function managerSkills(raw: Record<string, unknown>, text: string): ManagerSkills {
+export function managerSkills(raw: Record<string, unknown>, text: string, loadInvoked = true): ManagerSkills {
   const refs = parseSkillRefs(raw);
   const skills = skillsFor(refs.agentKey, refs.projectSkills);
-  const invoked = skills
+  const invoked = (loadInvoked ? skills : [])
     .filter((s) => new RegExp(`(^|\\s)/${s.id}(?![a-z0-9-])`, "i").test(text))
     .map((s) => ({ id: s.id, ...loadSkill(s.id) }))
     .filter((s): s is { id: string; name: string; instructions: string } => typeof s.instructions === "string");
@@ -242,6 +245,8 @@ export class ChatService {
     private readonly router: IntelligentRouter = new IntelligentRouter(),
     // The quick check of the hybrid assessment (Orqestra AI's cheapest model), when the app has Orqestra AI.
     private readonly advisor: Advisor | null = null,
+    private readonly projectDecisions?: ProjectDecisions,
+    private readonly loadOrchestration?: (projectId: string) => Promise<SharedContext | null>,
   ) {}
 
   async providers(refresh: boolean): Promise<ProviderStatus[]> {
@@ -366,6 +371,15 @@ export class ChatService {
     const handle: ChatHandle = { events: (async function* () { yield* []; })(), stop: () => { stopped = true; current.handle?.stop(); } };
     this.running.set(payload.requestId, { projectId: payload.projectId, handle });
     void (async () => {
+      if (strict && payload.team && this.projectDecisions) {
+        const shared = await this.loadOrchestration?.(payload.projectId).catch(() => null) ?? null;
+        const projectProtocol = [
+          managerProtocol(sharedBook(shared) ?? this.projectDecisions.playbook(payload.projectId),
+            this.projectDecisions.decided(payload.projectId), payload.text, payload.team.map(({ role }) => role)),
+          sharedManagerDecisions(shared, payload.text),
+        ].filter(Boolean).join("\n");
+        if (projectProtocol) Object.assign(request, { projectProtocol });
+      }
       const tried = new Set<ProviderId>();
       // Every call this reply made, for the label and details under it (sent once at the end).
       const allAttempts: { provider: ToolId; model: string | null; effort: string | null; purpose: ReplyCall["purpose"]; startedAt: number; finishedAt: number | null; usage: Usage | null; completed: boolean; failed: boolean; cancelled: boolean; limit: boolean }[] = [];

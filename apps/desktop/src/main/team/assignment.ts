@@ -73,12 +73,12 @@ export function permissionsOf(a: Pick<Qualified, "role" | "permissions">): Permi
 // what it delivers: a project file to change needs "write"; only a report (notes/...) needs "report"; references or
 // a direct request need "read" as well.
 export interface TaskNeeds { capabilities: Capability[]; permissions: Permission[]; role: string }
-export interface NeedsInput { role: string; requires?: string[]; deliverables: string[]; open?: boolean; discovery?: boolean; handoff?: { references?: unknown[] } }
+export interface NeedsInput { role: string; requires?: string[]; playbookPermissions?: Permission[]; deliverables: string[]; open?: boolean; discovery?: boolean; handoff?: { references?: unknown[] } }
 // A report: a note or a written text (.md, .txt), as opposed to a project file such as code.
 export const isReport = (file: string) => /^notes\/|\.(md|markdown|txt)$/i.test(file.replace(/\\/g, "/"));
 export function taskNeeds(task: NeedsInput): TaskNeeds {
   const capabilities = (task.requires?.length ? task.requires.filter(isCapability) : ROLE_CAPABILITIES[task.role] ?? []) as Capability[];
-  const permissions = new Set<Permission>();
+  const permissions = new Set<Permission>(task.playbookPermissions);
   if (task.open || task.deliverables.some((d) => !isReport(d))) permissions.add("write");
   else permissions.add("report");
   if (task.open || task.discovery || task.handoff?.references?.length) permissions.add("read");

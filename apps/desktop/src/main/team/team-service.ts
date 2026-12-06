@@ -1,3 +1,11 @@
+import { resourceKey, sharedBook, sharedManagerDecisions, type SharedDocument, type SharedOrchestration } from "../teams/multiplayer/shared-orchestration";
+import { taskKey } from "../teams/shared-tasks";
+import { assessmentOf, memoryRef } from "./orchestration-context";
+import { isVerified } from "./mission";
+import { applyPlaybook, DECISION_CATEGORIES, decisionVersion, managerProtocol, type DecisionCategory, type ManagerPlaybook } from "./orchestration-context";
+import type { IndexSource } from "../workspace/resource-index";
+import { workspaces } from "../workspace";
+import { VirtualResources } from "../workspace/virtual-resources";
 import { sharedLimits, usageLeftText } from "../providers/limits-store";
 import { EFFORT_NAME, MODEL_NAME } from "../providers/process";
 import { instructionsFor, parseSkillRefs, skillsFor } from "../capabilities/registry";
@@ -7,7 +15,7 @@ import { listFiles } from "./workspace";
 import { adapterOf, isConnectionId, isToolId, PROVIDER_IDS, type AdapterSet, type ProviderId, type ToolId } from "../providers/types";
 
 // Model ids: a connection's may have a slash (hosted models) and never reach a command line.
-type Prepared = { runId: string; projectId: string; plan: Plan; agents: TeamAgent[]; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels };
+type Prepared = { playbook?: ManagerPlaybook; runId: string; projectId: string; plan: Plan; agents: TeamAgent[]; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels };
 const modelPattern = (tool: unknown) => (isConnectionId(tool) ? MODEL_ID : MODEL_NAME);
 import { directPlan, missingProjectFiles, parsePlan, TEAM_ROLES, type Plan } from "./plan";
 import { needsOf, reviewerFor, TeamRun, withoutManager, type TeamAgent, type TeamEvent } from "./runner";
@@ -115,7 +123,7 @@ export type TeamEmit = (runId: string, event: TeamEvent) => void;
 
 // A run the window may still retry a task of: kept in memory after it finished, and rebuilt from its
 // checkpoint after the app restarts (checkpoint.ts). emit: where its events go now.
-interface KeptRun { projectId: string; run: TeamRun; plan: Plan; coordId: string; retries: number; emit: TeamEmit | null; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels }
+interface KeptRun { playbook?: ManagerPlaybook; projectId: string; run: TeamRun; plan: Plan; coordId: string; retries: number; emit: TeamEmit | null; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels }
 type ToolModels = Partial<Record<string, ToolModel[]>>;
 
 // The models each signed-in AI offers (from its status), for routing: only names the command line accepts.
@@ -160,6 +168,7 @@ export class TeamService {
     // Phase 6 (communication.ts): the person's decisions per project (pending questions and answers), on this computer.
     readonly decisions: ProjectDecisions = new ProjectDecisions(null),
     private readonly router?: IntelligentRouter,
+    private readonly shared?: SharedOrchestration,
   ) {}
 
   // Validates a start request without starting anything (so a reservation can be made first).
@@ -168,7 +177,12 @@ export class TeamService {
     if (typeof v.runId !== "string" || !ID.test(v.runId)) throw new Error("Invalid run id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
     const agents = parseAgents(v.agents);
-    const plan = assignAgents(parsePlan(v.plan, [...new Set(agents.map((a) => a.role))]), agents);
+    const approvedShared = sharedBook(this.shared?.view(v.projectId) ?? null);
+    const playbook = approvedShared ?? this.decisions.playbook(v.projectId);
+    const parsed = parsePlan(v.plan, [...new Set(agents.map((a) => a.role))]);
+    const plan = assignAgents({ ...parsed, tasks: parsed.tasks.map((task) => ({
+      ...applyPlaybook(task, playbook), ...(approvedShared ? { sharedPlaybookVersion: approvedShared.version } : {}),
+    })) }, agents);
     // A handoff that refers to a project file that is not there is refused now, before anything
     // starts, instead of sending the task without it.
     const existing = listFiles(this.workspaceFor(v.projectId));
@@ -191,7 +205,7 @@ export class TeamService {
     // AI & Billing: how Orqestra chooses a model for each request (routing.ts), and the models to choose from.
     const routing = isRoutingMode(v.routing) ? v.routing : null;
     const toolModels = routing ? parseToolModels(v.toolModels) : {};
-    return { runId, projectId, plan, agents, ...(panelTools.length ? { panelTools } : {}), ...(routing ? { routing, toolModels } : {}) };
+    return { runId, projectId, playbook, plan, agents, ...(panelTools.length ? { panelTools } : {}), ...(routing ? { routing, toolModels } : {}) };
   }
 
   // A request the user gives one agent directly, from its panel in the tree: a one-task plan for that agent.
@@ -217,7 +231,7 @@ export class TeamService {
     if (this.runs.has(runId)) throw new Error("This run already exists.");
     if ([...this.runs.values()].some((r) => r.projectId === projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
     const workspace = this.workspaceFor(projectId);
-    const kept: KeptRun = { projectId, run: null as unknown as TeamRun, plan, coordId: runId, retries: 0, emit, ...(prepared.panelTools ? { panelTools: prepared.panelTools } : {}), ...(prepared.routing ? { routing: prepared.routing, toolModels: prepared.toolModels ?? {} } : {}) };
+    const kept: KeptRun = { projectId, run: null as unknown as TeamRun, plan, coordId: runId, retries: 0, emit, ...(prepared.playbook ? { playbook: prepared.playbook } : {}), ...(prepared.panelTools ? { panelTools: prepared.panelTools } : {}), ...(prepared.routing ? { routing: prepared.routing, toolModels: prepared.toolModels ?? {} } : {}) };
     this.liveAgents.set(projectId, agents);
     const run = this.makeRun(runId, kept, agents, writeGuard);
     kept.run = run;
@@ -247,10 +261,35 @@ export class TeamService {
     const workspace = this.workspaceFor(projectId);
     const snapshot = new RunSnapshot(workspace, runId, plan.goal);
     // Computer access: what this project's agents may read or run on this computer (checked at each use).
-    const computer = accessService()?.gateFor(projectId, runId);
+    const access = accessService();
+    const computer = access?.gateFor(projectId, runId);
+    const registry = workspaces();
+    const location = registry?.resolver.resolve(projectId, "team-run");
+    const virtualResources = access && location?.dir === workspace ? new VirtualResources(location, access) : undefined;
+    const indexSources = registry && access && computer && location && virtualResources
+      ? (agent: TeamAgent, metadataOnly = false): IndexSource[] => {
+        const folders = computer.folders(agent.agentKey);
+        if (!folders.length) return [];
+        const sources: IndexSource[] = [];
+        let locations;
+        try { locations = registry.resolver.config(projectId).locations; } catch { return sources; }
+        for (const registered of locations) {
+          if (registered.kind !== "local" && !(registered.kind === "github" && !registered.linked)) continue;
+          const local = registry.resolver.localPath(projectId, registered).path;
+          const folder = folders.find((entry) => entry.path === local);
+          if (!folder || folder.path === location.dir) continue;
+          const grant = { folderId: folder.id, agentKey: agent.agentKey };
+          const resources = new VirtualResources({
+            ...location, purpose: "access", location: registered, dir: folder.path, source: "granted-folder",
+          }, access, grant);
+          sources.push({ id: registered.id, resources, paths: new Set(metadataOnly ? [] : access.grantedWorkspaceFiles(projectId, folder.path, grant, 200)) });
+        }
+        return sources;
+      } : undefined;
     const store = this.checkpoints;
     const checkpoints = store ? { save: (state: RunState) => store.save({ version: 1, runId, projectId, plan, savedAt: new Date().toISOString(), ...state }) } : undefined;
-    return new TeamRun({ runId, projectId, decisions: this.decisions, plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(this.router ? { router: this.router } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
+    return new TeamRun({ runId, projectId, decisions: this.decisions, playbook: kept.playbook ?? sharedBook(this.shared?.view(projectId) ?? null) ?? this.decisions.playbook(projectId),
+      ...(this.shared ? { sharedContext: () => this.shared?.view(projectId) ?? null, refreshSharedContext: () => this.shared!.load(projectId) } : {}), ...(access && virtualResources ? { memory: (id) => access.missionMemory(id) } : {}), plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(this.router ? { router: this.router } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(virtualResources ? { virtualResources } : {}), ...(indexSources ? { indexSources } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
       kept.emit?.(runId, event);
       // The run's review (Manager chat → Review changes) shows what the app saw: outcomes per task.
       try {
@@ -409,11 +448,112 @@ export class TeamService {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
     if (typeof v.key !== "string" || !/^[0-9a-f]{16}$/.test(v.key)) throw new Error("Unknown decision.");
+    if (v.action === "share" || v.action === "privatize") {
+      const category = DECISION_CATEGORIES.find((candidate): candidate is DecisionCategory => candidate === v.category);
+      const updated = this.decisions.share(v.projectId, v.key, v.action === "share", category);
+      if (!updated) throw new Error("Only an answered decision can be shared within the project.");
+      return updated;
+    }
     if (v.action === "revoke") return this.decisions.revoke(v.projectId, v.key) ?? (() => { throw new Error("That decision is not in effect."); })();
     if (v.action !== "replace" || typeof v.answer !== "string" || !v.answer.trim() || v.answer.length > 2000) throw new Error("Give the new answer.");
     const q = this.decisions.get(v.projectId, v.key);
     const basis = q ? Object.fromEntries(fileVersions(this.workspaceFor(v.projectId), Object.keys(q.basis))) : {};
     return this.decisions.replace(v.projectId, v.key, v.answer.trim(), basis) ?? (() => { throw new Error("That question has not been answered yet."); })();
+  }
+
+  async projectOrchestration(projectId: unknown, reload = true) {
+    if (typeof projectId !== "string" || !ID.test(projectId)) throw new Error("Invalid project id.");
+    const shared = await (reload ? this.shared?.load(projectId) : this.shared?.view(projectId)) ?? null;
+    return { shared, playbook: this.decisions.playbook(projectId), memory: accessService()?.memoryOverview(projectId, (key, version) => {
+        const decision = this.decisions.get(projectId, key);
+        return decision?.status === "answered" && decision.visibility === "project" && decisionVersion(decision) === version;
+      }) ?? [],
+      decisions: this.decisions.decided(projectId).slice(0, 30) };
+  }
+
+  async changeOrchestration(raw: unknown) {
+    const v = (raw ?? {}) as Record<string, unknown>;
+    if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
+    if (v.action === "playbook") this.decisions.updatePlaybook(v.projectId, v.version, v.rules);
+    else if (v.action === "revoke-memory" && typeof v.ref === "string" && v.ref.length < 160) {
+      if (!accessService()?.revokeMemory(v.projectId, v.ref)) throw new Error("That memory entry is no longer available.");
+    } else return this.changeSharedOrchestration(v.projectId, v);
+    return this.projectOrchestration(v.projectId, false);
+  }
+
+  private async changeSharedOrchestration(projectId: string, request: Record<string, unknown>) {
+    const shared = this.shared;
+    const context = shared?.view(projectId);
+    if (!shared || !context || context.role === "viewer") throw new Error("Project editor access is required.");
+    // The edit carries the version displayed before the person edited it, never a silently refreshed base.
+    const expected = typeof request.base === "number" ? request.base : null;
+    let key: string, document: SharedDocument | null;
+    let tasks: string[] = [];
+    let base = expected;
+    if (request.action === "share-playbook" || request.action === "propose-playbook") {
+      const proposed = request.action === "propose-playbook";
+      key = proposed ? resourceKey("proposal", context.userId + ":" + String(expected)) : "vf7.playbook";
+      const rules = this.decisions.playbook(projectId).rules;
+      document = proposed ? { kind: "proposal", rules, base: expected } : { kind: "playbook", rules };
+      if (proposed) base = typeof request.proposalBase === "number" ? request.proposalBase : null;
+    } else if (request.action === "approve-proposal") {
+      const proposal = context.resources.find((r) => r.key === request.key && r.version === request.version && r.document?.kind === "proposal");
+      if (proposal?.document?.kind !== "proposal") throw new Error("Refresh the proposal before approving it.");
+      key = "vf7.playbook";
+      base = proposal.document.base ?? null;
+      document = { kind: "playbook", rules: proposal.document.rules };
+    } else if (request.action === "revoke-shared" && typeof request.key === "string") {
+      key = request.key;
+      document = null;
+    } else if (request.action === "publish-decision" && typeof request.key === "string") {
+      const q = this.decisions.get(projectId, request.key);
+      if (q?.status !== "answered" || !q.answer) throw new Error("Only an answered decision can be shared.");
+      const basis = Object.entries(q.basis);
+      if (basis.some(([, version]) => !version) || !this.decisions.valid(projectId, q.key, (paths) => fileVersions(this.workspaceFor(projectId), paths))) {
+        throw new Error("The decision references changed or unavailable files.");
+      }
+      key = resourceKey("decision", context.userId + ":" + q.key);
+      document = { kind: "decision", title: q.question.slice(0, 160), summary: q.answer.slice(0, 400), category: q.category ?? "decision",
+        sources: basis.map(([path, version]) => ({ path, version: version! })) };
+    } else if (request.action === "publish-memory" || request.action === "publish-handoff" || request.action === "publish-assessment") {
+      const access = accessService();
+      const entry = access?.missionMemory(projectId).find((result) => memoryRef(result) === request.ref);
+      const memory = entry?.memory;
+      if (!entry || !memory || memory.revoked || !isVerified(entry)) throw new Error("A current independently verified result is required.");
+      const sources = memory.sources.map(({ path, version }) => ({ path, version }));
+      if (!sources.length || sources.some(({ path, version }) => {
+        try {
+          const workspace = this.workspaceFor(projectId);
+          const file = access!.inspectWorkspaceFile(projectId, workspace, path);
+          return access!.readWorkspaceFile(projectId, workspace, path, file.stamp, 1, version).version !== version;
+        } catch { return true; }
+      })) throw new Error("The files behind this result have changed.");
+      const decisionDeps: Record<string, number> = { ...memory.sharedDecisionVersions };
+      for (const [decision, version] of Object.entries(memory.decisionVersions ?? {})) {
+        const q = this.decisions.get(projectId, decision);
+        const remoteKey = resourceKey("decision", context.userId + ":" + decision);
+        const remote = context.resources.find((r) => r.key === remoteKey && r.document?.kind === "decision");
+        if (!q || q.status !== "answered" || decisionVersion(q) !== version || remote?.document?.kind !== "decision" ||
+          remote.document.summary !== q.answer?.replace(/\s+/g, " ").trim().slice(0, 400)) {
+          throw new Error("Share the current approved decisions behind this result first.");
+        }
+        decisionDeps[remoteKey] = remote.version;
+      }
+      const kind = request.action === "publish-handoff" ? "handoff" : request.action === "publish-assessment" ? "assessment" : "memory";
+      if (kind === "handoff") {
+        if (typeof request.target !== "string" || !request.target) throw new Error("Choose the dependent shared task first.");
+        tasks = [request.target];
+      }
+      const runId = entry.missionId.split(":")[0]!;
+      const template = assessmentOf({ id: entry.taskId, role: memory.role, title: memory.title, goal: memory.title,
+        deliverables: entry.changed, dependsOn: [], requires: memory.capabilities });
+      const sourceTask = memory.sharedTask ?? taskKey(runId, { id: entry.taskId });
+      key = resourceKey(kind, context.userId + ":" + entry.missionId + ":" + entry.version + ":" + tasks.join(","));
+      document = { kind, title: memory.title, category: memory.category, sources, sourceTask,
+        assessment: { template: template.id, version: template.version, criteria: memory.criteria ?? [] }, decisions: decisionDeps };
+    } else throw new Error("Unknown project context action.");
+    await shared.save(projectId, key, base, document, tasks);
+    return this.projectOrchestration(projectId, false);
   }
 
   // A retry that was refused before it started (tools not ready, reservation conflict).
@@ -455,7 +595,11 @@ export class TeamService {
     const team = parseTeamMembers(v.team);
     if (this.planning.has(v.requestId)) throw new Error("This request is already running.");
     const requestId = v.requestId;
-    const prompt = plannerPrompt(v.brief.trim(), planner!, team, listFiles(this.workspaceFor(v.projectId)), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left()));
+    const shared = await this.shared?.load(v.projectId) ?? null;
+    const playbook = sharedBook(shared) ?? this.decisions.playbook(v.projectId);
+    const protocol = [managerProtocol(playbook, this.decisions.decided(v.projectId), v.brief, agents.map(({ role }) => role)),
+      sharedManagerDecisions(shared, v.brief)].filter(Boolean).join("\n");
+    const prompt = [plannerPrompt(v.brief.trim(), planner!, team, listFiles(this.workspaceFor(v.projectId)), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left())), protocol].filter(Boolean).join("\n\n");
     const startedAt = Date.now();
     const handle = adapterOf(this.adapters, planner!.tool).chat({ provider: planner!.tool, model: planner!.model, effort: planner!.effort, history: [], text: prompt, cwd: this.cwd(), raw: true });
     this.planning.set(requestId, handle);

@@ -6,3 +6,7 @@
 Dockerfile text eol=lf
 *.service text eol=lf
 Caddyfile text eol=lf
+
+# Keep reviewed Phase 7 activation and rollback checksums stable across platforms.
+supabase/migrations/20261206171811_shared_orchestration_resources.sql text eol=lf
+supabase/rollback/20261206171811_phase7_disable_hosted_orchestration.sql text eol=lf

@@ -67,7 +67,7 @@ export function graphQuestion(task: PlanTask): string {
   return `${task.title}. ${task.goal}`.replace(/\s+/g, " ").slice(0, 300);
 }
 
-const isTest = (rel: string) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(rel);
+export const isTest = (rel: string) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(rel);
 const words = (text: string) => new Set(text.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4));
 
 // Graphify's query output, one `NODE label [src=path loc=Lnn ...]` line per symbol, into a bounded list.

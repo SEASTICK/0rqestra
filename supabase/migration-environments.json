@@ -180,6 +180,12 @@
         "dev",
         "commercial"
       ]
+    },
+    "20261206171811_shared_orchestration_resources.sql": {
+      "environments": [
+        "dev"
+      ],
+      "reason": "Phase 7.2 prototype has been approved and activated for Dev only. In hosted Dev, Supabase recorded the same SQL as 20261206182342."
     }
   }
 }
