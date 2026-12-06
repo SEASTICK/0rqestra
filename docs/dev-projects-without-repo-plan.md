@@ -1,7 +1,16 @@
 # Dev: projects without a repository (`projects_without_repo`)
 
-**Status: conditional plan. Nothing has been applied.** It applies only if the read-only fingerprint
-check confirms that the change is missing in Dev (`wlwspolislzdkdqukdfd`). It changes the Dev database,
+**Status: not needed.** The read-only fingerprint check on 6 December 2026 showed that the change is
+already applied in Dev (`wlwspolislzdkdqukdfd`): `shared_projects_repo_both` exists with main's hash, and
+the `shared_projects` table hash equals main's, so `repo_owner` and `repo_name` are nullable. Only the
+history row `20261201120000 projects_without_repo` is missing from `supabase_migrations.schema_migrations`.
+Nothing below should be run. Recording the history row is optional bookkeeping, but it is a write to the
+Dev database, so it is Philip's decision (statement under "The change").
+
+The rest of this document is the conditional plan as written before the check.
+
+**Original status: conditional plan. Nothing has been applied.** It applied only if the read-only fingerprint
+check confirmed that the change is missing in Dev. It changes the Dev database,
 which the standing rule protects, so it needs Philip's explicit approval even then. The Orqestra AI
 gateway is still not installed in Dev; this plan contains nothing from the `ai_gateway_*` migrations.
 

@@ -1,7 +1,8 @@
 # Commercial database parity: findings and migration plan
 
-**Status: plan only. Nothing has been applied.** Applying it changes the Commercial Supabase project
-(`pcvfhmoedimxzpvsybkh`) and needs Philip's approval first. The Dev project (`wlwspolislzdkdqukdfd`) is not
+**Status: plan only. Nothing has been applied.** The read-only fingerprint check was run in both projects
+on 6 December 2026 and passed the go/no-go below (see "Results of the read-only check"). Applying the plan
+changes the Commercial Supabase project (`pcvfhmoedimxzpvsybkh`) and still needs Philip's final approval. The Dev project (`wlwspolislzdkdqukdfd`) is not
 touched by this plan.
 
 Goal: Dev and Commercial offer the same project handling, shared workspaces, Live Sync, agent work and
@@ -35,7 +36,41 @@ migrations in three ways. None of them can write:
    It reads no data rows. Running it in each project's SQL editor and comparing with main's values covers
    what the API cannot see: constraints, function bodies, private functions, grants and migration history.
 
-## Findings
+## Results of the read-only check (6 December 2026)
+
+Claude in Chrome ran [`schema-fingerprint.sql`](../supabase/tests/schema-fingerprint.sql), the migration
+history query and a query for 12 function definitions in both projects' SQL editors, and exported CSV
+files. Philip checked the files for secrets before handing them over. They were compared row by row with
+the fingerprints of the local rehearsal (`supabase/tests/local/fingerprint.sh`).
+
+**Commercial (595 objects): exactly the rehearsed "Commercial today" state.**
+
+- Against the local "all migrations except the four" database, every one of the 594 objects is present with
+  the same hash: tables, columns, constraints, RLS, policies, function bodies, grants and triggers. The one
+  extra row is `realtime.subscription.tr_check_filters`, a trigger Supabase itself manages.
+- Against main, the differences are the 146 objects of the four missing migrations plus the five shared
+  functions in their older versions (`check_workspace_ticket`, `commit_workspace_file`,
+  `delete_workspace_file`, `set_project_workspace`, `set_project_workspace_status`). Nothing else.
+- History: 26 rows, every migration on main except `workspace_sync`, `shared_tasks`, `workspace_admins` and
+  `multiplayer_coordination`. `projects_without_repo` is present.
+- So the go/no-go in step 1 is **go**: the plan applies to exactly the state it was rehearsed on.
+
+**Dev (637 objects): main without the gateway, with comments stripped from 18 functions.**
+
+- Missing against main: exactly the 104 gateway objects (7 tables with their constraints, policies and
+  grants, and 15 functions). Intended.
+- Extra: the same Supabase-managed realtime trigger.
+- 18 functions have a different hash. For every one of them, the hash equals main's body with its
+  comment-only lines removed, with the same SECURITY DEFINER and `search_path`. The 12 that Claude in Chrome
+  listed were also compared line by line from their exported definitions. They behave exactly like main;
+  the comments were lost when the migrations were applied to Dev. No action.
+- `projects_without_repo` is applied (the constraint and the table hash match main), but its history row
+  is missing: 26 rows, the gateway three absent, as intended.
+
+**Why Chrome saw 12 differing functions:** they exist in both projects, with comments in Commercial and
+without in Dev. They are the same code. The other six of the 18 do not exist in Commercial yet.
+
+## Findings (before the fingerprint check)
 
 ### Commercial
 
@@ -68,12 +103,12 @@ This is the main gap against the goal.
 
 ### Dev
 
-Reported by Claude in Chrome. This could not be verified from here because the network blocks the Dev
-project.
+Reported by Claude in Chrome before the fingerprint check. The fingerprint has since settled both points
+(see the results above): the gateway is absent as intended, and `projects_without_repo` is applied.
 
 - **`ai_gateway_*` missing: intended.** [orqestra-ai.md](orqestra-ai.md) says the Dev project "does not
   have the gateway migration and must not get it". No action.
-- **`projects_without_repo` missing: a real gap, but out of scope for this plan.** The Dev app creates
+- **`projects_without_repo` missing: not a gap after all.** The fingerprint shows the change is applied in Dev; only the history row is missing. What follows was written before that was known. The Dev app creates
   shared projects without a repository (`teams-service.ts`, `start_project_together` with null repo and
   the insert into `shared_projects`). If `repo_owner` and `repo_name` are still NOT NULL in Dev, those
   calls fail there. Fixing it changes the Dev database, which the standing rule forbids. It needs a
@@ -129,6 +164,9 @@ Run by Claude in Chrome in the Commercial project's SQL editor, with Philip watc
    - Run `supabase/tests/schema-fingerprint.sql` and the commented migration-history query in it.
    - Hand the output to Claude Code. Claude Code compares it with main's expected values and with the expected "Commercial today" values, which are generated by the local rehearsal.
 
+   This was done on 6 December 2026 and gave **go**. Run the fingerprint once more right before applying,
+   to make sure nothing changed in between; it must still match the 6 December result.
+
    **Go/no-go:** go only if every difference from main is one of the four migrations' objects or one of the five older function versions. Any other difference (for example `projects_without_repo` also missing, or a hand-edited function) stops the plan for a revised one.
 2. **Apply.** Paste each file in full, in the order above, one per run, wrapped in `begin; … commit;`. Stop at the first error; the open transaction rolls back by itself. The files use only what the Commercial project already has (schemas `public`, `private`, `realtime.send`, `auth.uid()`).
 3. **Record history**, only if `supabase_migrations.schema_migrations` exists. Insert the four versions with their names, so that a later `supabase db push` does not try to apply them again:
@@ -150,7 +188,7 @@ Run by Claude in Chrome in the Commercial project's SQL editor, with Philip watc
 
 ### Not covered by this plan
 
-- No Dev change. The Dev `projects_without_repo` gap has its own conditional plan: [dev-projects-without-repo-plan.md](dev-projects-without-repo-plan.md).
+- No Dev change. Dev needs no schema change (see the results above). Recording Dev's missing `projects_without_repo` history row would be a write to Dev, and is left to Philip: [dev-projects-without-repo-plan.md](dev-projects-without-repo-plan.md).
 - No billing, gateway, cap or budget change in Commercial. The global 5 USD cap is untouched.
 - No Edge Function deploys. None of the four migrations needs one.
 - Future migrations: until both projects are migrated from the same list, each new migration should say whether it is for both projects, or only one, and why. CI cannot check this, because it has no access to either project.
