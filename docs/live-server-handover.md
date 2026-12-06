@@ -150,6 +150,31 @@ cat live-deploy-dev.pub live-deploy-commercial.pub
 Import `.github/rulesets/main-protection.json` in Settings → Rules → Rulesets, as described in
 [repo-protection.md](repo-protection.md).
 
+## Status, 6 December 2026
+
+Sections A, B and D are done. Both servers run on the droplet through the restricted deploy path.
+
+- A: `setup-github-environments.ps1` on Philip's Windows computer. `live-dev` and `live-commercial` deploy only from
+  `main`; commercial waits for SEASTICK. Host key `SHA256:LdkTY/jY6xHkoRldI7tUR+5CYTUzy8PBvsirzfjAUMY` and both
+  deploy keys are stored (deploy key fingerprints on the droplet: dev `SHA256:6sIVC3Lj…`, commercial `SHA256:RUzDzrsf…`).
+- B: `setup-environments.sh` from `19629cb` by Claude in Chrome. Edwin's line is untouched and has `restrict`.
+  Forced commands: dev and commercial users get `orqestra-live-ssh <env>`, root none. B5 was not needed (the
+  script stores the host key).
+- D: dev deployed (`gh-6cd4a48708c1`, previous `fas7-acde333`), commercial deployed twice and rolled back to the
+  first commercial image. Every step answered `/healthz` with `ok`, the right environment and `agent.model`.
+
+Lessons:
+
+- Windows `ssh-keyscan` (OpenSSH 9.5) cannot read the host key (`unsupported KEX method sntrup761…`); the script
+  uses `ssh` instead.
+- Caddy's main site address is `{$LIVE_HOST}` from `/etc/default/caddy`; `caddy-validate.sh` validates with the
+  unit's environment, as `systemctl reload caddy` does.
+- The droplet builds with the installed trusted Dockerfile, never the uploaded one. After a change to
+  `apps/live-server/deploy/trusted.Dockerfile`, root installs it from reviewed main
+  (`install -o root -g root -m 644 apps/live-server/deploy/trusted.Dockerfile /usr/local/share/orqestra-live/Dockerfile`,
+  or by running `setup-environments.sh` again) before the next deploy. CI now builds and start-tests that image.
+- A push to `main` that changes `apps/live-server/` deploys dev automatically.
+
 ## D. First deploys and checks
 
 1. Actions → Deploy Live Event Server → Run workflow, with target **dev** and action **deploy**. The job
