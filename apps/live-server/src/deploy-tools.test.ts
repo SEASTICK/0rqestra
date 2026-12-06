@@ -3,7 +3,7 @@
 // root. The tool honours that test root only when it does not run as root, so when these tests run as root
 // (a container), the tool is started as "nobody". Linux only (bash, flock, GNU tar), so CI's macOS and
 // Windows runs skip it; the live-server workflow runs it on Ubuntu.
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -409,60 +409,86 @@ describe.skipIf(!linuxOnly || sh("bash", ["-c", "command -v visudo"]).status !==
   });
 });
 
-// caddy-validate.sh: setup-environments.sh validates the Caddyfile with caddy.service's environment, because the
-// main site's address is {$LIVE_HOST} from that environment and a root shell does not have it. The stand-in caddy
-// fails like Caddy 2.6.2 does when LIVE_HOST is missing, and shows that the environment comes from the process.
-describe.skipIf(!linuxOnly)("caddy validation with the service environment", () => {
+// caddy-validate.sh: setup-environments.sh validates the Caddyfile with caddy.service's environment as systemd
+// defines it (Environment= and EnvironmentFile=), because the main site's address is {$LIVE_HOST} from
+// /etc/default/caddy, and neither a root shell nor (on the droplet) the long-running caddy process has it. The
+// stand-in caddy fails like Caddy 2.6.2 does when LIVE_HOST is missing; the stand-in systemctl describes the unit.
+describe.skipIf(!linuxOnly)("caddy validation with the unit's environment", () => {
   const fakeCaddy = `#!/bin/bash
 echo '{"level":"info","msg":"using provided configuration"}' >&2
+env > "$(dirname "$0")/../caddy-env"
 [ -n "\${LIVE_HOST:-}" ] || { echo "Error: adapting config using caddyfile: $3:5: unrecognized global option: reverse_proxy" >&2; exit 1; }
 grep -q bogus "$3" && { echo "Error: unrecognized directive: bogus" >&2; exit 1; }
 exit 0
 `;
+  const fakeSystemctl = `#!/bin/bash
+[ "$1 $2 $3" = "show -p Environment" ] && { cat "$MOCK/unit-environment" 2>/dev/null; exit 0; }
+[ "$1 $2 $3" = "show -p EnvironmentFiles" ] && { cat "$MOCK/unit-files" 2>/dev/null; exit 0; }
+exit 1
+`;
   let dir: string;
-  let service: ReturnType<typeof spawn>;
-  const run = (pid: string, extraEnv: Record<string, string> = {}) =>
+  const run = (shellEnv: Record<string, string> = {}) =>
     spawnSync("bash", [join(DEPLOY, "caddy-validate.sh"), join(dir, "Caddyfile")], {
       encoding: "utf8",
-      env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, CADDY_PID: pid, ...extraEnv },
+      env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, MOCK: dir, HOME: "/var/lib/caddy", ...shellEnv },
     });
+  const caddyEnv = () => readFileSync(join(dir, "caddy-env"), "utf8");
 
-  beforeEach(async () => {
+  beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "caddy-validate-"));
     mkdirSync(join(dir, "bin"));
-    writeFileSync(join(dir, "bin", "caddy"), fakeCaddy);
-    chmodSync(join(dir, "bin", "caddy"), 0o755);
+    for (const [name, body] of [["caddy", fakeCaddy], ["systemctl", fakeSystemctl]] as const) {
+      writeFileSync(join(dir, "bin", name), body);
+      chmodSync(join(dir, "bin", name), 0o755);
+    }
     writeFileSync(join(dir, "Caddyfile"), "{$LIVE_HOST} {\n\treverse_proxy 127.0.0.1:8787\n}\n");
-    service = spawn("sleep", ["60"], { env: { PATH: process.env.PATH, LIVE_HOST: "live.example" }, stdio: "ignore" });
-    await new Promise((r) => setTimeout(r, 100));
+    writeFileSync(join(dir, "default-caddy"), "# set by setup\nLIVE_HOST=live.example\n");
+    writeFileSync(join(dir, "unit-files"), `${join(dir, "default-caddy")} (ignore_errors=no)\n`);
   });
-  afterEach(() => {
-    service.kill();
-    rmSync(dir, { recursive: true, force: true });
-  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it("passes with the running service's environment", () => {
-    const r = run(String(service.pid));
+  it("passes with LIVE_HOST from the unit's EnvironmentFile, as on the droplet", () => {
+    const r = run();
     expect(r.stderr).toBe("");
     expect(r.status).toBe(0);
+    expect(caddyEnv()).toContain("LIVE_HOST=live.example");
   });
 
-  it("uses only the service's environment, not the calling shell's", () => {
-    const r = run(String(service.pid), { LIVE_HOST: "" });
+  it("ignores the calling shell's variables and never uses caddy's own HOME", () => {
+    const r = run({ LIVE_HOST: "from-the-shell", SECRET_TOKEN: "x" });
     expect(r.status).toBe(0);
+    const env = caddyEnv();
+    expect(env).toContain("LIVE_HOST=live.example");
+    expect(env).not.toContain("SECRET_TOKEN");
+    expect(env).not.toContain("HOME=/var/lib/caddy");
   });
 
-  it("fails without the service and shows Caddy's error, not its info lines", () => {
-    const r = run("0");
+  it("reads Environment= too, with EnvironmentFile= taking precedence and quotes removed", () => {
+    writeFileSync(join(dir, "unit-environment"), "OTHER=1 LIVE_HOST=from-environment\n");
+    writeFileSync(join(dir, "default-caddy"), 'LIVE_HOST="quoted.example"\n');
+    expect(run().status).toBe(0);
+    expect(caddyEnv()).toContain("LIVE_HOST=quoted.example\n");
+    expect(caddyEnv()).toContain("OTHER=1");
+  });
+
+  it("fails without LIVE_HOST and shows Caddy's error, not its info lines", () => {
+    writeFileSync(join(dir, "unit-files"), "");
+    const r = run({ LIVE_HOST: "from-the-shell" });
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain("caddy is not running");
     expect(r.stderr).toContain("unrecognized global option: reverse_proxy");
     expect(r.stderr).not.toContain('"level":"info"');
   });
 
+  it("stops when a required environment file is missing, but not an optional one", () => {
+    writeFileSync(join(dir, "unit-files"), `${join(dir, "gone")} (ignore_errors=no)\n`);
+    expect(run().status).toBe(2);
+    writeFileSync(join(dir, "unit-files"), `${join(dir, "gone")} (ignore_errors=yes)\n${join(dir, "default-caddy")} (ignore_errors=no)\n`);
+    expect(run().status).toBe(0);
+  });
+
   it("still fails on a real error in the configuration", () => {
     writeFileSync(join(dir, "Caddyfile"), "{$LIVE_HOST} {\n\tbogus\n}\n");
-    const r = run(String(service.pid));
+    const r = run();
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("unrecognized directive: bogus");
   });
