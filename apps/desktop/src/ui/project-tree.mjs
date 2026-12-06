@@ -77,6 +77,10 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
 
   // Team runs: one box per agent's attempt at a task (work or review), busy while the run works on it.
   const runs = (messages || []).filter((m) => m.kind === 'team' && m.run);
+  const nodeName = (agentId) => {
+    const n = (graph?.nodes || []).find((x) => x.id === agentId);
+    return n && typeof n.name === 'string' && n.name ? n.name.slice(0, 48) : null;
+  };
   runs.forEach((m, r) => {
     const run = m.run;
     const tasks = run.tasks || [];
@@ -86,7 +90,7 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
       const active = run.status === 'running' && !o.done && task && BUSY_TASK.has(task.status);
       add({
         id: `run:${m.id || r}:${o.taskId}:${o.kind}:${o.agentId}:${o.attempt || 1}`, family: familyOf(o.model, o.tool), model: o.model || null, provider: o.tool || null,
-        name: shortName(o.model, o.tool), task: task?.title || null, taskId: o.taskId, runKey: m.id || String(r), agentId: o.agentId,
+        name: shortName(o.model, o.tool), task: task?.title || null, taskId: o.taskId, runKey: m.id || String(r), agentId: o.agentId, agentName: nodeName(o.agentId),
         state: active ? (review ? 'review' : 'work') : 'past', failed: Boolean(o.failed), since: o.startedAt || o.at || 0, at: o.at || o.startedAt || 0,
         line: active ? (review ? `Reviews ${task?.title || 'a task'}` : task?.title || 'Working') : `${review ? 'Reviewed' : 'Worked on'} ${task?.title || 'a task'}${o.failed ? ' (failed)' : ''}`,
         parent: null, lead: false, source: 'run', kind: review ? 'review' : 'work',
@@ -199,12 +203,18 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
     const kind = p.kind === 'document' ? 'Document' : p.kind === 'app' ? 'App' : 'Website';
     const state = p.building ? `Building${Number.isFinite(p.progress) ? ` ${p.progress}%` : ''}` : p.planned ? 'Planned' : 'Ready';
     const contributors = [maker, ...builders].filter(Boolean);
+    // The product's history, newest first: who made it, built on it and reviewed it, from the runs (nothing invented).
+    const who = (w) => (w.agentName && w.agentName !== w.name ? `${w.name} (${w.agentName})` : w.name);
+    const history = [...makers.map((w) => ({ w, what: w === maker ? 'Made it' : w.failed ? 'Tried to build on it (failed)' : 'Built on it' })), ...reviewers.map((w) => ({ w, what: w.failed ? 'Review failed' : 'Reviewed it' }))]
+      .sort((x, y) => (y.w.at || 0) - (x.w.at || 0))
+      .slice(0, HISTORY_SHOWN)
+      .map(({ w, what }) => ({ at: w.at || 0, who: who(w), what, id: w.id }));
     const madeIn = contributors.map((w) => w.name).filter((n, i, all) => all.indexOf(n) === i);
     return {
       id: `prod:${p.id}`, productId: p.id, name: p.name || p.entry || 'Product', kind, state, line: p.building ? state : `${kind} · ${state}`, building: Boolean(p.building),
       maker: maker?.id || null, makerShown: visible(maker), family: maker?.family || null,
       builtBy: builders.filter(visible).map((w) => w.id), reviewedBy: reviewers.filter(visible).map((w) => w.id),
-      facts: { madeBy: maker ? [maker.name] : [], builtBy: madeIn.filter((n) => n !== maker?.name), reviewedBy: reviewers.map((w) => w.name).filter((n, i, all) => all.indexOf(n) === i), updatedAt: p.updatedAt || 0 },
+      facts: { madeBy: maker ? [maker.name] : [], builtBy: madeIn.filter((n) => n !== maker?.name), reviewedBy: reviewers.map((w) => w.name).filter((n, i, all) => all.indexOf(n) === i), updatedAt: p.updatedAt || 0, history, changes: makers.length + reviewers.length },
     };
   });
 
@@ -443,4 +453,63 @@ export function treeLights(tree, layout, now = Date.now()) {
 export function lightsPending(tree, now = Date.now()) {
   const soon = (t) => Number.isFinite(t) && t > 0 && now - t < LIGHT_MS;
   return soon(tree.orq.askedAt) || (tree.work || []).some((w) => w.state !== 'past' && soon(w.since));
+}
+
+// ---- working together from the tree (phase 4) -----------------------------------------------------------------------
+
+export const MESSAGE_MAX = 4000;
+export const TASK_TITLE_MAX = 200;
+
+// What a click on a box lets the person do, from what really exists: the team chat and the shared checklist (a shared
+// project), a direct request to a team agent (the team runner), the chat (Orqestra's own agents), and the product
+// preview. ctx: { shared, canAsk(agentId) }. Each action: { id, label, hint, kind: 'compose' | 'button' }.
+export function actionsFor(item, ctx = {}) {
+  if (!item) return [];
+  const shared = Boolean(ctx.shared);
+  if (item.kind === 'person') {
+    if (!shared) return [];
+    const p = item.data;
+    const name = p.you ? 'yourself' : p.name;
+    return [
+      ...(p.you ? [] : [{ id: 'message', kind: 'compose', label: `Message ${p.name}`, hint: `Goes to the group chat, addressed to ${p.name}.`, placeholder: `Write to ${p.name}…`, max: MESSAGE_MAX }]),
+      { id: 'task', kind: 'compose', label: p.you ? 'Give yourself a task' : `Give ${p.name} a task`, hint: `Added to the shared tasks with ${name} as holder.`, placeholder: 'What should be done?', max: TASK_TITLE_MAX },
+    ];
+  }
+  if (item.kind === 'agent') {
+    const w = item.data;
+    const name = w.agentName || w.name;
+    if (w.source === 'partner') {
+      if (!shared) return [];
+      const owner = ctx.personName?.(w.userId) || 'the teammate';
+      return [{ id: 'message', kind: 'compose', label: `Message ${owner} about it`, hint: `${name} runs on ${owner}'s computer; the message goes to the group chat.`, placeholder: `Write to ${owner}…`, max: MESSAGE_MAX }];
+    }
+    if (w.source === 'run' && w.agentId && ctx.canAsk?.(w.agentId)) {
+      return [{ id: 'ask', kind: 'compose', label: `Ask ${name}`, hint: `A direct request: ${name} works on it alone, on its own model.`, placeholder: `What should ${name} do?`, max: MESSAGE_MAX }];
+    }
+    return [{ id: 'chat', kind: 'button', label: 'Write to it in the chat', hint: 'Starts a message in the chat addressed to it. Orqestra reads it and decides who answers.' }];
+  }
+  if (item.kind === 'prod') return [{ id: 'open', kind: 'button', label: 'Open', hint: '' }];
+  return [];
+}
+
+// The start of a chat message addressed to an agent: "To Writer 1 (GPT-6.1 Sol): ".
+export function chatAddress(w) {
+  const name = String(w?.agentName || w?.name || 'the agent').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const model = w?.agentName && w.name && w.name !== w.agentName ? ` (${w.name})` : '';
+  return `To ${name}${model}: `;
+}
+
+// A group chat message addressed to a person, optionally about one of their agents' tasks. null when nothing to send.
+export function addressed(name, text, about = null) {
+  const body = String(text || '').trim();
+  if (!body) return null;
+  const head = `@${String(name || '').replace(/\s+/g, ' ').trim() || 'teammate'}${about ? ` (about “${String(about).slice(0, 120)}”)` : ''}`;
+  const out = `${head} ${body}`;
+  return out.length > MESSAGE_MAX ? null : out;
+}
+
+// A task title for the shared checklist: one line, trimmed. null when empty or too long.
+export function taskTitle(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  return t && t.length <= TASK_TITLE_MAX ? t : null;
 }

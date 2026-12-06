@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FAMILIES, BOX, LIGHT_MS, WORLD, clamp, familyOf, familyPositions, lightsPending, peopleFor, projectTree, spread, treeLayout, treeLights } from './project-tree.mjs';
+import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, peopleFor, projectTree, spread, treeLayout, treeLights } from './project-tree.mjs';
 
 const tools = [{ provider: 'conn_orqestraai', name: 'Orqestra AI', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-haiku-5-5' }, { id: 'gpt-6.2-sol' }] }];
 const catalog = [
@@ -261,5 +261,57 @@ describe('engine sub-agents in the tree (phase 3)', () => {
     const layout = treeLayout(tree);
     expect(layout.edges.some((e) => e.from === 'agent:m1:a2' && e.to === 'agent:m1:a3')).toBe(true);
     expect(layout.pos['agent:m1:a3'].y).toBeGreaterThan(layout.pos['agent:m1:a2'].y);
+  });
+});
+
+describe('working together from the tree (phase 4)', () => {
+  const person = (over = {}) => ({ kind: 'person', data: { personId: 'u2', name: 'Edwin', you: false, ...over } });
+  const agent = (over = {}) => ({ kind: 'agent', data: { id: 'w', name: 'Sonnet 5.5', agentName: 'Writer 1', source: 'engine', task: 'Draft', ...over } });
+
+  it('offers a person a message and a task only in a shared project, and yourself only a task', () => {
+    expect(actionsFor(person(), { shared: false })).toEqual([]);
+    expect(actionsFor(person(), { shared: true }).map((a) => a.id)).toEqual(['message', 'task']);
+    expect(actionsFor(person({ you: true, name: 'Philip' }), { shared: true }).map((a) => a.id)).toEqual(['task']);
+  });
+
+  it('lets a team agent take a direct request only when it can, and otherwise addresses it in the chat', () => {
+    const run = agent({ source: 'run', agentId: 'n1' });
+    expect(actionsFor(run, { canAsk: (id) => id === 'n1' }).map((a) => a.id)).toEqual(['ask']);
+    expect(actionsFor(run, { canAsk: () => false }).map((a) => a.id)).toEqual(['chat']);
+    expect(actionsFor(agent(), {}).map((a) => a.id)).toEqual(['chat']);
+    // A teammate's agent runs on their computer: the message goes to the teammate, and only in a shared project.
+    expect(actionsFor(agent({ source: 'partner', userId: 'u2' }), { shared: true, personName: () => 'Edwin' })[0]).toMatchObject({ id: 'message', label: 'Message Edwin about it' });
+    expect(actionsFor(agent({ source: 'partner', userId: 'u2' }), { shared: false })).toEqual([]);
+    expect(actionsFor({ kind: 'prod', data: {} }).map((a) => a.id)).toEqual(['open']);
+    expect(actionsFor({ kind: 'orq', data: {} })).toEqual([]);
+  });
+
+  it('writes the addresses and refuses empty or overlong text', () => {
+    expect(chatAddress({ name: 'Sonnet 5.5', agentName: 'Writer 1' })).toBe('To Writer 1 (Sonnet 5.5): ');
+    expect(chatAddress({ name: 'Flash 3.8' })).toBe('To Flash 3.8: ');
+    expect(addressed('Edwin', '  Can you check the table?  ')).toBe('@Edwin Can you check the table?');
+    expect(addressed('Edwin', 'Looks good', 'Fix tests')).toBe('@Edwin (about “Fix tests”) Looks good');
+    expect(addressed('Edwin', '   ')).toBeNull();
+    expect(addressed('Edwin', 'x'.repeat(MESSAGE_MAX))).toBeNull();
+    expect(taskTitle('  Write   the\nsummary ')).toBe('Write the summary');
+    expect(taskTitle('x'.repeat(201))).toBeNull();
+    expect(taskTitle('')).toBeNull();
+  });
+
+  it("keeps a product's history from the runs, newest first, with who did what", () => {
+    const run = {
+      id: 'r1', status: 'done',
+      tasks: [{ id: 't1', title: 'Write report', status: 'done', files: [{ path: 'rapport.md' }] }],
+      outputs: [
+        { taskId: 't1', kind: 'work', agentId: 'n1', attempt: 1, model: 'gpt-6.1-sol', tool: 'codex', done: true, at: 100, startedAt: 90 },
+        { taskId: 't1', kind: 'review', agentId: 'n2', attempt: 1, model: 'claude-sonnet-5-5', tool: 'claude', done: true, at: 200, startedAt: 150 },
+      ],
+    };
+    const graph = { nodes: [{ id: 'n1', name: 'Writer' }, { id: 'n2', name: 'Reviewer' }] };
+    const tree = projectTree({ messages: [{ id: 'm1', kind: 'team', run }], graph, products: [{ id: 'p1', name: 'Report', kind: 'document', entry: 'rapport.md', files: ['rapport.md'], updatedAt: 210 }], now: 300 });
+    const h = tree.products[0].facts.history;
+    expect(h.map((x) => x.what)).toEqual(['Reviewed it', 'Made it']);
+    expect(h[1].who).toMatch(/Writer/);
+    expect(tree.products[0].facts.changes).toBe(2);
   });
 });
