@@ -12,7 +12,7 @@ vi.mock("electron", () => ({
 
 describe("preload Live Sync messages", () => {
   it("delivers every message to every listener, not only the last one registered", async () => {
-    await import("./preload");
+    await import("./preload.js");
     const teams = (exposed.orqestra as { teams: { onLive: (fn: (m: unknown) => void) => () => void } }).teams;
     const status: unknown[] = [];
     const work: unknown[] = [];
