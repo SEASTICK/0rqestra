@@ -5,7 +5,7 @@
 
 .DESCRIPTION
   In this order, stopping at the first problem. Nothing before step 6 creates a key.
-    1. Checks that gh, ssh-keygen and ssh-keyscan exist, and that gh is signed in as SEASTICK with admin
+    1. Checks that gh, ssh and ssh-keygen exist, and that gh is signed in as SEASTICK with admin
        rights on SEASTICK/0rqestra.
     2. Creates or updates the environments live-dev and live-commercial: deploys only from the branch main,
        and live-commercial waits for SEASTICK's approval.
@@ -93,13 +93,13 @@ function Write-Json([string]$Path, $Object) {
 }
 
 # --- 1. Tools and sign-in -------------------------------------------------------------------------------
-Step 'Checking gh, ssh-keygen, ssh-keyscan and the GitHub sign-in'
+Step 'Checking gh, ssh, ssh-keygen and the GitHub sign-in'
 $gh = Get-Command gh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $gh) { Stop-Script 'gh (GitHub CLI) is not installed. Install it from https://cli.github.com and run: gh auth login' }
 $sshKeygen = Get-Command ssh-keygen -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-$sshKeyscan = Get-Command ssh-keyscan -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $sshKeygen -or -not $sshKeyscan) {
-  Stop-Script 'ssh-keygen/ssh-keyscan are missing. Turn on "OpenSSH Client" under Settings > System > Optional features.'
+$ssh = Get-Command ssh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $sshKeygen -or -not $ssh) {
+  Stop-Script 'ssh/ssh-keygen are missing. Turn on "OpenSSH Client" under Settings > System > Optional features.'
 }
 $user = $null
 $userText = & gh api user
@@ -191,10 +191,30 @@ try {
 
   # --- 5. Host key, before any deploy key -----------------------------------------------------------------
   Step "Checking the droplet's host key against $ExpectedHostKeyFingerprint"
-  $scan = Join-Path $work 'keyscan.txt'
-  $code = Invoke-Native $sshKeyscan.Source "-t ed25519 $DropletHost" $null $scan (Join-Path $work 'keyscan.err')
+  # ssh-keyscan in Windows OpenSSH 9.5 offers a key exchange it cannot do (sntrup761) and gives up, so the host key
+  # is fetched with ssh instead: an empty config, a key exchange Windows supports, and a throwaway known_hosts
+  # file that ssh fills in. Every way of logging in is switched off, so the connection ends right after the key
+  # exchange. Nothing is trusted until the fingerprint below matches.
+  $scan = Join-Path $work 'hostkey_scan'
+  $emptyConfig = Join-Path $work 'ssh_config'
+  $emptyGlobal = Join-Path $work 'known_hosts_global'
+  $sshErr = Join-Path $work 'ssh.err'
+  [IO.File]::WriteAllText($emptyConfig, '')
+  [IO.File]::WriteAllText($emptyGlobal, '')
+  # ssh reads -o values like its config file, where a backslash is an escape character, so use forward slashes.
+  $scanOpt = $scan -replace '\\', '/'
+  $globalOpt = $emptyGlobal -replace '\\', '/'
+  $sshArgs = "-F `"$emptyConfig`" -o BatchMode=yes -o ConnectTimeout=15 -o KexAlgorithms=curve25519-sha256,curve25519-sha256@libssh.org " +
+    "-o HostKeyAlgorithms=ssh-ed25519 -o StrictHostKeyChecking=accept-new -o HashKnownHosts=no " +
+    "-o `"UserKnownHostsFile=$scanOpt`" -o `"GlobalKnownHostsFile=$globalOpt`" -o PubkeyAuthentication=no " +
+    "-o PasswordAuthentication=no -o KbdInteractiveAuthentication=no hostkey-check@$DropletHost exit"
+  # ssh exits with an error because it may not log in; only the known_hosts file matters.
+  [void](Invoke-Native $ssh.Source $sshArgs $null (Join-Path $work 'ssh.out') $sshErr)
   $lines = @(Get-Content -LiteralPath $scan -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\S+ ssh-ed25519 \S+' })
-  if ($code -ne 0 -or $lines.Count -ne 1) { Stop-Script "Could not read exactly one ed25519 host key from $DropletHost. No key was created." }
+  if ($lines.Count -ne 1) {
+    $why = @(Get-Content -LiteralPath $sshErr -ErrorAction SilentlyContinue | Where-Object { $_.Trim() }) -join ' | '
+    Stop-Script "Could not read exactly one ed25519 host key from $DropletHost (ssh said: $why). No key was created."
+  }
   $knownHosts = Join-Path $work 'known_hosts_live'
   [IO.File]::WriteAllText($knownHosts, $lines[0] + "`n", (New-Object Text.ASCIIEncoding))
   $fpOut = Join-Path $work 'fingerprint.txt'
