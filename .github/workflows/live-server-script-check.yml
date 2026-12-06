@@ -1,0 +1,42 @@
+name: Live server setup script check
+
+# Tests tools/live-server/setup-github-environments.ps1 on Windows with fake gh, ssh-keygen and ssh-keyscan.
+# No secrets, no network calls to GitHub's API and no changes to any environment.
+on:
+  pull_request:
+    paths:
+      - 'tools/live-server/**'
+      - '.github/workflows/live-server-script-check.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/live-server/**'
+      - '.github/workflows/live-server-script-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Script test
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $PSVersionTable.PSVersion
+          node --version
+          & .\tools\live-server\test\test-setup-github-environments.ps1
+          exit $LASTEXITCODE
+      - name: PowerShell 7
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $PSVersionTable.PSVersion
+          & .\tools\live-server\test\test-setup-github-environments.ps1
+          exit $LASTEXITCODE
