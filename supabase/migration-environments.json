@@ -1,0 +1,185 @@
+{
+  "$comment": "Which Supabase projects each migration is for. Every file in supabase/migrations must be listed. Anything not for both projects needs a reason. Checked by tools/check-migration-environments.mjs (part of npm test).",
+  "migrations": {
+    "20261118174731_teams_phase1.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261118174907_teams_fk_indexes.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261118191458_teams_presence.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261118192754_teams_run_briefs.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261118201658_teams_catch_up.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261118203205_teams_reservations.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261118205117_teams_membership_changes.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261119181207_accounts_friends.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261121100142_team_ownership_transfer.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261126183727_friends_lookup_live.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261126212421_team_chat.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261126212451_project_invites.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261126212521_project_checklist.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261129090204_friends_presence.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261129100717_friends_notes_last_active.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261129120000_project_roles.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261201120000_projects_without_repo.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261201130000_profile_avatars.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261201183834_shared_project_tree.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261201202041_member_trees.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261203122145_live_sync_task_registry.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261203170605_project_workspaces.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261203171918_lock_rls_auto_enable.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261203220000_workspace_sync.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261203230000_ai_gateway_credits.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Orqestra AI gateway, credits and billing: commercial only (docs/orqestra-ai.md)."
+    },
+    "20261204090000_shared_tasks.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261204100000_ai_gateway_followup_budgets.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Orqestra AI gateway, credits and billing: commercial only (docs/orqestra-ai.md)."
+    },
+    "20261204120000_workspace_admins.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
+    "20261205090000_ai_gateway_run_cap.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Orqestra AI gateway, credits and billing: commercial only (docs/orqestra-ai.md)."
+    },
+    "20261205120000_multiplayer_coordination.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    }
+  }
+}
