@@ -1120,3 +1120,24 @@ describe('the card for a refused reply', () => {
     expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error: 'limit', providerName: 'Claude Code' })).toMatchObject({ title: 'Usage limit reached', detail: 'Claude Code has reached its usage limit. You can try another AI.' });
   });
 });
+
+describe('Tool Engine agents in a reply (project view phase 3)', () => {
+  const ev = (agent) => ({ type: 'agent', agent });
+  const lead = { id: 'a1', parentId: null, depth: 0, name: 'Lead', role: 'Lead', kind: 'lead', model: 'claude-sonnet-5-5', task: null, status: 'working' };
+  const writer = { id: 'a2', parentId: 'a1', depth: 1, name: 'Writer 1', role: 'Writer', kind: 'worker', model: 'gpt-6.1-sol', task: 'Draft the report', status: 'working' };
+  const sub = { id: 'a3', parentId: 'a2', depth: 2, name: 'Researcher 1.1', role: 'Researcher', kind: 'worker', model: 'gemini-3.8-flash', task: 'Find sources', status: 'working' };
+
+  it('records each agent once, with the agent that started it, and updates its status in place', () => {
+    let m = newAssistant('m1', { provider: 'claude', name: 'Claude Code', model: 'default' });
+    for (const a of [lead, writer, sub]) m = applyChatEvent(m, ev(a));
+    m = applyChatEvent(m, ev({ ...sub, status: 'done' }));
+    expect(m.agents.map((a) => [a.id, a.parentId, a.depth, a.status])).toEqual([['a1', null, 0, 'working'], ['a2', 'a1', 1, 'working'], ['a3', 'a2', 2, 'done']]);
+    expect(m.agents[0].lead).toBe(true);
+  });
+
+  it('ignores malformed agent events', () => {
+    const m = newAssistant('m1', { provider: 'claude', name: 'Claude Code', model: 'default' });
+    expect(applyChatEvent(m, ev({ ...lead, status: 'dancing' })).agents).toEqual([]);
+    expect(applyChatEvent(m, ev(null)).agents).toEqual([]);
+  });
+});

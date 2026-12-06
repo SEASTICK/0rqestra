@@ -20,6 +20,7 @@ import crypto from "node:crypto";
 import type { Plan } from "../team/plan";
 import type { TaskStatus, TeamEvent } from "../team/runner";
 import { shortText } from "./briefs";
+import { isProviderId } from "../providers/types";
 import type { ReceivedWorkEvent, WorkSnapshot } from "./live-sync";
 
 export const TASK_STATUSES: readonly TaskStatus[] = ["waiting", "working", "waiting_context", "reviewing", "done", "unverified", "failed", "blocked", "stopped"];
@@ -29,6 +30,9 @@ const ACTIONS: readonly ActivityAction[] = ["run_started", "task_started", "task
 
 export const DIRECT_TITLE = "Direct request";
 const SHORT_ID = /^[A-Za-z0-9_-]{1,80}$/;
+const PROVIDER = /^[a-z][a-z0-9-]{0,39}$/;
+// The twelve families of the project view (ui/project-tree.mjs FAMILIES), in their fixed order.
+export const FAMILY_IDS = ["claude", "openai", "gemini", "deepseek", "kimi", "mistral", "grok", "qwen", "llama", "copilot", "perplexity", "cohere"] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface AgentStatusPayload {
@@ -42,6 +46,11 @@ export interface AgentStatusPayload {
   summary: string;
   attempt: number;
   rev: number;
+  // Optional (newer clients): the model the agent really runs on, its tool, and the model's family. Older clients
+  // leave them out, and a receiver without them shows the teammate's line only.
+  model?: string;
+  provider?: string;
+  family?: string;
 }
 export interface ActivityPayload {
   action: ActivityAction;
@@ -71,6 +80,9 @@ export interface LiveWorkPublisherDeps {
   linkFor: (localProjectId: string) => { sharedProjectId: string; userId: string } | null;
   isLive: (projectId: string) => boolean;
   publish: (projectId: string, kind: "agent.status" | "activity" | "checklist.changed", payload: Record<string, unknown>, id: string) => Promise<unknown>;
+  // Whether the live server accepts the model of an agent (feature "agent.model"). An older server refuses unknown
+  // fields, so without it the status goes out as before, without model and tool.
+  sendsModel?: () => boolean;
   // This computer's own events, for its own activity feed (the server does not echo them back).
   onLocal?: (projectId: string, event: ReceivedWorkEvent) => void;
   now?: () => number;
@@ -87,6 +99,8 @@ interface TaskInfo {
   attempt: number;
   rev: number;
   sent: number;
+  model?: string | undefined;
+  provider?: string | undefined;
 }
 
 interface RunState {
@@ -164,6 +178,7 @@ export class LiveWorkPublisher {
         task.agentId = event.agentId;
         task.agentName = line(run.agentNames.get(event.agentId) ?? task.agentName, 48) || "Agent";
       }
+      if (event.tool && isProviderId(event.tool)) task.provider = event.tool;
       task.status = event.status;
       task.attempt = Math.max(0, Math.min(100, event.attempt | 0));
       task.rev = this.rev();
@@ -173,6 +188,21 @@ export class LiveWorkPublisher {
       this.schedule();
       return;
     }
+    if (event.type === "output") {
+      // The model a call really ran on (after routing): sent with the task's next status, not on its own.
+      const task = run.tasks.get(event.taskId);
+      if (!task || event.kind !== "work") return;
+      const model = typeof event.model === "string" ? line(event.model, 120) : "";
+      const provider = event.tool && isProviderId(event.tool) ? event.tool : task.provider;
+      if (model && (model !== task.model || provider !== task.provider)) {
+        task.model = model;
+        task.provider = provider;
+        task.rev = this.rev();
+        this.dirty.add(`${run.runId}\u0000${event.taskId}`);
+        this.schedule();
+      }
+      return;
+    }
     if (event.type === "switch") {
       // A backup agent took over (usage limit): the task now belongs to that agent.
       run.agentNames.set(event.toId, event.toName);
@@ -180,6 +210,8 @@ export class LiveWorkPublisher {
       if (task && SHORT_ID.test(event.toId)) {
         task.agentId = event.toId;
         task.agentName = line(event.toName, 48) || "Agent";
+        task.provider = isProviderId(event.toTool) ? event.toTool : undefined;
+        task.model = undefined;
         task.rev = this.rev();
         this.dirty.add(`${run.runId}\u0000${event.taskId}`);
         this.schedule();
@@ -242,7 +274,7 @@ export class LiveWorkPublisher {
   }
 
   private payload(run: RunState, taskId: string, t: TaskInfo): AgentStatusPayload {
-    return { runId: run.runId, taskId, agentId: t.agentId, agentName: t.agentName, role: t.role, status: t.status, title: t.title, summary: t.summary, attempt: t.attempt, rev: t.rev };
+    return { runId: run.runId, taskId, agentId: t.agentId, agentName: t.agentName, role: t.role, status: t.status, title: t.title, summary: t.summary, attempt: t.attempt, rev: t.rev, ...(t.model ? { model: t.model } : {}), ...(t.provider ? { provider: t.provider } : {}) };
   }
 
   // Live Sync phase 3: a start held back by coordination (a teammate holds its files, or ownership could
@@ -291,6 +323,10 @@ export class LiveWorkPublisher {
       const rev = t.rev;
       t.sent = rev;
       const payload = this.payload(run, taskId, t);
+      if (!this.deps.sendsModel?.()) {
+        delete payload.model;
+        delete payload.provider;
+      }
       void this.deps.publish(run.projectId, "agent.status", { ...payload }, stableId(run.userId, runId, taskId, rev)).catch(() => {
         // Not accepted (disconnected, or the server refused): sent again on rejoin if still newest.
         if (t.sent === rev) t.sent = -1;
@@ -351,6 +387,9 @@ export interface PartnerAgent {
   runId: string;
   taskId: string;
   sentAt: string;
+  model?: string;
+  provider?: string;
+  family?: string;
 }
 // stale: this computer is not connected to the project's channel now, so the status may be out of date.
 export interface ProjectWork {
@@ -377,7 +416,13 @@ export function parseAgentStatus(p: Record<string, unknown>): AgentStatusPayload
   if (!runId || !taskId || !agentId || !agentName || !role || !title || !status) return null;
   if (!Number.isSafeInteger(p.rev) || (p.rev as number) < 0 || !Number.isSafeInteger(p.attempt)) return null;
   const summary = typeof p.summary === "string" && [...p.summary].length <= 300 ? p.summary : "";
-  return { runId, taskId, agentId, agentName, role, status, title, summary, attempt: p.attempt as number, rev: p.rev as number };
+  const out: AgentStatusPayload = { runId, taskId, agentId, agentName, role, status, title, summary, attempt: p.attempt as number, rev: p.rev as number };
+  // Optional fields: anything malformed is dropped, the status itself still counts.
+  const model = s(p.model, 120);
+  if (model && !/[\p{Cc}]/u.test(model)) out.model = model;
+  if (typeof p.provider === "string" && PROVIDER.test(p.provider)) out.provider = p.provider;
+  if ((FAMILY_IDS as readonly string[]).includes(p.family as string)) out.family = p.family as string;
+  return out;
 }
 
 export function parseActivity(p: Record<string, unknown>): ActivityPayload | null {
@@ -449,7 +494,7 @@ export class LiveWorkStore {
       if (!best || rank(t) > rank(best) || (rank(t) === rank(best) && t.rev > best.rev)) byAgent.set(key, t);
     }
     const agents = [...byAgent.values()]
-      .map((t) => ({ userId: t.userId, agentId: t.agentId, agentName: t.agentName, role: t.role, status: t.status, title: t.title, summary: t.summary, runId: t.runId, taskId: t.taskId, sentAt: t.sentAt }))
+      .map((t) => ({ userId: t.userId, agentId: t.agentId, agentName: t.agentName, role: t.role, status: t.status, title: t.title, summary: t.summary, runId: t.runId, taskId: t.taskId, sentAt: t.sentAt, ...(t.model ? { model: t.model } : {}), ...(t.provider ? { provider: t.provider } : {}), ...(t.family ? { family: t.family } : {}) }))
       .sort((a, b) => a.userId.localeCompare(b.userId) || a.agentName.localeCompare(b.agentName));
     const activity = [...(this.feed.get(projectId) ?? [])].sort((a, b) => a.sentAt.localeCompare(b.sentAt));
     return { agents, activity, stale: this.live.get(projectId) !== true, updatedAt: this.updated.get(projectId) ?? null };

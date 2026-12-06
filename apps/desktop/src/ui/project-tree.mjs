@@ -119,7 +119,7 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
         const what = a.task || a.summary || a.role || null;
         add({
           id: `agent:${m.id}:${a.id}`, family: familyOf(a.model, a.provider), model: a.model || null, provider: a.provider || null, name: shortName(a.model, a.name),
-          agentName: a.name || null, task: what, state: active ? (a.kind === 'review' || a.status === 'reviewing' ? 'review' : 'work') : 'past', failed: a.status === 'failed',
+          agentName: a.name || null, task: what, state: active ? (a.kind === 'reviewer' || a.kind === 'review' || a.status === 'reviewing' ? 'review' : 'work') : 'past', failed: a.status === 'failed',
           since: a.startedAt || m.startedAt || 0, at: a.at || a.startedAt || m.startedAt || 0,
           line: active ? (what || 'Working') : `${a.status === 'done' ? 'Done' : a.status === 'failed' ? 'Failed' : 'Stopped'}${what ? ` · ${what}` : ''}`,
           parent: typeof a.parentId === 'string' && a.parentId ? `agent:${m.id}:${a.parentId}` : null, lead: a.lead === true || a.name === 'Lead', source: 'engine',
