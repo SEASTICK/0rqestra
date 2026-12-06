@@ -437,7 +437,7 @@ exit 1
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "caddy-validate-"));
     mkdirSync(join(dir, "bin"));
-    for (const [name, body] of [["caddy", fakeCaddy], ["systemctl", fakeSystemctl]]) {
+    for (const [name, body] of [["caddy", fakeCaddy], ["systemctl", fakeSystemctl]] as const) {
       writeFileSync(join(dir, "bin", name), body);
       chmodSync(join(dir, "bin", name), 0o755);
     }
