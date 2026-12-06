@@ -2,9 +2,13 @@
 // every example a model is shown has to be drawable.
 import { describe, expect, it } from "vitest";
 import { visualFormat } from "../main/visual-format.ts";
-import { parseVisual } from "./visuals.mjs";
+import { parseVisual, VISUAL_LANGS } from "./visuals.mjs";
+import { VISUAL_BLOCKS } from "../main/manager-role.ts";
 
 describe("visual instruction and reader", () => {
+  it("lets the same block types through the Manager's code filter as the window draws", () => {
+    expect([...VISUAL_BLOCKS].sort()).toEqual([...VISUAL_LANGS].sort());
+  });
   it("can read every example block the models are shown", () => {
     const text = visualFormat(["plot", "plot3d", "chart", "figure", "diagram"]);
     const blocks = [...text.matchAll(/```(\w+)\n([\s\S]*?)\n```/g)];

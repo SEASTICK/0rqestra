@@ -179,6 +179,11 @@ describe('plans and team runs', () => {
     expect(plan.tasks.map((t) => t.id)).toEqual(['t1', 't2']);
     expect(parsePlan('<orqestra-plan>{"goal":"x","tasks":[]}</orqestra-plan>').plan).toBeNull();
     expect(parsePlan('<orqestra-plan>nope</orqestra-plan>').plan).toBeNull();
+    // A decision's answer without a goal still becomes a plan, headed by its first task.
+    const noGoal = parsePlan('Changed.\n<orqestra-plan> {"tasks":[{"id":"t1","title":"Write the module","role":"Developer","goal":"Write it."}]} </orqestra-plan>');
+    expect(noGoal.body).toBe('Changed.');
+    expect(noGoal.plan.goal).toBe('Write the module');
+    expect(parsePlan('<orqestra-plan>{"tasks":[{"id":"t1","role":"Developer","goal":"x"}]}</orqestra-plan>').plan).toBeNull();
     expect(visibleText('Plan coming <orqestra-plan>{"goal"')).toBe('Plan coming');
   });
 

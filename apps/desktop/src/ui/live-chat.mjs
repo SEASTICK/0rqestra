@@ -442,8 +442,10 @@ export function parsePlan(raw) {
   const body = source.slice(0, match.index).trimEnd();
   try {
     const value = JSON.parse(match[1]);
-    const goal = text(value?.goal, 1000);
     const tasks = Array.isArray(value?.tasks) ? value.tasks : [];
+    // A plan that answers a decision sometimes leaves out its goal (seen with Orqestra AI in the end-to-end test); its
+    // first task's title then heads it, instead of the whole plan being shown as raw markup.
+    const goal = text(value?.goal, 1000) || text(tasks[0]?.title, 160);
     if (!goal || tasks.length < 1 || tasks.length > 8) return { body: source, plan: null };
     const parsed = tasks.map((t) => ({
       id: typeof t?.id === 'string' ? t.id : '', title: text(t?.title, 160), role: text(t?.role, 40), goal: text(t?.goal, 3000),
@@ -836,7 +838,7 @@ export function decisionMessage(run, decisions) {
   return [
     `${DECISION_PREFIX} “${clipText(run.goal, 120)}”. Tasks that did not depend on ${decisions.length === 1 ? 'this' : 'these'} continued; the project status below is current.`,
     ...lines,
-    'Keep the existing plan: change only what this decision needs (a plan with only the changed or new tasks), or ask me one short question if only I can decide. Never do the work of a specialist yourself. Reply in the language I used earlier in this conversation.',
+    'Keep the existing plan: change only what this decision needs (a plan with the same goal and only the changed or new tasks), or ask me one short question if only I can decide. Never do the work of a specialist yourself. Reply in the language I used earlier in this conversation.',
   ].join('\n');
 }
 
