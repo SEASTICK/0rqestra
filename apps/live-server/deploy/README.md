@@ -8,7 +8,7 @@ droplet, domain or paid service is needed: the commercial host name is a free ss
 | Container / systemd unit | `orqestra-live` / `orqestra-live.service` | `orqestra-live-commercial` / `orqestra-live-commercial.service` |
 | Local port (start-test port) | 127.0.0.1:8787 (8788) | 127.0.0.1:8789 (8790) |
 | Config folder | `/etc/orqestra-live` | `/etc/orqestra-live-commercial` |
-| Image repository | `orqestra-live:gh-<commit>` | `orqestra-live-commercial:gh-<commit>` |
+| Image repository | `orqestra-live:gh-<commit>-<build time>` | `orqestra-live-commercial:gh-<commit>-<build time>` |
 | Supabase project | `wlwspolislzdkdqukdfd` (Dev) | `pcvfhmoedimxzpvsybkh` (Commercial) |
 | `LIVE_ENVIRONMENT` | `dev` (or unset) | `commercial` |
 | Public address | `wss://201-79-3-175.sslip.io/v1/live` | `wss://commercial.201-79-3-175.sslip.io/v1/live` |
@@ -43,8 +43,9 @@ GitHub Actions (environment live-<env>, its own key)
          └─ sudo -n /usr/local/sbin/orqestra-live-deploy deploy <env> gh-<commit>   (sudoers: own env only)
               ├─ size limits, file list and type checks; unpack as nobody; tree handed to root
               ├─ docker build with the trusted Dockerfile in /usr/local/share/orqestra-live
-              ├─ start test on the start-test port; /healthz must name <env>
-              └─ switch image file, restart the unit, check again; restore the previous image on failure
+              ├─ start test on the start-test port: /healthz must say ok, name <env> and list agent.model
+              └─ switch image file, restart the unit, check again; on any failure restore the exact state
+                 from before (on a first deploy: no active image, unit stopped and disabled)
 ```
 
 The previous design gave a root SSH key a forced command that unpacked the upload and ran the upload's
@@ -73,6 +74,8 @@ end through real sshd and sudo (see the PR). `docker build` uses the network for
 the Docker daemon, which is root; the build steps themselves are fixed by the trusted Dockerfile.
 
 ## One-time setup (droplet owner)
+
+The step-by-step handover for Philip and Claude in Chrome, with the exact commands, is [docs/live-server-handover.md](../../../docs/live-server-handover.md).
 
 All on the droplet as root, from a clone or bundle of **reviewed main** (never from a CI upload).
 
@@ -104,6 +107,23 @@ All on the droplet as root, from a clone or bundle of **reviewed main** (never f
 
 ## Update and restore, per environment
 
+How the tool behaves around failures:
+
+- **Every build gets its own tag** (`gh-<commit>-<build time>`). Deploying the same commit again builds a
+  new image under a new tag, so the image a rollback returns to is never replaced, and a failed
+  redeploy changes neither the running image nor the rollback target.
+- **Health checks.** A new image must answer `/healthz` with `"ok":true`, its own environment and the
+  `agent.model` feature, both in the start test and after the switch. A rollback or a restore only needs
+  `ok` and the environment; for dev, images from before the environment field are accepted, so Edwin's
+  older images can still be restored.
+- **Failed switch.** If `systemctl restart` fails or the switched service does not answer, the tool
+  writes back the image files exactly as they were and restarts the old image. On an environment's
+  **first deploy** there is nothing to go back to: it removes the image file, then stops and disables
+  the unit, so no half-configured service is left behind.
+- **Failed rollback.** If the rollback target does not start, the image that was running is put back.
+- **No previous image yet.** `rollback` refuses with "no previous image" and changes nothing.
+
+
 - **Update:** dev on push to main; commercial with Run workflow (target commercial, action deploy). The
   new image is start-tested first, and the running server is only switched when it answers.
 - **Restore:** Run workflow with action `rollback` and the target, or on the droplet
@@ -122,6 +142,8 @@ separate phase 8 test instance and is unchanged.
 `src/deploy-tools.test.ts` runs the tool and the forced command in a sandbox (stand-ins for docker,
 systemctl and curl): both environments deployed and rolled back independently, wrong Supabase project
 or secret key in an env file, bad tags, links, unknown paths, `..`, oversized and broken uploads, failed
-start tests, a server claiming the wrong environment, automatic restore after a failed switch, pruning,
+start tests, a server claiming the wrong environment or lacking agent.model, automatic restore after a failed
+switch or a failed `systemctl restart`, the first commercial deploy (success, failed start test, failed switch),
+a failed rollback, rollback to an old dev image, the same commit deployed twice, pruning,
 and the sudoers rule. It needs Linux (bash, flock, GNU tar) and is skipped on macOS and Windows; the
 workflow runs it on Ubuntu for every pull request that touches the server.

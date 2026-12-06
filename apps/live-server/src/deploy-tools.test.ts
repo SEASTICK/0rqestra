@@ -18,8 +18,11 @@ const DEV_URL = "https://wlwspolislzdkdqukdfd.supabase.co";
 const COM_URL = "https://pcvfhmoedimxzpvsybkh.supabase.co";
 
 // Health answers follow the port: 8787/8788 are dev, 8789/8790 commercial. The image behind a port is the one in
-// the environment's image file (service ports) or the last one docker run started (check ports); images listed
-// in mock/bad-images do not answer, and mock/wrong-env makes every server claim the other environment.
+// the environment's image file (service ports) or the last one docker run started (check ports). Entries in the
+// mock lists are image prefixes (builds get a time suffix): mock/bad-images do not answer, mock/old-images answer
+// like Edwin's first dev images (no environment, no features), mock/no-model-images lack the agent.model feature,
+// mock/wrong-env makes every server claim the other environment, and mock/restart-fail makes systemctl restart
+// fail while the environment's image file names a listed image.
 const MOCKS: Record<string, string> = {
   docker: `#!/bin/bash
 echo "docker $*" >> "$MOCK/log"
@@ -32,6 +35,13 @@ exit 0
 `,
   systemctl: `#!/bin/bash
 echo "systemctl $*" >> "$MOCK/log"
+listed() { [ -f "$MOCK/$1" ] && while IFS= read -r p; do [ -n "$p" ] && [[ "$2" == "$p"* ]] && return 0; done < "$MOCK/$1"; return 1; }
+if [ "$1" = restart ]; then
+  case "$2" in orqestra-live) conf=orqestra-live ;; orqestra-live-commercial) conf=orqestra-live-commercial ;; *) exit 0 ;; esac
+  img="$(sed -n 's/^IMAGE=//p' "$ORQ_LIVE_TEST_ROOT/etc/$conf/image" 2>/dev/null)"
+  listed restart-fail "$img" && exit 1
+fi
+exit 0
 `,
   sleep: `#!/bin/bash
 exit 0
@@ -46,10 +56,12 @@ case "$port" in
   *) exit 7 ;;
 esac
 [ -n "$img" ] || exit 7
-grep -qxF "$img" "$MOCK/bad-images" 2>/dev/null && exit 7
+listed() { [ -f "$MOCK/$1" ] && while IFS= read -r p; do [ -n "$p" ] && [[ "$2" == "$p"* ]] && return 0; done < "$MOCK/$1"; return 1; }
+listed bad-images "$img" && exit 7
 if [ -f "$MOCK/wrong-env" ]; then [ "$env" = dev ] && env=commercial || env=dev; fi
-if grep -qxF "$img" "$MOCK/old-images" 2>/dev/null; then printf '{"ok":true,"service":"0rqestra-live"}'; exit 0; fi
-printf '{"ok":true,"service":"0rqestra-live","environment":"%s","protocol":1}' "$env"
+if listed old-images "$img"; then printf '{"ok":true,"service":"0rqestra-live"}'; exit 0; fi
+features='"agent.model"'; listed no-model-images "$img" && features=''
+printf '{"ok":true,"service":"0rqestra-live","environment":"%s","protocol":1,"features":[%s]}' "$env" "$features"
 `,
 };
 
@@ -74,6 +86,9 @@ function run(tool: string, args: string[], opts: { input?: Buffer | string | und
 
 const deployTool = (args: string[], input?: Buffer | string) => run("orqestra-live-deploy", args, { input });
 const read = (p: string) => readFileSync(join(root, p), "utf8");
+const has = (p: string) => existsSync(join(root, p));
+// The image a build of <tag> got: the tag plus a unique time suffix.
+const built = (repo: string, tag: string) => new RegExp(`^IMAGE=${repo}:${tag}-\\d{14,23}\\n$`);
 const log = () => (existsSync(join(mock, "log")) ? readFileSync(join(mock, "log"), "utf8") : "");
 
 function writeEnv(env: "dev" | "commercial", body: string) {
@@ -112,9 +127,9 @@ describe.skipIf(!linuxOnly)("droplet deploy tool", () => {
 
   it("deploys dev with the trusted Dockerfile, start-tests it and keeps the previous image", () => {
     const r = deployTool(["deploy", "dev", "gh-abcdef1"], goodBundle);
-    expect(r.out).toContain("deployed orqestra-live:gh-abcdef1");
+    expect(r.out).toContain("deployed orqestra-live:gh-abcdef1-");
     expect(r.code).toBe(0);
-    expect(read("etc/orqestra-live/image")).toBe("IMAGE=orqestra-live:gh-abcdef1\n");
+    expect(read("etc/orqestra-live/image")).toMatch(built("orqestra-live", "gh-abcdef1"));
     expect(read("etc/orqestra-live/image.previous")).toBe("IMAGE=orqestra-live:gh-0ld0001\n");
     // The bundle's own Dockerfile is not used.
     expect(readFileSync(join(mock, "dockerfile"), "utf8").trim()).toBe(join(root, "usr/local/share/orqestra-live/Dockerfile"));
@@ -128,7 +143,8 @@ describe.skipIf(!linuxOnly)("droplet deploy tool", () => {
 
   it("deploys and rolls back commercial without touching dev", () => {
     expect(deployTool(["deploy", "commercial", "gh-feed123"], goodBundle).code).toBe(0);
-    expect(read("etc/orqestra-live-commercial/image")).toBe("IMAGE=orqestra-live-commercial:gh-feed123\n");
+    expect(read("etc/orqestra-live-commercial/image")).toMatch(built("orqestra-live-commercial", "gh-feed123"));
+    const deployed = read("etc/orqestra-live-commercial/image");
     expect(log()).toContain("-p 127.0.0.1:8790:8080");
     expect(log()).toContain("systemctl restart orqestra-live-commercial");
     expect(log()).not.toMatch(/restart orqestra-live\n/);
@@ -138,7 +154,7 @@ describe.skipIf(!linuxOnly)("droplet deploy tool", () => {
     expect(back.out).toContain("rolled back to orqestra-live-commercial:gh-c0de001");
     expect(read("etc/orqestra-live-commercial/image")).toBe("IMAGE=orqestra-live-commercial:gh-c0de001\n");
     // A second rollback goes forward again.
-    expect(read("etc/orqestra-live-commercial/image.previous")).toBe("IMAGE=orqestra-live-commercial:gh-feed123\n");
+    expect(read("etc/orqestra-live-commercial/image.previous")).toBe(deployed);
     expect(read("etc/orqestra-live/image")).toBe("IMAGE=orqestra-live:gh-0ld0001\n");
     expect(deployTool(["status", "commercial"]).out).toContain('"environment":"commercial"');
   });
@@ -189,7 +205,7 @@ describe.skipIf(!linuxOnly)("droplet deploy tool", () => {
   });
 
   it("changes nothing when the new image fails its start test or claims the wrong environment", () => {
-    writeFileSync(join(mock, "bad-images"), "orqestra-live:gh-abcdef1\n");
+    writeFileSync(join(mock, "bad-images"), "orqestra-live:gh-abcdef1-\n");
     const r = deployTool(["deploy", "dev", "gh-abcdef1"], goodBundle);
     expect(r.code).toBe(1);
     expect(r.out).toContain("did not pass the start test");
@@ -205,11 +221,122 @@ describe.skipIf(!linuxOnly)("droplet deploy tool", () => {
   it("restores the previous image when the switched service does not come up", () => {
     // Passes the start test (check port) but fails on the service port: mark it bad only for the service.
     const curl = join(box, "bin", "curl");
-    writeFileSync(curl, readFileSync(curl, "utf8").replace('[ -n "$img" ] || exit 7', '[ -n "$img" ] || exit 7\ncase "$port" in 8787) [ "$img" = orqestra-live:gh-abcdef1 ] && exit 7 ;; esac'));
+    writeFileSync(curl, readFileSync(curl, "utf8").replace('[ -n "$img" ] || exit 7', '[ -n "$img" ] || exit 7\ncase "$port" in 8787) [[ "$img" == orqestra-live:gh-abcdef1-* ]] && exit 7 ;; esac'));
     const r = deployTool(["deploy", "dev", "gh-abcdef1"], goodBundle);
     expect(r.code).toBe(1);
     expect(r.out).toContain("orqestra-live:gh-0ld0001 is running again");
     expect(read("etc/orqestra-live/image")).toBe("IMAGE=orqestra-live:gh-0ld0001\n");
+  });
+
+  describe("first commercial deploy (cold start: commercial was never deployed)", () => {
+    beforeEach(() => {
+      rmSync(join(root, "etc/orqestra-live-commercial/image"));
+    });
+
+    it("deploys, enables the service and leaves no previous image", () => {
+      const r = deployTool(["deploy", "commercial", "gh-feed123"], goodBundle);
+      expect(r.out).toContain("deployed orqestra-live-commercial:gh-feed123-");
+      expect(r.code).toBe(0);
+      expect(read("etc/orqestra-live-commercial/image")).toMatch(built("orqestra-live-commercial", "gh-feed123"));
+      expect(has("etc/orqestra-live-commercial/image.previous")).toBe(false);
+      expect(log()).toContain("systemctl enable orqestra-live-commercial");
+      expect(deployTool(["status", "commercial"]).code).toBe(0);
+      // Nothing to roll back to yet, and saying so changes nothing.
+      const back = deployTool(["rollback", "commercial"]);
+      expect(back.code).toBe(1);
+      expect(back.out).toContain("no previous image");
+      expect(read("etc/orqestra-live-commercial/image")).toMatch(built("orqestra-live-commercial", "gh-feed123"));
+    });
+
+    it("leaves no active configuration when the start test fails", () => {
+      writeFileSync(join(mock, "bad-images"), "orqestra-live-commercial:gh-feed123-\n");
+      const r = deployTool(["deploy", "commercial", "gh-feed123"], goodBundle);
+      expect(r.code).toBe(1);
+      expect(has("etc/orqestra-live-commercial/image")).toBe(false);
+      expect(log()).not.toContain("systemctl enable orqestra-live-commercial");
+      expect(log()).not.toContain("systemctl restart orqestra-live-commercial");
+    });
+
+    it("stops and disables the service, with no active image, when the switched service does not answer", () => {
+      const curl = join(box, "bin", "curl");
+      writeFileSync(curl, readFileSync(curl, "utf8").replace('[ -n "$img" ] || exit 7', '[ -n "$img" ] || exit 7\n[ "$port" = 8789 ] && exit 7'));
+      const r = deployTool(["deploy", "commercial", "gh-feed123"], goodBundle);
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("failed at the first deploy of commercial");
+      expect(has("etc/orqestra-live-commercial/image")).toBe(false);
+      expect(has("etc/orqestra-live-commercial/image.previous")).toBe(false);
+      expect(log()).toContain("systemctl stop orqestra-live-commercial");
+      expect(log()).toContain("systemctl disable orqestra-live-commercial");
+      expect(read("etc/orqestra-live/image")).toBe("IMAGE=orqestra-live:gh-0ld0001\n");
+    });
+
+    it("also cleans up when systemctl restart itself fails", () => {
+      writeFileSync(join(mock, "restart-fail"), "orqestra-live-commercial:gh-feed123-\n");
+      const r = deployTool(["deploy", "commercial", "gh-feed123"], goodBundle);
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("failed at the first deploy of commercial");
+      expect(has("etc/orqestra-live-commercial/image")).toBe(false);
+      expect(log()).toContain("systemctl disable orqestra-live-commercial");
+    });
+  });
+
+  it("restores the previous image when systemctl restart fails during the switch", () => {
+    writeFileSync(join(mock, "restart-fail"), "orqestra-live:gh-abcdef1-\n");
+    const r = deployTool(["deploy", "dev", "gh-abcdef1"], goodBundle);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("orqestra-live:gh-0ld0001 is running again");
+    expect(read("etc/orqestra-live/image")).toBe("IMAGE=orqestra-live:gh-0ld0001\n");
+    expect(has("etc/orqestra-live/image.previous")).toBe(false);
+  });
+
+  it("puts the current image back when a rollback target does not start", () => {
+    writeFileSync(join(root, "etc/orqestra-live/image.previous"), "IMAGE=orqestra-live:gh-0000bad\n");
+    writeFileSync(join(mock, "restart-fail"), "orqestra-live:gh-0000bad\n");
+    const r = deployTool(["rollback", "dev"]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("orqestra-live:gh-0ld0001 is running again");
+    expect(read("etc/orqestra-live/image")).toBe("IMAGE=orqestra-live:gh-0ld0001\n");
+    expect(read("etc/orqestra-live/image.previous")).toBe("IMAGE=orqestra-live:gh-0000bad\n");
+  });
+
+  it("requires ok, the right environment and agent.model from a new image", () => {
+    writeFileSync(join(mock, "no-model-images"), "orqestra-live-commercial:gh-feed123-\n");
+    expect(deployTool(["deploy", "commercial", "gh-feed123"], goodBundle).out).toContain("did not pass the start test");
+    writeFileSync(join(mock, "no-model-images"), "");
+    // An image that answers like Edwin's first ones (no environment, no features) is not deployable either.
+    writeFileSync(join(mock, "old-images"), "orqestra-live:gh-abcdef1-\n");
+    expect(deployTool(["deploy", "dev", "gh-abcdef1"], goodBundle).out).toContain("did not pass the start test");
+    expect(read("etc/orqestra-live/image")).toBe("IMAGE=orqestra-live:gh-0ld0001\n");
+    expect(read("etc/orqestra-live-commercial/image")).toBe("IMAGE=orqestra-live-commercial:gh-c0de001\n");
+  });
+
+  it("can still roll dev back to Edwin's older image, which names no environment", () => {
+    writeFileSync(join(mock, "old-images"), "orqestra-live:gh-0ld0001\n");
+    expect(deployTool(["deploy", "dev", "gh-abcdef1"], goodBundle).code).toBe(0);
+    const back = deployTool(["rollback", "dev"]);
+    expect(back.code).toBe(0);
+    expect(read("etc/orqestra-live/image")).toBe("IMAGE=orqestra-live:gh-0ld0001\n");
+  });
+
+  it("keeps rollback working when the same commit is deployed again", () => {
+    expect(deployTool(["deploy", "dev", "gh-aaaaaa1"], goodBundle).code).toBe(0);
+    const a = read("etc/orqestra-live/image");
+    expect(deployTool(["deploy", "dev", "gh-bbbbbb2"], goodBundle).code).toBe(0);
+    const b1 = read("etc/orqestra-live/image");
+    expect(deployTool(["deploy", "dev", "gh-bbbbbb2"], goodBundle).code).toBe(0);
+    const b2 = read("etc/orqestra-live/image");
+    // Each build has its own tag, so the image a rollback returns to is never rebuilt under it.
+    expect(b2).not.toBe(b1);
+    expect(read("etc/orqestra-live/image.previous")).toBe(b1);
+    expect(deployTool(["rollback", "dev"]).code).toBe(0);
+    expect(read("etc/orqestra-live/image")).toBe(b1);
+    // A redeploy of the same commit that fails its start test leaves the running image and the rollback target alone.
+    const curl = join(box, "bin", "curl");
+    writeFileSync(curl, readFileSync(curl, "utf8").replace('[ -n "$img" ] || exit 7', '[ -n "$img" ] || exit 7\n[ "$port" = 8788 ] && exit 7'));
+    expect(deployTool(["deploy", "dev", "gh-bbbbbb2"], goodBundle).code).toBe(1);
+    expect(read("etc/orqestra-live/image")).toBe(b1);
+    expect(read("etc/orqestra-live/image.previous")).toBe(b2);
+    expect(a).toMatch(built("orqestra-live", "gh-aaaaaa1"));
   });
 
   it("accepts Edwin's older dev images, which do not name an environment, but not for commercial", () => {
@@ -219,7 +346,10 @@ describe.skipIf(!linuxOnly)("droplet deploy tool", () => {
   });
 
   it("prunes only this environment's gh-* images and never the current or previous one", () => {
-    writeFileSync(join(mock, "images"), ["orqestra-live:gh-abcdef1", "orqestra-live:gh-0ld0001", "orqestra-live:gh-0000005", "orqestra-live:gh-0000004", "orqestra-live:gh-0000003", "orqestra-live:test-x"].join("\n"));
+    // docker lists newest first; the stand-in prints the freshly built image (whatever its suffix) at the top.
+    writeFileSync(join(mock, "images"), ["orqestra-live:gh-0ld0001", "orqestra-live:gh-0000005-20261201000000", "orqestra-live:gh-0000004", "orqestra-live:gh-0000003", "orqestra-live:test-x"].join("\n"));
+    const docker = join(box, "bin", "docker");
+    writeFileSync(docker, readFileSync(docker, "utf8").replace('image) [ -f "$MOCK/images" ] && cat "$MOCK/images" ;;', 'image) sed -n \'s/^IMAGE=//p\' "$ORQ_LIVE_TEST_ROOT/etc/orqestra-live/image"; [ -f "$MOCK/images" ] && cat "$MOCK/images" ;;'));
     expect(deployTool(["deploy", "dev", "gh-abcdef1"], goodBundle).code).toBe(0);
     const removed = log().split("\n").filter((l) => l.startsWith("docker image rm")).map((l) => l.split(" ").pop());
     expect(removed).toEqual(["orqestra-live:gh-0000003"]);

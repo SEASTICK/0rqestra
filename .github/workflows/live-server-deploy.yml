@@ -10,6 +10,7 @@ name: Deploy Live Event Server
 #   LIVE_ENV_DEPLOY_KEY (private half of that environment's deploy key) and LIVE_ENV_KNOWN_HOSTS (the
 #   droplet's host key line). Set them as environment secrets, never as repository secrets, so a dev key
 #   can never be used for commercial. Until they exist, the deploy job only prints a notice.
+# - Actions are pinned to commit SHAs (resolved from the official release tags); update them deliberately.
 # - On the droplet each key may only run /usr/local/bin/orqestra-live-ssh <its environment> (sshd forced
 #   command), which allows "deploy gh-<commit>", "rollback" and "status" and nothing else.
 
@@ -41,10 +42,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -71,7 +72,7 @@ jobs:
       ACTION: ${{ github.event_name == 'push' && 'deploy' || inputs.action }}
       HAS_KEY: ${{ secrets.LIVE_ENV_DEPLOY_KEY != '' && secrets.LIVE_ENV_KNOWN_HOSTS != '' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Deploy key not set up yet
@@ -114,11 +115,16 @@ jobs:
           fi
           body="$(curl -fsS --retry 5 --retry-delay 3 --retry-all-errors "$HEALTH_URL")"
           echo "$body"
-          # The server names its environment; dev images from before that field are accepted for dev only.
-          TARGET="$TARGET" BODY="$body" python3 -c '
+          # After a deploy the new server must say ok, name its environment and offer agent.model. After a rollback
+          # the older image only has to say ok and name its environment; dev images from before that field are
+          # accepted for dev only.
+          TARGET="$TARGET" ACTION="$ACTION" BODY="$body" python3 -c '
           import json, os, sys
           b = json.loads(os.environ["BODY"]); t = os.environ["TARGET"]
           env = b.get("environment")
-          ok = b.get("ok") is True and (env == t or (t == "dev" and env is None))
+          if os.environ["ACTION"] == "deploy":
+              ok = b.get("ok") is True and env == t and "agent.model" in (b.get("features") or [])
+          else:
+              ok = b.get("ok") is True and (env == t or (t == "dev" and env is None))
           sys.exit(0 if ok else f"the server answered for {env!r}, expected {t!r}")
           '
