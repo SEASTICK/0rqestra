@@ -4,7 +4,12 @@ Status: approved by Philip. Phases 1 and 2 are built (`ui/project-tree.mjs`, `ui
 built: the Tool Engine's `agent` events carry `parentId` and `depth`, workers may start sub-agents one level down
 (`RunLimits.maxDepth` 2, `maxAgents` 12, the budget reservation unchanged), and Live Sync's `agent.status` carries the
 model and tool when the live server lists the feature `agent.model` (backward compatible both ways; the server deploys
-from main through `live-server-deploy.yml`, with `deploy.sh --rollback` to the previous image). Phase 4 follows.
+from main through `live-server-deploy.yml`, with `deploy.sh --rollback` to the previous image). Phase 4 is built: a
+click on a box offers only what really exists. In a shared project, a person can be messaged (the group chat, addressed
+"@Name") or given a task (the shared checklist, with that person as holder). A team agent takes a direct request (the
+team runner's `direct`). Orqestra's own chat agents get a message in the chat addressed to them ("To Writer 1 (Sonnet
+5.5): "); Orqestra reads it and decides who answers. A teammate's agent leads to a message to that teammate. A product
+opens its preview and shows its history (who made it, built on it and reviewed it, newest first, from the runs).
 
 The Row view in the project panel becomes the main, dynamic project view. Circle, Row and the classic tree all stay.
 The style stays minimal, with the existing logo and colours; animations use violet, with discreet gold for reviews,

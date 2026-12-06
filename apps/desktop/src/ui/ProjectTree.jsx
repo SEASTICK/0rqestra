@@ -7,9 +7,46 @@ import { Pic } from './Avatars.jsx';
 import { useNow } from './Activity.jsx';
 import { elapsed } from './live-chat.mjs';
 import { useLiveWork } from './LiveWork.jsx';
-import { FAMILIES, lightsPending, projectTree, treeLayout, treeLights, WORLD } from './project-tree.mjs';
+import { actionsFor, FAMILIES, lightsPending, projectTree, treeLayout, treeLights, WORLD } from './project-tree.mjs';
 
 const LEAVE_MS = 650;
+
+// One action from a box's details: a short text box and a send button. The action does the real thing (group chat,
+// shared tasks, a direct request) and says how it went; nothing is shown as sent before it was.
+function Compose({ action, onSend }) {
+  const [text, setText] = useState('');
+  const [state, setState] = useState({ busy: false, done: null, error: null });
+  const send = async (e) => {
+    e.preventDefault();
+    if (!text.trim() || state.busy) return;
+    setState({ busy: true, done: null, error: null });
+    try {
+      const done = await onSend(text);
+      if (done === false) {
+        setState({ busy: false, done: null, error: null });
+        return;
+      }
+      setText('');
+      setState({ busy: false, done: typeof done === 'string' ? done : 'Sent.', error: null });
+    } catch (err) {
+      setState({ busy: false, done: null, error: String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') });
+    }
+  };
+  const long = text.length > action.max;
+  return (
+    <form className="pt-compose" onSubmit={send}>
+      <label><span>{action.label}</span>
+        <textarea rows={action.max > 300 ? 3 : 2} value={text} placeholder={action.placeholder} onChange={(e) => { setText(e.target.value); if (state.done || state.error) setState({ busy: false, done: null, error: null }); }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send(e); }} />
+      </label>
+      {action.hint && <small>{action.hint}</small>}
+      {long && <small className="pt-compose-error">At most {action.max} characters.</small>}
+      {state.error && <small className="pt-compose-error" role="alert">{state.error}</small>}
+      {state.done && <small className="pt-compose-done" role="status">{state.done}</small>}
+      <button type="submit" className="pt-action" disabled={!text.trim() || long || state.busy}>{state.busy ? 'Sending…' : action.id === 'task' ? 'Add task' : action.id === 'ask' ? 'Send request' : 'Send'}</button>
+    </form>
+  );
+}
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2.2;
 const VENDOR = Object.fromEntries(FAMILIES.map((f) => [f.id, f.vendor]));
@@ -99,7 +136,9 @@ function factsFor(item, tree, now) {
   ];
 }
 
-export function ProjectTree({ tools, messages, graph, lead, people, products, liveProjectId = null, selfId = null, Mark, onOpenProduct }) {
+// collab (phase 4): { shared, canAsk(agentId), onMessage(person, text, about), onTask(person, title), onAsk(agentId, text),
+// onChat(work) }. Each handler does the real thing and returns a short result line, false (nothing was done), or throws.
+export function ProjectTree({ tools, messages, graph, lead, people, products, liveProjectId = null, selfId = null, Mark, onOpenProduct, collab = null }) {
   const catalog = useCatalog();
   // Teammates' agents from Live Sync (only in a shared project with a Live Event Server; otherwise none).
   const { work: liveWork, connection } = useLiveWork(liveProjectId);
@@ -155,6 +194,8 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
     const el = stage.current;
     if (!el) return undefined;
     const wheel = (e) => {
+      // The details panel scrolls by itself; the wheel zooms only over the tree.
+      if (e.target instanceof Element && e.target.closest('.pt-details')) return;
       e.preventDefault();
       const r = el.getBoundingClientRect();
       zoomAt(Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) / 300), e.clientX - r.left, e.clientY - r.top);
@@ -273,7 +314,23 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
           <div className="pt-details-head"><strong>{chosen.kind === 'orq' ? 'Orqestra' : chosen.data.name}</strong><button type="button" aria-label="Close" onClick={() => setPicked(null)}>×</button></div>
           <dl>{factsFor(chosen, tree, now).map((r) => <div key={r.label}><dt>{r.label}</dt><dd>{r.value}</dd></div>)}</dl>
           {chosen.kind === 'fam' && chosen.data.earlier > 0 && <button type="button" className="pt-action" onClick={() => setOpen((o) => ({ ...o, [chosen.data.id]: !o[chosen.data.id] }))}>{chosen.data.open ? 'Hide earlier work' : `Show ${chosen.data.earlier} earlier`}</button>}
-          {chosen.kind === 'prod' && onOpenProduct && <button type="button" className="pt-action" onClick={() => onOpenProduct(chosen.data.productId)}>Open</button>}
+          {chosen.kind === 'prod' && chosen.data.facts.history.length > 0 && (
+            <div className="pt-history"><strong>History</strong>
+              <ol>{chosen.data.facts.history.map((h) => <li key={h.id}><span>{h.what}</span><span>{h.who}</span>{h.at ? <time>{elapsed(Math.max(0, now - h.at))} ago</time> : null}</li>)}</ol>
+              {chosen.data.facts.changes > chosen.data.facts.history.length && <small>{chosen.data.facts.changes - chosen.data.facts.history.length} earlier not shown</small>}
+            </div>
+          )}
+          {actionsFor(chosen, { shared: Boolean(collab?.shared), canAsk: collab?.canAsk, personName: (uid) => tree.people.find((p) => p.personId === uid)?.name }).map((a) => {
+            if (a.id === 'open') return onOpenProduct ? <button key={a.id} type="button" className="pt-action" onClick={() => onOpenProduct(chosen.data.productId)}>Open</button> : null;
+            if (a.id === 'chat') return collab?.onChat ? <div key={a.id}><button type="button" className="pt-action" onClick={() => collab.onChat(chosen.data)}>{a.label}</button><small className="pt-hint">{a.hint}</small></div> : null;
+            const w = chosen.data;
+            const person = chosen.kind === 'person' ? w : tree.people.find((p) => p.personId === w.userId);
+            const send = a.id === 'ask' ? (t) => collab?.onAsk?.(w.agentId, t)
+              : a.id === 'task' ? (t) => collab?.onTask?.(person, t)
+              : (t) => collab?.onMessage?.(person, t, chosen.kind === 'agent' ? w.task : null);
+            if (!collab || !person && a.id !== 'ask') return null;
+            return <Compose key={`${chosen.id}:${a.id}`} action={a} onSend={send} />;
+          })}
         </div>
       )}
     </div>
