@@ -1,9 +1,9 @@
 # Commercial database parity: findings and migration plan
 
-**Status: plan only. Nothing has been applied.** The read-only fingerprint check was run in both projects
-on 6 December 2026 and passed the go/no-go below (see "Results of the read-only check"). Applying the plan
-changes the Commercial Supabase project (`pcvfhmoedimxzpvsybkh`) and still needs Philip's final approval. The Dev project (`wlwspolislzdkdqukdfd`) is not
-touched by this plan.
+**Status: applied to Commercial on 6 December 2026 and verified.** Philip approved the plan (PR #73). Claude
+in Chrome ran the four migrations in the Commercial project (`pcvfhmoedimxzpvsybkh`). Commercial now
+matches main exactly (see "Result after the migration"). The Dev project (`wlwspolislzdkdqukdfd`) was not
+touched, and neither was its migration history.
 
 Goal: Dev and Commercial offer the same project handling, shared workspaces, Live Sync, agent work and
 human collaboration. They differ only where that is intended: AI connections, subscription tools and
@@ -36,7 +36,45 @@ migrations in three ways. None of them can write:
    It reads no data rows. Running it in each project's SQL editor and comparing with main's values covers
    what the API cannot see: constraints, function bodies, private functions, grants and migration history.
 
-## Results of the read-only check (6 December 2026)
+## Result after the migration (6 December 2026)
+
+- **How it ran:** Claude in Chrome ran the four files in order, each once and in its own transaction, then
+  recorded the four history rows. All four applied without errors.
+- **Fingerprint: identical to main.** The new export has 741 objects. All 740 objects of main are present
+  with main's hashes, including tables, constraints, RLS, policies, function bodies with their comments,
+  grants and triggers. The one extra row is Supabase's own `realtime.subscription.tr_check_filters`.
+- **Against the state before:** nothing was removed. The only changed objects are the five shared
+  functions, which are now main's versions (`check_workspace_ticket`, `commit_workspace_file`,
+  `delete_workspace_file`, `set_project_workspace`, `set_project_workspace_status`).
+- **Gateway and billing unchanged:** all 104 gateway and billing objects have the same hashes before and
+  after. No cap, plan or budget was touched; the global 5 USD cap stands.
+- **RLS:** enabled on all five new tables (`workspace_events`, `workspace_heads`, `shared_tasks`,
+  `project_workspace_admins`, `shared_decisions`).
+- **History:** 30 rows, the same 30 migrations as main.
+- **API:** the read-only probe (`supabase/tests/live-api-probe.py`), run again from Claude Code, finds every
+  table, column and RPC of all 30 migrations ("all present"). Before the migration it found the expected 24
+  missing.
+- **Not yet tested:** the collaboration features in the customer app with two real users (shared tasks,
+  workspace sync, decisions). That is part of the two-user test before the joint release.
+- **Process note:** the renewed fingerprint before the migration (step 1) was not handed to Claude Code
+  before the files were applied. The fingerprint afterwards shows Commercial had not changed in between:
+  its only changes are the expected ones.
+
+**Dev and Commercial now** differ only by the three `ai_gateway_*` migrations, which are Commercial only.
+Dev's functions lack their comment lines, which does not change behaviour.
+
+## Keeping the projects in step
+
+[`supabase/migration-environments.json`](../supabase/migration-environments.json) lists every migration and
+the projects it is for. A migration is for both Dev and Commercial unless the file says otherwise, and then
+it must give a reason. `tools/check-migration-environments.mjs` checks this as part of `npm test`, so CI fails
+when a new migration is not declared, names an unknown project, lacks a reason, or a listed file is gone.
+Today the only single-project migrations are the three gateway ones.
+
+The check covers what the repository declares. It cannot see the live projects, because CI has no access to
+them. After applying migrations to a project, run the fingerprint there and compare it with main, as above.
+
+## Results of the read-only check before the migration (6 December 2026)
 
 Claude in Chrome ran [`schema-fingerprint.sql`](../supabase/tests/schema-fingerprint.sql), the migration
 history query and a query for 12 function definitions in both projects' SQL editors, and exported CSV
@@ -119,7 +157,7 @@ Reported by Claude in Chrome before the fingerprint check. The fingerprint has s
   that it really is missing. The report could come from migration history only, if the change was applied
   by hand.
 
-## Migration plan for Commercial (awaiting approval)
+## Migration plan for Commercial (approved and applied 6 December 2026)
 
 ### What changes
 
@@ -191,4 +229,4 @@ Run by Claude in Chrome in the Commercial project's SQL editor, with Philip watc
 - No Dev change. Dev needs no schema change (see the results above). Recording Dev's missing `projects_without_repo` history row would be a write to Dev, and is left to Philip: [dev-projects-without-repo-plan.md](dev-projects-without-repo-plan.md).
 - No billing, gateway, cap or budget change in Commercial. The global 5 USD cap is untouched.
 - No Edge Function deploys. None of the four migrations needs one.
-- Future migrations: until both projects are migrated from the same list, each new migration should say whether it is for both projects, or only one, and why. CI cannot check this, because it has no access to either project.
+- Future migrations: declared in `supabase/migration-environments.json` and checked in CI (see "Keeping the projects in step").

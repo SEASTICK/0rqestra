@@ -176,8 +176,9 @@ Den ska visa kundprojektets ref, **inte** `wlwspolislzdkdqukdfd`. Först då:
 supabase db push
 ```
 
-Den listar migreringarna den ska köra och frågar om du vill fortsätta. Alla filer i `supabase/migrations` ska med, även
-de tre sista:
+Den listar migreringarna den ska köra och frågar om du vill fortsätta. Alla filer i `supabase/migrations` ska med i
+kundprojektet. Vilka filer som gäller vilket projekt står i `supabase/migration-environments.json`. Gateway-filerna gäller
+bara kundprojektet:
 
 - `20261203230000_ai_gateway_credits.sql` (krediter och användning);
 - `20261204100000_ai_gateway_followup_budgets.sql` (uppföljning och projektbudgetar);
