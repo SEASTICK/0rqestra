@@ -133,7 +133,7 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
       const model = w?.model || m.route?.model || m.model;
       const provider = w?.provider || m.route?.provider || m.provider;
       const planningNow = w?.activity === 'planning';
-      add({ id: `chat:${m.id}`, family: familyOf(model, provider), model: usable(model) ? model : null, provider, name: shortName(model, provider), task: planningNow ? 'The plan' : 'The reply', state: 'work', since: m.startedAt || 0, at: m.startedAt || 0, line: planningNow ? 'Planning' : m.text ? 'Writing the reply' : 'Thinking', parent: null, lead: isLead(model, provider), source: 'chat' });
+      add({ id: `chat:${m.id}`, family: familyOf(model, provider), model: usable(model) ? model : null, provider, name: shortName(model, provider), task: planningNow ? 'The plan' : 'The reply', state: 'work', since: m.startedAt || 0, at: m.startedAt || 0, line: planningNow ? 'Planning' : m.text ? 'Writing' : 'Thinking', parent: null, lead: isLead(model, provider), source: 'chat' });
       continue;
     }
     (m.calls || []).forEach((c, i) => {
@@ -212,8 +212,10 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
   const replying = (messages || []).some((m) => m.kind === 'assistant' && m.status === 'streaming');
   const assessing = (messages || []).some((m) => m.kind === 'assistant' && m.status === 'streaming' && m.working?.activity === 'assessing' && !m.text);
   const running = runs.some((m) => m.run.status === 'running');
+  // When the newest reply started: the person's message reached Orqestra then (a light runs from person to Orqestra).
+  const askedAt = Math.max(0, ...(messages || []).filter((m) => m.kind === 'assistant' && m.status === 'streaming').map((m) => m.startedAt || 0));
   const orq = {
-    busy: working > 0 || replying || running,
+    busy: working > 0 || replying || running, askedAt,
     line: working > 1 ? `${working} models working` : working === 1 ? `${active[0].name} working` : assessing ? 'Assessing the task' : running ? 'Conducting the team' : replying ? 'Conducting' : 'Ready',
   };
 
@@ -263,6 +265,35 @@ export function spread(items, gap = SLOT) {
   }
   return out;
 }
+// A row that would be wider than the families' span wraps into more rows below it (WRAP apart), in the same order:
+// the tree grows deeper instead of wider, so 10 to 20 agents stay readable. Returns how many rows it used.
+export const WRAP = 84;
+export function placeRows(items, lo = WORLD.MIN, hi = WORLD.MAX) {
+  const cap = Math.max(1, Math.floor((hi - lo) / SLOT) + 1);
+  const ordered = [...items].sort((a, b) => a.want - b.want || String(a.order).localeCompare(String(b.order)));
+  if (ordered.length <= cap) {
+    clamp(spread(ordered), lo, hi);
+    for (const a of ordered) a.row = 0;
+    return 1;
+  }
+  // More than one row: fixed columns across the span, and each box goes to the column nearest the box it hangs from
+  // that is least full, so a family's work stacks under it (and spills to the next column) instead of scattering.
+  const step = cap > 1 ? (hi - lo) / (cap - 1) : 0;
+  const cols = Array.from({ length: cap }, (_, i) => ({ x: lo + i * step, h: 0 }));
+  for (const a of ordered) {
+    let best = cols[0];
+    let cost = Infinity;
+    for (const c of cols) {
+      const k = c.h * SLOT * 1.2 + Math.abs(c.x - (a.anchor ?? a.want));
+      if (k < cost) { cost = k; best = c; }
+    }
+    a.x = best.x;
+    a.row = best.h;
+    best.h += 1;
+  }
+  return Math.max(...cols.map((c) => c.h));
+}
+
 // Keep a row inside the families' span when it fits there, so work never drifts off the edge.
 export function clamp(items, lo = WORLD.MIN, hi = WORLD.MAX) {
   if (!items.length) return items;
@@ -303,6 +334,7 @@ export function treeLayout(tree, { compact = false } = {}) {
   const levels = [];
   for (const w of tree.work || []) (levels[depth(w)] ||= []).push(w);
   const lane0 = Math.max(LANE, famBottom + 136);
+  let y = lane0;
   levels.forEach((list, level) => {
     const groups = new Map();
     // Within a family (or parent), oldest first, so a new box joins at the end and the rest keep their order.
@@ -314,12 +346,13 @@ export function treeLayout(tree, { compact = false } = {}) {
     const lane = [];
     for (const [key, ws] of groups) {
       const at = pos[key]?.x ?? mid;
-      ws.forEach((w, i) => lane.push({ id: w.id, want: at + (i - (ws.length - 1) / 2) * SLOT, order: `${key}:${String(i).padStart(4, '0')}` }));
+      ws.forEach((w, i) => lane.push({ id: w.id, anchor: at, want: at + (i - (ws.length - 1) / 2) * SLOT, order: `${key}:${String(i).padStart(4, '0')}` }));
     }
-    clamp(spread(lane), lo, hi);
-    for (const p of lane) put(p.id, 'agent', p.x, lane0 + level * STEP);
+    const rows = placeRows(lane, lo, hi);
+    for (const p of lane) put(p.id, 'agent', p.x, y + p.row * WRAP);
+    y += (rows - 1) * WRAP + STEP;
   });
-  const workBottom = levels.length ? lane0 + (levels.length - 1) * STEP : lane0 - STEP;
+  const workBottom = y - STEP;
 
   // Products under their maker, or under the maker's family when it has folded away.
   const prodY = workBottom + 152;
@@ -327,8 +360,8 @@ export function treeLayout(tree, { compact = false } = {}) {
     const anchor = p.makerShown ? pos[p.maker] : p.family ? pos[`fam:${p.family}`] : null;
     return { id: p.id, want: anchor ? anchor.x : mid, order: String(i).padStart(4, '0') };
   });
-  clamp(spread(plist), lo, hi);
-  for (const p of plist) put(p.id, 'prod', p.x, prodY);
+  placeRows(plist, lo, hi);
+  for (const p of plist) put(p.id, 'prod', p.x, prodY + p.row * WRAP);
 
   // Lines.
   const edges = [];
@@ -375,4 +408,39 @@ function pathBetween(a, b, pos, kinds, fam, row2, rail) {
   const y0 = famRow != null && famRow % 2 === 0 && pb.y > row2 ? row2 + 30 : y1;
   const m = (y0 + y2) / 2;
   return `M ${f(pa.x)} ${f(y1)} V ${f(y0)} C ${f(pa.x)} ${f(m)}, ${f(pb.x)} ${f(m)}, ${f(pb.x)} ${f(y2)}`;
+}
+
+// ---- lights --------------------------------------------------------------------------------------------------------
+
+// How long a light runs after a one-off event (a message reaching Orqestra, work handed to a model, a delegation).
+export const LIGHT_MS = 3200;
+
+// The lights that run now, each along a line the layout drew, only for real events: the person's message reaching
+// Orqestra, work handed to a model (Orqestra → family → box) or to a sub-agent, a product being written by its maker,
+// and a review of a product (gold). [{ id, d, tone: 'v' | 'g' }]
+export function treeLights(tree, layout, now = Date.now()) {
+  const out = [];
+  const edge = (from, to) => layout.edges.find((e) => e.from === from && e.to === to);
+  const light = (from, to, tone) => { const e = edge(from, to); if (e && !out.some((l) => l.id === e.id)) out.push({ id: e.id, d: e.d, tone }); };
+  const fresh = (t) => Number.isFinite(t) && t > 0 && now - t >= 0 && now - t < LIGHT_MS;
+  if (fresh(tree.orq.askedAt)) {
+    const you = tree.people.find((p) => p.you);
+    if (you) light(you.id, 'orq', 'g');
+  }
+  for (const w of tree.work || []) {
+    if (w.state === 'past' || !fresh(w.since)) continue;
+    if (w.parent) light(w.parent, w.id, 'v');
+    else { light('orq', `fam:${w.family}`, 'v'); light(`fam:${w.family}`, w.id, w.state === 'review' ? 'g' : 'v'); }
+  }
+  for (const p of tree.products || []) {
+    if (p.building && p.makerShown && tree.work.some((w) => w.id === p.maker && w.state === 'work')) light(p.maker, p.id, 'g');
+    for (const r of p.reviewedBy) if (tree.work.some((w) => w.id === r && w.state === 'review')) light(r, p.id, 'g');
+  }
+  return out;
+}
+
+// Whether any light depends on the clock now (so the view only ticks while one runs).
+export function lightsPending(tree, now = Date.now()) {
+  const soon = (t) => Number.isFinite(t) && t > 0 && now - t < LIGHT_MS;
+  return soon(tree.orq.askedAt) || (tree.work || []).some((w) => w.state !== 'past' && soon(w.since));
 }

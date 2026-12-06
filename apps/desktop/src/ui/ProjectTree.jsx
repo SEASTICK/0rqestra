@@ -1,15 +1,17 @@
 // The Row view: the project's living tree (docs/project-view-plan.md). People on top, Orqestra under them, the twelve
 // AI families on a rail, and below them one box per model or agent that really works now, with the products they
 // make. project-tree.mjs builds and places it all from real records; this file only draws it.
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AILogo } from './AddAI.jsx';
 import { Pic } from './Avatars.jsx';
 import { useNow } from './Activity.jsx';
 import { elapsed } from './live-chat.mjs';
 import { useLiveWork } from './LiveWork.jsx';
-import { FAMILIES, projectTree, treeLayout, WORLD } from './project-tree.mjs';
+import { FAMILIES, lightsPending, projectTree, treeLayout, treeLights, WORLD } from './project-tree.mjs';
 
 const LEAVE_MS = 650;
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 2.2;
 const VENDOR = Object.fromEntries(FAMILIES.map((f) => [f.id, f.vendor]));
 
 // The Add AI catalogue, read once (the same list as AI & Billing): which families could be connected there.
@@ -108,33 +110,79 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
   // Compact families when the panel is narrow; decided by the panel's width only, never by the work shown.
   const [compact, setCompact] = useState(false);
   const layout = useMemo(() => treeLayout(tree, { compact }), [tree, compact]);
-  const now = useNow(tree.counts.working > 0);
+  // The clock ticks only while something works or a light runs.
+  const now = useNow(tree.counts.working > 0 || lightsPending(tree));
+  const lights = useMemo(() => treeLights(tree, layout, now), [tree, layout, now]);
 
-  // The camera: the tree is fitted to the panel when it opens and when the panel changes size.
+  // The camera: fitted to the panel when it opens and when the panel changes size (until the person zooms or pans
+  // themselves); zoom with the wheel or the buttons, pan by dragging the background, Fit to see everything again.
+  // The camera never moves by itself when work changes, so the tree does not jump.
   const stage = useRef(null);
   const [camera, setCamera] = useState({ x: 0, y: 0, z: 1 });
-  const bounds = useRef(layout.bounds);
+  const moved = useRef(false);
   const treeRef = useRef(tree);
   treeRef.current = tree;
-  bounds.current = layout.bounds;
+  const fit = useCallback((force = false) => {
+    const el = stage.current;
+    if (!el) return;
+    const w = el.clientWidth, h = el.clientHeight;
+    if (!w || !h) return;
+    const small = w < 1100;
+    setCompact(small);
+    if (moved.current && !force) return;
+    moved.current = false;
+    const b = treeLayout(treeRef.current, { compact: small }).bounds;
+    const z = Math.max(MIN_ZOOM, Math.min((w - 16) / b.w, (h - 56) / b.h, 1.15));
+    setCamera({ z, x: w / 2 - (b.x + b.w / 2) * z, y: 12 - b.y * z });
+  }, []);
   useLayoutEffect(() => {
     const el = stage.current;
-    if (!el) return undefined;
-    const fit = () => {
-      const w = el.clientWidth, h = el.clientHeight;
-      if (!w || !h) return;
-      const small = w < 1100;
-      setCompact(small);
-      const b = small ? treeLayout(treeRef.current, { compact: true }).bounds : bounds.current;
-      const z = Math.max(0.3, Math.min(w / b.w, h / b.h, 1.15));
-      setCamera({ z, x: w / 2 - (b.x + b.w / 2) * z, y: 12 - b.y * z });
-    };
     fit();
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const ro = new ResizeObserver(fit);
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => fit());
     ro.observe(el);
     return () => ro.disconnect();
+  }, [fit]);
+  const zoomAt = useCallback((factor, cx, cy) => {
+    moved.current = true;
+    setCamera((c) => {
+      const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, c.z * factor));
+      return { z, x: cx - (cx - c.x) * (z / c.z), y: cy - (cy - c.y) * (z / c.z) };
+    });
   }, []);
+  // The wheel zooms around the pointer (a listener that can prevent the page from scrolling).
+  useEffect(() => {
+    const el = stage.current;
+    if (!el) return undefined;
+    const wheel = (e) => {
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      zoomAt(Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) / 300), e.clientX - r.left, e.clientY - r.top);
+    };
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => el.removeEventListener('wheel', wheel);
+  }, [zoomAt]);
+  const drag = useRef(null);
+  const down = (e) => {
+    if (e.button !== 0 || e.target.closest('button, .pt-details')) return;
+    drag.current = { x: e.clientX, y: e.clientY, cx: camera.x, cy: camera.y, moved: false };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const move = (e) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (!d.moved && Math.hypot(dx, dy) < 3) return;
+    d.moved = true;
+    moved.current = true;
+    setCamera((c) => ({ ...c, x: d.cx + dx, y: d.cy + dy }));
+  };
+  const up = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (d && !d.moved) setPicked(null);
+  };
+  const zoomButton = (factor) => { const el = stage.current; if (el) zoomAt(factor, el.clientWidth / 2, el.clientHeight / 2); };
 
   // Every box, in drawing order.
   const items = useMemo(() => [
@@ -205,13 +253,20 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
   };
 
   return (
-    <div className={`project-tree ${compact ? 'is-compact' : ''}`} ref={stage} onClick={() => setPicked(null)}>
+    <div className={`project-tree ${compact ? 'is-compact' : ''} ${drag.current?.moved ? 'is-dragging' : ''}`} ref={stage} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; }}>
       <div className="pt-world" style={{ width: WORLD.width, transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.z})` }}>
         <svg className="pt-edges" width={WORLD.width} height="2000" aria-hidden="true">
           {layout.edges.map((e) => <path key={e.id} className={`pt-edge ${e.kind}`} d={e.d} style={{ d: `path('${e.d}')` }} pathLength="100"/>)}
+          {lights.map((l) => <path key={`light:${l.id}`} className={`pt-light ${l.tone}`} d={l.d} pathLength="100"/>)}
         </svg>
         {items.map((i) => box(i))}
         {leaving.map((i) => box(i, true))}
+      </div>
+      <div className="pt-zoom" role="group" aria-label="Zoom" onPointerDown={(e) => e.stopPropagation()}>
+        <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => zoomButton(1 / 1.2)}>−</button>
+        <span aria-live="off">{Math.round(camera.z * 100)}%</span>
+        <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => zoomButton(1.2)}>+</button>
+        <button type="button" className="pt-fit" title="Fit the whole tree in the panel" onClick={() => fit(true)}>Fit</button>
       </div>
       {chosen && (
         <div className="pt-details" role="dialog" aria-label={`${chosen.data.name || 'Orqestra'}: details`} onClick={(e) => e.stopPropagation()}>
