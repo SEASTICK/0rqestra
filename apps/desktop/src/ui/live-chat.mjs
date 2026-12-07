@@ -570,7 +570,7 @@ export function planningUsage(message) {
 }
 
 export function newTeamRun(id, plan, now = Date.now(), direct = null, planning = null, chain = null) {
-  return { id, status: 'running', planning, ...(chain ? { chain: { id: String(chain.id), replans: chain.replans | 0, spentCalls: chain.spentCalls | 0 } } : {}), startedAt: now, log: [], ...(direct ? { direct } : {}), goal: plan.goal, products: plan.products || [], tasks: plan.tasks.map((t) => ({ id: t.id, title: t.title, role: t.role, deliverables: t.deliverables, ...(Array.isArray(t.dependsOn) && t.dependsOn.length ? { dependsOn: t.dependsOn } : {}), ...(t.product ? { product: t.product } : {}), status: 'waiting', agentId: null, attempt: 0, note: null, review: null, files: [] })), summary: null, files: [], calls: 0, usage: null };
+  return { id, status: 'running', planning, ...(chain ? { chain: { id: String(chain.id), replans: chain.replans | 0, spentCalls: chain.spentCalls | 0, spentMicros: micros(chain.spentMicros) } } : {}), startedAt: now, log: [], ...(direct ? { direct } : {}), goal: plan.goal, products: plan.products || [], tasks: plan.tasks.map((t) => ({ id: t.id, title: t.title, role: t.role, deliverables: t.deliverables, ...(Array.isArray(t.dependsOn) && t.dependsOn.length ? { dependsOn: t.dependsOn } : {}), ...(t.product ? { product: t.product } : {}), status: 'waiting', agentId: null, attempt: 0, note: null, review: null, files: [] })), summary: null, files: [], calls: 0, usage: null };
 }
 
 const TEST_STATES = new Set(['passed', 'failed', 'not_run']);
@@ -840,10 +840,25 @@ export function replanMessage(run, earlier = []) {
 // run then ends honestly with what was finished. Plain code; the Manager is only asked for the new plan.
 export const MAX_AUTO_REPLANS = 2;
 export const CHAIN_CALLS = 25;
+// The chain's cost budget (micro-dollars, what Orqestra AI charges): the first plan, every run with its reviews and tests,
+// and every re-plan count against it (Philip, 7 December 2026: "the whole chain uses the same cost budget"). The runner
+// stops at it (main/team/runner.ts budget); recovery never plans another round past it. Subscriptions report no cost.
+export const CHAIN_MICROS = 2_000_000;
+const micros = (v) => (Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
+// What a run's requests cost (its usage ledger).
+export function runCostMicros(run) {
+  return (run?.usageEntries || []).reduce((n, e) => n + micros(e?.costMicros), 0);
+}
+// The chain a plan starts in: the one its request carried (a re-plan), or a new one; the plan's own cost (the Planner or
+// Lead that wrote it) is added, so planning is paid from the same budget.
+export function startChain(chain, runId, planMessage) {
+  const plan = micros(planningUsage(planMessage)?.usage?.chargedMicros);
+  return { id: typeof chain?.id === 'string' && chain.id ? chain.id : String(runId), replans: chain?.replans | 0, spentCalls: chain?.spentCalls | 0, spentMicros: micros(chain?.spentMicros) + plan };
+}
 const PERSON_KINDS = new Set(['signed_out', 'usage_limit', 'limit', 'model_unavailable', 'unknown', 'user_input']);
 export function chainOf(run) {
   const c = run?.chain;
-  return { id: typeof c?.id === 'string' && c.id ? c.id : run?.id || null, replans: Number.isInteger(c?.replans) && c.replans > 0 ? c.replans : 0, spentCalls: Number.isInteger(c?.spentCalls) && c.spentCalls > 0 ? c.spentCalls : 0 };
+  return { id: typeof c?.id === 'string' && c.id ? c.id : run?.id || null, replans: Number.isInteger(c?.replans) && c.replans > 0 ? c.replans : 0, spentCalls: Number.isInteger(c?.spentCalls) && c.spentCalls > 0 ? c.spentCalls : 0, spentMicros: micros(c?.spentMicros) };
 }
 export function autoRecovery(run) {
   if (!run || run.status === 'running') return { replan: false, why: 'running' };
@@ -856,7 +871,9 @@ export function autoRecovery(run) {
   if (chain.replans >= MAX_AUTO_REPLANS) return { replan: false, why: 'replans' };
   const spentCalls = chain.spentCalls + (Number.isInteger(run.calls) && run.calls > 0 ? run.calls : 0);
   if (spentCalls >= CHAIN_CALLS) return { replan: false, why: 'budget' };
-  return { replan: true, requirements, chain: { id: chain.id, replans: chain.replans + 1, spentCalls } };
+  const spentMicros = chain.spentMicros + runCostMicros(run);
+  if (spentMicros >= CHAIN_MICROS) return { replan: false, why: 'budget' };
+  return { replan: true, requirements, chain: { id: chain.id, replans: chain.replans + 1, spentCalls, spentMicros } };
 }
 // The chain a plan continues: the one its user message carried (an automatic re-plan), or none (a new chain).
 export function chainFor(messages, assistantId) {

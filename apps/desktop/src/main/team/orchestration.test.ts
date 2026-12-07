@@ -33,6 +33,8 @@ const deliver = (p: string) => `Done.\n<orqestra-file path="${fileOf(p)}">\n${/\
 // A tool whose answer is scripted per request; it records who was asked for what, and when.
 class Tool implements ProviderAdapter {
   calls: { prompt: string; who: string; review: boolean; at: number }[] = [];
+  // What Orqestra AI would charge per request (micro-dollars); 0: a subscription, which reports no cost.
+  charge = 0;
   constructor(readonly id: ProviderId, public script: (prompt: string, n: number) => Answer = (p) => (isReview(p) ? APPROVE : deliver(p)), public delay = 5) {}
   async status(): Promise<ProviderStatus> { return { provider: this.id, name: this.id, installed: true, version: "1", signedIn: true, plan: "pro", subscription: true, models: [], limits: [], problem: null } as ProviderStatus; }
   chat(request: ChatRequest) {
@@ -40,7 +42,7 @@ class Tool implements ProviderAdapter {
     const queue = new EventQueue<ChatEvent>();
     const answer = this.script(request.text, this.calls.length);
     setTimeout(() => {
-      if (typeof answer === "string") queue.push({ type: "completed", text: answer, usage: { inputTokens: 100, outputTokens: 20 } as never, limits: [] });
+      if (typeof answer === "string") queue.push({ type: "completed", text: answer, usage: { inputTokens: 100, outputTokens: 20, ...(this.charge ? { chargedMicros: this.charge } : {}) } as never, limits: [] });
       else if ("limit" in answer) queue.push({ type: "failed", reason: "usage_limit", message: "You've hit your usage limit.", text: "" });
       else queue.push({ type: "failed", reason: answer.fail, message: "It failed.", text: "" });
       queue.end();
@@ -574,5 +576,33 @@ describe("a delivery in parts", () => {
     expect(codex.work()[0]!.prompt).toMatch(/Long files: never cut a file short/);
     expect(h.last("t1").status).toBe("done");
     expect(h.last("t1").attempt).toBe(1);
+  });
+});
+
+// Philip, 7 December 2026: the whole chain uses one cost budget, including re-plans and reviews.
+describe("the chain's cost budget", () => {
+  it("stops before a request once earlier rounds, the work and its reviews have spent the budget", async () => {
+    const plan = parsePlan({ goal: "G", tasks: [
+      { id: "t1", title: "API", role: "Developer", goal: "Build it.", dependsOn: [], deliverables: ["a.js"] },
+      { id: "t2", title: "Page", role: "Developer", goal: "Build it.", dependsOn: ["t1"], deliverables: ["b.js"] },
+    ] }, ROLES);
+    const claude = new Tool("claude"), codex = new Tool("codex");
+    claude.charge = 200_000; codex.charge = 200_000;
+    // 0.70 spent by earlier rounds and re-plans; the work (0.20) and its review (0.20) reach the 1.00 budget.
+    const h = harness(plan, [MANAGER, dev, rev], { claude, codex }, { budget: { maxMicros: 1_000_000, spentMicros: 700_000 } });
+    await h.run.start();
+    expect(h.last("t1").status).toBe("done");
+    expect(codex.work()).toHaveLength(1);
+    expect(h.last("t2").status).toBe("failed");
+    expect(h.last("t2").reason?.kind).toBe("limit");
+    expect(h.last("t2").note).toMatch(/cost budget of \$1\.00 for this piece of work is used up \(\$1\.10 spent/);
+    expect(h.finished().status).toBe("failed");
+  });
+
+  it("does not limit subscriptions, which report no cost", async () => {
+    const plan = parsePlan({ goal: "G", tasks: [{ id: "t1", title: "API", role: "Developer", goal: "Build it.", dependsOn: [], deliverables: ["a.js"] }] }, ROLES);
+    const h = harness(plan, [MANAGER, dev, rev], { claude: new Tool("claude"), codex: new Tool("codex") }, { budget: { maxMicros: 1, spentMicros: 0 } });
+    await h.run.start();
+    expect(h.last("t1").status).toBe("done");
   });
 });
