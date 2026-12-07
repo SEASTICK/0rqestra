@@ -27,7 +27,7 @@ export const MAX_BYTES = 5 * 1024 * 1024;
 
 export interface RepoLink { owner: string; name: string; path: string }
 
-export type GitRun = (args: string[], options?: { cwd?: string; timeoutMs?: number }) => Promise<{ code: number | null; stdout: string; stderr: string; error: string | null }>;
+export type GitRun = (args: string[], options?: { cwd?: string; timeoutMs?: number }) => Promise<{ code: number | null; stdout: string; stderr: string; error: string | null; truncated?: boolean }>;
 
 export interface BrokerLogEntry {
   at: number;
@@ -91,6 +91,18 @@ export function secretsInDiff(diff: string): { file: string; kind: string }[] {
   return hits;
 }
 
+// Every secret in a file's whole content, read as bytes: UTF-8/Latin-1 text and binary files alike, and UTF-16 text
+// (a key saved by a Windows editor). Compressed files cannot be read this way, so refusedPath turns them away.
+export function secretsInContent(file: string, data: Buffer): { file: string; kind: string }[] {
+  const views = [data.toString("latin1")];
+  if (data.length > 1 && data.subarray(0, 4096).filter((b) => b === 0).length > 8) views.push(data.toString("utf16le"), data.subarray(1).toString("utf16le"));
+  const hits: { file: string; kind: string }[] = [];
+  for (const [kind, re] of SECRET_PATTERNS) if (views.some((v) => re.test(v))) hits.push({ file, kind });
+  return hits;
+}
+
+const ARCHIVE = /\.(zip|gz|tgz|bz2|xz|zst|7z|rar|tar|jar|war|apk|whl|nupkg|docx|xlsx|pptx|odt)$/i;
+
 // A file an agent may never commit: credentials by name (.env, keys), workflows (they run with the repository's
 // secrets), and anything outside a plain relative path.
 export function refusedPath(rel: string): string | null {
@@ -99,6 +111,7 @@ export function refusedPath(rel: string): string | null {
   if (/^\.git(\/|$)/.test(p) || p.split("/").includes(".git")) return `${rel} is inside .git.`;
   if (/^\.github\/workflows\//i.test(p)) return `${rel} is a GitHub workflow; workflows run with the repository's secrets, so only a person changes them.`;
   if (builtinExclusion(p) === "secret") return `${rel} looks like a credentials file, so it is never committed.`;
+  if (ARCHIVE.test(p)) return `${rel} is a compressed file; its contents cannot be checked for secrets, so it is not committed.`;
   return null;
 }
 
@@ -113,13 +126,14 @@ export function realGitRun(env: () => NodeJS.ProcessEnv = () => ghEnv()): GitRun
     let stdout = "";
     let stderr = "";
     let error: string | null = null;
+    let truncated = false;
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (d: string) => { if (stdout.length < 8_000_000) stdout += d; });
+    child.stdout.on("data", (d: string) => { if (stdout.length < 8_000_000) stdout += d; else truncated = true; });
     child.stderr.on("data", (d: string) => (stderr = (stderr + d).slice(-4000)));
     const timer = setTimeout(() => { error = "timed out"; child.kill("SIGKILL"); }, options.timeoutMs ?? 120_000);
     child.on("error", (e) => (error = e.message));
-    child.on("close", (code) => { clearTimeout(timer); resolve({ code, stdout, stderr, error }); });
+    child.on("close", (code) => { clearTimeout(timer); resolve({ code, stdout, stderr, error, truncated }); });
   });
 }
 
@@ -178,9 +192,38 @@ export interface BrokerOptions {
   // Where the work trees live (the app's folder, never the person's checkout).
   worktrees: string;
   log?: (entry: BrokerLogEntry) => void;
+  // "owner/name" for a remote URL. Tests map their local bare repository; the app uses repoOfRemote.
+  remoteRepo?: (url: string) => string | null;
+  // The git transports a push may use (protocol.allow). The app: https and ssh. Tests add file.
+  transports?: string[];
 }
 
 interface RunState { projectId: string; link: RepoLink; branch: string; tree: string; approved: boolean; pushed: boolean; pr: string | null }
+
+// No hooks run for the broker's commits and pushes: an agent could have written one into the repository.
+const EMPTY_HOOKS = process.platform === "win32" ? "NUL" : "/dev/null";
+
+const secretRefusal = (hits: { file: string; kind: string }[]) => `Not committed: ${hits.map((h) => `${h.file} contains what looks like ${h.kind}`).join("; ")}. Remove it and keep secrets out of the repository.`;
+
+// A link (or a file) anywhere between the work tree and the destination, or the destination itself being a link:
+// writing there could land outside the repository. Checked before the folders are made and again right before the copy.
+export function linkInTheWay(tree: string, rel: string): string | null {
+  const parts = rel.replace(/\\/g, "/").split("/");
+  let at = tree;
+  let existing = tree;
+  for (let i = 0; i < parts.length; i++) {
+    at = path.join(at, parts[i]!);
+    let st: fs.Stats;
+    try { st = fs.lstatSync(at); } catch { break; }
+    existing = at;
+    if (st.isSymbolicLink()) return `${parts.slice(0, i + 1).join("/")} is a link in the repository; nothing is written through it.`;
+    if (i < parts.length - 1 && !st.isDirectory()) return `${parts.slice(0, i + 1).join("/")} is a file, not a folder.`;
+    if (i === parts.length - 1 && !st.isFile()) return `${rel} is not a plain file in the repository.`;
+  }
+  const real = fs.realpathSync(existing);
+  if (real !== tree && !real.startsWith(tree + path.sep)) return `${rel} would land outside the repository.`;
+  return null;
+}
 
 export class GithubBroker {
   private runs = new Map<string, RunState>();
@@ -192,14 +235,21 @@ export class GithubBroker {
     return result;
   }
 
-  // The linked repository, checked against the checkout's origin (never another repository).
-  private async checkLink(link: RepoLink): Promise<string | null> {
+  // The linked repository, checked against where origin fetches from AND every address it pushes to, as git resolves
+  // them (pushurl, url.*.insteadOf and pushInsteadOf included). Run again right before each push.
+  private async checkLink(link: RepoLink, cwd = link.path): Promise<string | null> {
     if (!OWNER.test(link.owner) || !NAME.test(link.name)) return "The linked repository's name is not valid.";
     if (!path.isAbsolute(link.path) || !fs.existsSync(link.path)) return "The linked repository is not cloned on this computer.";
     if (fs.lstatSync(link.path).isSymbolicLink()) return "The linked folder is a link; the broker does not follow it.";
-    const origin = await this.o.git(["remote", "get-url", "origin"], { cwd: link.path, timeoutMs: 15_000 });
-    const repo = origin.code === 0 ? repoOfRemote(origin.stdout) : null;
-    if (repo !== `${link.owner}/${link.name}`.toLowerCase()) return `The folder's origin is not ${link.owner}/${link.name}, so nothing is written there.`;
+    const want = `${link.owner}/${link.name}`.toLowerCase();
+    const of = this.o.remoteRepo ?? repoOfRemote;
+    const fetch = await this.o.git(["remote", "get-url", "--all", "origin"], { cwd, timeoutMs: 15_000 });
+    const push = await this.o.git(["remote", "get-url", "--push", "--all", "origin"], { cwd, timeoutMs: 15_000 });
+    const urls = (r: { code: number | null; stdout: string }) => (r.code === 0 ? r.stdout.split("\n").map((u) => u.trim()).filter(Boolean) : []);
+    const fetchUrls = urls(fetch);
+    const pushUrls = urls(push);
+    if (!fetchUrls.length || fetchUrls.some((u) => of(u) !== want)) return `The folder's origin is not ${link.owner}/${link.name}, so nothing is written there.`;
+    if (!pushUrls.length || pushUrls.some((u) => of(u) !== want)) return `The folder pushes somewhere other than ${link.owner}/${link.name}, so nothing is pushed.`;
     return null;
   }
 
@@ -240,24 +290,47 @@ export class GithubBroker {
       bytes += fs.statSync(src).size;
     }
     if (bytes > MAX_BYTES) return this.note(ctx, "commit", { ok: false, refused: `The files are ${(bytes / 1024 / 1024).toFixed(1)} MB, more than the 5 MB a commit may hold.` });
+    // The secret scan reads the files themselves (every byte, binary included), before anything reaches the tree.
+    const found: { file: string; kind: string }[] = [];
     for (const rel of files) {
-      const dest = path.join(s.tree, rel);
+      let data: Buffer;
+      try { data = fs.readFileSync(path.join(from, rel)); } catch { return this.note(ctx, "commit", { ok: false, refused: `${rel} could not be read for the secret check, so nothing was committed.` }); }
+      found.push(...secretsInContent(rel, data));
+    }
+    if (found.length) return this.note(ctx, "commit", { ok: false, refused: secretRefusal(found) });
+    const tree = fs.realpathSync(s.tree);
+    for (const rel of files) {
+      const why = linkInTheWay(tree, rel);
+      if (why) return this.note(ctx, "commit", { ok: false, refused: why });
+    }
+    for (const rel of files) {
+      const dest = path.join(tree, rel);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
-      if (fs.existsSync(dest) && fs.lstatSync(dest).isSymbolicLink()) return this.note(ctx, "commit", { ok: false, refused: `${rel} is a link in the repository; it is not overwritten.` });
+      const why = linkInTheWay(tree, rel);
+      if (why) return this.note(ctx, "commit", { ok: false, refused: why });
       fs.copyFileSync(path.join(from, rel), dest);
     }
+    const unstage = () => this.o.git(["reset", "-q", "--", ...files], { cwd: s.tree });
     const add = await this.o.git(["add", "--", ...files], { cwd: s.tree });
     if (add.code !== 0) return this.note(ctx, "commit", { ok: false, refused: `git could not stage the files: ${(add.stderr || add.error || "").trim().slice(0, 300)}` });
-    const diff = await this.o.git(["diff", "--cached", "-U0", "--no-color", "--", ...files], { cwd: s.tree });
+    // Second scan: what git staged, as text (--text includes binary files). A failed or cut-off scan stops the commit.
+    const diff = await this.o.git(["diff", "--cached", "--text", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--", ...files], { cwd: s.tree, timeoutMs: 120_000 });
+    if (diff.code !== 0 || diff.error || diff.truncated) {
+      await unstage();
+      return this.note(ctx, "commit", { ok: false, refused: "The secret check could not read everything that would be committed, so nothing was committed." });
+    }
     const secrets = secretsInDiff(diff.stdout);
     if (secrets.length) {
-      await this.o.git(["restore", "--staged", "--", ...files], { cwd: s.tree });
-      return this.note(ctx, "commit", { ok: false, refused: `Not committed: ${secrets.map((h) => `${h.file} contains what looks like ${h.kind}`).join("; ")}. Remove it and keep secrets out of the repository.` });
+      await unstage();
+      return this.note(ctx, "commit", { ok: false, refused: secretRefusal(secrets) });
     }
-    const staged = await this.o.git(["diff", "--cached", "--name-only"], { cwd: s.tree });
-    if (staged.code === 0 && !staged.stdout.trim()) return this.note(ctx, "commit", { ok: true, detail: "Nothing changed; no commit was needed.", branch: s.branch });
+    const staged = await this.o.git(["diff", "--cached", "--name-only", "-z"], { cwd: s.tree });
+    if (staged.code !== 0) { await unstage(); return this.note(ctx, "commit", { ok: false, refused: "git could not list what is staged, so nothing was committed." }); }
+    const stagedFiles = staged.stdout.split("\0").filter(Boolean);
+    if (stagedFiles.some((f) => !files.includes(f))) { await unstage(); return this.note(ctx, "commit", { ok: false, refused: "Something other than the run's files was staged, so nothing was committed." }); }
+    if (!stagedFiles.length) return this.note(ctx, "commit", { ok: true, detail: "Nothing changed; no commit was needed.", branch: s.branch });
     const msg = message.replace(/[\0\r]/g, "").trim().slice(0, 2000) || "Work by the Orqestra team";
-    const c = await this.o.git(["commit", "-q", "-m", msg, "--", ...files], { cwd: s.tree });
+    const c = await this.o.git(["-c", "core.hooksPath=" + EMPTY_HOOKS, "commit", "-q", "--no-verify", "-m", msg, "--", ...files], { cwd: s.tree });
     if (c.code !== 0) return this.note(ctx, "commit", { ok: false, refused: `git did not commit: ${(c.stderr || c.error || "").trim().slice(0, 300)}` });
     const head = await this.o.git(["rev-parse", "HEAD"], { cwd: s.tree });
     return this.note(ctx, "commit", { ok: true, detail: `Committed ${files.length} file${files.length === 1 ? "" : "s"} on ${s.branch}`, branch: s.branch, commit: head.stdout.trim().slice(0, 40) });
@@ -285,7 +358,11 @@ export class GithubBroker {
     const gate = this.allowedToPublish(s);
     if (gate) return this.note(ctx, "push", gate);
     if (!isWorkBranch(s.branch, runId)) return this.note(ctx, "push", { ok: false, refused: "Only the run's own work branch is pushed." });
-    const r = await this.o.git(["push", "--no-verify", "-u", "origin", `refs/heads/${s.branch}:refs/heads/${s.branch}`], { cwd: s.tree, timeoutMs: 300_000 });
+    // The destination is checked again now: the folder's settings may have changed since the branch was made.
+    const problem = await this.checkLink(s.link, s.tree);
+    if (problem) return this.note(ctx, "push", { ok: false, refused: problem });
+    const allow = (this.o.transports ?? ["https", "ssh"]).flatMap((t) => ["-c", `protocol.${t}.allow=always`]);
+    const r = await this.o.git(["-c", "protocol.allow=never", ...allow, "-c", "core.hooksPath=" + EMPTY_HOOKS, "push", "--no-verify", "--porcelain", "origin", `refs/heads/${s.branch}:refs/heads/${s.branch}`], { cwd: s.tree, timeoutMs: 300_000 });
     if (r.code !== 0) return this.note(ctx, "push", { ok: false, refused: `GitHub did not take the push: ${(r.stderr || r.error || "").trim().slice(0, 300)}` });
     s.pushed = true;
     return this.note(ctx, "push", { ok: true, detail: `Pushed ${s.branch}`, branch: s.branch });

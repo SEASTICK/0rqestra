@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AutonomyStore, GithubBroker, realGitRun } from "./broker.js";
+import { AutonomyStore, GithubBroker, realGitRun, repoOfRemote } from "./broker.js";
 import { ghEnv, realGhRun } from "./github.js";
 import { GithubPublisher, type GithubEvent } from "./publish.js";
 
@@ -38,7 +38,7 @@ const publisher = (level: 0 | 1 | 2, linked = true) => {
   const autonomy = new AutonomyStore(null);
   if (level !== 1) autonomy.set("p1", level, "acme/padel", true);
   const gh = realGhRun(() => ({ path: process.execPath, viaCmd: false }), () => ({ ...ghEnv(process.env), FAKE_GH: "signed-in" }));
-  const broker = new GithubBroker({ git: realGitRun(() => ({ ...ghEnv(process.env), ...who })), gh: (args, o) => gh([fake, ...args], o), autonomy, worktrees: path.join(dir, "trees") });
+  const broker = new GithubBroker({ git: realGitRun(() => ({ ...ghEnv(process.env), ...who })), gh: (args, o) => gh([fake, ...args], o), autonomy, worktrees: path.join(dir, "trees"), remoteRepo: (u) => (u.trim() === bare ? "acme/padel" : repoOfRemote(u)), transports: ["https", "ssh", "file"] });
   return new GithubPublisher(broker, () => (linked ? { owner: "acme", name: "padel", path: checkout } : null), () => run);
 };
 const done = { status: "done" as const, files: [{ path: "main.py" }] };

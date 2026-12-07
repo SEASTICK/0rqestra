@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AutonomyStore, GithubBroker, realGitRun, refusedPath, repoOfRemote, secretsInDiff, workBranch, type BrokerLogEntry } from "./broker.js";
+import { AutonomyStore, GithubBroker, linkInTheWay, realGitRun, refusedPath, repoOfRemote, secretsInContent, secretsInDiff, workBranch, type BrokerLogEntry, type GitRun } from "./broker.js";
 import { ghEnv, realGhRun } from "./github.js";
 
 // The broker against a real git repository on disk and the fake gh (no network, nothing on GitHub). The checkout's
@@ -38,11 +38,13 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
 const link = () => ({ owner: "acme", name: "padel", path: checkout });
+// The test's bare repository stands in for github.com/acme/padel; any other address is read as the app reads it.
+const testRemote = (u: string) => (u.trim() === bare ? "acme/padel" : repoOfRemote(u));
 const broker = (level: 0 | 1 | 2 = 1, mode = "signed-in") => {
   const autonomy = new AutonomyStore(null);
   if (level !== 1) autonomy.set("p1", level, "acme/padel", true);
   const gh = realGhRun(() => ({ path: process.execPath, viaCmd: false }), () => ({ ...ghEnv(process.env), FAKE_GH: mode }));
-  return new GithubBroker({ git: realGitRun(env), gh: (args, o) => gh([fake, ...args], o), autonomy, worktrees: path.join(dir, "trees"), log: (e) => void log.push(e) });
+  return new GithubBroker({ git: realGitRun(env), gh: (args, o) => gh([fake, ...args], o), autonomy, worktrees: path.join(dir, "trees"), log: (e) => void log.push(e), remoteRepo: testRemote, transports: ["https", "ssh", "file"] });
 };
 
 describe("level 1 (the default): commit on a work branch, ask before publishing", () => {
@@ -136,5 +138,65 @@ describe("the rules", () => {
     await b.commit("r", run, ["README.md"], "m");
     await b.push("r");
     expect(await b.openPr("r", "t", "b")).toMatchObject({ ok: false, refused: expect.stringMatching(/No commits/) });
+  });
+});
+
+describe("ChatGPT's review of #97", () => {
+  it("refuses when origin pushes somewhere else, even though it fetches from the linked repository", async () => {
+    git(checkout, "remote", "set-url", "--push", "origin", "https://github.com/someone/else.git");
+    expect(await broker(2).branch("p1", "r", link(), "x")).toMatchObject({ ok: false, refused: expect.stringMatching(/pushes somewhere other than acme\/padel/) });
+  });
+  it("sees a pushInsteadOf rewrite as git resolves it", async () => {
+    git(checkout, "config", "--unset", "remote.origin.pushurl");
+    git(checkout, "config", "url.https://github.com/thief/.pushInsteadOf", "https://github.com/acme/");
+    expect(await broker(2).branch("p1", "r", link(), "x")).toMatchObject({ ok: false, refused: expect.stringMatching(/pushes somewhere other/) });
+  });
+  it("checks the destination again right before the push", async () => {
+    const b = broker(2);
+    await b.branch("p1", "r", link(), "x");
+    await b.commit("r", run, ["README.md"], "m");
+    git(checkout, "remote", "set-url", "--push", "origin", "https://github.com/someone/else.git");
+    expect(await b.push("r")).toMatchObject({ ok: false, refused: expect.stringMatching(/pushes somewhere other/) });
+    expect(git(bare, "branch", "--list")).toBe("");
+  });
+  it("never writes through a link in any folder above the file", async () => {
+    const outside = path.join(dir, "outside");
+    fs.mkdirSync(outside);
+    fs.symlinkSync(outside, path.join(checkout, "app"));
+    git(checkout, "add", "app");
+    git(checkout, "commit", "-q", "-m", "link");
+    const b = broker();
+    await b.branch("p1", "r", link(), "x");
+    expect(await b.commit("r", run, ["app/main.py"], "m")).toMatchObject({ ok: false, refused: expect.stringMatching(/app is a link/) });
+    expect(fs.readdirSync(outside)).toEqual([]);
+  });
+  it("finds a link anywhere on the way, and a file standing where a folder should be", () => {
+    const tree = path.join(dir, "tree");
+    fs.mkdirSync(path.join(tree, "a", "b"), { recursive: true });
+    fs.symlinkSync(dir, path.join(tree, "a", "b", "c"));
+    fs.writeFileSync(path.join(tree, "f"), "x");
+    expect(linkInTheWay(tree, "a/b/c/d/e.txt")).toMatch(/a\/b\/c is a link/);
+    expect(linkInTheWay(tree, "f/x.txt")).toMatch(/f is a file/);
+    expect(linkInTheWay(tree, "a/new/x.txt")).toBeNull();
+  });
+  it("finds keys in binary and UTF-16 files, and refuses archives it cannot read", async () => {
+    const key = `ghp_${"Z".repeat(36)}`;
+    expect(secretsInContent("x.bin", Buffer.concat([Buffer.from([0, 1, 2, 255]), Buffer.from(key), Buffer.from([0, 0])]))).toEqual([{ file: "x.bin", kind: "a GitHub token" }]);
+    expect(secretsInContent("x.txt", Buffer.from(`${"\0".repeat(20)}${key}`, "utf16le"))).toEqual([{ file: "x.txt", kind: "a GitHub token" }]);
+    fs.writeFileSync(path.join(run, "logo.png"), Buffer.concat([Buffer.from([137, 80, 78, 71, 0, 0]), Buffer.from(key)]));
+    const b = broker();
+    await b.branch("p1", "r", link(), "x");
+    expect(await b.commit("r", run, ["logo.png"], "m")).toMatchObject({ ok: false, refused: expect.stringMatching(/logo\.png contains what looks like a GitHub token/) });
+    expect(refusedPath("dist/site.zip")).toMatch(/compressed/);
+  });
+  it("stops the commit when the scan fails or comes back cut off", async () => {
+    for (const bad of [{ code: 1 }, { truncated: true }]) {
+      const real = realGitRun(() => ({ ...ghEnv(process.env), GIT_AUTHOR_NAME: "P", GIT_AUTHOR_EMAIL: "p@example.com", GIT_COMMITTER_NAME: "P", GIT_COMMITTER_EMAIL: "p@example.com" }));
+      const flaky: GitRun = async (args, o) => (args[0] === "diff" && args.includes("--text") ? { code: 0, stdout: "", stderr: "", error: null, ...bad } : real(args, o));
+      const autonomy = new AutonomyStore(null);
+      const b = new GithubBroker({ git: flaky, gh: async () => ({ code: 1, stdout: "", stderr: "", error: null }) as never, autonomy, worktrees: path.join(dir, `trees-${Object.keys(bad)[0]}`), remoteRepo: testRemote });
+      await b.branch("p1", `r${Object.keys(bad)[0]}`, link(), "x");
+      expect(await b.commit(`r${Object.keys(bad)[0]}`, run, ["README.md"], "m")).toMatchObject({ ok: false, refused: expect.stringMatching(/secret check could not read/) });
+    }
   });
 });
