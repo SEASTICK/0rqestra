@@ -466,6 +466,10 @@ export function parsePlan(raw) {
     }));
     // A task without files is kept: the main process gives it notes/<id>.md (main/team/plan.ts).
     if (parsed.some((t) => !t.id || !t.title || !t.role || !t.goal)) return { body: source, plan: null };
+    // A re-plan sometimes keeps a dependency on a task of the earlier round (seen in the Commercial padel test: "t2 depends
+    // on t1" with only t2 in the plan). That work is finished, so the dependency is dropped instead of the start being refused.
+    const ids = new Set(parsed.map((t) => t.id));
+    for (const t of parsed) t.dependsOn = t.dependsOn.filter((d) => ids.has(d) && d !== t.id);
     const rules = Array.isArray(value?.rules) ? value.rules.filter((r) => typeof r === 'string') : [];
     const team = planTeam(value?.team);
     return { body, plan: { goal, tasks: parsed, products: planProducts(value?.products), ...(rules.length ? { rules } : {}), ...(team.length ? { team } : {}) } };

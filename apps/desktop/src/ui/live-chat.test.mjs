@@ -179,6 +179,9 @@ describe('plans and team runs', () => {
     expect(plan.tasks.map((t) => t.id)).toEqual(['t1', 't2']);
     expect(parsePlan('<orqestra-plan>{"goal":"x","tasks":[]}</orqestra-plan>').plan).toBeNull();
     expect(parsePlan('<orqestra-plan>nope</orqestra-plan>').plan).toBeNull();
+    // A dependency on a task of an earlier round is dropped (the main process would refuse the plan).
+    const replan = parsePlan('<orqestra-plan>{"goal":"g","tasks":[{"id":"t2","title":"Web","role":"Developer","goal":"Build it.","dependsOn":["t1","t2"],"deliverables":["a.html"]}]}</orqestra-plan>');
+    expect(replan.plan.tasks[0].dependsOn).toEqual([]);
     // A remember note after the plan does not hide it (it stopped auto-start in the Commercial padel test).
     const remembered = parsePlan(`${reply}\n\n<orqestra-remember>The project uses FastAPI.</orqestra-remember>`);
     expect(remembered.plan.tasks.map((t) => t.id)).toEqual(['t1', 't2']);

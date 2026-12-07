@@ -454,3 +454,24 @@ describe("decision points: enough context, asked once per unresolved blocker", (
     expect(pendingDecisions(applyTeamEvent(run, { type: "run-finished", status: "stopped", summary: "", files: [], calls: 0, usage: null }))).toHaveLength(0);
   });
 });
+
+describe("an answer cut off before its last file", () => {
+  it("keeps the files that arrived whole and asks only for the missing one", async () => {
+    // Seen in the Commercial padel test: three web files in one answer hit the model's output limit, so style.css never
+    // arrived; every retry wrote all three again and was cut off at the same place.
+    const plan = parsePlan({ goal: "G", tasks: [{ id: "t1", title: "Web page", role: "Developer", goal: "Build the page.", dependsOn: [], deliverables: ["web/index.html", "web/app.js", "web/style.css"] }] }, ROLES);
+    const file = (p: string, c: string) => `<orqestra-file path="${p}">\n${c}\n</orqestra-file>`;
+    const codex = new Tool("codex", (p, n) => (n === 1
+      ? `Done.\n${file("web/index.html", "<h1>Padel</h1>")}\n${file("web/app.js", "// app")}\n<orqestra-file path="web/style.css">\nbody{`
+      : `Here is the stylesheet.\n${file("web/style.css", "body{}")}`));
+    const claude = new Tool("claude");
+    const h = harness(plan, [MANAGER, dev, rev], { claude, codex });
+    await h.run.start();
+    expect(h.last("t1").status).toBe("done");
+    expect(codex.work()).toHaveLength(2);
+    expect(codex.work()[1]!.prompt).toMatch(/Received and kept: web\/index\.html, web\/app\.js/);
+    for (const [p, c] of [["web/index.html", "<h1>Padel</h1>"], ["web/app.js", "// app"], ["web/style.css", "body{}"]] as const) {
+      expect(fs.readFileSync(path.join(dir, "ws", p), "utf8")).toBe(c);
+    }
+  });
+});

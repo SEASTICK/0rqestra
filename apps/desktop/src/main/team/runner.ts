@@ -215,6 +215,19 @@ export function reviewerFor(worker: TeamAgent, agents: TeamAgent[], kind: Capabi
   return reviewers.find((r) => r.tool !== worker.tool) ?? reviewers[0] ?? null;
 }
 
+// The delivered files that pass the delivery check on their own (asked for, not empty, readable), stored in partial by
+// their lower-case path; returns the names now kept. Used when the answer as a whole failed, for example a file missing.
+export function keepWholeFiles(task: PlanTask, files: { path: string; content: string }[], partial: Map<string, { path: string; content: string }>): string[] {
+  const wanted = [...task.deliverables, ...(task.extra ?? [])];
+  for (const f of files) {
+    const name = wanted.find((d) => d.toLowerCase() === f.path.replace(/\\/g, "/").toLowerCase());
+    if (!name || files.filter((g) => g.path.replace(/\\/g, "/").toLowerCase() === name.toLowerCase()).length > 1) continue;
+    if (deliveryProblems({ ...task, deliverables: [name], extra: [] }, [f]).length) continue;
+    partial.set(name.toLowerCase(), { path: name, content: f.content });
+  }
+  return [...partial.values()].map((f) => f.path);
+}
+
 // Tasks no agent in the team may do (capability and permission, assignment.ts), with what is missing.
 export function unassignable(plan: Plan, agents: TeamAgent[]): { task: PlanTask; missing: string }[] {
   const team = withoutManager(agents);
@@ -1033,6 +1046,9 @@ The user answered: ${q.answer}`);
     let problems: string[] = carried?.problems ?? [];
     // The latest submitted version: a retry fixes it instead of starting over (Stage 3).
     let current: { path: string; content: string }[] = carried?.files ?? [];
+    // Files an earlier answer delivered whole and correct while others were missing (an answer cut off at the model's
+    // output limit, seen with three web files in the Commercial padel test): kept, so the retry only adds what is missing.
+    const partial = new Map<string, { path: string; content: string }>();
     // Why the last attempt did not pass, for the card if this task fails.
     let lastReason: TaskReason | null = null;
     const stuck = new Set<string>();
@@ -1211,7 +1227,8 @@ The user answered: ${q.answer}`);
         const name = task.open ? safeRelativePath(p) : allowed.find((d) => d.toLowerCase() === key);
         return name ? readFiles(workspace, [name], Number.MAX_SAFE_INTEGER)[0]?.content ?? null : null;
       });
-      const files = [...whole, ...patched.files];
+      const delivered = [...whole, ...patched.files];
+      const files = task.open ? delivered : [...delivered, ...[...partial.entries()].filter(([key]) => !delivered.some((f) => f.path.replace(/\\/g, "/").toLowerCase() === key)).map(([, f]) => f)];
       // A direct request may only change files when its agent may (phase 3 permissions).
       if (task.open && files.length && !permissionsOf(worker).includes("write")) patched.problems.push(`${worker.name} may not change project files; answer in text, or give ${worker.name} the permission to change files.`);
       // Deterministic checks first (missing or extra files, empty files, broken JSON or JavaScript):
@@ -1230,6 +1247,8 @@ The user answered: ${q.answer}`);
       if (delivery.length || invalid.length) {
         this.finishWorkerRouting(task.id, attempt, false);
         problems = [...delivery, ...invalid];
+        const kept = task.open || !delivery.length ? [] : keepWholeFiles(task, files, partial);
+        if (kept.length) problems.push(`Received and kept: ${kept.join(", ")}. Deliver only the missing files now, each whole; do not send the kept files again.`);
         this.failedChecks.set(task.id, problems.map((p) => `The app's delivery check: ${p}`));
         lastReason = { kind: "review_rejected", title: "The delivered files did not pass the app's checks.", detail: problems.join(" "), findings: problems, reviewer: "The app's checks", agentId: worker.id, agentName: worker.name };
         if (outgoing.length) current = outgoing;
