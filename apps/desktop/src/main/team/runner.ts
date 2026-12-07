@@ -8,7 +8,7 @@ import { formatIndexHits, RESOURCE_INDEX, ResourceIndex, type IndexSource } from
 import type { VirtualResources } from "../workspace/virtual-resources";
 import type { ComputerGate } from "../access/access-service";
 import { adapterOf, isConnectionId, type AdapterSet, type ChatEvent, type ProviderId, type ToolId, type Usage } from "../providers/types";
-import { ancestors, safeRelativePath, type Plan, type PlanTask } from "./plan";
+import { ancestors, CODE_FILE, DB_FILE, safeRelativePath, type Plan, type PlanTask } from "./plan";
 import { deliveryProblems, parseFiles, parseReview, reviewPrompt, workerPrompt, type AgentRef, type LoadedSkill } from "./prompts";
 import { loadSkill, skillsFor, skillStore, type SkillSummary } from "../capabilities/registry";
 import { resolveHandoff, type ResolvedHandoff, type TaskOutput } from "./handoff";
@@ -214,6 +214,52 @@ export function reviewerFor(worker: TeamAgent, agents: TeamAgent[], kind: Capabi
 export function unassignable(plan: Plan, agents: TeamAgent[]): { task: PlanTask; missing: string }[] {
   const team = withoutManager(agents);
   return plan.tasks.filter((t) => !qualified(team, needsOf(t)).length).map((task) => ({ task, missing: missingText(team, needsOf(task)) }));
+}
+// Before a run starts, a task no agent in the team qualifies for, because it needs capabilities that no single agent
+// has together (for example code and database), is split into one part per capability, in order, each part with the
+// files that belong to that capability. Each part needs only its own capability, so every limit the person set on an
+// agent still holds: nothing is relaxed, and no agent gets work its role does not allow. Permissions are never changed.
+// A task is split only when every part has a qualified agent; otherwise it stays as it is and is blocked with its
+// reason (the window then sets up the agent that is missing). Each split is returned in words for the run card.
+const TEST_FILE = /(^|\/)(tests?|__tests__)\/|(^|\/)test_[^/]*$|\.(test|spec)\.[a-z]+$/i;
+const PART_ORDER: Capability[] = ["research", "database", "code", "test", "debug", "review", "security-review"];
+function filesFor(cap: Capability, files: string[]): string[] {
+  if (cap === "database") return files.filter((f) => DB_FILE.test(f));
+  if (cap === "test") return files.filter((f) => TEST_FILE.test(f) && !DB_FILE.test(f));
+  if (cap === "code") return files.filter((f) => CODE_FILE.test(f) && !DB_FILE.test(f) && !TEST_FILE.test(f));
+  return [];
+}
+export function splitForTeam(plan: Plan, agents: TeamAgent[]): { plan: Plan; adjusted: string[] } {
+  const team = withoutManager(agents);
+  const adjusted: string[] = [];
+  const lastPart = new Map<string, string>();
+  const ids = new Set(plan.tasks.map((t) => t.id));
+  const out: PlanTask[] = [];
+  for (const t of plan.tasks) {
+    const needs = needsOf(t);
+    if (t.open || needs.capabilities.length < 2 || qualified(team, needs).length) { out.push(t); continue; }
+    const caps = [...needs.capabilities].sort((x, y) => PART_ORDER.indexOf(x) - PART_ORDER.indexOf(y));
+    // Files that belong to no capability's part (a report, an image) go with the first part.
+    const claimed = new Set(caps.flatMap((c) => filesFor(c, t.deliverables)));
+    const rest = t.deliverables.filter((f) => !claimed.has(f));
+    const parts = caps.map((cap, i) => {
+      let id = `${t.id.slice(0, 19)}-${cap.slice(0, 4)}`;
+      for (let n = 2; ids.has(id); n += 1) id = `${t.id.slice(0, 17)}-${cap.slice(0, 4)}${n}`;
+      ids.add(id);
+      const deliverables = [...filesFor(cap, t.deliverables), ...(i === 0 ? rest : [])];
+      return { ...t, id, title: `${t.title} (${cap})`.slice(0, 160), requires: [cap], deliverables, dependsOn: i === 0 ? [...t.dependsOn] : [] as string[], goal: `${t.goal}\nThis part: the ${cap} work${deliverables.length ? ` (${deliverables.join(", ")})` : ""}. The other parts of this task are done by other agents.`.slice(0, 3000) } as PlanTask;
+    });
+    const who = parts.map((p) => qualified(team, needsOf(p))[0]);
+    if (who.some((w) => !w)) { out.push(t); continue; }
+    parts.forEach((p, i) => { if (i) p.dependsOn = [parts[i - 1]!.id]; });
+    lastPart.set(t.id, parts[parts.length - 1]!.id);
+    adjusted.push(`${t.title}: split into ${parts.map((p, i) => `${caps[i]} (${who[i]!.name})`).join(", then ")}`);
+    out.push(...parts);
+  }
+  if (!adjusted.length) return { plan, adjusted };
+  // Work that waited for a split task now waits for its last part.
+  const tasks = out.map((t) => (t.dependsOn.some((d) => lastPart.has(d)) ? { ...t, dependsOn: t.dependsOn.map((d) => lastPart.get(d) ?? d) } : t));
+  return { plan: { ...plan, tasks }, adjusted };
 }
 export function missingRoles(plan: Plan, agents: TeamAgent[]): string[] {
   return [...new Set(unassignable(plan, agents).map((u) => u.task.role))];
@@ -2368,8 +2414,15 @@ The user answered: ${q.answer}`);
     // A run starts once (a repeated start, for example after a reconnect, never runs its tasks twice).
     if (this.begun) throw new Error("This run has already started.");
     this.begun = true;
-    const { plan, emit } = this.o;
     const agents = this.team();
+    // A task that needs capabilities no single agent has together is split into parts the team can do (splitForTeam),
+    // before anything is assigned, so no task waits for an agent that could never take it.
+    const fitted = splitForTeam(this.o.plan, agents);
+    if (fitted.adjusted.length) {
+      this.o.plan = fitted.plan;
+      this.notices.push(`Split to fit the team: ${fitted.adjusted.join("; ")}`);
+    }
+    const { plan, emit } = this.o;
     const assignments = plan.tasks.map((t) => {
       const agent = this.candidates(t)[0];
       return { id: t.id, title: t.title, role: t.role, agentId: agent?.id ?? "", agentName: agent?.name ?? "", deliverables: t.deliverables };

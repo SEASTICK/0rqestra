@@ -574,7 +574,15 @@ function applyTeamEventCore(run, event) {
   switch (event && event.type) {
     // Live Sync phase 3: the start waits until your team's server confirms the files (null: confirmed).
     case 'coordination': return { ...run, coordination: event.state === 'waiting' ? { message: String(event.message || '').slice(0, 400) } : null };
-    case 'run-started': return { ...run, coordination: null, tasks: run.tasks.map((t) => { const a = event.tasks.find((x) => x.id === t.id); return a ? { ...t, plannedAgentId: a.agentId, plannedAgentName: a.agentName } : t; }) };
+    // The run's tasks as the runner starts them: a task split to fit the team (splitForTeam) arrives as its parts.
+    case 'run-started': {
+      const list = Array.isArray(event.tasks) ? event.tasks : [];
+      const known = (a) => run.tasks.find((x) => x.id === a.id);
+      const tasks = list.length && list.some((a) => !known(a))
+        ? list.map((a) => { const t = known(a) || { id: String(a.id), title: String(a.title || a.id).slice(0, 160), role: String(a.role || ''), deliverables: Array.isArray(a.deliverables) ? a.deliverables : [], status: 'waiting', agentId: null, attempt: 0, note: null, review: null, files: [] }; return { ...t, plannedAgentId: a.agentId, plannedAgentName: a.agentName }; })
+        : run.tasks.map((t) => { const a = list.find((x) => x.id === t.id); return a ? { ...t, plannedAgentId: a.agentId, plannedAgentName: a.agentName } : t; });
+      return { ...run, coordination: null, tasks };
+    }
     case 'task': return patch(event.taskId, (t) => ({ ...t, status: event.status, agentId: event.agentId ?? t.agentId, ...(typeof event.tool === 'string' ? { tool: event.tool } : {}), attempt: event.attempt || t.attempt, note: event.note ?? null, reason: event.reason ?? null }));
     // Retry from the run card: the run works again on these tasks; finished tasks stay as they are.
     case 'run-resumed': return { ...run, status: 'running', summary: null, endedAt: null, retriedAt: Date.now(), tasks: run.tasks.map((t) => ((event.taskIds || []).includes(t.id) ? { ...t, status: 'waiting', note: null, reason: null } : t)) };
@@ -738,17 +746,74 @@ export function plannerOf(graph) {
   return teamAgents(graph).filter((a) => a.role === 'Planner').sort(byPriority)[0] || null;
 }
 
-// The message that asks the Manager to fix a run that did not finish. It says what happened and
-// which files exist, so the next plan can build on them.
+// What a run still owes: every task that is not finished, and every task that finished without being verified
+// (`verify`: its files exist, but no review or test approved them). A task's deliverables are kept on it, so a new
+// plan can build on files that already exist.
+export function outstandingRequirements(run) {
+  return (run?.tasks || []).filter((t) => t.status !== 'done').map((t) => ({
+    title: String(t.title || '').slice(0, 160), role: String(t.role || '').slice(0, 40), deliverables: (t.deliverables || []).filter((d) => typeof d === 'string').slice(0, 20),
+    ...(t.goal ? { goal: String(t.goal).slice(0, 600) } : {}), ...(t.status === 'unverified' ? { verify: true } : {}),
+  }));
+}
+
+// The message that asks the Manager to fix a run that did not finish. It says what happened, which files exist and,
+// one by one, every requirement that is still open or not verified, so the next plan builds on the work and leaves
+// nothing out.
 export function replanMessage(run) {
   const tasks = run.tasks.map((t) => `- ${t.title} (${t.role}): ${t.status}${t.note ? ` — ${t.note}` : ''}${t.review && !t.review.approved ? `; review: ${t.review.problems.slice(0, 3).join('; ')}` : ''}${t.brief?.unresolved?.length ? `; unresolved: ${t.brief.unresolved.slice(0, 3).join('; ')}` : ''}`);
   const files = [...new Set([...(run.files || []), ...run.tasks.flatMap((t) => t.files || [])].map((f) => f.path))];
+  const all = outstandingRequirements(run);
+  const open = all.filter((r) => !r.verify);
+  const check = all.filter((r) => r.verify);
+  const line = (r) => `- ${r.title}${r.deliverables.length ? `: ${r.deliverables.join(', ')}` : ''}`;
   return [
     `The team run "${run.goal}" did not finish. ${run.summary || ''}`.trim(),
     'Tasks:', ...tasks,
     `Files already in the project folder: ${files.length ? files.join(', ') : 'none'}.`,
-    'Make a new plan for what is left. Build on the files that exist, and change them only where needed. Fit the team to what went wrong (for example a Debugger after failed reviews, a Tester after bugs). Reply in the language I used earlier in this conversation.',
+    ...(open.length ? ['Requirements still open (every one must be in the new plan, with these deliverables):', ...open.map(line)] : []),
+    ...(check.length ? ['Finished but not verified (the new plan must check and test each one, and fix what is wrong):', ...check.map(line)] : []),
+    `Make a new plan for what is left. Keep the goal "${run.goal}". Build on the files that exist, and change them only where needed. Fit the team to what went wrong (for example a Debugger after failed reviews, a Tester after bugs). Reply in the language I used earlier in this conversation.`,
   ].join('\n');
+}
+
+// A plan made in answer to a re-plan, with every open requirement of the earlier run kept. A requirement is covered
+// when a task of the new plan has all its deliverables (or, without deliverables, its title). One that is not is added
+// back as its own task: the same work, or for an unverified one a Tester's task that checks and tests it. A plan holds
+// at most 8 tasks; when it is full, what is missing is added to the task of the same role (or the last task), so a
+// requirement is never dropped. Returns the plan (the same object when nothing was missing) and the titles added back.
+const normPath = (p) => String(p || '').trim().replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
+export const MAX_PLAN_TASKS = 8;
+export function keepRequirements(plan, requirements) {
+  if (!plan || !Array.isArray(plan.tasks) || !Array.isArray(requirements) || !requirements.length) return { plan, added: [] };
+  const covered = new Set(plan.tasks.flatMap((t) => (t.deliverables || []).map(normPath)));
+  const titles = new Set(plan.tasks.map((t) => String(t.title || '').trim().toLowerCase()));
+  const missing = requirements.filter((r) => (r.deliverables.length ? r.deliverables.some((d) => !covered.has(normPath(d))) : !titles.has(r.title.trim().toLowerCase())));
+  if (!missing.length) return { plan, added: [] };
+  const ids = new Set(plan.tasks.map((t) => t.id));
+  const fresh = () => { let n = 0, id; do { id = `kept-${++n}`; } while (ids.has(id)); ids.add(id); return id; };
+  const open = (r) => r.deliverables.filter((d) => !covered.has(normPath(d)));
+  const what = (r) => (r.verify ? `Check and test "${r.title}" (finished but not verified) and fix what is wrong.` : r.goal || r.title);
+  const asTask = (r) => ({ id: fresh(), title: (r.verify ? `Verify: ${r.title}` : r.title).slice(0, 160), role: r.verify ? 'Tester' : r.role || 'Developer', goal: what(r), dependsOn: [], deliverables: open(r) });
+  const tasks = plan.tasks.map((t) => ({ ...t, deliverables: [...(t.deliverables || [])] }));
+  for (const r of missing) {
+    if (tasks.length < MAX_PLAN_TASKS) { tasks.push(asTask(r)); continue; }
+    // A full plan: the task of the same role takes it on (or the last task), with its files and a line in its goal.
+    const role = r.verify ? 'Tester' : r.role;
+    const host = [...tasks].reverse().find((t) => t.role === role) || tasks[tasks.length - 1];
+    host.deliverables = [...new Set([...host.deliverables, ...open(r)])];
+    host.goal = `${host.goal || host.title}\nAlso: ${what(r)}`.slice(0, 3000);
+  }
+  return { plan: { ...plan, tasks }, added: missing.map((r) => (r.verify ? `Verify: ${r.title}` : r.title)) };
+}
+
+// The open requirements a reply's plan must keep: those of the re-plan request just before it in the conversation.
+export function requirementsFor(messages, assistantId) {
+  const i = (messages || []).findIndex((m) => m.id === assistantId);
+  for (let j = i - 1; j >= 0; j--) {
+    const m = messages[j];
+    if (m.kind === 'user') return Array.isArray(m.requirements) ? m.requirements : [];
+  }
+  return [];
 }
 
 // ---- Decision points (Lightweight Manager phase 5, Deterministic Orchestration) -------------------------
