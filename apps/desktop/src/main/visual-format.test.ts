@@ -55,6 +55,7 @@ describe("presentationLabel", () => {
       expect(presentationNeed(text)).toContain("figure");expect(inlineVisualRequest(text)).toBe(true);
     }
     expect(inlineVisualRequest("Build a website with a diagram")).toBe(false);
+    expect(inlineVisualRequest("Skapa en rapport med bilder")).toBe(false);
     expect(visualFormat(["figure"])).toContain("emit at least one matching block");
   });
 });

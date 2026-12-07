@@ -214,7 +214,8 @@ export function teamSection(team: TeamMember[]): string {
 export const PLAN_NEEDED = "<orqestra-plan-needed/>";
 
 const LIGHT = [
-  "You can only talk in this reply. If the user wants files built, written or changed, answer with exactly",
+  "You can answer directly in chat, including complete explanations and the app's inline visual blocks. Do not turn a visual",
+  "explanation into a file-building task. If the user explicitly wants files built, written or changed, answer with exactly",
   `${PLAN_NEEDED} and nothing else; the app then asks you again with what you need to plan the work.`,
 ].join("\n");
 
@@ -257,7 +258,8 @@ export const STRICT_RULE = [
   "needs a specialist to the team in a plan, also when the user only wants an answer in text.",
 ].join("\n");
 const STRICT_LIGHT = [
-  "You can only talk in this reply. If the user wants files built, written or changed, or asks for code, an analysis or",
+  "Answer directly in chat for explanations, proofs and the app's inline visual blocks; do not delegate these just to draw them.",
+  "If the user wants files built, written or changed, or asks for code, an analysis or",
   "explanation of code, a review, debugging or research (even only as text), answer with exactly",
   `${PLAN_NEEDED} and nothing else; the app then asks you again with what you need to plan the work.`,
 ].join("\n");

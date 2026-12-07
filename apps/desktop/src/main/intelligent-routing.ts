@@ -214,7 +214,7 @@ export function assessTask(task: RoutingTask): RouteAssessment {
   const alone = task.message !== undefined && task.message.trim() !== "" && !leansOnContext(task.message);
   const text = alone ? task.message! : task.text ?? "";
   const lower = text.toLowerCase();
-  const proof = stem(task.message ?? text, "härled|derive|deriv|bevis|prove|proof|demonstrate|visa att|show that");
+  const proof = task.surface === "chat" && (stem(task.message ?? text, "härled|derive|bevis|prove|visa att|show that") || word(task.message ?? text,"proof|proofs|derivation|derivations|demonstrate"));
   const taskType = proof ? "analysis" : taskTypeOf(text);
   const reasons: string[] = [];
   let score = 0;
