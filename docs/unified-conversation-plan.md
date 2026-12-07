@@ -227,6 +227,35 @@ they start". Nothing in this plan removes a manual control.
 - **Plan card:** Start is removed by default; Pause, Stop and the live status are added. The "Start automatically"
   checkbox becomes "Confirm before start" (inverted) in projects where the person wants it.
 
+### 5.1 A calm chat: results in the chat, the work in the tree (Philip, 7 December 2026)
+
+The large plan and run cards (Done, Failed, Blocked, Retry task, See findings) leave the chat. They take space and make
+every internal problem look like a failure while Orqestra can still solve it.
+
+In the chat, by default:
+
+- Lead's own words when there is something to say (what it is doing, what it decided, the result).
+- One quiet status line while work runs: the model's logo and name and the elapsed time, with discreet **Pause** and
+  **Stop**. It is the existing live status line (`LiveStatus`), not a card.
+- The finished result in the conversation: Lead's summary, then the files, documents, apps and visual answers it
+  produced, shown the way the chat already shows them (file chips that open the preview, products, visual blocks).
+- No task lists, statuses or retry buttons.
+
+In the orchestra tree (all three views), instead: the plan's tasks, which agents and models work, sub-agents and
+delegations, review and testing in progress, automatic retries and re-plans, finished products and their
+contributors, and blocked or failed steps. A click on a box opens its details and log, as today, and Activity and the
+detailed log stay one click away from the status line.
+
+Problems are handled by Orqestra first (retries, backups, automatic re-plans, section 4.4). Only when a problem cannot
+be solved does Lead say so in the chat, in plain words: what was finished, what was not and why, and what the person can
+do. A final failure is never hidden and an incomplete result is never presented as finished: the end message is
+written from the run's real state (every requirement done, open or unverified), not from the model's own claim.
+
+Implementation: the plan card and run card become data for the tree and the status line; their React components stay
+for the detailed views (Activity, the box details), and an option "Show work details in the chat" keeps the old cards
+for people who want them. The end message is composed by code from the run (no extra model call) and Lead's own reply is
+shown above it when there is one.
+
 ## 6. Collaboration, GitHub and multiplayer from the conversation
 
 - **Invite someone** in a conversation: promotion, then the existing Share/Access flow (Cloud workspace, invitation,
@@ -254,6 +283,7 @@ Each step is a separate PR with tests and is useful on its own. None is merged b
 | 4 | Promotion in place (`workspace:adopt`, window move, sidebar), triggered by files, team, folder, repo, invite | L | 3 |
 | 5 | Escalation steps 4–5 from a light conversation (direct work and team runs after promotion), panel opens by itself | M | 1, 4 |
 | 6 | Prompts: reasonable assumptions instead of questions; the four stop cases only | S | 1 |
+| C | A calm chat: no plan or run cards by default, a status line with Pause/Stop, the result and an honest end message from Lead; the work shown in the tree (5.1) | M | 1, 2 |
 | R | Row view: branches stay attached to the boxes while work runs | S | — |
 | H | Start page animation higher, into the hero (logo, greeting, input) | S | — |
 | 7 | Real verification in Dev and Commercial (section 8), with the padel task as the acceptance test | M | all |
