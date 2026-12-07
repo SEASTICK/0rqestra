@@ -103,9 +103,12 @@ describe("prompt", () => {
 
   it("adds the team and the plan format only when the window sends a team", () => {
     expect(buildPrompt([], "hi")).not.toContain("<orqestra-plan>");
-    // In a project the Manager points to Work directly and Use Chrome for websites, instead of asking for logins.
-    expect(buildPrompt([], "Hämta filerna från Canvas", [])).toContain("Use Chrome");
-    expect(buildPrompt([], "hi")).not.toContain("Use Chrome");
+    // In a project, Chrome and direct work need approval for this specific message, not old persistent switches.
+    const browserPrompt = buildPrompt([], "Hämta filerna från Canvas", []);
+    expect(browserPrompt).toContain("Chrome access require an explicit Allow once approval for the individual message");
+    expect(browserPrompt).toContain("do not ask for passwords");
+    expect(browserPrompt).not.toContain("turn on those three switches");
+    expect(buildPrompt([], "hi")).not.toContain("Allow once approval");
     const prompt = buildPrompt([], "build me an app", [{ name: "Code builder", role: "Builder", ready: true }, { name: "The architect", role: "Planner", ready: false }]);
     expect(prompt).toContain("<orqestra-plan>");
     expect(prompt).toContain("- Builder: Code builder (can work)");
