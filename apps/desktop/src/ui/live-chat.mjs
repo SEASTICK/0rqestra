@@ -580,7 +580,7 @@ const GITHUB_STATES = new Set(['committed', 'ask', 'pr', 'refused']);
 const ghText = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
 export function githubOf(event) {
   if (!event || !GITHUB_STATES.has(event.state)) return null;
-  const url = typeof event.url === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9_.\/-]+\/pull\/\d+$/.test(event.url) ? event.url : null;
+  const url = typeof event.url === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9_./-]+\/pull\/\d+$/.test(event.url) ? event.url : null;
   return { state: event.state, repo: ghText(event.repo, 140), branch: ghText(event.branch, 160), detail: ghText(event.detail || event.question, 400), ...(url ? { url } : {}) };
 }
 const TEST_STATES = new Set(['passed', 'failed', 'not_run']);
