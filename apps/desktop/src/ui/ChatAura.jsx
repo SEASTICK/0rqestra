@@ -1,7 +1,10 @@
-// The quiet animation behind a new, empty chat: slow ribbons of purple and gold light drifting under the greeting.
+// The quiet animation behind a new, empty chat: slow ribbons of purple and gold light drifting through the hero (the
+// logo, the greeting and the input box), partly behind them. Its band is measured from where those really are, so it
+// stays with them at every window size; the input box is opaque and the ribbons are faint, so text stays readable.
 // Only decoration: it shows no data, sits behind everything (pointer-events off), fades out softly once the first
 // message is sent, and stands still for people who ask for reduced motion (livechat.css).
 import React, { useEffect, useRef, useState } from 'react';
+import { heroBand } from './hero-band.mjs';
 
 const WIDTH = 2400; // Two periods of 1200, so sliding the strands by half their width loops without a seam.
 const PERIOD = 1200;
@@ -35,6 +38,23 @@ const RIBBONS = [
 // another chat shows or hides it at once (no fade between chats).
 export function ChatAura({ show, chatKey }) {
   const [state, setState] = useState(show ? 'on' : 'off');
+  const root = useRef(null);
+  const [band, setBand] = useState(null);
+  useEffect(() => {
+    const el = root.current;
+    const panel = el?.parentElement;
+    if (!el || !panel || typeof ResizeObserver === 'undefined') return undefined;
+    const measure = () => {
+      const r = (s) => panel.querySelector(s)?.getBoundingClientRect() ?? null;
+      const next = heroBand(panel.getBoundingClientRect(), r('.welcome-hello'), r('.composer-wrap .composer') ?? r('.composer-wrap'));
+      setBand((b) => (b && next && b.top === next.top && b.height === next.height ? b : next));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(panel);
+    for (const s of ['.welcome-hello', '.composer-wrap']) { const n = panel.querySelector(s); if (n) ro.observe(n); }
+    return () => ro.disconnect();
+  }, [state === 'off', chatKey]);
   const lastKey = useRef(chatKey);
   useEffect(() => {
     if (lastKey.current !== chatKey) { lastKey.current = chatKey; setState(show ? 'on' : 'off'); return; }
@@ -47,7 +67,7 @@ export function ChatAura({ show, chatKey }) {
   }, [state]);
   if (state === 'off') return null;
   return (
-    <div className={`chat-aura ${state === 'leaving' ? 'is-leaving' : ''}`} aria-hidden="true">
+    <div ref={root} className={`chat-aura ${state === 'leaving' ? 'is-leaving' : ''}`} aria-hidden="true" style={band ? { '--aura-top': `${band.top}px`, '--aura-h': `${band.height}px` } : undefined}>
       <div className="chat-aura-glow chat-aura-glow-violet"/>
       <div className="chat-aura-glow chat-aura-glow-gold"/>
       <svg className="chat-aura-waves" viewBox={`0 0 ${PERIOD} 420`} preserveAspectRatio="xMidYMid slice">
