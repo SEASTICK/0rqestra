@@ -572,9 +572,12 @@
 /* Math drawn by KaTeX (math.mjs). It takes the text color, so it follows the light and dark themes. A wide equation
    scrolls on its own instead of widening the reply. */
 .md-math.md-katex .katex{font-size:1.08em}
-.md-math-block{display:block;text-align:center;margin:.6em 0 1em;max-width:100%;overflow-x:auto;overflow-y:hidden;padding:.1em 0}
+/* Give study derivations more room, without enlarging inline math. Wide equations scroll independently. */
+.md-math-block{display:block;text-align:center;margin:1.1em 0 1.3em;max-width:100%;overflow-x:auto;overflow-y:hidden;padding:.45em .2em;line-height:1.5}
 .md-math-block.md-katex .katex-display{margin:0}
-.md-math-block.md-katex .katex{font-size:1.12em}
+.md-math-block.md-katex .katex{font-size:1.4em}
+.md-math-block.md-math-text{font-size:1.25em}
+@media (max-width:600px){.md-math-block.md-katex .katex{font-size:1.28em}}
 .md-math-pending{opacity:.55}
 /* What KaTeX could not draw, as readable text. */
 .md-math-text{font-family:"Cambria Math","STIX Two Math","Times New Roman",serif;font-style:italic}
