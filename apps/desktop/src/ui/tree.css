@@ -117,3 +117,8 @@
 }
 /* A new box under a branch grows down from where its branch ends, so the branch meets it from the first frame. */
 .pt-agent,.pt-prod{transform-origin:50% 0}
+
+.pt-gh{width:196px}
+.pt-gh-ic{background:color-mix(in srgb,var(--pt-ink,#111) 8%,transparent)}
+.pt-gh.is-ask{border-color:color-mix(in srgb,var(--pt-gold) 55%,var(--pt-line))}
+.pt-gh.is-refused .pt-line{color:var(--orq-accent,#b42318)}

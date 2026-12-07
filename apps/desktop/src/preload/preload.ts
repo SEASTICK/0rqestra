@@ -298,6 +298,7 @@ contextBridge.exposeInMainWorld("orqestra", {
       repos: (refresh?: boolean) => ipcRenderer.invoke("github:repos", refresh === true),
       openTerminal: (kind: "install" | "signIn") => ipcRenderer.invoke("github:open-terminal", kind === "install" ? "install" : "signIn"),
       clone: (projectId: string, fullName: string) => ipcRenderer.invoke("github:clone", String(projectId), String(fullName)),
+      createRepo: (projectId: string, name: string, description: string) => ipcRenderer.invoke("github:create-repo", String(projectId), String(name), String(description ?? "")),
       folder: () => ipcRenderer.invoke("github:folder"),
       chooseFolder: (choiceId: string) => ipcRenderer.invoke("github:choose-folder", String(choiceId)),
       // The broker (github/broker.ts): the project's autonomy level, and the person's yes to publish a run at level 1.

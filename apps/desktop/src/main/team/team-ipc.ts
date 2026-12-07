@@ -25,7 +25,7 @@ import { rememberPreviewHost } from "../preview/preview-protocol";
 import { CheckpointStore } from "./checkpoint";
 import { ProjectDecisions } from "./communication";
 import { AutonomyStore, GithubBroker, realGitRun } from "../github/broker";
-import { GithubPublisher } from "../github/publish";
+import { GithubPublisher, linkedRepo } from "../github/publish";
 import { realGhRun } from "../github/github";
 import { workspaces } from "../workspace";
 
@@ -64,8 +64,9 @@ export function registerTeamIpc(
   const broker = new GithubBroker({ git: realGitRun(), gh: realGhRun(), autonomy, worktrees: path.join(base(), "github-worktrees") });
   const linkFor = (projectId: string) => {
     try {
-      const loc = workspaces()?.resolver.config(projectId).locations.find((l) => l.kind === "github" && l.linked && l.path);
-      return loc && loc.kind === "github" && loc.path && fs.existsSync(loc.path) ? { owner: loc.owner, name: loc.name, path: loc.path } : null;
+      const config = workspaces()?.resolver.config(projectId);
+      const link = config ? linkedRepo(config) : null;
+      return link && fs.existsSync(link.path) ? link : null;
     } catch {
       return null;
     }

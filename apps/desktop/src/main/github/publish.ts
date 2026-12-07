@@ -11,6 +11,14 @@ export type GithubEvent =
   | { type: "github"; state: "pr"; repo: string; branch: string; url: string; detail: string }
   | { type: "github"; state: "refused"; repo: string; branch?: string; detail: string };
 
+// The project's repository for the broker: the linked checkout (a new repository from the chat, or a Teams checkout),
+// else the project's primary folder when that is a GitHub checkout. Never just any repository the project can read.
+export function linkedRepo(config: { primary: string; locations: { id: string; kind: string; owner?: string; name?: string; path?: string | null; linked?: boolean }[] }): RepoLink | null {
+  const gh = config.locations.filter((l) => l.kind === "github" && l.path && l.owner && l.name);
+  const loc = gh.find((l) => l.linked) ?? gh.find((l) => l.id === config.primary);
+  return loc ? { owner: loc.owner!, name: loc.name!, path: loc.path! } : null;
+}
+
 export interface FinishedRun { status: "done" | "failed" | "stopped"; files: { path: string }[] }
 
 export class GithubPublisher {

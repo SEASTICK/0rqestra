@@ -15,22 +15,60 @@ finished team run can be published there. The main process does all of it throug
 Nothing is ever merged, force-pushed, or pushed to the default branch. The person reviews and merges every
 pull request.
 
+## A new repository from the chat
+
+When the person writes something like "Build a booking platform and create a GitHub repo for me", the app reads
+the request without an AI call (`ui/github-intent.mjs`). It then shows a card in the chat with a suggested name.
+The card's name comes from what is being built, else from the project's name.
+
+- Nothing is created until the person clicks **Create private repository**. Agents cannot create one.
+- The repository is always private, on the account signed in to GitHub CLI, with a README. The README gives it a
+  first commit for the work branches.
+- The app clones it into the folder for repositories and grants it to the project with changes allowed. It is
+  linked as the project's repository.
+- The Manager is told that the card exists, so it plans the work as usual. Once the repository exists, the Manager
+  is told it was created.
+- The team starts at once. When a run finishes, its work goes to the repository by the project's level.
+
 ## Rules the broker enforces
 
-- The checkout's `origin` must be the linked repository (`owner/name` on github.com).
+- Every fetch URL and every push URL of `origin` must be the linked repository (`owner/name` on github.com).
+  The URLs are read as git resolves them (`pushurl`, `insteadOf`, `pushInsteadOf`), and checked again right
+  before the push. A push may use only https or ssh, and no hooks run.
 - The work happens in a separate `git worktree` under `userData/github-worktrees`, so the person's checkout,
   its current branch and its uncommitted files are never touched.
 - Refused paths: `.github/workflows/**`, `.git/**`, secret files (`.env`, keys, credentials) and any path that is not a
   plain relative path inside the run folder. At most 200 files and 5 MB per commit.
-- Before a commit, the staged diff is scanned for common key formats (Anthropic, OpenAI, GitHub, AWS, private keys).
-  A hit unstages everything and reports the file and the kind of key, never the value.
+- No file is written through a link in any folder between the work tree and the file. A file standing where a
+  folder should be is refused too.
+- Two secret scans run before a commit: one over every byte of each file (binary and UTF-16 included), and one
+  over what git staged (`git diff --cached --text`). A hit, a failed scan or a cut-off scan stops the commit and
+  unstages everything. The refusal names the file and the kind of key, never the value.
+- Compressed files (zip, tar, gz, docx and the like) are refused, because their contents cannot be scanned.
+- If anything other than the run's files is staged, the commit is stopped.
 - Every step (branch, commit, push, open_pr) is logged with its decision.
 - `gh` and `git` run with the person's own sign-in (`gh auth`). The app never reads or stores a token.
 
+## Agents cannot go around the broker
+
+| Path | What stops it |
+|---|---|
+| `run_command` (Orqestra AI) | Commands that push, open or change pull requests, create repositories, change remotes or credentials, or call `api.github.com` are always refused, never offered for approval (`github/agent-guard.ts`). |
+| Every agent command | Runs without the person's GitHub sign-in: credential helpers cleared, ssh without keys or agent, an empty gh config, no prompts. In the sandbox, also an empty home folder and no network unless approved. |
+| Orqestra AI's `git` and `github` tools | `git` cannot push. `github` only reads pull requests, checks and issues. |
+| Claude Code, "work directly" with commands | Deny rules for push, gh writes, `git remote` and `git config`, and for reading gh, git credential and ssh files. It runs without the GitHub sign-in in its environment, and it is told to commit only. |
+| Codex, "work directly" | Works with no network, so it can commit but not push. |
+
+Known limit: Claude Code's "work directly" mode has no operating-system sandbox. A determined agent could still
+find another way to reach GitHub there, for example a script that reads a token the deny rules do not name. Only
+the GitHub sign-in being out of its environment, and the deny rules, stand in the way. Orqestra AI in the sandbox
+and Codex are protected by the operating system as well.
+
 ## Not yet tested
 
-- A real push and pull request against github.com. The tests use a real git repository with a bare remote and a fake `gh`.
-  A real test needs a private test repository, which is created only after Philip approves it.
+- A real push, a real pull request and a real `gh repo create` against github.com. The tests use real git
+  repositories with a bare remote standing in for GitHub, and a fake `gh`. The proposed test repository is
+  `SEASTICK/orqestra-agent-test` (private). It is created only after Philip approves it.
 
 ## CLI integration (coordinate with Edwin)
 

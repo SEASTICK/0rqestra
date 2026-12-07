@@ -32,6 +32,7 @@ export interface GithubStatus {
 
 export type GhRun = (args: string[], options?: { cwd?: string; timeoutMs?: number; maxChars?: number }) => Promise<{ code: number | null; stdout: string; stderr: string; error: string | null }>;
 
+export const NEW_REPO = /^[A-Za-z0-9_.-]{1,100}$/;
 export const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9_.-]{1,100}$/;
 const MAX_REPOS = 500;
 
@@ -234,6 +235,21 @@ export class GithubClient {
     const list = await this.run(["run", "list", "--workflow", wf.file, "--branch", branch, "--limit", "1", "--json", "url", "--jq", ".[0].url"], { cwd: folder, timeoutMs: 30_000 });
     const url = list.code === 0 && /^https:\/\/github\.com\/[^\s]+$/.test(list.stdout.trim()) ? list.stdout.trim() : null;
     return { name: wf.name, branch, url };
+  }
+
+  // A new repository on the signed-in account, always private, with a README so it has a first commit for the team's
+  // work branches. Only on the person's click in the app (the card in the chat); agents cannot reach this.
+  async createRepo(name: unknown, description: unknown): Promise<{ fullName: string; url: string }> {
+    if (typeof name !== "string" || !NEW_REPO.test(name) || /^\.+$/.test(name)) throw new Error("A repository name uses letters, digits, - _ and . (at most 100).");
+    const desc = typeof description === "string" ? description.replace(/[\r\n\0]+/g, " ").trim().slice(0, 300) : "";
+    const r = await this.run(["repo", "create", name, "--private", "--add-readme", ...(desc ? ["--description", desc] : [])], { timeoutMs: 90_000 });
+    const m = /https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+)/.exec(r.stdout);
+    if (r.code !== 0 || !m) {
+      const why = `${r.stderr} ${r.error ?? ""}`.trim();
+      throw new Error(/already exists/i.test(why) ? `You already have a repository called ${name}. Choose another name.` : /not logged|auth login|authentication/i.test(why) ? "GitHub CLI is not signed in. Sign in, then try again." : `GitHub did not create the repository: ${why.slice(0, 300) || `exit ${r.code}`}`);
+    }
+    this.forget();
+    return { fullName: `${m[1]}/${m[2]}`, url: m[0] };
   }
 
   async clone(fullName: unknown, parent: string): Promise<{ path: string; reused: boolean }> {
