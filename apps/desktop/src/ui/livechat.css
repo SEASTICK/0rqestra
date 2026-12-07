@@ -1268,3 +1268,31 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .chat-panel .chat-header-minimal{justify-content:space-between}.chat-panel .chat-header-minimal .panel-heading{margin-right:auto}
 .nav-chat-rename{display:flex;align-items:center;justify-content:center;width:22px;height:24px;flex-shrink:0;opacity:0;color:var(--shell-muted);border-radius:5px}
 .nav-chat:hover .nav-chat-rename,.nav-chat:focus-within .nav-chat-rename,.nav-chat-rename:focus-visible{opacity:1}.nav-chat-rename:hover{background:var(--shell-hover);color:var(--shell-text)}
+
+/* Keep orchestration secondary to the conversation. All controls remain real, focusable controls. */
+.messages .chat-work-inline{margin:5px 0 12px;max-width:100%;font-size:12px}
+.messages .message-live .chat-work-inline{margin:8px 0 2px}
+.messages .chat-work-toolbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;min-width:0}
+.messages .chat-work-toolbar>.team-foot,.messages .chat-work-toolbar>.plan-actions{margin:0;padding:0;flex:0 1 auto}
+.messages .chat-work-toolbar .team-actions{gap:12px;align-items:center}
+.messages .chat-work-toolbar>.chat-work-disclosure{margin:0;min-width:0}
+.messages .chat-work-toolbar>.chat-work-disclosure[open]{flex:1 0 100%;max-width:100%}
+.messages .chat-work-disclosure>summary{list-style:none;padding:2px 0;display:inline-flex;align-items:center;gap:5px}
+.messages .chat-work-disclosure>summary::-webkit-details-marker{display:none}
+.messages .chat-work-disclosure>summary::after,.messages .chat-team-note>summary::after{content:"";width:5px;height:5px;border-right:1px solid currentColor;border-bottom:1px solid currentColor;transform:rotate(-45deg);margin-right:3px}
+.messages .chat-work-disclosure[open]>summary::after,.messages .chat-team-note[open]>summary::after{transform:rotate(45deg)}
+.messages .chat-work-toolbar .working-line{font-size:12px;gap:6px;min-width:0}
+.messages .chat-work-toolbar .working-label{font-weight:400;background:none;color:var(--shell-muted);animation:none}
+.messages .chat-work-toolbar .working-time{font-size:11px;opacity:.8}
+.messages .chat-work-toolbar .working-spark{width:7px;height:7px;background:var(--shell-muted);border-radius:50%;animation:chat-quiet-pulse 2.2s ease-in-out infinite}
+.messages .chat-work-toolbar .working-spark::before{content:none}
+.messages .chat-work-inline .show-more{font-weight:400;text-decoration:none}
+.messages .chat-work-inline .plan-head strong{font-weight:400;line-height:1.45}
+.messages .chat-work-details{border:0;padding:8px 0 4px;margin:2px 0}
+.messages .chat-team-note{margin:6px 0 12px;font-size:12px;color:var(--shell-muted)}
+.messages .chat-team-note>summary{display:inline-flex;align-items:center;gap:6px;cursor:pointer;list-style:none}
+.messages .chat-team-note>summary::-webkit-details-marker{display:none}
+.messages .chat-team-note .team-info-body{margin-top:7px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.messages .chat-work-inline button:focus-visible,.messages .chat-work-disclosure>summary:focus-visible,.messages .chat-team-note>summary:focus-visible{outline:2px solid var(--shell-muted);outline-offset:3px;border-radius:3px}
+@keyframes chat-quiet-pulse{0%,100%{opacity:.85;transform:scale(1)}50%{opacity:.35;transform:scale(.8)}}
+@media(prefers-reduced-motion:reduce){.messages .chat-work-toolbar .working-spark{animation:none}}

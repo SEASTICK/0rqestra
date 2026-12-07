@@ -700,3 +700,19 @@ ul.reply-facts-plain{gap:4px}
 /* Keep the input low even in a completely empty chat. */
 .chat-panel.is-empty>.composer-wrap{flex:0 0 auto;padding-bottom:24px}
 .chat-panel.is-empty>.chat-scroll{flex:1 1 0;justify-content:center}
+
+/* The chat is one aligned column; controls and metadata should not look like additional messages. */
+.chat-panel .messages{width:100%;max-width:760px;padding:24px clamp(16px,3vw,32px) 12px;box-sizing:border-box}
+.chat-panel .messages>.message{margin-bottom:20px}
+.chat-panel .messages>.message-user{margin-bottom:28px;border-radius:15px;max-width:84%;font-size:15px;padding:10px 15px}
+.chat-panel .messages .message-live .md-body,.chat-panel .messages .message-live .md{font-size:15.5px;line-height:1.65}
+.chat-panel .messages .message-live>.message-actions{margin-top:5px;gap:4px;opacity:.68}
+.chat-panel .messages .message-live:hover>.message-actions,.chat-panel .messages .message-live:focus-within>.message-actions{opacity:1}
+.chat-panel .messages .message-actions .message-who{font-size:11px;font-weight:400;margin-left:2px}
+.chat-panel .messages .message-actions .who-logo,.chat-panel .messages .message-actions .who-multi{display:none}
+.chat-panel .messages .message-actions .action-button{width:26px;height:26px}
+.chat-panel .messages .live-status{margin:4px 0 2px;gap:6px;font-size:12px}
+.chat-panel .messages .live-status-name{font-weight:400;color:var(--shell-muted)}
+.chat-panel .messages .live-status-activity{color:var(--shell-muted);background:none;animation:none}
+.chat-panel .messages .live-status-time{font-size:11px;opacity:.8}
+.chat-panel .messages .live-status-logo,.chat-panel .messages .live-status-mark{filter:grayscale(1);opacity:.65}
