@@ -49,6 +49,9 @@ export function ProjectMenu({ project, link, Icon, onAction }) {
           <button type="button" role="menuitem" onClick={pick('memory')}><Icon name="spark" size={14}/> Memory{project.memory?.length ? ` (${project.memory.length})` : ''}</button>
           <button type="button" role="menuitem" onClick={pick('share')}><Icon name="user" size={14}/> Access…</button>
           <div className="project-menu-line" role="separator"/>
+          <button type="button" role="menuitemcheckbox" aria-checked={project.autoStart === false} onClick={pick('confirm-plans')}><span className="menu-check" aria-hidden="true">{project.autoStart === false ? '✓' : ''}</span> Confirm plans before they start</button>
+          <button type="button" role="menuitemcheckbox" aria-checked={Boolean(project.workDetails)} onClick={pick('work-details')}><span className="menu-check" aria-hidden="true">{project.workDetails ? '✓' : ''}</span> Show work details in the chat</button>
+          <div className="project-menu-line" role="separator"/>
           {link && <button type="button" role="menuitem" onClick={pick('unlink')}>Disconnect from the shared project</button>}
           {link?.team.isOwner && <button type="button" role="menuitem" className="danger-button" onClick={pick('remove-team')}>Stop sharing…</button>}
           <button type="button" role="menuitem" className="danger-button" onClick={pick('remove')}>Remove from 0rqestra…</button>

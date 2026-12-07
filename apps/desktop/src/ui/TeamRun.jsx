@@ -2,10 +2,11 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityLog, Working } from './Activity.jsx';
 import { runFacts } from './reply-facts.mjs';
-import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
+import { LiveStatus, ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, workingNow } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 import { Markdown } from './Markdown.jsx';
+import { runEndMessage, runFiles, runStatusLine } from './calm-run.mjs';
 
 const STATUS_LABEL = {
   waiting: 'Waiting', queued: 'Queued (agent busy)', working: 'Working', waiting_context: 'Waiting for context', reviewing: 'In review', done: 'Done', unverified: 'Done, not reviewed',
@@ -326,4 +327,61 @@ export function PlannerCard({ planning, brief, onStop, onRetry }) {
       <div className="plan-actions">{planning?.status === 'running' && <button type="button" className="shell-button" onClick={onStop}>Stop</button>}</div>
     </div>
   );
+}
+
+// A calm chat (§5.1): a run is one quiet line while it works (who, what, how long, Pause and Stop), and an honest end
+// message composed by code when it ends, with the files it wrote. The tasks and their states are in the tree.
+export function RunLine({ run, nameOf, toolOf = () => null, onStop, onPause, onTree, onPreview, onOpenFolder, onReview, onUndo, changes, onOpenFile }) {
+  if (run.status === 'running') {
+    const status = runStatusLine(run, toolOf, nameOf);
+    return (
+      <div className="run-line" role="status" aria-live="polite">
+        <LiveStatus status={{ ...status, activity: status.progress ? `${status.activity} · ${status.progress}` : status.activity }} since={run.paused ? null : run.startedAt}/>
+        <span className="run-line-actions">
+          {onTree && <button type="button" className="run-line-link" onClick={onTree}>Details</button>}
+          {onPause && <button type="button" className="run-line-link" onClick={() => onPause(!run.paused)}>{run.paused ? 'Resume' : 'Pause'}</button>}
+          {onStop && <button type="button" className="run-line-link" onClick={onStop}>Stop</button>}
+        </span>
+      </div>
+    );
+  }
+  const end = runEndMessage(run);
+  const files = runFiles(run);
+  return (
+    <div className={`run-end run-end-${end?.tone || 'done'}`}>
+      {run.direct && <DirectReply run={run} nameOf={nameOf}/>}
+      {end && <p className="run-end-text">{end.text}</p>}
+      {files.length > 0 && <div className="run-end-files">{files.slice(0, 12).map((f) => onOpenFile
+        ? <button type="button" key={f} className="run-end-file" onClick={() => onOpenFile(f)}><code>{f}</code></button>
+        : <code key={f} className="run-end-file">{f}</code>)}{files.length > 12 && <span className="run-end-more">+{files.length - 12} more</span>}</div>}
+      <span className="run-line-actions">
+        {onPreview && <button type="button" className="run-line-link" onClick={onPreview}>Open preview</button>}
+        {!onPreview && files.length > 0 && onOpenFolder && <button type="button" className="run-line-link" onClick={onOpenFolder}>Open folder</button>}
+        {onReview && changes?.pending > 0 && <button type="button" className="run-line-link" onClick={onReview}>Review changes</button>}
+        {onUndo && !run.undone && <button type="button" className="run-line-link" onClick={onUndo}>Undo</button>}
+        {onTree && <button type="button" className="run-line-link" onClick={onTree}>Details</button>}
+      </span>
+      {run.undone && <p className="team-undone">Changes undone.</p>}
+    </div>
+  );
+}
+
+// The plan in a calm chat: one line. Start only when the project confirms plans before they start.
+export function PlanLine({ plan, startedRunId, busy, autoStart, onStart, onTree, kept = [] }) {
+  const n = plan?.tasks?.length || 0;
+  return (
+    <div className="run-line plan-line">
+      <span className="run-line-text">{`Plan: ${n} ${n === 1 ? 'part' : 'parts'}${kept.length ? `, ${kept.length} kept from the earlier round` : ''}`}{startedRunId ? '' : autoStart ? ' · starting' : ' · waiting for you'}</span>
+      <span className="run-line-actions">
+        {onTree && <button type="button" className="run-line-link" onClick={onTree}>Details</button>}
+        {!startedRunId && !autoStart && <button type="button" className="shell-button primary" disabled={busy} onClick={onStart}>Start</button>}
+      </span>
+    </div>
+  );
+}
+
+// The Planner at work, as one line.
+export function PlannerLine({ planning, onStop, onRetry }) {
+  if (planning?.status === 'failed') return <div className="run-line" role="alert"><span className="run-line-text">No plan this time: {planning.error}</span><span className="run-line-actions"><button type="button" className="run-line-link" onClick={onRetry}>Try again</button></span></div>;
+  return <div className="run-line" role="status" aria-live="polite"><LiveStatus status={{ name: planning?.plannerName || 'Planner', activity: 'Planning' }} since={planning?.startedAt}/>{planning?.status === 'running' && <span className="run-line-actions"><button type="button" className="run-line-link" onClick={onStop}>Stop</button></span>}</div>;
 }
