@@ -1261,3 +1261,10 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .vis-flow>span{position:absolute;inset:-55%;background:radial-gradient(ellipse at 30% 42%,light-dark(#d8d8dc,#414145),transparent 42%),radial-gradient(ellipse at 68% 60%,light-dark(#f6f6f7,#343438),transparent 50%);animation:vis-flow 5.2s ease-in-out infinite alternate;filter:blur(19px);opacity:.85}
 @keyframes vis-flow{0%{transform:translate(-9%,-4%) scale(.94);opacity:.5}100%{transform:translate(12%,7%) scale(1.13);opacity:1}}
 @media (prefers-reduced-motion:reduce){.vis-flow>span{animation:none;transform:none;opacity:.65}}
+
+/* A blank chat opens without a wizard or suggested prompts. Keep the composer near the lower edge. */
+.chat-panel.is-empty>.composer-wrap{flex:0 0 auto;padding-bottom:24px}
+.chat-panel.is-empty>.chat-scroll{flex:1 1 0;justify-content:center}
+.chat-panel .chat-header-minimal{justify-content:space-between}.chat-panel .chat-header-minimal .panel-heading{margin-right:auto}
+.nav-chat-rename{display:flex;align-items:center;justify-content:center;width:22px;height:24px;flex-shrink:0;opacity:0;color:var(--shell-muted);border-radius:5px}
+.nav-chat:hover .nav-chat-rename,.nav-chat:focus-within .nav-chat-rename,.nav-chat-rename:focus-visible{opacity:1}.nav-chat-rename:hover{background:var(--shell-hover);color:var(--shell-text)}

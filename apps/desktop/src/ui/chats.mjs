@@ -72,3 +72,17 @@ export function addChats(project, chats, now = Date.now()) {
   const p = withChats(project, now);
   return { ...p, chats: [...p.chats, ...chats] };
 }
+
+// A new standalone workspace receives a title once, from its first actual user message.
+export function withAutoChatName(project) {
+  if (!project.autoTitle || !project.messages?.some(m=>m.kind==='user'&&m.text?.trim())) return project;
+  return {...project,name:chatTitle(project.messages),autoTitle:false};
+}
+
+// A manually chosen title survives reopening and subsequent messages.
+export function renameChat(project, chatId, title) {
+  const clean=String(title||'').trim().slice(0,50);
+  if (!clean) return project;
+  const p=withChats(project);
+  return {...p,chats:p.chats.map(c=>c.id===chatId?{...c,title:clean,named:true}:c)};
+}

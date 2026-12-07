@@ -384,7 +384,7 @@ const lastPart = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).po
 
 // A strip under the project title, like Claude's Environment: the folder or repository this project
 // works in on this computer, so it is clear at a glance what the agents can see.
-export function ProjectEnvironment({ project, Icon, onOpen, onShare, onClose, onAddAgent, onConfigureAgent, onRemoveAgent, notify }) {
+export function ProjectEnvironment({ project, Icon, onOpen, onShare, onClose, onAddAgent, onConfigureAgent, onRemoveAgent, onExport, onGithub, onNetwork, notify }) {
   const { api, view, busy, run } = useAccess(project.id, notify);
   // Publish release: the repository's own release workflow, started on GitHub from the checkout's branch.
   const [release, setRelease] = useState(null);
@@ -427,7 +427,7 @@ export function ProjectEnvironment({ project, Icon, onOpen, onShare, onClose, on
         {!view ? <p className="agent-muted">Loading…</p> : folders.length ? <ul className="cap-list">{folders.map(f=><li key={f.id}><span><strong title={f.path}>{lastPart(f.path)}</strong><small>{f.path}</small></span><small>{f.write?'Changes allowed':'Read only'}</small></li>)}</ul> : <p className="agent-muted">Using this project's own folder.</p>}
         <div className="setup-actions">
           <FolderMenu className="button" disabled={busy} menuLabel="Add a repository or folder" onPick={(choice) => run((a) => a.addFolder(project.id, choice.id))}><Icon name="plus" size={14}/> Add repository…</FolderMenu>
-          <button type="button" className="button" onClick={onOpen}>Computer access</button>
+          <button type="button" className="button" onClick={onOpen}>Computer access</button>{onGithub&&<button type="button" className="button" onClick={onGithub}>Connect GitHub</button>}{onNetwork&&<button type="button" className="button" onClick={onNetwork}>Network storage</button>}{onExport&&<button type="button" className="button" onClick={onExport}>Export chat</button>}
           {onShare&&<button type="button" className="button" onClick={onShare}>Sharing &amp; access</button>}
         </div>
         <p className="agent-muted">{folders.length?level+'. ':''}Direct work, commands and Chrome access are requested for individual messages rather than enabled for the whole project.</p>
