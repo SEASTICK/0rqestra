@@ -66,11 +66,14 @@ export function effectiveTarget(target, statuses) {
 // model wrote them.
 export function historyFor(messages, max = 40) {
   return (messages || [])
-    .filter((m) => m.kind === 'user' || (m.kind === 'assistant' && m.status === 'done' && m.text) || (m.kind === 'team' && m.run && m.run.status !== 'running') || (m.kind === 'agentQuestion' && m.answered))
+    .filter((m) => m.kind === 'user' || (m.kind === 'assistant' && m.status === 'done' && m.text) || (m.kind === 'team' && m.run && m.run.status !== 'running') || (m.kind === 'agentQuestion' && m.answered) || (m.kind === 'githubRepo' && m.status === 'created'))
     .slice(-max)
     .map((m) => (m.kind === 'team'
       ? { role: 'assistant', text: teamRunText(m.run) }
       // Phase 6: a specialist's question the person answered in the chat, in one line (the decision, not a conversation).
+      // The person created the project's GitHub repository from the chat's card (GithubRepoCard.jsx).
+      : m.kind === 'githubRepo'
+      ? { role: 'assistant', text: `(Orqestra) Created the private GitHub repository ${String(m.repo).slice(0, 140)} and linked it to this project. The team's finished work is published there on its own branch with a pull request.` }
       : m.kind === 'agentQuestion'
       ? { role: 'user', text: `(Answered a question from ${askersText(m.askers)}) ${String(m.question).slice(0, 300)} → ${String(m.answered.text).slice(0, 300)}` }
       // A request the user gave one agent directly is shown to the Manager as such, not as a request to it.

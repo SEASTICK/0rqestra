@@ -126,6 +126,16 @@ function factsFor(item, tree, now) {
       ...(w.source === 'partner' ? [{ label: 'Runs for', value: tree.people.find((p) => p.personId === w.userId)?.name || 'A teammate' }] : []),
     ];
   }
+  if (item.kind === 'gh') {
+    const g = item.data;
+    return [
+      { label: 'Repository', value: `${g.repo} (private to its owner on GitHub)` },
+      { label: 'Now', value: g.line },
+      ...(g.branch ? [{ label: 'Branch', value: g.branch }] : []),
+      { label: 'Rule', value: 'Each run works on its own branch. Orqestra never merges; you review and merge.' },
+      ...(g.history.length > 1 ? [{ label: 'Earlier', value: g.history.slice(1).map((h) => h.line).join(' · ') }] : []),
+    ];
+  }
   const p = item.data;
   return [
     { label: 'Type', value: p.kind },
@@ -138,7 +148,7 @@ function factsFor(item, tree, now) {
 
 // collab (phase 4): { shared, canAsk(agentId), onMessage(person, text, about), onTask(person, title), onAsk(agentId, text),
 // onChat(work) }. Each handler does the real thing and returns a short result line, false (nothing was done), or throws.
-export function ProjectTree({ tools, messages, graph, lead, people, products, liveProjectId = null, selfId = null, Mark, onOpenProduct, collab = null }) {
+export function ProjectTree({ tools, messages, graph, lead, people, products, liveProjectId = null, selfId = null, Mark, onOpenProduct, onOpenLink = null, collab = null }) {
   const catalog = useCatalog();
   // Teammates' agents from Live Sync (only in a shared project with a Live Event Server; otherwise none).
   const { work: liveWork, connection } = useLiveWork(liveProjectId);
@@ -232,6 +242,7 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
     ...tree.families.map((f) => ({ id: `fam:${f.id}`, kind: 'fam', data: f })),
     ...tree.work.map((w) => ({ id: w.id, kind: 'agent', data: w })),
     ...tree.products.map((p) => ({ id: p.id, kind: 'prod', data: p })),
+    ...(tree.github || []).map((g) => ({ id: g.id, kind: 'gh', data: g })),
   ], [tree]);
   const leaving = useLeaving(items);
   const last = useRef({});
@@ -268,6 +279,11 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
       name = d.name;
       line = d.state === 'past' ? `Done · ${d.line}` : d.line;
       if (d.lead && d.state !== 'past') extra = <span className="pt-lead">Lead</span>;
+    } else if (item.kind === 'gh') {
+      cls += ` is-${d.state}`;
+      icon = <span className="pt-ic pt-gh-ic"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="8" r="2.2"/><path d="M6 7.2v9.6M18 10.2c0 4-6 3.4-11 7"/></svg></span>;
+      name = d.name;
+      line = d.line;
     } else {
       cls += d.building ? ' is-building' : '';
       icon = <span className="pt-ic pt-prod-ic"><ProductIcon kind={d.kind}/></span>;
@@ -322,6 +338,7 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
           )}
           {actionsFor(chosen, { shared: Boolean(collab?.shared), canAsk: collab?.canAsk, personName: (uid) => tree.people.find((p) => p.personId === uid)?.name }).map((a) => {
             if (a.id === 'open') return onOpenProduct ? <button key={a.id} type="button" className="pt-action" onClick={() => onOpenProduct(chosen.data.productId)}>Open</button> : null;
+            if (a.id === 'github') return onOpenLink ? <button key={a.id} type="button" className="pt-action" onClick={() => onOpenLink(chosen.data.url)}>{a.label}</button> : null;
             if (a.id === 'chat') return collab?.onChat ? <div key={a.id}><button type="button" className="pt-action" onClick={() => collab.onChat(chosen.data)}>{a.label}</button><small className="pt-hint">{a.hint}</small></div> : null;
             const w = chosen.data;
             const person = chosen.kind === 'person' ? w : tree.people.find((p) => p.personId === w.userId);

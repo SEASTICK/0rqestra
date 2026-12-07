@@ -5,6 +5,7 @@
 //   AI families     twelve fixed boxes in a fixed order, connected or not
 //   work            one box per model or agent that really works now; a sub-agent hangs from the agent that started it
 //   products        one box per product, under the box that made it
+//   GitHub          one box per repository the project publishes to: created, committed, waiting for a yes, PR open
 //
 // Built only from real records (rule 4): the chat's replies and their `working` event, team runs (outputs, tasks,
 // reviews), plans being written, the Tool Engine's agents when a reply records them, teammates' agents from Live
@@ -230,7 +231,30 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
   };
 
   const peopleBoxes = (people || []).map((p) => ({ ...p, id: `person:${p.id}`, personId: p.id, line: partnerLine[p.id] || p.line }));
-  return { people: peopleBoxes, orq, families, work: shown, products: productBoxes, counts: { working, earlier: past.length }, now };
+  return { people: peopleBoxes, orq, families, work: shown, products: productBoxes, github: githubBoxes(messages, runs), counts: { working, earlier: past.length }, now };
+}
+
+// GitHub, from what really happened (the chat's repository card, and each run's github event from the broker): one box
+// per repository with its newest state, its history, and the run it came from (the line is drawn from that run's work).
+const GITHUB_LINE = { created: 'Private repository created', committed: 'Committed on a work branch', ask: 'Waiting for your yes', pr: 'Pull request open', refused: 'Not sent · see the chat' };
+export function githubBoxes(messages = [], runs = (messages || []).filter((m) => m.kind === 'team' && m.run)) {
+  const byRepo = new Map();
+  const note = (repo, e) => {
+    if (typeof repo !== 'string' || !/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return;
+    const key = repo.toLowerCase();
+    const box = byRepo.get(key) || { id: `gh:${key}`, repo, name: repo, history: [] };
+    box.history.unshift({ ...e, line: GITHUB_LINE[e.state] });
+    Object.assign(box, { state: e.state, line: GITHUB_LINE[e.state], branch: e.branch || null, url: e.url || box.url || null, runKey: e.runKey ?? box.runKey ?? null, at: e.at || 0 });
+    byRepo.set(key, box);
+  };
+  for (const m of messages || []) {
+    if (m.kind === 'githubRepo' && m.status === 'created') note(m.repo, { state: 'created', url: m.url || null, at: 0, id: m.id });
+    if (m.kind === 'team' && m.run?.github?.state) {
+      const g = m.run.github;
+      note(g.repo, { state: g.state, branch: g.branch || null, url: g.state === 'pr' ? g.url || null : null, runKey: m.id || String(runs.indexOf(m)), at: m.run.endedAt || m.run.startedAt || 0, id: `${m.id}:${g.state}` });
+    }
+  }
+  return [...byRepo.values()].map((b) => ({ ...b, history: b.history.slice(0, 8) }));
 }
 
 // The people in the project: the members of the shared project it is linked to (with presence), or only you.
@@ -250,7 +274,7 @@ export function peopleFor({ linked = null, selfName = 'You', selfId = null, stat
 // The world: 1440 wide, with the fixed layer on top. COL is one family column; the second row of families is shifted
 // half a column, so a branch from the first row drops through the gap in the second and never crosses a box.
 export const WORLD = { width: 1440, mid: 720, COL: 196, PEOPLE: 56, ORQ: 152, RAIL: 238, ROW1: 300, ROW2: 372, LANE: 508, STEP: 120, GAP: 30, MIN: 110, MAX: 1330 };
-export const BOX = { person: { w: 168, h: 44 }, orq: { w: 216, h: 52 }, fam: { w: 150, h: 46 }, agent: { w: 184, h: 52 }, prod: { w: 178, h: 52 } };
+export const BOX = { person: { w: 168, h: 44 }, orq: { w: 216, h: 52 }, fam: { w: 150, h: 46 }, agent: { w: 184, h: 52 }, prod: { w: 178, h: 52 }, gh: { w: 196, h: 52 } };
 const SLOT = 196;
 
 // In a narrow panel the families are compact (logo and name), so the whole tree stays readable.
@@ -370,8 +394,19 @@ export function treeLayout(tree, { compact = false } = {}) {
     const anchor = p.makerShown ? pos[p.maker] : p.family ? pos[`fam:${p.family}`] : null;
     return { id: p.id, want: anchor ? anchor.x : mid, order: String(i).padStart(4, '0') };
   });
-  placeRows(plist, lo, hi);
+  const prodRows = placeRows(plist, lo, hi);
   for (const p of plist) put(p.id, 'prod', p.x, prodY + p.row * WRAP);
+
+  // GitHub under the products the run made (else under the run's work), where the team's work goes in the end.
+  const runWork = (runKey) => (tree.work || []).filter((w) => w.source === 'run' && w.runKey === runKey && pos[w.id]);
+  const runProducts = (runKey) => (tree.products || []).filter((p) => (p.facts?.history || []).some((h) => String(h.id).startsWith(`run:${runKey}:`)) && pos[p.id]);
+  const ghY = (plist.length ? prodY + (prodRows - 1) * WRAP : workBottom) + 152;
+  const glist = (tree.github || []).map((g, i) => {
+    const from = g.runKey != null ? [...runProducts(g.runKey), ...runWork(g.runKey)][0] : null;
+    return { id: g.id, want: from ? pos[from.id].x : mid, order: String(i).padStart(4, '0') };
+  });
+  placeRows(glist, lo, hi);
+  for (const g of glist) put(g.id, 'gh', g.x, ghY + g.row * WRAP);
 
   // Lines.
   const edges = [];
@@ -390,6 +425,12 @@ export function treeLayout(tree, { compact = false } = {}) {
     else if (p.family && !p.builtBy.length) link(`fam:${p.family}`, p.id, 'quiet');
     for (const b of p.builtBy) link(b, p.id, 'make', { built: true });
     for (const r of p.reviewedBy) link(r, p.id, 'rev');
+  }
+  for (const g of tree.github || []) {
+    if (g.runKey == null) continue;
+    const products = runProducts(g.runKey);
+    const sources = products.length ? products : runWork(g.runKey).slice(-1);
+    for (const s of sources) link(s.id, g.id, g.state === 'pr' ? 'make' : 'quiet');
   }
 
   // The bounds of everything shown, for Fit.
@@ -489,6 +530,7 @@ export function actionsFor(item, ctx = {}) {
     return [{ id: 'chat', kind: 'button', label: 'Write to it in the chat', hint: 'Starts a message in the chat addressed to it. Orqestra reads it and decides who answers.' }];
   }
   if (item.kind === 'prod') return [{ id: 'open', kind: 'button', label: 'Open', hint: '' }];
+  if (item.kind === 'gh') return item.data.url ? [{ id: 'github', kind: 'button', label: item.data.state === 'pr' ? 'Open the pull request' : 'Open on GitHub', hint: '' }] : [];
   return [];
 }
 

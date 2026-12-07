@@ -112,3 +112,8 @@
   .pt-edge.link,.pt-edge.make{stroke-dasharray:none}
   .pt-light{animation:none;stroke-dasharray:none;stroke-width:2;opacity:.8}
 }
+
+.pt-gh{width:196px}
+.pt-gh-ic{background:color-mix(in srgb,var(--pt-ink,#111) 8%,transparent)}
+.pt-gh.is-ask{border-color:color-mix(in srgb,var(--pt-gold) 55%,var(--pt-line))}
+.pt-gh.is-refused .pt-line{color:var(--orq-accent,#b42318)}

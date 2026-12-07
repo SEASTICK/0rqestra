@@ -1249,3 +1249,11 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .autonomy-levels label.is-on{border-color:var(--shell-text)}
 .autonomy-levels label span{display:grid;gap:2px}
 .autonomy-levels small{color:var(--shell-muted);line-height:1.45}
+.github-repo-card{display:grid;gap:8px;margin:8px 0;padding:12px 14px;border:1px solid var(--shell-border,#e3e5ea);border-radius:10px;max-width:560px}
+.github-repo-card small{color:var(--shell-muted);line-height:1.45}
+.github-repo-card.is-done{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;color:var(--shell-text)}
+.github-repo-name{display:flex;gap:8px;align-items:center}
+.github-repo-name input{flex:1;min-width:0;font:inherit;padding:6px 8px;border:1px solid var(--shell-border,#d6d9df);border-radius:6px}
+.github-repo-error{margin:0;color:var(--orq-accent,#b42318);font-size:13px}
+.run-github-yes{display:inline-block;margin-left:8px;padding:3px 10px;border:1px solid var(--shell-text);border-radius:999px;background:none;color:var(--shell-text);font:inherit;font-size:12.5px;cursor:pointer}
+.run-github-yes:hover,.run-github-yes:focus-visible{background:var(--shell-text);color:var(--shell-bg,#fff)}

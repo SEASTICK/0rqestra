@@ -315,3 +315,33 @@ describe('working together from the tree (phase 4)', () => {
     expect(tree.products[0].facts.changes).toBe(2);
   });
 });
+
+describe('GitHub in the tree', () => {
+  const run = (id, github, status = 'done') => ({ id, kind: 'team', run: { id: `r-${id}`, status, startedAt: 1, endedAt: 2, tasks: [{ id: 't1', title: 'Booking API', status: 'done', deliverables: ['api.py'] }], outputs: [{ taskId: 't1', kind: 'work', agentId: 'a1', model: 'claude-sonnet-5-5', tool: 'claude', done: true, at: 2 }], ...(github ? { github } : {}) } });
+  it('shows nothing until something really happened on GitHub', () => {
+    expect(projectTree({ messages: [run('m1')] }).github).toEqual([]);
+    expect(projectTree({ messages: [{ kind: 'githubRepo', status: 'ask', name: 'x' }] }).github).toEqual([]);
+  });
+  it('one box per repository, with its newest state and where it came from', () => {
+    const tree = projectTree({ messages: [
+      { id: 'c', kind: 'githubRepo', status: 'created', repo: 'philip-s/bokning', url: 'https://github.com/philip-s/bokning' },
+      run('m1', { state: 'ask', repo: 'philip-s/bokning', branch: 'orqestra/r-m1/booking', detail: '' }),
+    ] });
+    expect(tree.github).toHaveLength(1);
+    expect(tree.github[0]).toMatchObject({ id: 'gh:philip-s/bokning', state: 'ask', line: 'Waiting for your yes', branch: 'orqestra/r-m1/booking', runKey: 'm1' });
+    expect(tree.github[0].history.map((h) => h.state)).toEqual(['ask', 'created']);
+    const pr = projectTree({ messages: [run('m1', { state: 'pr', repo: 'philip-s/bokning', branch: 'b', url: 'https://github.com/philip-s/bokning/pull/7' })] });
+    expect(actionsFor({ kind: 'gh', data: pr.github[0] })).toEqual([{ id: 'github', kind: 'button', label: 'Open the pull request', hint: '' }]);
+  });
+  it('places the box below the work and draws its line from the run', () => {
+    const m = run('m1', { state: 'pr', repo: 'a/b', branch: 'b', url: 'https://github.com/a/b/pull/1' }, 'running');
+    m.run.tasks[0].status = 'working';
+    m.run.outputs[0].done = false;
+    const tree = projectTree({ messages: [m] });
+    const layout = treeLayout(tree);
+    expect(layout.kinds['gh:a/b']).toBe('gh');
+    expect(layout.edges.some((e) => e.to === 'gh:a/b')).toBe(true);
+    const work = Object.entries(layout.kinds).filter(([, k]) => k === 'agent').map(([id]) => layout.pos[id].y);
+    expect(layout.pos['gh:a/b'].y).toBeGreaterThan(Math.max(...work));
+  });
+});

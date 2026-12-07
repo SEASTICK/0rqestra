@@ -1,4 +1,4 @@
-// Fake `gh` for offline tests of github.ts. It never contacts GitHub. FAKE_GH: signed-in (default) | signed-out | none-found | fail-clone (FAKE_GH_FILE: a file whose text is the mode, to change it while running).
+// Fake `gh` for offline tests of github.ts. It never contacts GitHub. FAKE_GH: signed-in (default) | signed-out | none-found | fail-clone | fail-create | fail-pr (FAKE_GH_FILE: a file whose text is the mode, to change it while running).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -29,7 +29,14 @@ if (a === "--version") {
   fs.mkdirSync(dest, { recursive: true });
   execFileSync("git", ["init", "-q", dest]);
   fs.writeFileSync(path.join(dest, "README.md"), `# ${repo}\n`);
+  // Like a real clone: the README is the first commit, and origin is the repository.
+  execFileSync("git", ["-C", dest, "-c", "user.name=Fake", "-c", "user.email=fake@example.com", "add", "README.md"]);
+  execFileSync("git", ["-C", dest, "-c", "user.name=Fake", "-c", "user.email=fake@example.com", "commit", "-q", "-m", "Initial commit"]);
   execFileSync("git", ["-C", dest, "remote", "add", "origin", `https://github.com/${repo}.git`]);
+} else if (a === "repo" && b === "create") {
+  if (mode === "fail-create") { process.stderr.write("GraphQL: Name already exists on this account (createRepository)\n"); process.exit(1); }
+  if (!args.includes("--private")) { process.stderr.write("the fake only creates private repositories\n"); process.exit(3); }
+  console.log(`https://github.com/philip-s/${args[2]}`);
 } else if (a === "repo" && b === "view" && args.includes("defaultBranchRef")) {
   console.log("main");
 } else if (a === "pr" && b === "create") {

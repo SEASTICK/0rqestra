@@ -353,7 +353,7 @@ export function RunLine({ run, nameOf, toolOf = () => null, onStop, onPause, onT
       {run.direct && <DirectReply run={run} nameOf={nameOf}/>}
       {end && <p className="run-end-text">{end.text}</p>}
       {github && <p className="run-github">{github.text}
-        {github.ask && onGithubApprove && <button type="button" className="run-line-link" onClick={onGithubApprove}>Push and open pull request</button>}
+        {github.ask && onGithubApprove && <button type="button" className="run-github-yes" onClick={onGithubApprove}>Push and open pull request</button>}
         {github.url && onOpenLink && <button type="button" className="run-line-link" onClick={() => onOpenLink(github.url)}>Open pull request</button>}</p>}
       {files.length > 0 && <div className="run-end-files">{files.slice(0, 12).map((f) => onOpenFile
         ? <button type="button" key={f} className="run-end-file" onClick={() => onOpenFile(f)}><code>{f}</code></button>
