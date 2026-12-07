@@ -17,7 +17,7 @@ import { completeBrief, parseBrief, parseNeeds, type ContextNeed, type ReturnBri
 import { routeModel, routingNeed, type RoutingMode, type ToolModel } from "./routing";
 import { IntelligentRouter, modelTier, type RoutingCandidate, type RoutingOutcome, type RoutingTask } from "../intelligent-routing";
 import { UsageLedger, type CallKind, type UsageEntry, type UsageTotals } from "./usage-ledger";
-import { AgentLocks, capabilitiesOf, missingText, permissionsOf, qualified, qualifies, taskNeeds, type Capability, type TaskNeeds } from "./assignment";
+import { AgentLocks, capabilitiesOf, missingText, permissionsOf, qualified, qualifies, ROLE_CAPABILITIES, taskNeeds, type Capability, type TaskNeeds } from "./assignment";
 import { outputProblems, unifiedDiff } from "./diff";
 import { applyAnswerEdits } from "./edits";
 import { fileVersion, fileVersions, listFiles, readFiles, writeFiles } from "./workspace";
@@ -214,6 +214,29 @@ export function reviewerFor(worker: TeamAgent, agents: TeamAgent[], kind: Capabi
 export function unassignable(plan: Plan, agents: TeamAgent[]): { task: PlanTask; missing: string }[] {
   const team = withoutManager(agents);
   return plan.tasks.filter((t) => !qualified(team, needsOf(t)).length).map((task) => ({ task, missing: missingText(team, needsOf(task)) }));
+}
+// Before a run starts, each task's needs are fitted to the team (plain code, no AI): a task no agent qualifies for, but
+// that an agent could do with fewer capabilities, keeps only what that agent has, trying the capability of the task's
+// own role first, then each capability it asked for. Permissions are never relaxed. Each change is returned in words,
+// so the run card says what was adjusted. A task nothing in the team can do stays as it is (blocked, with the reason).
+export function fitPlanToTeam(plan: Plan, agents: TeamAgent[]): { plan: Plan; adjusted: string[] } {
+  const team = withoutManager(agents);
+  const adjusted: string[] = [];
+  const tasks = plan.tasks.map((t) => {
+    if (t.open) return t;
+    const needs = needsOf(t);
+    if (!needs.capabilities.length || qualified(team, needs).length) return t;
+    const own = (ROLE_CAPABILITIES[t.role] ?? []).filter((c) => needs.capabilities.includes(c));
+    const options: Capability[][] = [...(own.length ? [own] : []), ...needs.capabilities.filter((c) => !own.includes(c)).map((c) => [c])];
+    for (const caps of options) {
+      const who = qualified(team, { ...needs, capabilities: caps })[0];
+      if (!who) continue;
+      adjusted.push(`${t.title}: needs ${caps.join(" + ")} instead of ${needs.capabilities.join(" + ")} (${who.name} can do it)`);
+      return { ...t, requires: caps };
+    }
+    return t;
+  });
+  return { plan: adjusted.length ? { ...plan, tasks } : plan, adjusted };
 }
 export function missingRoles(plan: Plan, agents: TeamAgent[]): string[] {
   return [...new Set(unassignable(plan, agents).map((u) => u.task.role))];
@@ -2368,8 +2391,15 @@ The user answered: ${q.answer}`);
     // A run starts once (a repeated start, for example after a reconnect, never runs its tasks twice).
     if (this.begun) throw new Error("This run has already started.");
     this.begun = true;
-    const { plan, emit } = this.o;
     const agents = this.team();
+    // Fit the tasks to the team before anything is assigned (fitPlanToTeam), so no task waits for an agent that the
+    // plan card showed but that could never take it.
+    const fitted = fitPlanToTeam(this.o.plan, agents);
+    if (fitted.adjusted.length) {
+      this.o.plan = fitted.plan;
+      this.notices.push(`Fitted to the team: ${fitted.adjusted.join("; ")}`);
+    }
+    const { plan, emit } = this.o;
     const assignments = plan.tasks.map((t) => {
       const agent = this.candidates(t)[0];
       return { id: t.id, title: t.title, role: t.role, agentId: agent?.id ?? "", agentName: agent?.name ?? "", deliverables: t.deliverables };

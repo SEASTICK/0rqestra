@@ -258,7 +258,9 @@ export function requiredCapabilities(role: string, requires: unknown, deliverabl
   // Only database files and no capability asked for: database work, whatever role the plan named.
   if (!asked.length && files.length && files.every((f) => DB_FILE.test(f))) return ["database"];
   if (files.some((f) => DB_FILE.test(f))) caps.add("database");
-  if (files.some((f) => CODE_FILE.test(f) && !DB_FILE.test(f)) && !["code", "test", "debug"].some((c) => caps.has(c as Capability))) caps.add("code");
+  // The comment above already says it: a Database, Tester or Debugger task writes the code its work needs, so it does
+  // not also need "code" (no standard role has both, and such a task could never start).
+  if (files.some((f) => CODE_FILE.test(f) && !DB_FILE.test(f)) && !["code", "test", "debug", "database"].some((c) => caps.has(c as Capability))) caps.add("code");
   return [...caps];
 }
 

@@ -7,7 +7,7 @@ import { buildPrompt } from "../providers/history.js";
 import { directSpecialists } from "../manager-role.js";
 import { AgentLocks, missingText, qualified, taskNeeds } from "./assignment.js";
 import { parsePlan, requiredCapabilities } from "./plan.js";
-import { reviewerFor, TeamRun, type TeamAgent, type TeamEvent } from "./runner.js";
+import { fitPlanToTeam, reviewerFor, TeamRun, unassignable, type TeamAgent, type TeamEvent } from "./runner.js";
 
 // Mandatory role-based delegation (Lightweight Manager, phase 3): the Manager says what a task needs; plain code
 // matches capabilities and permissions, follows the team's priority, queues a task whose qualified agents are busy,
@@ -67,6 +67,31 @@ describe("task requirements, from the Manager's plan and the files", () => {
     expect(requiredCapabilities("Researcher", ["research"], ["app.js"])).toEqual(["research", "code"]);
     // What the Manager asks for wins over the role's default; unknown words are dropped.
     expect(requiredCapabilities("Builder", ["test", "magic"], ["app.test.js"])).toEqual(["test"]);
+  });
+
+  it("a Database task that also writes the code for its models needs database work only (the padel booking run)", () => {
+    // Before: ["database", "code"], which no standard role has, so the task (and everything after it) never started.
+    expect(requiredCapabilities("Database", undefined, ["app/models.py", "app/db.py", "schema.sql"])).toEqual(["database"]);
+    expect(requiredCapabilities("Tester", undefined, ["tests/test_bookings.py"])).toEqual(["test"]);
+    const plan = parsePlan({ goal: "Padel bookings", tasks: [task("db", "Database", "app/db.py", { deliverables: ["app/db.py", "schema.sql"] })] }, ALL_ROLES);
+    const team = [MANAGER, agent("dev", "Developer", 1, "codex"), agent("data", "Database", 1, "claude"), agent("tst", "Tester", 1, "codex")];
+    expect(unassignable(plan, team)).toEqual([]);
+  });
+
+  it("fits a task the team cannot do as asked to an agent that can do its own role's part, and never relaxes permissions", () => {
+    const team = [MANAGER, agent("dev", "Developer", 1, "codex"), agent("rev", "Reviewer", 1, "claude")];
+    const plan = parsePlan({ goal: "G", tasks: [
+      task("api", "Developer", "app/main.py", { deliverables: ["app/main.py", "migrations/001.sql"] }),
+      task("notes", "Researcher", "notes/market.md"),
+    ] }, ALL_ROLES);
+    expect(plan.tasks[0]!.requires).toEqual(["code", "database"]);
+    expect(unassignable(plan, team).map((u) => u.task.id)).toEqual(["api", "notes"]);
+    const fitted = fitPlanToTeam(plan, team);
+    expect(fitted.plan.tasks[0]!.requires).toEqual(["code"]);
+    expect(fitted.adjusted).toEqual([expect.stringContaining("needs code instead of code + database")]);
+    // Research no agent here can do stays blocked with its reason: nothing is invented, and the reviewer (who may not
+    // write) is never given writing work.
+    expect(unassignable(fitted.plan, team).map((u) => u.task.id)).toEqual(["notes"]);
   });
 
   it("reads the plan's requires and review fields, and the Manager is asked for them in its plan format", () => {
