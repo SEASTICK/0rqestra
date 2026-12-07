@@ -49,3 +49,14 @@ describe('chains', () => {
     expect(chainOf(newTeamRun('r3', plan, 0))).toEqual({ id: 'r3', replans: 0, spentCalls: 0 });
   });
 });
+
+import { applyTeamEvent } from './live-chat.mjs';
+describe('pause', () => {
+  it('marks a run paused and clears it when it resumes or ends', () => {
+    let run = newTeamRun('r', plan, 0);
+    run = applyTeamEvent(run, { type: 'paused', paused: true });
+    expect(run.paused).toBe(true);
+    expect(applyTeamEvent(run, { type: 'paused', paused: false }).paused).toBe(false);
+    expect(applyTeamEvent(run, { type: 'run-finished', status: 'stopped', summary: '', files: [], calls: 2, usage: null }).paused).toBe(false);
+  });
+});

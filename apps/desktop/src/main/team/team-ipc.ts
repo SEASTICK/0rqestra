@@ -199,6 +199,10 @@ export function registerTeamIpc(
     guard(event);
     return service.stopPlan(requestId);
   });
+  ipcMain.handle("team:pause", (event, runId: unknown, paused: unknown) => {
+    guard(event);
+    return service.pause(runId, paused);
+  });
   ipcMain.handle("team:stop", (event, runId: unknown) => {
     guard(event);
     if (typeof runId === "string") cancelGate?.(runId);

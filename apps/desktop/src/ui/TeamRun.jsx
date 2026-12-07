@@ -72,7 +72,7 @@ export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTre
       {!startedRunId && <Coordination coordination={coordination} onRecheck={onRecheck} onReplan={onReplan}/>}
       <div className="plan-actions">
         <button type="button" className="show-more" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? 'Less' : 'Details'}</button>
-        {onAutoStart && !startedRunId && <label className="plan-auto" title="Plans in this project start as soon as they are made"><input type="checkbox" checked={autoStart} onChange={(e) => onAutoStart(e.target.checked)}/> Start automatically</label>}
+        {onAutoStart && !startedRunId && <label className="plan-auto" title="Plans in this project wait for you to press Start"><input type="checkbox" checked={!autoStart} onChange={(e) => onAutoStart(!e.target.checked)}/> Confirm before starting</label>}
         {missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Set up {missing.join(', ')}</button>}
         {startedRunId
           ? <span className="plan-started">Started</span>
@@ -236,7 +236,7 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
 
 // `changes` is { pending, current } for this run (main/access): files it delivered that wait to be
 // applied, and how many of them this run's review could still apply.
-export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, changes, recovery, toolOf = () => null }) {
+export function TeamRunCard({ run, nameOf, onStop, onPause, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, changes, recovery, toolOf = () => null }) {
   const running = run.status === 'running';
   const now = workingNow(run, toolOf);
   return (
@@ -285,6 +285,7 @@ export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPre
       <div className="team-foot">
         <span>{running ? `${run.tasks.filter((t) => t.status === 'done' || t.status === 'unverified').length} of ${run.tasks.length} done${now.tools > 1 ? ` · ${now.tools} AIs working at the same time` : ''}` : ''}</span>
         <span className="team-actions">
+          {running && onPause && <button type="button" className="shell-button" onClick={() => onPause(!run.paused)}>{run.paused ? 'Resume' : 'Pause'}</button>}
           {running && <button type="button" className="shell-button" onClick={onStop}>Stop</button>}
           {run.status === 'failed' && onReplan && <button type="button" className="shell-button primary" onClick={onReplan}>Ask the Manager to fix it</button>}
           {onUndo && !running && !run.undone ? <button type="button" className="shell-button" title="Put the files back as they were before this run" onClick={onUndo}>Undo</button> : null}

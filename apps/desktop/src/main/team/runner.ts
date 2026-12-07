@@ -108,6 +108,8 @@ export type TeamEvent =
   // usage: token sums over the requests that reported them; totals: the full breakdown (Stage 3).
   // decisions: the open decision points (fresh: raised for the first time, so the Manager has not been asked yet).
   // starts: how often tasks were started, for the measurements (a duplicate is a task started while it ran).
+  // Pause (unified-conversation-plan §4.3): no new agent request starts while paused; requests already running finish.
+  | { type: "paused"; paused: boolean }
   | { type: "run-finished"; status: "done" | "failed" | "stopped"; summary: string; files: { path: string; bytes: number }[]; calls: number; usage: { inputTokens: number; outputTokens: number }; totals?: UsageTotals; decisions?: (DecisionRequest & { fresh: boolean })[]; starts?: { tasks: number; attempts: number; duplicates: number; repeatedDecisions: number }; integration?: IntegrationResult; parallel?: ParallelStats; reviews?: ReviewStats & { contextRequests: number }; capacity?: Bottleneck[]; slowCalls?: number }
   // Phase 7 (execution.ts): the run's changes checked together (imports between files), after parallel work.
   | { type: "integration"; result: IntegrationResult }
@@ -480,8 +482,33 @@ export class TeamRun {
     return this.status.get(taskId);
   }
 
+  // Pause: requests already running finish (their work is kept), and no new request starts until Resume or Stop. Parallel
+  // tasks all wait at the same place (ask), before they take a provider slot, so a paused run holds no slot.
+  private pausedNow: { wait: Promise<void>; release: () => void } | null = null;
+  get paused(): boolean {
+    return this.pausedNow !== null;
+  }
+  pause(): boolean {
+    if (this.stopped || this.pausedNow) return false;
+    let release = () => {};
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    this.pausedNow = { wait, release };
+    this.o.emit({ type: "paused", paused: true });
+    return true;
+  }
+  resume(): boolean {
+    const p = this.pausedNow;
+    if (!p) return false;
+    this.pausedNow = null;
+    p.release();
+    if (!this.stopped) this.o.emit({ type: "paused", paused: false });
+    return true;
+  }
+
   stop(): void {
     this.stopped = true;
+    // A paused run stops too: the waiting requests see the stop and end.
+    this.resume();
     for (const handle of this.active) handle.stop();
     // Tasks waiting in line for an agent stop waiting (they see the stop and end).
     this.locks.abort();
@@ -722,6 +749,8 @@ The user answered: ${q.answer}`);
   // Every request is recorded once in the usage ledger (Stage 3), also when it fails or is stopped:
   // only the final event of a reply counts, so streamed updates never add up twice.
   private async ask(agent: TeamAgent, prompt: string, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }): Promise<string> {
+    if (this.stopped) throw new Stopped();
+    while (this.pausedNow && !this.stopped) await this.pausedNow.wait;
     if (this.stopped) throw new Stopped();
     if (this.calls >= this.callLimit) throw new Error(`The limit of ${this.limits.maxCalls} agent requests for this run is reached.`);
     // Phase 7: the provider's limit of requests at once (execution.ts ProviderGate); the request waits for a place.

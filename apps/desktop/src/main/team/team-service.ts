@@ -643,6 +643,14 @@ export class TeamService {
     return undone;
   }
 
+  // Pause or resume a running run (§4.3). Returns false when the run is not running here.
+  pause(runId: unknown, paused: unknown): boolean {
+    if (typeof runId !== "string" || typeof paused !== "boolean") return false;
+    const entry = this.runs.get(runId);
+    if (!entry) return false;
+    return paused ? entry.run.pause() : entry.run.resume();
+  }
+
   stop(runId: unknown): boolean {
     if (typeof runId !== "string") return false;
     const entry = this.runs.get(runId);

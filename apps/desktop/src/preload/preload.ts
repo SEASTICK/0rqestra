@@ -91,6 +91,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     plan: (payload: unknown) => ipcRenderer.invoke("team:plan", payload),
     stopPlan: (requestId: string) => ipcRenderer.invoke("team:plan-stop", String(requestId)),
     stop: (runId: string) => ipcRenderer.invoke("team:stop", String(runId)),
+    pause: (runId: string, paused: boolean) => ipcRenderer.invoke("team:pause", String(runId), paused === true),
     stopProject: (projectId: string) => ipcRenderer.invoke("team:stop-project", String(projectId)),
     openFolder: (projectId: string) => ipcRenderer.invoke("team:open-folder", String(projectId)),
     openDocument: (projectId: string, path: string) => ipcRenderer.invoke("team:open-document", String(projectId), String(path)),

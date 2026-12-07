@@ -257,6 +257,38 @@ describe("retries, budgets and permissions, decided in code", () => {
     expect(claude.calls.length + codex.calls.length).toBe(2);
   });
 
+  it("pauses parallel tasks: running requests finish, no new request starts until Resume", async () => {
+    const claude = new Tool("claude");
+    const codex = new Tool("codex", undefined, 30);
+    const h = harness(planOf([task("t1", "Developer", "a.js"), task("t2", "Developer", "b.js")]), [dev, agent("dev2", "Developer", 2, "codex"), rev], { claude, codex });
+    const done = h.run.start();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(codex.calls.length).toBe(2);
+    expect(h.run.pause()).toBe(true);
+    await new Promise((r) => setTimeout(r, 80));
+    // Both work requests finished while paused; their reviews wait.
+    expect(claude.calls.length).toBe(0);
+    expect(h.events.filter((e) => e.type === "paused")).toEqual([{ type: "paused", paused: true }]);
+    expect(h.run.resume()).toBe(true);
+    await done;
+    expect(h.last("t1")).toMatchObject({ status: "done" });
+    expect(h.last("t2")).toMatchObject({ status: "done" });
+  });
+
+  it("stops a paused run: the waiting tasks end without another request", async () => {
+    const claude = new Tool("claude");
+    const codex = new Tool("codex", undefined, 20);
+    const h = harness(planOf([task("t1", "Developer", "a.js"), task("t2", "Developer", "b.js")]), [dev, agent("dev2", "Developer", 2, "codex"), rev], { claude, codex });
+    const done = h.run.start();
+    await new Promise((r) => setTimeout(r, 5));
+    h.run.pause();
+    await new Promise((r) => setTimeout(r, 50));
+    h.run.stop();
+    await done;
+    expect(claude.calls.length).toBe(0);
+    expect(h.events.at(-1)).toMatchObject({ type: "run-finished", status: "stopped" });
+  });
+
   it("checks the agent's permission before every new attempt: a revoked agent never starts it again", async () => {
     let now: TeamAgent[] = [dev, rev];
     const claude = new Tool("claude", (p) => {
