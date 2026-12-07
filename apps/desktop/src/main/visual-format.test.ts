@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { presentationLabel, presentationNeed, visualFormat } from "./visual-format";
+import { inlineVisualRequest, presentationLabel, presentationNeed, visualFormat } from "./visual-format";
 
 describe("presentationNeed", () => {
   it("asks for nothing visual in a plain question", () => {
@@ -46,5 +46,15 @@ describe("presentationLabel", () => {
   it("names what was asked for, or nothing", () => {
     expect(presentationLabel([])).toBeNull();
     expect(presentationLabel(["chart", "plot"])).toBe("text + interactive graph or chart");
+  });
+});
+
+ describe("inline visual follow-ups",()=>{
+  it("recognises Swedish visualisation requests and typos without creating products",()=>{
+    for (const text of ["använd visualisering också","alltså generera bidler för att visualiser det","generate images of the proof"]) {
+      expect(presentationNeed(text)).toContain("figure");expect(inlineVisualRequest(text)).toBe(true);
+    }
+    expect(inlineVisualRequest("Build a website with a diagram")).toBe(false);
+    expect(visualFormat(["figure"])).toContain("emit at least one matching block");
   });
 });

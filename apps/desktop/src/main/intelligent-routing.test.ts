@@ -217,3 +217,17 @@ describe("the conversation's part in a chat assessment", () => {
     expect(chat("Varför?").need).toBe("strong");
   });
 });
+
+ describe("proof and visual follow-ups",()=>{
+  it("keeps a proof or derivation at strong quality even with a cheap advisor",()=>{
+    for (const text of ["bevis pythagaros sats","härled beviset","prove the theorem"]) {
+      const a=assessTask({surface:"chat",text,message:text});
+      expect(a.need).toBe("strong");expect(a.score).toBeGreaterThanOrEqual(2.5);
+      expect(adviseAssessment(a,{level:1,why:"simple"}).need).toBe("strong");
+    }
+  });
+  it("does not select low effort for a visual explanation when medium is available",()=>{
+    const r=new IntelligentRouter();const choice=r.choose({surface:"chat",text:"använd visualisering också",message:"använd visualisering också"},[{provider:"p",model:"gpt-6-luna",tier:"standard",efforts:["low","medium","high"]}]);
+    expect(choice?.effort).toBeDefined();expect(choice?.effort).not.toBe("low");
+  });
+});

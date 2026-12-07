@@ -14,7 +14,7 @@ import { MODEL_ID } from "./connections/openai-compatible";
 import { modelTier } from "./team/routing";
 import { adviseAssessment, explainChoice, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
 import { profileOf } from "./model-profiles";
-import { presentationNeed, presentationLabel } from "./visual-format";
+import { inlineVisualRequest, presentationNeed, presentationLabel } from "./visual-format";
 import { chooseLead, readLead, type Lead, type LeadDecision } from "./lead";
 import type { Advisor } from "./orqestra-ai/complexity-advisor";
 import { DETAIL_OPEN, detailFor, detailRequest, parseCoordination, type Coordination } from "./manager-context";
@@ -289,7 +289,7 @@ export class ChatService {
     if (strict) {
       // Working directly with a team: a Builder does it, with its own tool and model, never the Manager's target.
       if (payload.direct) return this.startDelegatedDirect(payload, attachments, emit);
-      if (!payload.team && isSpecialistWork(payload.text)) return this.block(payload, emit, ASK_ANYTHING_BLOCKER);
+      if (!payload.team && !inlineVisualRequest(payload.text) && isSpecialistWork(payload.text)) return this.block(payload, emit, ASK_ANYTHING_BLOCKER);
       if (payload.provider !== AUTO && !canCoordinateOnly(payload.provider)) return this.block(payload, emit, KIMI_BLOCKER);
     }
     const builtIn = (this.statusCache?.value ?? []).find((s) => s.billing === "orqestra" && s.installed && s.subscription)?.provider ?? null;

@@ -50,6 +50,9 @@ export function workerPrompt(plan: Plan, task: PlanTask, agent: AgentRef, resolv
     `You are ${agent.name}, the ${agent.role} in an AI team in the app 0rqestra. You do one task. Project goal: ${plan.goal}`,
     ...instructionsText(agent),
     handoffText(plan, task, resolved),
+    "Deliver the actual requested work, not a promise or a description of how another agent could do it. Respect the shared goal",
+    "and all acceptance criteria. Reuse verified predecessor results; if they disagree or are incomplete, flag the exact conflict",
+    "instead of silently inventing an assumption. Check the output against the user's goal before returning it.",
     ...(skills.length ? [skillsText(skills)] : []),
   ];
   const mine = new Set(current.map((f) => f.path.toLowerCase()));

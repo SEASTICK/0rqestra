@@ -7,7 +7,7 @@ export type VisualKind = "plot" | "plot3d" | "chart" | "figure" | "diagram";
 
 // What the person asks to see, read from the message itself (not the subject): a function or curve, a surface or 3D
 // shape, data to compare, a process with steps, or a figure of a situation. Swedish and English.
-const ASK_TO_SEE = /\b(visualisera\w*|visualize|visualise|illustrera\w*|illustrate|åskådliggör\w*|visa (det |detta |hur )?(grafiskt|visuellt|med en bild)|rita\w*|skissa\w*|sketch|draw|plotta\w*|plot|graf\w*|graph\w*|diagram\w*|chart|figur\w*|figure|bild som visar|picture of)\b/i;
+const ASK_TO_SEE = /\b(visualisera\w*|visualisering\w*|visualiser\w*|visualiz\w*|visualis\w*|illustrera\w*|illustrate|åskådliggör\w*|visa (det |detta |hur )?(grafiskt|visuellt|med en bild)|rita\w*|skissa\w*|sketch|draw|plotta\w*|plot|graf\w*|graph\w*|diagram\w*|chart|figur\w*|figure|bild(?:er|en|erna)?|bidler|picture(?:s)?|images?)\b/i;
 const SURFACE = /\b(3d|3-d|tredimensionell\w*|three-dimensional|yta|ytan|ytor|surface|f\s*\(\s*x\s*,\s*y\s*\)|z\s*=)/i;
 const FUNCTION = /\b(funktion\w*|function|kurva\w*|curve|y\s*=|f\s*\(\s*x\s*\)|sinus\w*|cosinus\w*|sin\s*\(|cos\s*\(|exponential\w*|exponentiell\w*|parabel\w*|parabola|derivata\w*|derivative|lutning|slope|asymptot\w*|nollställe\w*|ekvation\w*|equation)\b/i;
 const PARAMETER = /\b(parameter\w*|reglage|slider|hur (ändras|påverkar|förändras)|how does .{1,40} (change|affect)|när .{1,30} (ökar|minskar|ändras))\b/i;
@@ -15,6 +15,11 @@ const DATA = /\b(stapeldiagram|cirkeldiagram|linjediagram|bar chart|pie chart|li
 const NUMBERS = /(\d[\d\s.,]*\s*(%|kr|sek|usd|st|år|kg|m|°)?[,;\s]+){4,}/i;
 const PROCESS = /\b(flödesschema\w*|flowchart|flow chart|processen?|process|arbetsflöde\w*|workflow|tidslinje\w*|timeline|beslutsträd\w*|decision tree|sekvensdiagram\w*|sequence diagram|livscykel\w*|lifecycle|steg för steg hur|the steps of)\b/i;
 const SITUATION = /\b(frikroppsdiagram\w*|free[- ]body|kraftdiagram\w*|krafter\w* på|forces on|balk\w*|beam|fackverk\w*|truss|triangel\w*|triangle|vektor\w*|vector|vinkel\w*|angle|geometri\w*|geometry|krets\w*|circuit|lutande plan\w*|inclined plane|pendel\w*|pendulum|utbud och efterfrågan|supply and demand)\b/i;
+
+// An explicit visual explanation is an inline answer, not a request for a separate app or files.
+export function inlineVisualRequest(message: string): boolean {
+  return ASK_TO_SEE.test(message) && !/\b(website|web page|webpage|web app|application|app|webbsida|hemsida|webbapp|applikation|(?:save|export|download|spara|exportera|ladda ner) .{0,30}(?:file|fil|png|pdf|svg))\b/i.test(message);
+}
 
 export function presentationNeed(message: string): VisualKind[] {
   const text = message.slice(0, 4000);
@@ -33,7 +38,11 @@ export function presentationNeed(message: string): VisualKind[] {
 const INTRO = [
   "Visuals: the app can draw a few kinds of fenced blocks in your reply. Add one only when it makes the answer clearly",
   "easier to understand, never as decoration, and at most two per reply. Write the explanation as usual around it; the",
-  "block does not replace the text. Each block holds data only, exactly in the form below (JSON with double quotes, no",
+  "block does not replace the text. If the user asks for an image, diagram or visualization of an explanation, actually",
+  "emit at least one matching block in this reply. Do not merely describe how to draw it, claim you cannot draw it, ask",
+  "whether they want one, or delegate to a website. These blocks render directly in chat. For a proof, draw the geometry",
+  "and explain how each visual element corresponds to the equations. Only plan a separate product when explicitly requested.",
+  "Each block holds data only in the exact form below (JSON with double quotes, no",
   "comments). Math inside a block is plain formula text, not LaTeX.",
 ].join("\n");
 

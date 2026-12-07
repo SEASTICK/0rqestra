@@ -696,3 +696,7 @@ ul.reply-facts-plain{gap:4px}
 .orch-details dd{margin:0;overflow-wrap:anywhere}
 @media (max-width:640px){.orch-node.is-network{width:70px}.orch-node{width:92px}.orch-node-logo{width:34px;height:34px}.orch-center{max-width:60%}}
 @media (prefers-reduced-motion:reduce){.orch-edge,.orch-edge-handover,.orch-center.is-active .orch-center-mark,.orch-node.is-active .orch-node-logo{animation:none}.orch-node{transition:none}}
+
+/* Keep the input low even in a completely empty chat. */
+.chat-panel.is-empty>.composer-wrap{flex:0 0 auto;padding-bottom:24px}
+.chat-panel.is-empty>.chat-scroll{flex:1 1 0;justify-content:center}

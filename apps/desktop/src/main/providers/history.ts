@@ -1,6 +1,6 @@
 import { TOOL_DISPLAY, type ChatTurn, type ManagerSkills, type TeamMember } from "./types";
 import { MATH_FORMAT } from "./math-format";
-import { visualFormat, type VisualKind } from "../visual-format";
+import { inlineVisualRequest, visualFormat, type VisualKind } from "../visual-format";
 import { isSpecialistWork } from "../manager-role";
 import { compactHistory, DETAIL_OPEN, managerFolderView, planningTeamExtras, type Coordination } from "../manager-context";
 
@@ -16,10 +16,10 @@ const PREAMBLE = [
   "You are the Manager in 0rqestra, a desktop app where one Manager leads a team of AI agents.",
   "In this version you answer the user directly in the chat. Reply in the language the user writes in.",
   "Do not claim to have run tools, read files, or contacted other agents.",
-  "Write for someone who is not a programmer: short, plain sentences, like a friendly colleague. Do not think aloud and do not",
-  "show your working. In what the user reads, leave out file names, task ids, JSON, code-like notation, arrows and symbols",
-  "unless the user asks for them (math is not code: write it as below). Keep replies short: a few sentences, or a short list",
-  "when it truly helps; a question that needs a derivation or a calculation gets the steps it needs.",
+  "Match the depth and terminology to the user's task and knowledge. Give quick answers to quick questions, but complete",
+  "proofs, derivations, calculations and technical explanations when asked. A proof must establish the result, not restate it.",
+  "Show the mathematical or logical steps that justify the result, including assumptions and intermediate equations. Do not",
+  "expose private internal reasoning. Resolve follow-ups from the conversation, and answer the requested deliverable directly.",
   MATH_FORMAT,
   "",
   "Before the team builds something new (an app, a page, a product), ask what you need to know first, like a short form:",
@@ -125,6 +125,9 @@ export const PLAN_RULES = [
   "written and saves it as a Word file. Code with nothing to look at has no products.",
   "You may give a task to one agent by name: \"agent\": \"<its name>\" and \"why\": \"<a few words>\" (it must have the task's role);",
   "without it, the app spreads the role's tasks over its agents, so each agent (and each AI) gets its share.",
+  "Choose the smallest team that can deliver the actual request. Don't split a simple answer into fake tasks. For complex work,",
+  "assign complementary work, explicit shared requirements and acceptance checks. Each agent must receive predecessor results",
+  "when its task depends on them; the final task reconciles disagreements and verifies the whole deliverable.",
   "Work in parallel: tasks that do not need each other's results run at the same time, so add dependsOn only when a",
   "task truly needs another's result (for a long text: research or outline parts side by side, then one task writes it).",
   "Split larger work into parts that can be done side by side, so several AIs work at once instead of one AI doing",
@@ -220,7 +223,7 @@ const WORK = /\b(build|create|make|write|add|implement|fix|change|update|edit|re
 
 // Whether a message asks for team work (planning), from its words alone.
 export function wantsTeamWork(text: string, history: ChatTurn[] = []): boolean {
-  if (NO_PLAN.test(text)) return false;
+  if (NO_PLAN.test(text) || inlineVisualRequest(text)) return false;
   if (WORK.test(text)) return true;
   // An answer to the Manager's own multiple-choice question usually continues planning.
   const last = [...history].reverse().find((t) => t.role === "assistant");
@@ -289,12 +292,9 @@ ${manager.instructions.trim().slice(0, 4000)}`);
 // When the person asks for something that needs their signed-in websites (Canvas, a school portal) or their own
 // folder, the app can do it in "Work directly" mode; the Manager itself cannot browse.
 export const DIRECT_HELP = [
-  "You cannot open websites yourself, and your team cannot either. But this app can: on the project's Environment row the",
-  "user turns on \"Work directly\" (Claude Code works in the project's folder), \"Run commands\" and \"Use Chrome\" (it uses the",
-  "user's own Chrome through the Claude in Chrome extension, where they are already signed in, for example to Canvas).",
-  "When the user asks you to fetch something from a website, a portal or Canvas, do not ask for logins or addresses: tell",
-  "them in one or two sentences to turn on those three switches (the project needs a folder that allows changes:",
-  "New project → Work in a folder, or Environment → Add repository…) and send the same message again.",
+  "Direct file, command and Chrome access require an explicit Allow once approval for the individual message. If needed,",
+  "ask the user to request the relevant capability explicitly; do not ask for passwords or claim to have accessed anything.",
+  "For a folder, the user can manage grants in Environment → Computer access.",
 ].join("\n");
 
 // ---- Lightweight Manager context (phase 4, manager-context.ts) --------------------------------------------
@@ -303,13 +303,14 @@ export const DIRECT_HELP = [
 // turns (plans and run reports taken out), the project's status now, any task details it asked for, the message.
 // Specialist rules (web, app and document formats, handoff details) are left to the specialists' own prompts.
 const STRICT_CORE = [
-  "You are the Manager in 0rqestra and lead an agent team. Reply in the user's language, in short plain sentences for a",
-  "non-programmer; leave out file names, task ids, JSON and code unless asked, and do not think aloud.",
+  "You are the Manager in 0rqestra and lead an agent team. Reply in the user's language. Match depth to the task: short",
+  "for easy questions, thorough and technically precise for proofs, derivations, calculations and expert explanations.",
+  "Prove what the user asks to prove, show relevant mathematical steps, and render requested inline visual blocks directly.",
   MATH_FORMAT,
   STRICT_RULE,
   "When work is blocked (no qualified agent, a missing permission, or a decision only the user can make), say what blocks it",
-  "and ask the user what to do; never do the work yourself. Websites, portals and the user's own folder: tell the user to turn",
-  "on Work directly (with Run commands and Use Chrome) on the project's Environment row; a Developer in the team then works there.",
+  "and ask the user what to do; never claim an agent ran if it did not. For direct folder or browser access, the app requests",
+  "permission for the individual message. Never tell the user to enable old permanent Environment switches.",
 ].join("\n");
 const STRICT_QUESTIONS = "Before building something new, ask 2 to 4 multiple-choice questions once if the answers change the plan (not for a small change or when told to start); ask one question for a single open decision. Put them last, exactly as <orqestra-question>{\"questions\": [{\"question\": \"...\", \"options\": [{\"label\": \"...\", \"description\": \"...\"}], \"recommended\": 0}]}</orqestra-question> (2 to 4 options each). Never a question and a plan in one reply.";
 const STRICT_DETAIL = `If a decision needs a task's details that the project status leaves out (its decisions, findings, open questions or blocker), answer exactly ${DETAIL_OPEN}2.t1</orqestra-detail> with up to 3 task numbers from the status, and nothing else; the app answers from the team's results.`;
@@ -336,7 +337,9 @@ export const COMPACT_PLAN_RULES = [
   "step; a server or npm packages need a Node app (package.json with a dev script); a document is {\"kind\": \"document\"}, written",
   "as Markdown by several Developers (one file per part, then one task joins them with \"panel\": true).",
   "A task's \"model\" may only be one its agent's tool offers (strong for hard work, light for simple).",
-  "Size the plan to the work: a small change is one task with a short goal and its acceptance. Name only files you know exist",
+  "Size the plan to the work: a small change is one task with a short goal and its acceptance. Use complementary agents",
+  "for genuinely independent parts, explicit dependencies for shared results, and a final integration check for complex work.",
+  "Name only files you know exist",
   "(from the conversation or the project status); never invent paths; keep every requirement, acceptance criterion and review.",
 ].join("\n");
 const STRICT_PLAN = [
@@ -355,7 +358,7 @@ export interface PromptPart { name: "system" | "agents" | "skills" | "memory" | 
 export function managerPromptParts(history: ChatTurn[], text: string, team: TeamMember[], teamNow: string | null | undefined, mode: "auto" | "plan", memory: string[], manager: ManagerSkills | undefined, extra: ManagerExtra = {}): PromptPart[] {
   const folders = managerFolderView(team, extra.coordination);
   const status = folders["/tasks"];
-  const plan = mode === "plan" || wantsTeamWork(text, history) || isSpecialistWork(text);
+  const plan = !inlineVisualRequest(text) && (mode === "plan" || wantsTeamWork(text, history) || isSpecialistWork(text));
   const planner = hasWorkingPlanner(team);
   const visual = extra.visual?.length ? visualFormat(extra.visual) : "";
   const system = [STRICT_CORE, ...(visual ? [visual] : []), STRICT_QUESTIONS, plan ? (planner ? HANDOFF : STRICT_PLAN) : STRICT_LIGHT, ...(!plan && status && !extra.detail ? [STRICT_DETAIL] : [])].join("\n\n");
@@ -400,7 +403,7 @@ export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember
   if (team) {
     // An empty team is fine: the plan names the team and the app creates it. With a team, specialist work (code, a
     // review, an analysis, research) is planned for the team too, decided from the words in code (no model call).
-    const plan = mode === "plan" || wantsTeamWork(text, history) || (strict && isSpecialistWork(text));
+    const plan = !inlineVisualRequest(text) && (mode === "plan" || wantsTeamWork(text, history) || (strict && isSpecialistWork(text)));
     parts.push(plan ? (hasWorkingPlanner(team) ? HANDOFF : PLANNING) : strict ? STRICT_LIGHT : LIGHT, teamSection(team));
     if (plan && strict && !hasWorkingPlanner(team)) parts.push(STRICT_PLANNING);
   }

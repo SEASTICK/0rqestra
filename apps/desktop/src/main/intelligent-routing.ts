@@ -199,7 +199,7 @@ function taskTypeOf(text: string): RoutingTaskType {
 
 // Quality needed for a task's score: 0 (a quick question) needs 2.5, each point 0.8 more, at most 4.6.
 // The least quality for a reply with a visual block (the block must be well-formed and right).
-export const VISUAL_QUALITY = 3.0;
+export const VISUAL_QUALITY = 3.7;
 const qualityForScore = (score: number) => Math.min(4.6, 2.5 + 0.8 * Math.max(0, score));
 
 // A message that leans on the conversation ("continue", "do the same for B", "why?") is judged with it; a message that
@@ -214,7 +214,8 @@ export function assessTask(task: RoutingTask): RouteAssessment {
   const alone = task.message !== undefined && task.message.trim() !== "" && !leansOnContext(task.message);
   const text = alone ? task.message! : task.text ?? "";
   const lower = text.toLowerCase();
-  const taskType = taskTypeOf(text);
+  const proof = stem(task.message ?? text, "härled|derive|deriv|bevis|prove|proof|demonstrate|visa att|show that");
+  const taskType = proof ? "analysis" : taskTypeOf(text);
   const reasons: string[] = [];
   let score = 0;
   if (task.explicitNeed) {
@@ -253,6 +254,7 @@ export function assessTask(task: RoutingTask): RouteAssessment {
     if (parts(ask) >= 3) { score += 1; reasons.push("several questions or instructions"); }
     // Prompt size alone does not raise model strength.
   }
+  if (proof && task.surface === "chat") { score = Math.max(score, 2.5); reasons.push("proof or derivation requires full reasoning"); }
   const retryLevel = Math.max(0, Math.min(3, Math.floor(task.retryLevel ?? 0)));
   if (retryLevel) { score += retryLevel; reasons.push(retryLevel === 1 ? "the last attempt did not hold up" : `${retryLevel} attempts did not hold up`); }
   const need: RoutingNeed = score <= 0 ? "light" : score >= 2 ? "strong" : "standard";
@@ -288,7 +290,7 @@ export function adviseAssessment(rules: RouteAssessment, advice: ComplexityAdvic
   const level = Math.max(1, Math.min(5, Math.round(advice.level)));
   // 1 → 0, 2 → 0.5, 3 → 1.5, 4 → 2.5, 5 → 3 (quality 2.5, 2.9, 3.7, 4.5, 4.6).
   const advised = [0, 0.5, 1.5, 2.5, 3][level - 1]!;
-  const score = Math.max(advised, rules.score - 1);
+  const score = Math.max(advised, rules.score - 1, rules.reasons.includes("proof or derivation requires full reasoning") ? 2.5 : 0);
   const need: RoutingNeed = score <= 0 ? "light" : score >= 2 ? "strong" : "standard";
   const judged = `judged ${["trivial", "simple", "moderate", "hard", "very hard"][level - 1]} by a quick check`;
   return { ...rules, score, need, requiredQuality: Math.max(qualityForScore(score), rules.reasons.includes("a visual explanation helps") ? VISUAL_QUALITY : 0), reasons: [...rules.reasons, judged], complexity: level, advice: { ...advice, level } };
@@ -484,7 +486,8 @@ export class IntelligentRouter {
     const assessment = options.assessment ?? assessTask(task);
     const avoid = new Set(options.avoid ?? []);
     const required = new Set([...(task.requiredAbilities ?? []), ...(options.requiredAbilities ?? [])]);
-    const minAt = options.minEffort ? EFFORT_ORDER.indexOf(options.minEffort) : -1;
+    const reasoned = assessment.reasons.includes("proof or derivation requires full reasoning") || assessment.reasons.includes("a visual explanation helps");
+    const minAt = Math.max(options.minEffort ? EFFORT_ORDER.indexOf(options.minEffort) : -1, reasoned ? EFFORT_ORDER.indexOf("medium") : -1);
     const viable = candidates.filter((candidate) => !avoid.has(candidate.model) && [...required].every((ability) => (candidate.abilities ?? []).includes(ability)) && (candidate.quotaRemaining === undefined || candidate.quotaRemaining === null || candidate.quotaRemaining > 0));
     const options2: (RoutingChoice & { relative: number })[] = [];
     for (const candidate of viable) {
