@@ -2067,6 +2067,12 @@ The user answered: ${q.answer}`);
       else if (r.kind === "refused") {
         resolved.provided.push(`Not given: ${r.message}${need.kind === "question" || need.kind === "finding" ? " Do not ask this again: decide it yourself with the facts you have, state your assumption under \"unresolved\" in your brief, and deliver." : ""}`);
         this.notices.push(`Task ${task.id} asked for something outside its scope: ${r.message}`);
+      } else if (r.kind === "escalate" && (need.kind === "decision" || need.kind === "question") && this.o.decisions && this.o.projectId && !this.lookedUp.get(task.id)?.has(key) && this.mayReadWorkspace(worker) && this.projectFilesFor(task).length) {
+        // Files other agents made (this run or an earlier round) often answer it: in the Commercial padel test the web page's
+        // agent asked the person for the API's status codes while padel/app/main.py was in the project folder. It gets one
+        // round to read them; asked again, the question goes to the person.
+        this.lookedUp.set(task.id, new Set([...(this.lookedUp.get(task.id) ?? []), key]));
+        resolved.provided.push(`Not given yet: no earlier task has the answer to "${need.ref.slice(0, 200)}". The project folder already has these files, made by other agents or the person: ${this.projectFilesFor(task).join(", ")}. If one of them answers it (for example the code your work calls or builds on), ask for it with kind "file" and follow it. Only if no file can answer it, ask the same question again: it then goes to the person.`);
       } else if (r.kind === "escalate" && (need.kind === "decision" || need.kind === "question") && this.o.decisions && this.o.projectId && routeQuestion(need.ref, need.options ?? []) === "simple" && (!this.o.computer || need.kind === "decision" || (need.options?.length ?? 0) > 0 || round > 1)) {
         // Phase 6: the person's input, as a card in the Manager chat. With computer access a plain question first gets one
         // round to look it up in the granted folders; a decision, a choice with options or a question asked again goes to
@@ -2127,6 +2133,14 @@ The user answered: ${q.answer}`);
       if (resources) provided.push(note.content);
     }
     return { ...resolved, provided };
+  }
+
+  // The project files a task may read on request that it does not write itself (other agents' work and the person's
+  // files; never a file a later task will write), at most 60, without installed packages.
+  private projectFilesFor(task: PlanTask): string[] {
+    const own = new Set(task.deliverables.map((f) => f.toLowerCase()));
+    const existing = listFiles(this.o.workspace, 2000).filter((f) => !own.has(f.toLowerCase()) && !/(^|\/)(node_modules|\.deps|\.git|__pycache__|\.venv|venv)(\/|$)/.test(f));
+    return [...discoverableWorkspaceFiles(this.o.plan, task, existing)].slice(0, 60);
   }
 
   private discoverySources(task: PlanTask, agent: TeamAgent, review = false, appOnly = false): IndexSource[] {

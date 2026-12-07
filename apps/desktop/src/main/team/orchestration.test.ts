@@ -8,6 +8,7 @@ import { TeamRun, type TeamAgent, type TeamEvent } from "./runner.js";
 import type { RunState } from "./checkpoint.js";
 import { blockerDisposition, blockerKey, DecisionLog, failureAction, mayAttempt, teamSignature } from "./orchestration.js";
 import type { TaskReason } from "./recovery.js";
+import { ProjectDecisions } from "./communication.js";
 // @ts-expect-error The window's code is plain JavaScript.
 import { applyTeamEvent, autoDecisionAllowed, decisionMessage, DECISION_PREFIX, markDecisionsAsked, newTeamRun, pendingDecisions } from "../../ui/live-chat.mjs";
 
@@ -537,5 +538,27 @@ describe("the project's tests, run by the app", () => {
     await h.run.start();
     expect(codex.work()).toHaveLength(1);
     expect(h.finished().summary).toMatch(/The project's tests were not run \(The tests were not run: they run in a locked Docker container/);
+  });
+});
+
+// Seen in the Commercial padel test: the web page's agent asked the person for the API's status codes while the API,
+// written by another agent in an earlier round, was in the project folder.
+describe("a question that another agent's file answers", () => {
+  it("first gets the project's files and reads the one that answers it, instead of asking the person", async () => {
+    const plan = parsePlan({ goal: "G", tasks: [{ id: "t1", title: "Web page", role: "Developer", goal: "Build the booking page on the API.", dependsOn: [], deliverables: ["padel/static/app.js"] }] }, ROLES);
+    const asked = '<orqestra-need>[{"kind": "question", "ref": "Which HTTP status does the API return for a double booking?", "why": "error handling"}]</orqestra-need>';
+    const read = '<orqestra-need>[{"kind": "file", "ref": "padel/app/main.py", "why": "the API"}]</orqestra-need>';
+    const codex = new Tool("codex", (p) => (isReview(p) ? APPROVE : p.includes("status_code=409") ? `Done.\n<orqestra-file path="padel/static/app.js">\n// 409 means taken\n</orqestra-file>` : p.includes("The project folder already has these files") ? read : asked));
+    fs.mkdirSync(path.join(dir, "ws", "padel", "app"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "ws", "padel", "app", "main.py"), "raise HTTPException(status_code=409)\n");
+    fs.mkdirSync(path.join(dir, "ws", "padel", ".deps", "x"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "ws", "padel", ".deps", "x", "y.py"), "");
+    const h = harness(plan, [MANAGER, dev, rev], { claude: new Tool("claude"), codex }, { decisions: new ProjectDecisions(null), projectId: "p1" });
+    await h.run.start();
+    expect(h.last("t1").status).toBe("done");
+    const second = codex.work()[1]!.prompt;
+    expect(second).toMatch(/The project folder already has these files, made by other agents or the person: padel\/app\/main\.py\./);
+    expect(second).not.toMatch(/\.deps/);
+    expect(h.events.some((e) => e.type === "question")).toBe(false);
   });
 });
