@@ -18,7 +18,7 @@ import { presentationNeed, presentationLabel } from "./visual-format";
 import { chooseLead, readLead, type Lead, type LeadDecision } from "./lead";
 import type { Advisor } from "./orqestra-ai/complexity-advisor";
 import { DETAIL_OPEN, detailFor, detailRequest, parseCoordination, type Coordination } from "./manager-context";
-import { ASK_ANYTHING_BLOCKER, canCoordinateOnly, CoordinatorFilter, directSpecialists, isSpecialistWork, isTeamConfigured, KIMI_BLOCKER, NO_SPECIALIST_BLOCKER, withoutSpecialistOutput, type DirectSpecialist } from "./manager-role";
+import { canCoordinateOnly, CoordinatorFilter, directSpecialists, isSpecialistWork, isTeamConfigured, KIMI_BLOCKER, NO_SPECIALIST_BLOCKER, withoutSpecialistOutput, type DirectSpecialist } from "./manager-role";
 
 // The chat between the window and the provider tools, free of Electron so it is unit-tested.
 // Everything that arrives from the window is validated here before any tool is started.
@@ -90,7 +90,7 @@ export function parseSend(value: unknown): SendPayload {
   if (!Array.isArray(attachments) || attachments.length > MAX_PER_MESSAGE || !attachments.every((a) => typeof a === "string")) throw new Error("Invalid attachments.");
   const memory = v.memory ?? [];
   if (!Array.isArray(memory) || memory.length > MAX_MEMORY || !memory.every((m) => typeof m === "string" && m.trim() && m.length <= 300)) throw new Error("Invalid project memory.");
-  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}), ...(!team && v.teamConfigured === true ? { teamConfigured: true } : {}), ...(team && parseCoordination(v.coordination) ? { coordination: parseCoordination(v.coordination)! } : {}), ...(team && readLead(v.lead) ? { lead: readLead(v.lead)! } : {}) };
+  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}), ...(team && parseCoordination(v.coordination) ? { coordination: parseCoordination(v.coordination)! } : {}), ...(team && readLead(v.lead) ? { lead: readLead(v.lead)! } : {}) };
 }
 
 // What the Manager may use, read from the skill store now (so a skill added, turned off or removed
@@ -289,7 +289,6 @@ export class ChatService {
     if (strict) {
       // Working directly with a team: a Builder does it, with its own tool and model, never the Manager's target.
       if (payload.direct) return this.startDelegatedDirect(payload, attachments, emit);
-      if (!payload.team && isSpecialistWork(payload.text)) return this.block(payload, emit, ASK_ANYTHING_BLOCKER);
       if (payload.provider !== AUTO && !canCoordinateOnly(payload.provider)) return this.block(payload, emit, KIMI_BLOCKER);
     }
     const builtIn = (this.statusCache?.value ?? []).find((s) => s.billing === "orqestra" && s.installed && s.subscription)?.provider ?? null;

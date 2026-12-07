@@ -27,7 +27,6 @@ const UNRESTRICTABLE = new Set<ToolId>(["kimi"]);
 export const canCoordinateOnly = (tool: ToolId): boolean => !UNRESTRICTABLE.has(tool);
 
 export const KIMI_BLOCKER = "Kimi cannot be held to the Manager's role (its tools cannot be turned off), and your project has an agent team. Choose Claude Code, Codex, Gemini, Copilot or an API connection as the Manager, or give Kimi to an agent in the tree.";
-export const ASK_ANYTHING_BLOCKER = "This is specialist work (code, code analysis, a review or research). You have an agent team, so the Manager does not do it here: ask in a project, where the Manager hands it to the team.";
 export const NO_SPECIALIST_BLOCKER = "Working directly is done by a Developer in your team (an agent that can do code work and may change files), not by the Manager, and none can do it now.";
 
 // Specialist work, from the words of the message (no model call). Code in the message, a request for code, or a

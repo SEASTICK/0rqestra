@@ -259,8 +259,7 @@ const STRICT_LIGHT = [
   `${PLAN_NEEDED} and nothing else; the app then asks you again with what you need to plan the work.`,
 ].join("\n");
 const STRICT_PLANNING = "A review, analysis, explanation of code, debugging or research the user asks for is a task like any other (not an automatic review): give it to the specialist for it (Reviewer for a code review, Security Reviewer for a security review, Researcher for research, Developer or Debugger for code), have it write its answer to notes/<task id>.md, and list the files it must read in references.";
-const STRICT_GENERAL = "This is Ask anything, and the user has an agent team in their projects. Answer general questions and talk, but do not write code, analyse or review code, debug or research: for that, tell the user to ask in their project, where you hand it to the team. Put no code in a reply (the app removes it).";
-const GENERAL_RULE = "This is Ask anything: answer directly. Keep code short; for a whole app, site or larger program, suggest starting a project, where a team builds it.";
+const GENERAL_RULE = "This is a conversation in Chats: answer directly, code, analysis and visual answers included. When the person wants a whole app, site or larger program built, the app makes this conversation a project and the team builds it.";
 
 // The Manager's own skills (Capabilities), apart from its agents' skills: names and short descriptions,
 // so it can say what it has. Full instructions only for a skill the user invoked by name (/id).
@@ -396,7 +395,7 @@ export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember
   if (team) parts.push(strict ? DIRECT_HELP.replace("(Claude Code works in the project's folder)", "(a Builder in your team works in the project's folder)") : DIRECT_HELP);
   // A project (team given, even an empty one) builds with its team; Ask anything (no team) only answers.
   // With an agent team (strict), the Manager's role is held to coordination (manager-role.ts).
-  parts.push(team ? (strict ? STRICT_RULE : BUILD_RULE) : strict ? STRICT_GENERAL : GENERAL_RULE);
+  parts.push(team ? (strict ? STRICT_RULE : BUILD_RULE) : GENERAL_RULE);
   if (team) {
     // An empty team is fine: the plan names the team and the app creates it. With a team, specialist work (code, a
     // review, an analysis, research) is planned for the team too, decided from the words in code (no model call).

@@ -123,13 +123,13 @@ describe("the strict Manager prompt", () => {
     expect(status).not.toContain("<orqestra-plan>");
     expect(status).toContain(PLAN_NEEDED);
     expect(status).toMatch(/analysis or\nexplanation of code, a review, debugging or research/);
-    // Ask anything with a team elsewhere: no specialist work here either.
-    expect(buildPrompt([], "Hej", undefined, null, "auto", [], undefined, true)).toMatch(/do not write code, analyse or review code, debug or research/);
+    // Chats with a team elsewhere: a light conversation, answered directly.
+    expect(buildPrompt([], "Hej", undefined, null, "auto", [], undefined, true)).toContain("This is a conversation in Chats");
   });
 
   it("keeps solo mode as it was", () => {
     expect(buildPrompt([], "Bygg en sida", [], null, "auto", [])).toContain(BUILD_RULE);
-    expect(buildPrompt([], "Hej", undefined, null, "auto", [])).toContain("This is Ask anything: answer directly.");
+    expect(buildPrompt([], "Hej", undefined, null, "auto", [])).toContain("This is a conversation in Chats: answer directly");
     expect(buildPrompt([], "Förklara koden i auth.js", [], null, "auto", [])).not.toContain("<orqestra-plan>");
   });
 
@@ -241,15 +241,12 @@ describe("ChatService with a team", () => {
 });
 
 describe("Ask anything", () => {
-  it("with a team elsewhere: specialist work is refused before any model call; other questions are coordinator-only", async () => {
-    const claude = new Fake("claude");
-    const blocked = await send({ claude, codex: new Fake("codex") }, { text: "Granska koden i auth.js", teamConfigured: true });
-    expect(blocked.at(-1)).toMatchObject({ type: "failed", reason: "manager_role" });
-    expect(claude.requests).toHaveLength(0);
-    const textOnly = await send({ claude, codex: new Fake("codex") }, { text: "Ge mig koden för en debounce-funktion, bara som text", teamConfigured: true });
-    expect(textOnly.at(-1)).toMatchObject({ type: "failed", reason: "manager_role" });
-    await send({ claude, codex: new Fake("codex") }, { text: "Vad är huvudstaden i Norge?", teamConfigured: true });
-    expect(claude.requests[0]!.coordinatorOnly).toBe(true);
+  it("is a light conversation even with a team elsewhere: specialist work is answered, never refused", async () => {
+    const claude = new Fake("claude", () => [{ type: "completed", text: "Här är granskningen.", usage: null, limits: [] }]);
+    const events = await send({ claude, codex: new Fake("codex") }, { text: "Granska koden i auth.js", teamConfigured: true });
+    expect(events.at(-1)).toMatchObject({ type: "completed" });
+    expect(claude.requests).toHaveLength(1);
+    expect(claude.requests[0]!.coordinatorOnly).toBeUndefined();
   });
 
   it("without any team (genuine solo): answers as before, code included", async () => {

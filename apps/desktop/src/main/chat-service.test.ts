@@ -217,7 +217,7 @@ describe("the Manager builds with its team, not in the chat", () => {
     expect(empty).toContain("No agents yet");
     expect(empty).toContain("\"team\"");
     const general = buildPrompt([], "Vad är en loop?");
-    expect(general).toContain("This is Ask anything");
+    expect(general).toContain("This is a conversation in Chats");
     expect(general).not.toContain("No agents yet");
   });
 });

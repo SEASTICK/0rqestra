@@ -115,7 +115,7 @@ describe("what the Manager is given", () => {
 
   it("keeps solo mode as it was", () => {
     expect(buildPrompt([], "Bygg en sida", [], null, "auto", [])).toContain(BUILD_RULE);
-    expect(buildPrompt([], "Hej", undefined, null, "auto", [])).toContain("This is Ask anything: answer directly.");
+    expect(buildPrompt([], "Hej", undefined, null, "auto", [])).toContain("This is a conversation in Chats: answer directly");
   });
 });
 
