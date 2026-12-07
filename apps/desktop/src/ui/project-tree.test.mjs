@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, peopleFor, projectTree, spread, treeLayout, treeLights } from './project-tree.mjs';
+import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, peopleFor, projectTree, spread, treeLayout, treeLights, relayout, between, WRAP } from './project-tree.mjs';
 
 const tools = [{ provider: 'conn_orqestraai', name: 'Orqestra AI', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-haiku-5-5' }, { id: 'gpt-6.2-sol' }] }];
 const catalog = [
@@ -141,6 +141,60 @@ describe('products', () => {
 });
 
 describe('the layout', () => {
+  // The end points of a line's path ("M x y ..." to the last "x y").
+  // A path that ends with "V y" ends at the x of the point before it.
+  const ends = (d) => { const n = d.match(/-?\d+(\.\d+)?/g).map(Number); const v = /V\s*-?[\d.]+\s*$/.test(d); return { from: { x: n[0], y: n[1] }, to: { x: n[n.length - (v ? 3 : 2)], y: n[n.length - 1] } }; };
+  const meets = (layout) => {
+    for (const e of layout.edges) {
+      const { from, to } = ends(e.d);
+      const a = layout.pos[e.from], b = layout.pos[e.to];
+      expect(from.x).toBeCloseTo(a.x, 0);
+      expect(from.y).toBeCloseTo(a.y + BOX[layout.kinds[e.from]].h / 2, 0);
+      expect(to.x).toBeCloseTo(b.x, 0);
+      expect(to.y).toBeCloseTo(b.y - BOX[layout.kinds[e.to]].h / 2, 0);
+    }
+  };
+  const many = (n) => {
+    const tasks = Array.from({ length: n }, (_, i) => ({ id: `t${i}`, title: `T${i}`, status: 'working' }));
+    return projectTree({ tools, messages: [runMessage('running', tasks.map((t, i) => out(t.id, 'work', 'claude-sonnet-5-5', { startedAt: i + 1 })), tasks)] });
+  };
+
+  it('ends every line on the borders of its two boxes, also part-way through a move (the Row view while work runs)', () => {
+    const before = treeLayout(many(2), { compact: true });
+    const after = treeLayout(many(5), { compact: true });
+    meets(after);
+    for (const t of [0, 0.3, 0.7]) meets(relayout(after, between(before.pos, after.pos, t)));
+  });
+
+  it('moves boxes part-way, eased, and puts a new box at its place at once', () => {
+    const from = { a: { x: 0, y: 0 } };
+    const to = { a: { x: 100, y: 50 }, b: { x: 7, y: 8 } };
+    const mid = between(from, to, 0.5);
+    expect(mid.a.x).toBeGreaterThan(50);
+    expect(mid.a.x).toBeLessThan(100);
+    expect(mid.b).toEqual(to.b);
+    expect(between(from, to, 1)).toBe(to);
+  });
+
+  it('routes a line to a box in a lower row beside the column, never through the box above it', () => {
+    const layout = treeLayout(many(6), { compact: true });
+    const lower = Object.keys(layout.pos).filter((id) => layout.kinds[id] === 'agent' && layout.via[id]);
+    expect(lower.length).toBeGreaterThan(0);
+    for (const id of lower) {
+      const e = layout.edges.find((x) => x.to === id);
+      const b = layout.pos[id];
+      // The line runs down a gap beside the column: its vertical stretch is at least half a box width from the centre.
+      const xs = [...e.d.matchAll(/C [^,]+, [^,]+, (-?[\d.]+) /g)].map((m) => Number(m[1]));
+      expect(Math.abs(xs[0] - b.x)).toBeGreaterThan(BOX.agent.w / 2);
+      // It turns in between the rows, above the box and below the box over it.
+      const hook = b.y - BOX.agent.h / 2 - 16;
+      const r1 = (n) => Math.round(n * 10) / 10;
+      expect(e.d).toContain(`Q ${r1(b.x)} ${r1(hook)} ${r1(b.x)} ${r1(hook + 8)}`);
+      expect(hook).toBeGreaterThan(b.y - WRAP + BOX.agent.h / 2);
+    }
+    meets(layout);
+  });
+
   it('centres work under its family and pushes neighbours aside, never stacking', () => {
     const tasks = ['a', 'b', 'c'].map((id) => ({ id, title: id, status: 'working' }));
     const outputs = [out('a', 'work', 'claude-sonnet-5-5', { startedAt: 1 }), out('b', 'work', 'claude-haiku-5-5', { startedAt: 2 }), out('c', 'work', 'gpt-6.2-sol', { startedAt: 3 })];

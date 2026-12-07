@@ -288,7 +288,7 @@ export function placeRows(items, lo = WORLD.MIN, hi = WORLD.MAX) {
   }
   // More than one row: fixed columns across the span, and each box goes to the column nearest the box it hangs from
   // that is least full, so a family's work stacks under it (and spills to the next column) instead of scattering.
-  const step = cap > 1 ? (hi - lo) / (cap - 1) : 0;
+  const step = cap > 1 ? (hi - lo) / (cap - 1) : SLOT;
   const cols = Array.from({ length: cap }, (_, i) => ({ x: lo + i * step, h: 0 }));
   for (const a of ordered) {
     let best = cols[0];
@@ -299,6 +299,7 @@ export function placeRows(items, lo = WORLD.MIN, hi = WORLD.MAX) {
     }
     a.x = best.x;
     a.row = best.h;
+    a.step = step;
     best.h += 1;
   }
   return Math.max(...cols.map((c) => c.h));
@@ -330,6 +331,9 @@ export function treeLayout(tree, { compact = false } = {}) {
   const lo = Math.min(...famXs) + inset, hi = Math.max(...famXs) - inset;
   const pos = {};
   const kinds = {};
+  // Boxes below the first row of a stacked column: their line runs down the gap beside the column and turns in above
+  // the box, so it never passes behind the boxes above it (and a box never seems to hang from the one above).
+  const via = {};
   const put = (id, kind, x, y) => { pos[id] = { x, y }; kinds[id] = kind; };
 
   const people = tree.people || [];
@@ -359,7 +363,7 @@ export function treeLayout(tree, { compact = false } = {}) {
       ws.forEach((w, i) => lane.push({ id: w.id, anchor: at, want: at + (i - (ws.length - 1) / 2) * SLOT, order: `${key}:${String(i).padStart(4, '0')}` }));
     }
     const rows = placeRows(lane, lo, hi);
-    for (const p of lane) put(p.id, 'agent', p.x, y + p.row * WRAP);
+    for (const p of lane) { put(p.id, 'agent', p.x, y + p.row * WRAP); if (p.row > 0) via[p.id] = { up: p.row * WRAP, gutter: (p.step || SLOT) / 2 }; }
     y += (rows - 1) * WRAP + STEP;
   });
   const workBottom = y - STEP;
@@ -371,12 +375,12 @@ export function treeLayout(tree, { compact = false } = {}) {
     return { id: p.id, want: anchor ? anchor.x : mid, order: String(i).padStart(4, '0') };
   });
   placeRows(plist, lo, hi);
-  for (const p of plist) put(p.id, 'prod', p.x, prodY + p.row * WRAP);
+  for (const p of plist) { put(p.id, 'prod', p.x, prodY + p.row * WRAP); if (p.row > 0) via[p.id] = { up: p.row * WRAP, gutter: (p.step || SLOT) / 2 }; }
 
   // Lines.
   const edges = [];
   const link = (from, to, kind, extra = {}) => {
-    const d = pathBetween(from, to, pos, kinds, fam, ROW2, RAIL);
+    const d = pathBetween(from, to, pos, kinds, fam, ROW2, RAIL, via[to]);
     if (d) edges.push({ id: `${from}>${to}`, from, to, kind, d, ...extra });
   };
   for (const p of people) link(p.id, 'orq', 'quiet');
@@ -396,12 +400,35 @@ export function treeLayout(tree, { compact = false } = {}) {
   const xs = Object.entries(pos).flatMap(([id, p]) => [p.x - box[kinds[id]].w / 2, p.x + box[kinds[id]].w / 2]);
   const ys = Object.entries(pos).flatMap(([id, p]) => [p.y - half(kinds[id]), p.y + half(kinds[id])]);
   const bounds = { x: Math.min(...xs) - 24, y: Math.min(...ys) - 24, w: Math.max(...xs) - Math.min(...xs) + 48, h: Math.max(...ys) - Math.min(...ys) + 48 };
-  return { pos, kinds, edges, bounds, compact };
+  return { pos, kinds, edges, bounds, compact, fam, via };
+}
+
+// The same layout with its boxes at other positions (part-way through a move): every line is drawn again from those
+// positions, so lines, lights and boxes always meet, also while the tree rearranges itself.
+export function relayout(layout, pos) {
+  if (pos === layout.pos) return layout;
+  const { ROW2, RAIL } = WORLD;
+  return { ...layout, pos, edges: layout.edges.map((e) => ({ ...e, d: pathBetween(e.from, e.to, pos, layout.kinds, layout.fam, ROW2, RAIL, layout.via?.[e.to]) ?? e.d })) };
+}
+
+// Positions part-way (t from 0 to 1, eased) from where the boxes were to where they go. A new box is at its place
+// at once (it fades and grows in there); a box that went is left out.
+export const MOVE_MS = 800;
+const ease = (t) => 1 - (1 - t) ** 3;
+export function between(from, to, t) {
+  if (t >= 1 || !from) return to;
+  const k = ease(Math.max(0, t));
+  const out = {};
+  for (const [id, b] of Object.entries(to)) {
+    const a = from[id];
+    out[id] = a ? { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k } : b;
+  }
+  return out;
 }
 
 // One line's path. Orqestra to a family: an orthogonal rail with rounded corners. A family in the first row drops
 // through the gap in the second row before it bends. Everything else: a soft curve down.
-function pathBetween(a, b, pos, kinds, fam, row2, rail) {
+function pathBetween(a, b, pos, kinds, fam, row2, rail, via = null) {
   const pa = pos[a], pb = pos[b];
   if (!pa || !pb) return null;
   const r = 10;
@@ -416,6 +443,18 @@ function pathBetween(a, b, pos, kinds, fam, row2, rail) {
   const y1 = pa.y + half(ka), y2 = pb.y - half(kb);
   const famRow = ka === 'fam' ? fam[a.slice(4)]?.row : null;
   const y0 = famRow != null && famRow % 2 === 0 && pb.y > row2 ? row2 + 30 : y1;
+  if (via) {
+    // Down to the gap beside the target's column (on the side of the line's source), down that gap, then in above
+    // the target through the space between the rows.
+    const side = pa.x < pb.x - 0.5 ? -1 : 1;
+    const gx = pb.x + side * via.gutter;
+    const laneY = pb.y - via.up - half(kb) - 18;
+    const hook = y2 - 16;
+    const mm = (y0 + laneY) / 2;
+    const r = 8;
+    const in1 = -side;
+    return `M ${f(pa.x)} ${f(y1)} V ${f(y0)} C ${f(pa.x)} ${f(mm)}, ${f(gx)} ${f(mm)}, ${f(gx)} ${f(laneY)} V ${f(hook - r)} Q ${f(gx)} ${f(hook)} ${f(gx + in1 * r)} ${f(hook)} H ${f(pb.x - in1 * r)} Q ${f(pb.x)} ${f(hook)} ${f(pb.x)} ${f(hook + r)} V ${f(y2)}`;
+  }
   const m = (y0 + y2) / 2;
   return `M ${f(pa.x)} ${f(y1)} V ${f(y0)} C ${f(pa.x)} ${f(m)}, ${f(pb.x)} ${f(m)}, ${f(pb.x)} ${f(y2)}`;
 }
