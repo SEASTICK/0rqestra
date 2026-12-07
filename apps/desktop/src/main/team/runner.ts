@@ -1090,6 +1090,7 @@ The user answered: ${q.answer}`);
     let lastTool: string | null = null;
     let rebasedNote: string | null;
     let concurrencyRetries = 0;
+    let continuations = 0;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       rebasedNote = null;
       // A retry goes to the next agent with the same role, if there is one (escalation by priority).
@@ -1256,8 +1257,19 @@ The user answered: ${q.answer}`);
       if (delivery.length || invalid.length) {
         this.finishWorkerRouting(task.id, attempt, false);
         problems = [...delivery, ...invalid];
+        const keptBefore = partial.size;
         const kept = task.open || !delivery.length ? [] : keepWholeFiles(task, files, partial);
         if (kept.length) problems.push(`Received and kept: ${kept.join(", ")}. Deliver only the missing files now, each whole; do not send the kept files again.`);
+        // An answer that delivered new whole files and only left others out (cut off at the output limit, or split on
+        // purpose) is a part of the delivery, not a failed attempt: the same agent continues, at most once per file.
+        if (partial.size > keptBefore && delivery.every((p) => / is missing\.$/.test(p)) && continuations < task.deliverables.length && this.calls < this.callLimit && !this.stopped) {
+          continuations += 1;
+          this.finishWorkerRouting(task.id, attempt, null);
+          this.checkpoint(task, { findings: problems, agentId: worker.id, agentName: worker.name, attempt });
+          if (outgoing.length) current = outgoing;
+          attempt -= 1;
+          continue;
+        }
         this.failedChecks.set(task.id, problems.map((p) => `The app's delivery check: ${p}`));
         lastReason = { kind: "review_rejected", title: "The delivered files did not pass the app's checks.", detail: problems.join(" "), findings: problems, reviewer: "The app's checks", agentId: worker.id, agentName: worker.name };
         if (outgoing.length) current = outgoing;

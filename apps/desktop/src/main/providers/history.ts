@@ -102,12 +102,17 @@ export const TEAM_RULES = [
 
 const CAPABILITY_PLAN_RULE = 'Only when the user or approved context gives the exact ID, use handoff.requiredSkills or handoff.reviewSkills for mandatory skill IDs, and handoff.tools for required /tools/ or /resources/connectors/ references. A plan cannot grant access.';
 
+// Each agent answers in one reply with an output limit (8000 tokens through Orqestra AI): a task with many or long files
+// was cut off (Commercial padel test). Small tasks fit; runner.ts still keeps whole files when one is cut off.
+export const TASK_SIZE_RULE = "Keep each task small enough for one answer: at most 3 files, and a long file (a full page's script, a stylesheet, an API) with at most one other.";
+
 export const PLAN_RULES = [
   CAPABILITY_PLAN_RULE,
   TEAM_RULES,
   "Rules for a plan: never give a task to the Manager; 1 to 8 tasks; every file",
   "in deliverables belongs to exactly one task; use plain relative file names such as index.html or src/app.js; do not add",
   "review tasks, since reviews happen automatically; write each task's goal so an agent can do it without asking.",
+  TASK_SIZE_RULE,
   "To change a file that already exists, make it a deliverable and name it in the task's goal; the agent gets its content.",
   "The team's agents only read and write text files: they cannot run scripts, install packages, compute with code, build",
   "figures or zip files. Never plan a task that needs code to be run (recomputing results, generating plots, checking hashes):",
@@ -328,6 +333,7 @@ export const COMPACT_PLAN_RULES = [
   "needs another task's result, and handoff.acceptance; add handoff references ({\"file\": ...} or {\"task\": \"t1\"}), decisions or",
   "findings only for what the agent cannot know. Do not repeat the user's message, the plan's \"rules\" or general working rules",
   "in tasks: the agents get them. To change an existing file, make it a deliverable.",
+  TASK_SIZE_RULE,
   "Team (\"team\", 2 to 8 agents {role, name, why}): roles Developer, Researcher, Reviewer, Security Reviewer, Database, Tester,",
   "Debugger; always a Reviewer; one Developer per part that can be done side by side; keep agents that did well. The app gives",
   "each task to a qualified free agent by the team's priority; name one with \"agent\" only when it matters.",

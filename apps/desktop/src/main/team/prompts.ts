@@ -7,6 +7,11 @@ import { answerFormat, claimsText, splitAnswer, type AnswerEdit, type ReturnBrie
 // What the agents are asked, and how their answers are read. Agents have no tools, so they hand over
 // files as text in a fixed form, and the main process writes them.
 
+// An answer has an output limit (8000 tokens through Orqestra AI): several long files cut the last one off, and every
+// retry was cut off at the same place (Commercial padel test). Whole files that arrive are kept (runner.ts keepWholeFiles),
+// so the agent delivers in parts instead.
+export const LONG_ANSWER = "Long files: never cut a file short. If the files will not all fit in one answer, deliver as many whole files as fit and end the answer there; the app keeps them and asks you for the rest.";
+
 export interface AgentRef {
   id: string;
   name: string;
@@ -75,6 +80,7 @@ export function workerPrompt(plan: Plan, task: PlanTask, agent: AgentRef, resolv
       "</orqestra-edit>",
       "One edit block per file, with as many pairs as needed, applied in order; the rest of the file stays as it is.",
       "A listed file that needs no change: an empty edit block (the opening line, then the closing line).",
+      ...(task.deliverables.length > 1 ? [LONG_ANSWER] : []),
       answerFormat(resolved.dependents),
       ...(isWeb(task) ? [WEB_RULES] : []),
       ...(isApp(task) ? [APP_RULES] : []),

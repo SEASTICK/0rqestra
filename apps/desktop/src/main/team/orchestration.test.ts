@@ -562,3 +562,17 @@ describe("a question that another agent's file answers", () => {
     expect(h.events.some((e) => e.type === "question")).toBe(false);
   });
 });
+
+describe("a delivery in parts", () => {
+  it("continues while each answer adds whole files, beyond the attempt limit, and does not count the parts as failures", async () => {
+    const files = ["padel/static/index.html", "padel/static/app.js", "padel/static/style.css", "padel/static/admin.js"];
+    const plan = parsePlan({ goal: "G", tasks: [{ id: "t1", title: "Web", role: "Developer", goal: "Build it.", dependsOn: [], deliverables: files }] }, ROLES);
+    const codex = new Tool("codex", (p, n) => (isReview(p) ? APPROVE : `Part ${n}.\n<orqestra-file path="${files[n - 1]}">\n// ${files[n - 1]}\n</orqestra-file>`));
+    const h = harness(plan, [MANAGER, dev, rev], { claude: new Tool("claude"), codex });
+    await h.run.start();
+    expect(codex.work()).toHaveLength(4);
+    expect(codex.work()[0]!.prompt).toMatch(/Long files: never cut a file short/);
+    expect(h.last("t1").status).toBe("done");
+    expect(h.last("t1").attempt).toBe(1);
+  });
+});
