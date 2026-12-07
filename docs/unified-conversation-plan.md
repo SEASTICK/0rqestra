@@ -1,7 +1,35 @@
 # Plan: one conversation from a quick question to a full project, and work that starts by itself
 
-Status: **plan for review. No code in this plan has been written.** Nothing here is merged to `main` before 0.2.2 is
-published (the release-candidate rule). It changes no database and creates no paid resource.
+Status: **direction approved by Philip (7 December 2026), with the decisions and additions in section 0.** Work is done
+step by step on separate branches. The 0.2.2 release candidate is not considered fully approved (Philip's manual test
+found problems), so nothing is merged to `main` until the fixes are verified in the real apps. It changes no database
+and creates no paid resource.
+
+## 0. Philip's decisions and additions (7 December 2026)
+
+Decisions:
+
+1. Conversations become projects in place, by themselves (section 2).
+2. Auto-start is the default also in shared projects, within existing permissions (section 4.1).
+3. At most two automatic re-plans per run, to begin with (section 4.4).
+4. "Ask anything" is renamed **Chats**.
+5. A cost estimate for the Commercial test is in section 8.1.
+
+Additions, each placed in the section named:
+
+| Requirement | Where |
+|---|---|
+| A simple question in a large project with a team gets a direct answer; a team existing is no reason to use it | 3.1 |
+| Interactive charts and 3D are drawn in the chat, not built as separate web projects | 3.2 |
+| The orchestra tree is always reachable, also for plain conversations | 5 |
+| Promotion keeps history, attachments and context, and is safe through crashes and interruptions | 2.1 |
+| Inviting someone never shares earlier private conversations or attachments | 6 |
+| Automatic re-plans never reset the cost limit: the whole chain shares one budget | 4.4 |
+| Pause and Stop work with parallel agents and tool calls in progress | 4.3 |
+| The person can always choose the model and steer the work by hand | 4.5 |
+| Row view: branches do not connect to the boxes while work runs | 7 (step R) |
+| Start page animation higher up, into the hero | 7 (step H) |
+| The padel booking task is the central acceptance test | 8 |
 
 Philip's two requests, in short:
 
@@ -57,14 +85,20 @@ Why not one new combined entity: it would mean migrating every stored project an
 store keyed by project id (attachments, access, change ledger, decisions, team checkpoints, registry, canvas, docs)
 and the Live Sync protocol, for no gain the person can see. Promotion touches only the conversation that grows.
 
-### What promotion does, technically
+### 2.1 What promotion does, technically, and why it is crash-safe
 
 1. The window creates a project (new id, name from the conversation title, `kind` unchanged) with the default team
    behaviour it gets today, and moves the conversation's `messages`, title and pins into it. The conversation keeps
    its id.
 2. A new main-process call `workspace:adopt(fromProjectId, chatId, toProjectId)` moves what the main process keeps for
    that conversation: attachments, the routing Lead, saved decisions and memory facts the conversation added. It is one
-   function with a test per store, and it copies before it deletes, so a crash leaves both copies, never none.
+   function with a test per store.
+   Crash safety: a small journal file (`userData/promotions/<chatId>.json`) is written first with the source, target
+   and step. Each store is copied to the target and verified (count and SHA-256) before anything at the source is
+   removed. The window marks the conversation as moved only after the main process reports every store verified.
+   At start-up an unfinished journal is completed or rolled back from its last verified step. A crash therefore
+   leaves the conversation whole in its old place, whole in its new place, or in both, never in neither, and never
+   half moved. The context the Manager uses (history, memory facts, the Lead, decisions) moves with it.
 3. The registry gives the new project its app folder (Universal Workspace, already automatic).
 4. A reply that is streaming finishes first; promotion waits for it (the window already blocks switching chats while
    a reply runs).
@@ -100,6 +134,21 @@ Rules:
 - A step that needs a permission the person has not given stops and asks (see 4.2). It does not grant itself anything.
 - A step is never used when it is over budget; the person is asked first.
 
+### 3.1 A simple question in a large project
+
+The ladder is applied per message in every project, not only in light conversations. A quick or general question in a
+project with a team is answered by the cheapest sufficient model, at once, without a plan or a team (today the
+Manager's strict role in a project can route a question through the Manager's own model only; it stays coordinator
+for work, but a plain question is answered directly). The team is used only when the message is work for it (steps
+4–5). The answer's label shows which model answered, as today.
+
+### 3.2 Visual answers stay in the chat
+
+Charts, graphs, 3D surfaces, diagrams and formulas are answered with the visual blocks the chat already draws
+(`plot`, `plot3d`, `chart`, `figure`, `mermaid`, KaTeX). They are never a reason to escalate to files or a team. The
+Planner prompt says so too, and a plan whose only deliverable is a chart or a visualisation is answered in the chat
+instead. Only an explicit request for an app or a web page ("build a dashboard site") becomes project work.
+
 ## 4. Work starts by itself
 
 ### 4.1 Auto-start by default
@@ -131,6 +180,12 @@ Everything else is handled without the person: retries, a backup model or agent,
 
 - **Stop** exists. **Pause** is new: the runner starts no new task, running tasks finish their current step and are
   checkpointed (`checkpoint.ts`), and **Resume** continues from the checkpoint. Deterministic, no model call.
+- **With parallel agents and tool calls in progress:** Pause and Stop reach every live task, its sub-agents and the
+  reviewer through one run-level signal. Stop aborts each provider call (the adapters' abort) and each running command
+  (the sandbox kills the process group); no file change from an aborted step is applied. Pause lets a tool call that has
+  already started finish (a half-run command is worse than a finished one), applies nothing new to the folder until
+  Resume, and starts no new step or sub-agent. Tests: a run with three parallel agents, one in a long command, paused
+  and stopped at each phase.
 - The tree and the plan card already follow the run live; Pause and Stop sit on the card and on the running tree node.
 
 ### 4.4 Autonomous recovery that keeps every requirement
@@ -148,13 +203,25 @@ This depends on the padel fixes (branch `claude/padel-fixes`), which are the fou
    the re-plan by itself, once per blocker fingerprint (`DecisionLog` already prevents asking twice), with another model
    or agent where the router has one. Limits: at most 2 automatic re-plans per run and never past the run's budget.
    After that the person gets one card with what was tried.
+4. **One budget for the whole chain.** A re-plan, a retry or a backup is a continuation of the same work, not a new
+   run with a new budget. The first run's reservation becomes the chain's budget (`chainId` = the first run's id); each
+   continuation reserves only from what is left of it, and the server's run cap is given the chain id so it counts the
+   whole chain. When the chain's budget is used up, work stops and asks (a stop case in 4.2).
+
+### 4.5 The person can always steer
+
+Auto is the default, never a lock. The model picker above the chat (tool, model, effort) works in every conversation
+and project and wins over the router for that message, as today. In a run, the person can still change an agent's
+model in the tree, stop or pause, give a task directly to an agent from the tree, or turn on "Confirm plans before
+they start". Nothing in this plan removes a manual control.
 
 ## 5. The interface (current design kept)
 
 - **Sidebar:** unchanged look. "New chat" makes a light conversation. Conversations are listed under chats; a promoted
   one moves to the projects list with its name. No mode switch anywhere.
-- **Tree and project panel:** always reachable. For a light conversation the panel stays folded to the existing "Show
-  Tree" edge button (the Manager alone), so a simple question uses the full width. It opens by itself when the
+- **Tree and project panel:** always reachable, in every conversation, including Chats. For a light conversation the
+  panel is folded to the existing "Show Tree" edge button, so a simple question uses the full width; opening it shows
+  the Manager and the models that answered in this conversation (from the replies' real routing data). It opens by itself when the
   conversation is promoted to team work; the person can fold it again. The three views (Circle, Row, classic) stay.
 - **Start page:** the hero (logo, greeting, input) is the start of every new conversation, as today.
 - **Plan card:** Start is removed by default; Pause, Stop and the live status are added. The "Start automatically"
@@ -164,6 +231,10 @@ This depends on the padel fixes (branch `claude/padel-fixes`), which are the fou
 
 - **Invite someone** in a conversation: promotion, then the existing Share/Access flow (Cloud workspace, invitation,
   Accept & Join). The project is private until then.
+- **What an invited person sees:** the project's shared parts only (group chat, shared tasks, the Cloud workspace's
+  files, runs started after sharing). The owner's own Manager conversations, including the one that became the project,
+  and their attachments stay private, as private Manager runs already are (PR 87). Sharing a conversation or an
+  attachment is a separate, explicit action per item, with a preview of what will be shared.
 - **Connect a GitHub repository:** promotion, then a GitHub place in the registry. Agent actions on GitHub go through the
   broker and autonomy levels in the GitHub plan (`docs/github-agents-plan.md`, to be written), never through the
   person's credentials in an agent's environment.
@@ -183,7 +254,12 @@ Each step is a separate PR with tests and is useful on its own. None is merged b
 | 4 | Promotion in place (`workspace:adopt`, window move, sidebar), triggered by files, team, folder, repo, invite | L | 3 |
 | 5 | Escalation steps 4–5 from a light conversation (direct work and team runs after promotion), panel opens by itself | M | 1, 4 |
 | 6 | Prompts: reasonable assumptions instead of questions; the four stop cases only | S | 1 |
-| 7 | Real verification in Dev and Commercial (section 8) | M | all |
+| R | Row view: branches stay attached to the boxes while work runs | S | — |
+| H | Start page animation higher, into the hero (logo, greeting, input) | S | — |
+| 7 | Real verification in Dev and Commercial (section 8), with the padel task as the acceptance test | M | all |
+
+Order: 0, R and H first (they fix what Philip saw in 0.2.2), then 1–6, then 7. The GitHub agent work
+(`docs/github-agents-plan.md`) follows this plan and reuses step 4 for "connect a repository".
 
 ## 8. Verification
 
@@ -201,13 +277,31 @@ Each step is a separate PR with tests and is useful on its own. None is merged b
 - **Existing data:** a copy of a real `localStorage` and userData (Philip's, shared by him) is loaded by the new build to
   check that projects, conversations, history, permissions and shared projects are intact.
 
-## 9. Decisions for Philip
+### 8.1 The padel acceptance test and the Commercial cost estimate
 
-1. Promotion in place (recommended) rather than a new combined entity.
-2. Auto-start by default also in shared projects (recommended, with the overlap stop kept).
-3. Limits for automatic recovery: at most 2 automatic re-plans per run, within the run budget (recommended).
-4. Extra AI budget for the Commercial verification (an estimate will be given first).
-5. Whether "Ask anything" keeps its name in the sidebar or becomes just "Chats".
+Acceptance: one message with Philip's padel task, no click after it. Passed when every requirement is met (API, SQLite,
+front end, admin view, README, pytest), the app starts, booking and cancelling work, a double booking is refused,
+pytest passes when run, the README's start instructions work as written, and the independent reviewer approved.
+
+Measured so far on Commercial: a complete small task (a Python module with 14 pytest tests) cost 0.0038 USD, and one
+team run 0.0065 USD. The padel task is about ten times larger (5–7 tasks, tool loops, a reviewer, possibly two
+re-plans). Estimate per padel run on the router's usual models: 0.05–0.30 USD; with the strongest models throughout:
+up to about 1 USD. Each run is held to a run budget of 1.00 USD by the existing cap.
+
+| Scenario | Runs | Estimate |
+|---|---|---|
+| Quick question, math, 3D, code analysis in Chats | 4 | under 0.02 USD |
+| Promotion and team run from a conversation | 1 | 0.01–0.05 USD |
+| Padel acceptance test (with one repeat after fixes) | 2–3 | 0.15–0.90 USD |
+| Pause/Stop and budget-stop checks | 2 | under 0.05 USD |
+| **Total** | | **0.2–1.0 USD expected, at most 3.0 USD with every run at its cap** |
+
+Test account A has 1.00 USD a month with about 0.07 USD left. **Request:** raise account A's monthly budget from 1.00
+to 3.00 USD for December, inside the unchanged global cap of 5 USD. Nothing is run before Philip approves.
+
+## 9. Decided
+
+All five questions are decided (section 0). Open: approval of the budget in 8.1.
 
 ## 10. What is not tested or not known yet
 
