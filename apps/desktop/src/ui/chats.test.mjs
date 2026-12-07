@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chatList, chatTitle, ensureGeneral, GENERAL_ID, isGeneral, removeChat, startChat, switchChat, withChats } from './chats.mjs';
+import { chatList, chatTitle, ensureGeneral, GENERAL_ID, isGeneral, removeChat, renameChat, startChat, switchChat, withChats } from './chats.mjs';
 
 const user = (text) => ({ id: text, kind: 'user', text });
 const base = { id: 'p1', name: 'P', graph: { nodes: [], edges: [] }, messages: [user('Bygg en träningslogg'), { id: 'a', kind: 'assistant', text: 'Ok' }] };
@@ -77,5 +77,20 @@ describe('Leaving an empty chat', () => {
     p = switchChat(p, 'c1', 10);
     expect(p.chats.map((c) => c.id)).toEqual(['c1']);
     expect(p.chatId).toBe('c1');
+  });
+});
+
+
+describe('Manual chat titles', () => {
+  it('keeps a renamed conversation after switching away and back', () => {
+    let p = renameChat(withChats(base), 'c0', '  Träning  ');
+    expect(chatList(p)[0].title).toBe('Träning');
+    p = startChat(p, 'c1', 10);
+    p = { ...p, messages: [user('Hej')] };
+    p = switchChat(p, 'c0', 20);
+    expect(chatList(p)[0].title).toBe('Träning');
+    expect(p.messages).toEqual(base.messages);
+    expect(renameChat(p, 'c0', '  ')).toBe(p);
+    expect(renameChat(p, 'missing', 'New')).toBe(p);
   });
 });

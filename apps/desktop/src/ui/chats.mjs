@@ -32,6 +32,15 @@ export function switchChat(project, chatId, now = Date.now()) {
   return { ...p, chats, chatId, messages: target.messages || [] };
 }
 
+// A manual title persists when switching chats or promoting one into a project.
+export function renameChat(project, chatId, name) {
+  const title = String(name || '').trim().slice(0, 50);
+  if (!title) return project;
+  const p = withChats(project);
+  if (!p.chats.some(c => c.id === chatId)) return project;
+  return { ...p, chats: p.chats.map(c => c.id === chatId ? { ...c, title, named: true } : c) };
+}
+
 // A new, empty conversation (the current one is kept). An empty current conversation is reused.
 export function startChat(project, chatId, now = Date.now()) {
   const p = withChats(project, now);
