@@ -436,7 +436,9 @@ export function planProducts(value) {
 }
 
 export function parsePlan(raw) {
-  const source = String(raw ?? '');
+  // A "remember" note may follow the plan (seen in the Commercial padel test): it is not part of the plan, and left in
+  // place it hid the plan from auto-start while the chat, which strips it first, showed the plan as starting.
+  const source = String(raw ?? '').replace(REMEMBER, '').trimEnd();
   const match = PLAN.exec(source);
   if (!match) return { body: source, plan: null };
   const body = source.slice(0, match.index).trimEnd();

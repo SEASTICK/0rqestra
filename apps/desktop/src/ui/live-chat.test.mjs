@@ -179,6 +179,10 @@ describe('plans and team runs', () => {
     expect(plan.tasks.map((t) => t.id)).toEqual(['t1', 't2']);
     expect(parsePlan('<orqestra-plan>{"goal":"x","tasks":[]}</orqestra-plan>').plan).toBeNull();
     expect(parsePlan('<orqestra-plan>nope</orqestra-plan>').plan).toBeNull();
+    // A remember note after the plan does not hide it (it stopped auto-start in the Commercial padel test).
+    const remembered = parsePlan(`${reply}\n\n<orqestra-remember>The project uses FastAPI.</orqestra-remember>`);
+    expect(remembered.plan.tasks.map((t) => t.id)).toEqual(['t1', 't2']);
+    expect(remembered.body).toBe('Here is the plan.');
     // A decision's answer without a goal still becomes a plan, headed by its first task.
     const noGoal = parsePlan('Changed.\n<orqestra-plan> {"tasks":[{"id":"t1","title":"Write the module","role":"Developer","goal":"Write it."}]} </orqestra-plan>');
     expect(noGoal.body).toBe('Changed.');
