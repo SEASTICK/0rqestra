@@ -29,9 +29,9 @@ function ribbon(count, base, amp, spread, twist) {
 }
 
 const RIBBONS = [
-  { id: 'a', gradient: 'aura-violet', paths: ribbon(22, 210, 70, 46, 0.4), width: 1.1 },
-  { id: 'b', gradient: 'aura-gold', paths: ribbon(16, 250, 56, 38, 2.1), width: 1 },
-  { id: 'c', gradient: 'aura-mix', paths: ribbon(10, 190, 84, 28, 4.2), width: 0.9 },
+  { id: 'a', gradient: 'aura-violet', paths: ribbon(22, 185, 70, 46, 0.4), width: 1.1 },
+  { id: 'b', gradient: 'aura-gold', paths: ribbon(16, 215, 56, 38, 2.1), width: 1 },
+  { id: 'c', gradient: 'aura-mix', paths: ribbon(10, 160, 84, 28, 4.2), width: 0.9 },
 ];
 
 // Shown while the chat is empty; when the first message arrives it fades out, then leaves the page. Switching to
