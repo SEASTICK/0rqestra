@@ -1229,6 +1229,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 /* A calm chat (§5.1): a run is one quiet line, and its end a short message with the files. */
 .run-line{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:6px 0 14px;color:var(--shell-muted);font-size:13px}
 .run-line-text{color:var(--shell-muted)}
+.message-auto{margin:4px 0 10px;color:var(--shell-muted);font-size:13px}
 .run-line-actions{display:inline-flex;gap:10px;align-items:center;margin-left:auto}
 .run-line-link{background:none;border:0;padding:2px 0;color:var(--shell-muted);font:inherit;font-size:12.5px;cursor:pointer;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:3px}
 .run-line-link:hover,.run-line-link:focus-visible{color:var(--shell-text);text-decoration-color:currentColor}
