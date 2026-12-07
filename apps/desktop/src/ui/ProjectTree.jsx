@@ -7,7 +7,7 @@ import { Pic } from './Avatars.jsx';
 import { useNow } from './Activity.jsx';
 import { elapsed } from './live-chat.mjs';
 import { useLiveWork } from './LiveWork.jsx';
-import { actionsFor, FAMILIES, lightsPending, projectTree, treeLayout, treeLights, WORLD } from './project-tree.mjs';
+import { actionsFor, between, FAMILIES, lightsPending, MOVE_MS, projectTree, relayout, treeLayout, treeLights, WORLD } from './project-tree.mjs';
 
 const LEAVE_MS = 650;
 
@@ -138,6 +138,32 @@ function factsFor(item, tree, now) {
 
 // collab (phase 4): { shared, canAsk(agentId), onMessage(person, text, about), onTask(person, title), onAsk(agentId, text),
 // onChat(work) }. Each handler does the real thing and returns a short result line, false (nothing was done), or throws.
+// The layout as drawn now: the target layout, or part-way to it while boxes move (MOVE_MS). Only animates while a move
+// runs, and not at all for people who ask for reduced motion.
+function useMoving(target) {
+  const [shown, setShown] = useState(target.pos);
+  const from = useRef(target.pos);
+  const current = useRef(target.pos);
+  useEffect(() => {
+    const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce || typeof requestAnimationFrame !== 'function') { current.current = target.pos; setShown(target.pos); return undefined; }
+    from.current = current.current;
+    const start = performance.now();
+    let raf = 0;
+    const step = (t) => {
+      const k = Math.min(1, (t - start) / MOVE_MS);
+      const pos = between(from.current, target.pos, k);
+      current.current = pos;
+      setShown(pos);
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [target.pos]);
+  // Until the first step of a new move, boxes stay where they were (a new box is at its place).
+  return useMemo(() => relayout(target, shown === target.pos ? target.pos : between(shown, target.pos, 0)), [target, shown]);
+}
+
 export function ProjectTree({ tools, messages, graph, lead, people, products, liveProjectId = null, selfId = null, Mark, onOpenProduct, collab = null }) {
   const catalog = useCatalog();
   // Teammates' agents from Live Sync (only in a shared project with a Live Event Server; otherwise none).
@@ -148,7 +174,10 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
   const tree = useMemo(() => projectTree({ tools, catalog, messages, graph, lead, people, products, partners, open }), [tools, catalog, messages, graph, lead, people, products, partners, open]);
   // Compact families when the panel is narrow; decided by the panel's width only, never by the work shown.
   const [compact, setCompact] = useState(false);
-  const layout = useMemo(() => treeLayout(tree, { compact }), [tree, compact]);
+  const target = useMemo(() => treeLayout(tree, { compact }), [tree, compact]);
+  // Boxes move to their new places in steps the view draws itself, and every line is drawn from the same positions
+  // in each step, so a branch never comes loose from its box while the tree rearranges (relayout, project-tree.mjs).
+  const layout = useMoving(target);
   // The clock ticks only while something works or a light runs.
   const now = useNow(tree.counts.working > 0 || lightsPending(tree));
   const lights = useMemo(() => treeLights(tree, layout, now), [tree, layout, now]);
@@ -297,7 +326,7 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
     <div className={`project-tree ${compact ? 'is-compact' : ''} ${drag.current?.moved ? 'is-dragging' : ''}`} ref={stage} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; }}>
       <div className="pt-world" style={{ width: WORLD.width, transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.z})` }}>
         <svg className="pt-edges" width={WORLD.width} height="2000" aria-hidden="true">
-          {layout.edges.map((e) => <path key={e.id} className={`pt-edge ${e.kind}`} d={e.d} style={{ d: `path('${e.d}')` }} pathLength="100"/>)}
+          {layout.edges.map((e) => <path key={e.id} className={`pt-edge ${e.kind}`} d={e.d} pathLength="100"/>)}
           {lights.map((l) => <path key={`light:${l.id}`} className={`pt-light ${l.tone}`} d={l.d} pathLength="100"/>)}
         </svg>
         {items.map((i) => box(i))}
