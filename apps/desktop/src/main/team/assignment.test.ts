@@ -7,7 +7,7 @@ import { buildPrompt } from "../providers/history.js";
 import { directSpecialists } from "../manager-role.js";
 import { AgentLocks, missingText, qualified, taskNeeds } from "./assignment.js";
 import { parsePlan, requiredCapabilities } from "./plan.js";
-import { fitPlanToTeam, reviewerFor, TeamRun, unassignable, type TeamAgent, type TeamEvent } from "./runner.js";
+import { splitForTeam, reviewerFor, TeamRun, unassignable, type TeamAgent, type TeamEvent } from "./runner.js";
 
 // Mandatory role-based delegation (Lightweight Manager, phase 3): the Manager says what a task needs; plain code
 // matches capabilities and permissions, follows the team's priority, queues a task whose qualified agents are busy,
@@ -78,20 +78,33 @@ describe("task requirements, from the Manager's plan and the files", () => {
     expect(unassignable(plan, team)).toEqual([]);
   });
 
-  it("fits a task the team cannot do as asked to an agent that can do its own role's part, and never relaxes permissions", () => {
-    const team = [MANAGER, agent("dev", "Developer", 1, "codex"), agent("rev", "Reviewer", 1, "claude")];
+  it("splits a task no single agent may do into parts the team can do, and never relaxes a limit", () => {
+    const team = [MANAGER, agent("dev", "Developer", 1, "codex"), agent("db", "Database", 1, "claude"), agent("rev", "Reviewer", 1, "claude")];
     const plan = parsePlan({ goal: "G", tasks: [
-      task("api", "Developer", "app/main.py", { deliverables: ["app/main.py", "migrations/001.sql"] }),
+      task("api", "Developer", "app/main.py", { deliverables: ["app/main.py", "migrations/001.sql", "README.md"] }),
+      task("ui", "Developer", "web/index.html", { dependsOn: ["api"] }),
       task("notes", "Researcher", "notes/market.md"),
     ] }, ALL_ROLES);
     expect(plan.tasks[0]!.requires).toEqual(["code", "database"]);
-    expect(unassignable(plan, team).map((u) => u.task.id)).toEqual(["api", "notes"]);
-    const fitted = fitPlanToTeam(plan, team);
-    expect(fitted.plan.tasks[0]!.requires).toEqual(["code"]);
-    expect(fitted.adjusted).toEqual([expect.stringContaining("needs code instead of code + database")]);
-    // Research no agent here can do stays blocked with its reason: nothing is invented, and the reviewer (who may not
-    // write) is never given writing work.
-    expect(unassignable(fitted.plan, team).map((u) => u.task.id)).toEqual(["notes"]);
+    const split = splitForTeam(plan, team);
+    const ids = split.plan.tasks.map((t) => t.id);
+    expect(ids).toEqual(["api-data", "api-code", "ui", "notes"]);
+    const [dbPart, codePart] = split.plan.tasks;
+    // Each part needs one capability, with its own files; nothing the task asked for is lost.
+    expect(dbPart).toMatchObject({ requires: ["database"], deliverables: ["migrations/001.sql", "README.md"], dependsOn: [] });
+    expect(codePart).toMatchObject({ requires: ["code"], deliverables: ["app/main.py"], dependsOn: ["api-data"] });
+    expect(split.plan.tasks[2]!.dependsOn).toEqual(["api-code"]);
+    expect(split.adjusted).toEqual([expect.stringContaining("split into database (db), then code (dev)")]);
+    // Every part goes to an agent that qualifies as configured; research no agent here may do stays blocked.
+    expect(unassignable(split.plan, team).map((u) => u.task.id)).toEqual(["notes"]);
+  });
+
+  it("does not split, and leaves the task blocked, when a part has no agent that may do it", () => {
+    const team = [MANAGER, agent("dev", "Developer", 1, "codex")];
+    const plan = parsePlan({ goal: "G", tasks: [task("api", "Developer", "app/main.py", { deliverables: ["app/main.py", "migrations/001.sql"] })] }, ALL_ROLES);
+    const split = splitForTeam(plan, team);
+    expect(split.plan).toBe(plan);
+    expect(unassignable(split.plan, team).map((u) => u.task.id)).toEqual(["api"]);
   });
 
   it("reads the plan's requires and review fields, and the Manager is asked for them in its plan format", () => {

@@ -249,8 +249,8 @@ export function fileOwner(plan: Plan, file: string): PlanTask | null {
 // What a task needs, checked against what it delivers so the work goes to the right specialist whatever its size:
 // a database file (.sql, migrations/) needs "database"; another code file needs "code" unless the task already
 // needs test, debug or database work. A research or review task that writes only notes keeps what it asked for.
-const CODE_FILE = /\.(js|mjs|cjs|ts|tsx|jsx|py|html?|css|scss|json|java|kt|go|rs|cs|php|rb|swift|c|cpp|h|sh|ps1|vue|svelte)$/i;
-const DB_FILE = /\.sql$|(^|\/)migrations?\//i;
+export const CODE_FILE = /\.(js|mjs|cjs|ts|tsx|jsx|py|html?|css|scss|json|java|kt|go|rs|cs|php|rb|swift|c|cpp|h|sh|ps1|vue|svelte)$/i;
+export const DB_FILE = /\.sql$|(^|\/)migrations?\//i;
 export function requiredCapabilities(role: string, requires: unknown, deliverables: string[]): Capability[] {
   const asked = Array.isArray(requires) ? requires.filter(isCapability).slice(0, 4) : [];
   const caps = new Set<Capability>(asked.length ? asked : ROLE_CAPABILITIES[role] ?? []);
