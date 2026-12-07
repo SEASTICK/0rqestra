@@ -141,6 +141,9 @@ export interface RunOptions {
   cwd: string;
   emit: (event: TeamEvent) => void;
   limits?: Partial<Limits>;
+  // Requests that earlier runs of the same chain already used (an automatic re-plan continues the work): the chain
+  // shares one request budget, so a re-plan never starts with a fresh one.
+  spentCalls?: number;
   // Coordinated runs (Teams phase 5): every write is authorised against the run's reservation
   // first. A refusal stops the run's writing; nothing is written without it.
   // taskId: which task writes (its shared-task claim must still be held, phase 5).
@@ -399,7 +402,7 @@ export class TeamRun {
     // More AIs in the pool: more tasks side by side (up to 8), unless the caller set the limit.
     const pool = options.pool?.length ?? 0;
     if (pool > 1 && !options.limits?.maxParallel) this.limits.maxParallel = Math.max(this.limits.maxParallel, Math.min(8, pool));
-    this.callLimit = this.limits.maxCalls;
+    this.callLimit = Math.max(0, this.limits.maxCalls - Math.max(0, Math.floor(options.spentCalls ?? 0)));
     this.gate = new ProviderGate(options.providerLimits ?? {});
     if (options.restore) this.restoreFrom(options.restore);
   }

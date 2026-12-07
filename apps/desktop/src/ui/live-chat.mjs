@@ -565,8 +565,8 @@ export function planningUsage(message) {
   return { by: 'Manager', name: message.providerName || 'Manager', usage: message.usage || null, tool: message.provider || null, model, effort: message.route?.effort ?? message.effort ?? null, elapsedMs: Number.isFinite(message.elapsedMs) ? message.elapsedMs : null };
 }
 
-export function newTeamRun(id, plan, now = Date.now(), direct = null, planning = null) {
-  return { id, status: 'running', planning, startedAt: now, log: [], ...(direct ? { direct } : {}), goal: plan.goal, products: plan.products || [], tasks: plan.tasks.map((t) => ({ id: t.id, title: t.title, role: t.role, deliverables: t.deliverables, ...(Array.isArray(t.dependsOn) && t.dependsOn.length ? { dependsOn: t.dependsOn } : {}), ...(t.product ? { product: t.product } : {}), status: 'waiting', agentId: null, attempt: 0, note: null, review: null, files: [] })), summary: null, files: [], calls: 0, usage: null };
+export function newTeamRun(id, plan, now = Date.now(), direct = null, planning = null, chain = null) {
+  return { id, status: 'running', planning, ...(chain ? { chain: { id: String(chain.id), replans: chain.replans | 0, spentCalls: chain.spentCalls | 0 } } : {}), startedAt: now, log: [], ...(direct ? { direct } : {}), goal: plan.goal, products: plan.products || [], tasks: plan.tasks.map((t) => ({ id: t.id, title: t.title, role: t.role, deliverables: t.deliverables, ...(Array.isArray(t.dependsOn) && t.dependsOn.length ? { dependsOn: t.dependsOn } : {}), ...(t.product ? { product: t.product } : {}), status: 'waiting', agentId: null, attempt: 0, note: null, review: null, files: [] })), summary: null, files: [], calls: 0, usage: null };
 }
 
 function applyTeamEventCore(run, event) {
@@ -774,6 +774,42 @@ export function replanMessage(run) {
     ...(check.length ? ['Finished but not verified (the new plan must check and test each one, and fix what is wrong):', ...check.map(line)] : []),
     `Make a new plan for what is left. Keep the goal "${run.goal}". Build on the files that exist, and change them only where needed. Fit the team to what went wrong (for example a Debugger after failed reviews, a Tester after bugs). Reply in the language I used earlier in this conversation.`,
   ].join('\n');
+}
+
+// Automatic recovery (unified-conversation-plan §4.4). A run that failed, or finished with work nobody verified, is
+// re-planned without the person: the open requirements go back to the Manager, which plans what is left. Bounded:
+// at most MAX_AUTO_REPLANS per chain (the first run and every re-plan after it), and the chain shares one request
+// budget (CHAIN_CALLS, the runner's limit) and the account's cost cap on the server. Never after Stop, and never
+// for a problem only the person can solve (sign-in, usage limit, a model that is gone, a question for them): the
+// run then ends honestly with what was finished. Plain code; the Manager is only asked for the new plan.
+export const MAX_AUTO_REPLANS = 2;
+export const CHAIN_CALLS = 25;
+const PERSON_KINDS = new Set(['signed_out', 'usage_limit', 'limit', 'model_unavailable', 'unknown', 'user_input']);
+export function chainOf(run) {
+  const c = run?.chain;
+  return { id: typeof c?.id === 'string' && c.id ? c.id : run?.id || null, replans: Number.isInteger(c?.replans) && c.replans > 0 ? c.replans : 0, spentCalls: Number.isInteger(c?.spentCalls) && c.spentCalls > 0 ? c.spentCalls : 0 };
+}
+export function autoRecovery(run) {
+  if (!run || run.status === 'running') return { replan: false, why: 'running' };
+  if (run.status === 'stopped') return { replan: false, why: 'stopped' };
+  const requirements = outstandingRequirements(run);
+  if (!requirements.length) return { replan: false, why: run.status === 'done' ? 'done' : 'nothing' };
+  const person = (run.tasks || []).find((t) => t.status !== 'done' && t.status !== 'unverified' && t.reason && PERSON_KINDS.has(t.reason.kind));
+  if (person) return { replan: false, why: 'person', task: person.title, kind: person.reason.kind };
+  const chain = chainOf(run);
+  if (chain.replans >= MAX_AUTO_REPLANS) return { replan: false, why: 'replans' };
+  const spentCalls = chain.spentCalls + (Number.isInteger(run.calls) && run.calls > 0 ? run.calls : 0);
+  if (spentCalls >= CHAIN_CALLS) return { replan: false, why: 'budget' };
+  return { replan: true, requirements, chain: { id: chain.id, replans: chain.replans + 1, spentCalls } };
+}
+// The chain a plan continues: the one its user message carried (an automatic re-plan), or none (a new chain).
+export function chainFor(messages, assistantId) {
+  const i = (messages || []).findIndex((m) => m.id === assistantId);
+  for (let j = i - 1; j >= 0; j--) {
+    const m = messages[j];
+    if (m.kind === 'user') return m.chain && typeof m.chain.id === 'string' ? m.chain : null;
+  }
+  return null;
 }
 
 // A plan made in answer to a re-plan, with every open requirement of the earlier run kept. A requirement is covered

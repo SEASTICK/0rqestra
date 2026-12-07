@@ -248,6 +248,15 @@ describe("retries, budgets and permissions, decided in code", () => {
     expect(h.sync().managerCalls).toBe(0);
   });
 
+  it("counts the requests an earlier run of the same chain used: a re-plan never gets a fresh budget", async () => {
+    const claude = new Tool("claude", (p) => (isReview(p) ? reject("Still wrong") : deliver(p)));
+    const codex = new Tool("codex");
+    const h = harness(planOf([task("t1", "Developer", "a.js")]), [dev, rev], { claude, codex }, { limits: { maxCalls: 5, maxAttempts: 5 }, spentCalls: 3 });
+    await h.run.start();
+    expect(h.last("t1")).toMatchObject({ status: "failed", reason: { kind: "limit" } });
+    expect(claude.calls.length + codex.calls.length).toBe(2);
+  });
+
   it("checks the agent's permission before every new attempt: a revoked agent never starts it again", async () => {
     let now: TeamAgent[] = [dev, rev];
     const claude = new Tool("claude", (p) => {
