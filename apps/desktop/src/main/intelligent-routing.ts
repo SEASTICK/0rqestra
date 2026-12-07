@@ -293,7 +293,7 @@ export function adviseAssessment(rules: RouteAssessment, advice: ComplexityAdvic
   const score = Math.max(advised, rules.score - 1, rules.reasons.includes("proof or derivation requires full reasoning") ? 2.5 : 0);
   const need: RoutingNeed = score <= 0 ? "light" : score >= 2 ? "strong" : "standard";
   const judged = `judged ${["trivial", "simple", "moderate", "hard", "very hard"][level - 1]} by a quick check`;
-  return { ...rules, score, need, requiredQuality: Math.max(qualityForScore(score), rules.reasons.includes("a visual explanation helps") ? VISUAL_QUALITY : 0), reasons: [...rules.reasons, judged], complexity: level, advice: { ...advice, level } };
+  return { ...rules, score, need, requiredQuality: Math.max(qualityForScore(score), rules.reasons.includes("a visual explanation helps") ? VISUAL_QUALITY : 0), reasons: [...rules.reasons, judged], complexity: rules.reasons.includes("proof or derivation requires full reasoning") ? Math.max(level, complexityOf(score)) : level, advice: { ...advice, level } };
 }
 
 // ---- Reasoning levels ------------------------------------------------------------------------------------------

@@ -495,3 +495,20 @@ describe("Auto byter AI när kvoten är slut", () => {
     codex.queues[1]!.end(); await tick();
   });
 });
+
+ describe("requested inline visualization",()=>{
+  it("repairs a plan-needed response with a visual reply instead of starting a plan",async()=>{
+    const {claude,service,emitted,emit}=setup();
+    service.start({...valid,team:[{name:"Bob",role:"Builder",ready:true}],text:"använd visualisering också"},emit);
+    claude.queues[0]!.push({type:"completed",text:"<orqestra-plan-needed/>",usage:null,limits:[]});
+    claude.queues[0]!.end();await tick();await tick();
+    expect(claude.requests).toHaveLength(2);
+    expect(claude.requests[1]!.planMode).not.toBe(true);
+    expect(claude.requests[1]!.text).toContain("directly in this chat");
+    const answer="```figure\n<svg viewBox=\"0 0 20 20\"><rect width=\"10\" height=\"10\"/></svg>\n```";
+    claude.queues[1]!.push({type:"completed",text:answer,usage:null,limits:[]});
+    claude.queues[1]!.end();await tick();await tick();
+    expect(emitted.map(([,e])=>e).at(-1)).toMatchObject({type:"completed",text:answer});
+    expect(claude.requests).toHaveLength(2);
+  });
+});

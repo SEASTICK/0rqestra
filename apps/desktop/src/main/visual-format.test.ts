@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inlineVisualRequest, presentationLabel, presentationNeed, visualFormat } from "./visual-format";
+import { hasInlineVisual, inlineVisualRequest, presentationLabel, presentationNeed, visualFormat, withoutVisualPlan } from "./visual-format";
 
 describe("presentationNeed", () => {
   it("asks for nothing visual in a plain question", () => {
@@ -57,5 +57,17 @@ describe("presentationLabel", () => {
     expect(inlineVisualRequest("Build a website with a diagram")).toBe(false);
     expect(inlineVisualRequest("Skapa en rapport med bilder")).toBe(false);
     expect(visualFormat(["figure"])).toContain("emit at least one matching block");
+  });
+});
+
+ describe("inline visual completion",()=>{
+  it("recognises actual closed blocks, not prose, partial markup or plans",()=>{
+    const figure="```figure\n<svg viewBox=\"0 0 20 20\"><rect width=\"10\" height=\"10\"/></svg>\n```";
+    expect(hasInlineVisual(figure,["figure"])).toBe(true);
+    expect(hasInlineVisual("You can draw a square.",["figure"])).toBe(false);
+    expect(hasInlineVisual(figure.slice(0,-3),["figure"])).toBe(false);
+    expect(hasInlineVisual("<orqestra-plan>{}</orqestra-plan>"+figure,["figure"])).toBe(false);
+    expect(withoutVisualPlan("Explanation\n<orqestra-plan>{}</orqestra-plan>")).toBe("Explanation");
+    expect(withoutVisualPlan("<orqestra-plan-needed/>")).toBe("");
   });
 });

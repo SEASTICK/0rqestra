@@ -106,3 +106,25 @@ export function presentationLabel(kinds: readonly VisualKind[]): string | null {
   const names: Record<VisualKind, string> = { plot: "interactive graph", plot3d: "rotatable 3D surface", chart: "chart", figure: "figure", diagram: "flowchart" };
   return `text + ${ORDER.filter((k) => kinds.includes(k)).map((k) => names[k]).join(" or ")}`;
 }
+
+
+// The service can detect a missing requested visual before completing the reply. The UI still validates
+// and sanitizes every block before drawing it; presence here is not a guarantee of renderability.
+export function hasInlineVisual(text: string, kinds: readonly VisualKind[]): boolean {
+  if (/<orqestra-plan(?:-needed|-request)?[>\s/]/i.test(text)) return false;
+  const allowed = new Set(kinds.map(kind => kind === "diagram" ? "mermaid" : kind));
+  for (const match of text.matchAll(/```(plot3d|plot|chart|figure|mermaid)[ \t]*\r?\n([\s\S]*?)\r?\n```/gi)) {
+    const kind = match[1]!.toLowerCase();
+    const body = match[2]!.trim();
+    if (!allowed.has(kind as "plot" | "plot3d" | "chart" | "figure" | "mermaid") || !body) continue;
+    if (kind === "figure") { if (/<svg\b[^>]*>[\s\S]+<\/svg>/i.test(body)) return true; }
+    else if (kind === "mermaid") return true;
+    else { try { const data: unknown = JSON.parse(body); if (data && typeof data === "object" && !Array.isArray(data)) return true; } catch { /* malformed block */ } }
+  }
+  return false;
+}
+
+export function withoutVisualPlan(text: string): string {
+  return text.replace(/<orqestra-plan(?:-needed|-request)?(?:\s[^>]*)?\/>/gi, "")
+    .replace(/<orqestra-plan(?:-request)?\b[^>]*>[\s\S]*?(?:<\/orqestra-plan(?:-request)?>|$)/gi, "").trim();
+}

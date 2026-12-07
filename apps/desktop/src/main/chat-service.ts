@@ -14,7 +14,7 @@ import { MODEL_ID } from "./connections/openai-compatible";
 import { modelTier } from "./team/routing";
 import { adviseAssessment, explainChoice, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
 import { profileOf } from "./model-profiles";
-import { inlineVisualRequest, presentationNeed, presentationLabel } from "./visual-format";
+import { hasInlineVisual, inlineVisualRequest, presentationNeed, presentationLabel, withoutVisualPlan } from "./visual-format";
 import { chooseLead, readLead, type Lead, type LeadDecision } from "./lead";
 import type { Advisor } from "./orqestra-ai/complexity-advisor";
 import { DETAIL_OPEN, detailFor, detailRequest, parseCoordination, type Coordination } from "./manager-context";
@@ -338,6 +338,8 @@ export class ChatService {
     let selectedEffort = automaticChoice ? automaticChoice.effort : payload.effort;
     const sentAt = this.now();
     const visualKinds = presentationNeed(payload.text);
+    const needsInlineVisual = visualKinds.length > 0 && inlineVisualRequest(payload.text);
+    const holdIncompleteVisual = needsInlineVisual ? (text: string) => !hasInlineVisual(text, visualKinds) : undefined;
     // Hybrid assessment: Auto with Orqestra AI asks its cheapest model how hard the message is, only when the rules are
     // unsure (chatAssessment's certainty). The answer waits for it, at most a few seconds.
     const paidByOrqestra = (this.statusCache?.value ?? []).find((s) => s.provider === provider)?.billing === "orqestra";
@@ -359,7 +361,7 @@ export class ChatService {
       ...(visualKinds.length ? { visual: visualKinds } : {}),
     };
     // With a team, code in the Manager's reply is left out as it streams and in the finished text.
-    const filter = strict ? new CoordinatorFilter() : null;
+    let filter = strict ? new CoordinatorFilter() : null;
     const shown = (event: ChatEvent): ChatEvent | null => {
       if (!filter) return event;
       if (event.type === "delta") { const text = filter.push(event.text); return text ? { ...event, text } : null; }
@@ -453,7 +455,7 @@ export class ChatService {
           const firstAttempt = beginModelAttempt(selectedModel);
           const first = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: selectedModel, effort: selectedEffort });
           current.handle = first;
-          let answer = await relayUntilPlanNeeded(first, (event) => relay(event, firstAttempt), Boolean(strict && request.coordination));
+          let answer = await relayUntilPlanNeeded(first, (event) => relay(event, firstAttempt), Boolean(strict && request.coordination), holdIncompleteVisual);
           if (answer) settle(firstAttempt, answer.usage);
           // Phase 4: the Manager asked for a task's details. The app answers from the runs' results (no model is asked
           // for them) and asks the Manager once more, with the same model; it cannot ask for details again.
@@ -466,6 +468,27 @@ export class ChatService {
             const before = answer.usage;
             answer = await relayUntilPlanNeeded(again, (event) => relay(event.type === "completed" ? { ...event, usage: addUsage(before, event.usage) } : event, detailAttempt, event.type === "completed" ? event.usage : null));
             if (answer) { settle(detailAttempt, answer.usage); answer = { ...answer, usage: addUsage(before, answer.usage) }; }
+          }
+          if (answer && needsInlineVisual) {
+            // The requested deliverable is an in-chat figure, not a plan. Give the model one corrective
+            // attempt if it offered a website or omitted the actual block. Never run a team for this.
+            if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); break; }
+            const before = answer.usage;
+            filter = strict ? new CoordinatorFilter() : null;
+            emit(payload.requestId, { type: "routed", provider: tool, model: selectedModel, reason: "Completing the requested inline visualization.", restart: true });
+            const correction = beginModelAttempt(selectedModel, "answer");
+            const again = adapterOf(this.adapters, tool).chat({
+              ...request, provider: tool, model: selectedModel, effort: selectedEffort,
+              text: payload.text + "\n\nReturn the requested visualization directly in this chat using a complete supported visual block. Do not write a plan, ask the user to draw it, or create a website. Answer in the original language.",
+            });
+            current.handle = again;
+            const missing = await relayUntilPlanNeeded(again, event => relay(event.type === "completed" ? { ...event, usage: addUsage(before, event.usage) } : event, correction, event.type === "completed" ? event.usage : null), false, holdIncompleteVisual);
+            if (missing) {
+              const clean = withoutVisualPlan(missing.text);
+              const text = [clean, "The requested visualization could not be completed."].filter(Boolean).join("\n\n");
+              relay({ ...missing, text, usage: addUsage(before, missing.usage) }, correction, missing.usage);
+            }
+            answer = null;
           }
           if (answer) {
             // With a team, planning is the Lead's job: a plan asked of a cheaper model that answered goes to the Lead (on
@@ -723,12 +746,12 @@ export class ChatService {
 // still turn out to be the marker is held back until it is clear.
 // Phase 4: with `details` on, a reply that is only a request for task details (<orqestra-detail>) is held back the
 // same way and returned.
-export async function relayUntilPlanNeeded(handle: ChatHandle, emit: (event: ChatEvent) => void, details = false): Promise<Extract<ChatEvent, { type: "completed" }> | null> {
+export async function relayUntilPlanNeeded(handle: ChatHandle, emit: (event: ChatEvent) => void, details = false, holdCompletion?: (text: string) => boolean): Promise<Extract<ChatEvent, { type: "completed" }> | null> {
   let held: ChatEvent[] = [];
   let text = "";
   let open = true;
   for await (const event of handle.events) {
-    if (event.type === "completed" && (event.text.trim() === PLAN_NEEDED || (details && detailRequest(event.text)))) return event;
+    if (event.type === "completed" && (event.text.trim() === PLAN_NEEDED || (details && detailRequest(event.text)) || holdCompletion?.(event.text))) return event;
     if (open && event.type === "delta") {
       text += event.text;
       const start = text.trimStart();
