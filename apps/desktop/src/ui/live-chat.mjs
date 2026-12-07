@@ -1593,3 +1593,11 @@ export function withLead(project, event, at) {
   const entry = { at, change: info.change, provider: lead.provider, model: lead.model, from: info.from ? { provider: info.from.provider, model: info.from.model } : null, why: String(info.why || '').slice(0, 300), taskType: lead.taskType };
   return { ...project, lead, leadLog: [...(Array.isArray(project.leadLog) ? project.leadLog : []), entry].slice(-MAX_LEAD_LOG) };
 }
+
+// Keep successful runs quiet in the chat, but surface problems even when their details are folded.
+export function runNeedsAttention(run) {
+  return run.status === 'failed' || run.status === 'stopped' || (run.status !== 'running' && (
+    (run.tasks || []).some(t => ['failed', 'blocked', 'unverified', 'stopped', 'waiting_context'].includes(t.status)) ||
+    ['failed', 'blocked'].includes(run.integration?.state) || Boolean(run.capacity?.length)
+  ));
+}

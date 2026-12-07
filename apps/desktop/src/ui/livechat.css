@@ -1228,3 +1228,23 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
   padding: 0;
 }
 .plan-kept{margin:2px 18px 6px 38px;font-size:12.5px;color:var(--shell-muted)}
+
+/* Chat work is a quiet inline control, not a second message bubble. The task list and logs are opt-in. */
+.messages .chat-work-inline{margin:8px 0 4px 32px;padding:0;max-width:720px;min-width:0;border:0;border-radius:0;background:transparent;box-shadow:none;overflow:visible;color:var(--shell-muted)}
+.messages .chat-work-inline .plan-head,.messages .chat-work-inline .team-head{padding:0;border:0;gap:8px}
+.messages .chat-work-inline .plan-head strong,.messages .chat-work-inline .team-head strong{font-size:13px;font-weight:500;color:var(--shell-muted)}
+.messages .chat-work-inline .plan-actions,.messages .chat-work-inline .team-foot{padding:0;margin:6px 0 0;justify-content:flex-start;gap:10px}
+.messages .chat-work-inline .team-foot:has(.team-actions:empty){display:none}
+.messages .chat-work-inline .team-actions{flex-wrap:wrap;gap:10px;margin:0}
+.messages .chat-work-inline .plan-actions>.shell-button:not(.primary),.messages .chat-work-inline .team-actions>.shell-button,.messages .chat-work-inline .show-more{min-height:0;padding:3px 0;border:0;border-radius:0;background:none;box-shadow:none;color:var(--shell-muted);font:inherit;font-size:12px;font-weight:500;cursor:pointer}
+.messages .chat-work-inline .plan-actions>.shell-button:not(.primary):hover,.messages .chat-work-inline .team-actions>.shell-button:hover,.messages .chat-work-inline .show-more:hover,.chat-work-disclosure>summary:hover{color:var(--shell-text);text-decoration:underline}
+.messages .chat-work-inline .plan-actions>.shell-button.primary{padding:4px 10px;min-height:0;font-size:12px;border-radius:6px}
+.messages .chat-work-inline .plan-coord{margin:6px 0}
+.chat-work-notice{margin:6px 0;font-size:13px;color:var(--shell-text)}
+.chat-work-disclosure{margin:3px 0 0;font-size:12px}
+.chat-work-disclosure>summary{width:fit-content;padding:3px 0;color:var(--shell-muted);cursor:pointer}
+.chat-work-details{margin:6px 0;padding:8px 0 8px 12px;border-left:1px solid var(--shell-line);min-width:0;overflow-wrap:anywhere}
+.messages .chat-work-details .team-tasks,.messages .chat-work-details .team-summary,.messages .chat-work-details .team-integration,.messages .chat-work-details .run-more,.messages .chat-work-details .run-who,.messages .chat-work-details .team-pending{padding-left:0;padding-right:0}
+.messages .chat-work-details .plan-tasks{padding:4px 0 4px 20px;gap:8px}
+.messages .chat-work-inline .direct-reply{background:none;border:0;padding:0;margin:0 0 8px}
+@media (max-width:600px){.messages .chat-work-inline{margin-left:0}}
