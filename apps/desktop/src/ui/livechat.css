@@ -1300,3 +1300,15 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 /* People access is the first Environment action, separate from local computer grants. */
 .environment-access-entry{display:flex;align-items:center;text-align:left;width:100%;gap:12px;padding:12px 0;border:0;border-bottom:1px solid var(--shell-line);color:var(--shell-text);background:transparent;cursor:pointer}
 .environment-access-entry>span{display:flex;flex:1;min-width:0;flex-direction:column;gap:3px}.environment-access-entry strong{font-size:14px;font-weight:550}.environment-access-entry small{font-size:12px;color:var(--shell-muted)}.environment-access-entry:hover{color:var(--shell-muted)}.environment-access-entry:focus-visible{outline:2px solid var(--shell-muted);outline-offset:3px;border-radius:4px}.share-invite-heading{font-size:14px;font-weight:550;margin:0 0 8px}
+
+/* GitHub: where a run's work went, and level 1's one question (GithubAutonomy.jsx sets the level). */
+.run-github{margin:6px 0 0;color:var(--shell-muted,#5b6270);font-size:13px;line-height:1.5}
+.run-github .run-line-link,.run-github .run-github-yes{margin-left:8px}
+.run-line-link{background:none;border:0;padding:2px 0;color:var(--shell-muted);font:inherit;font-size:12.5px;cursor:pointer;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:3px}
+.run-line-link:hover,.run-line-link:focus-visible{color:var(--shell-text);text-decoration-color:currentColor}
+.menu-check{display:inline-block;width:14px;text-align:center}
+.autonomy-levels{display:grid;gap:6px;margin-top:8px}
+.autonomy-levels label{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border:1px solid var(--shell-border,#e3e5ea);border-radius:8px;cursor:pointer}
+.autonomy-levels label.is-on{border-color:var(--shell-text)}
+.autonomy-levels label span{display:grid;gap:2px}
+.autonomy-levels small{color:var(--shell-muted);line-height:1.45}
