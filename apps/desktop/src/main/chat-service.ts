@@ -14,7 +14,7 @@ import { MODEL_ID } from "./connections/openai-compatible";
 import { modelTier } from "./team/routing";
 import { adviseAssessment, explainChoice, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
 import { profileOf } from "./model-profiles";
-import { presentationNeed, presentationLabel } from "./visual-format";
+import { isInlineVisualRequest, presentationNeed, presentationLabel } from "./visual-format";
 import { chooseLead, readLead, type Lead, type LeadDecision } from "./lead";
 import type { Advisor } from "./orqestra-ai/complexity-advisor";
 import { DETAIL_OPEN, detailFor, detailRequest, parseCoordination, type Coordination } from "./manager-context";
@@ -284,6 +284,8 @@ export class ChatService {
     // tool is connected.
     // Strict Manager role (manager-role.ts): with an agent team the Manager only plans, delegates, coordinates and
     // talks, whatever tool and model the person chose for it. Busy or unavailable agents do not change that.
+    // Native visuals do not need filesystem or command access, even if Work directly is on.
+    if (isInlineVisualRequest(payload.text)) payload = { ...payload, direct: false, directCommands: false, directBrowser: false };
     const strict = isTeamConfigured(payload.team, payload.teamConfigured === true);
     const ready = (this.statusCache?.value ?? []).filter((s) => s.installed && s.subscription).map((s) => s.provider).filter(isProviderId).filter((p) => !strict || canCoordinateOnly(p));
     if (strict) {

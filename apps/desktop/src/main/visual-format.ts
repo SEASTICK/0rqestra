@@ -16,15 +16,27 @@ const NUMBERS = /(\d[\d\s.,]*\s*(%|kr|sek|usd|st|år|kg|m|°)?[,;\s]+){4,}/i;
 const PROCESS = /\b(flödesschema\w*|flowchart|flow chart|processen?|process|arbetsflöde\w*|workflow|tidslinje\w*|timeline|beslutsträd\w*|decision tree|sekvensdiagram\w*|sequence diagram|livscykel\w*|lifecycle|steg för steg hur|the steps of)\b/i;
 const SITUATION = /\b(frikroppsdiagram\w*|free[- ]body|kraftdiagram\w*|krafter\w* på|forces on|balk\w*|beam|fackverk\w*|truss|triangel\w*|triangle|vektor\w*|vector|vinkel\w*|angle|geometri\w*|geometry|krets\w*|circuit|lutande plan\w*|inclined plane|pendel\w*|pendulum|utbud och efterfrågan|supply and demand)\b/i;
 
+// Distinguish an in-chat illustration from a software deliverable. Be conservative when the
+// user asks for an app, a file, an existing project's changes or explicit team work.
+const VISUAL_OBJECT = /(?:^|[^\p{L}])(3d(?:[- ]?(?:yta|graf|visualisering|surface|plot|view|visualization))?|3-d|tredimensionell\p{L}*|rotaterbar\p{L}*|roterbar\p{L}*|plot3d|surface|graf\p{L}*|graph\p{L}*|plot\p{L}*|diagram\p{L}*|chart\p{L}*|figur\p{L}*|figure|frikroppsdiagram\p{L}*|flowchart|reglage|sliders?)(?![\p{L}])/iu;
+const EXPLICIT_WORK = /(?:^|[^\p{L}])(app(?:en|ar|lication)?|webbapp\p{L}*|webbsid\p{L}*|webbplats\p{L}*|hemsid\p{L}*|website|web\s?page|html|css|javascript|repository|repo|github|fil(?:en|er|erna)?|files?|projekt\p{L}*|project|team(?:et)?|agents?|agenter|exportera|export|download|ladda ner|implementera|implement|koda|programmera)(?![\p{L}])/iu;
+const VISUAL_ACTION = /(?:^|[^\p{L}])(skapa|gör|bygg|rita|visa|visualisera|illustrera|plotta|create|make|build|draw|show|visualize|visualise|illustrate|plot|generate|generera)(?![\p{L}])/iu;
+export function isInlineVisualRequest(message: string): boolean {
+  const text = message.slice(0, 4000);
+  return VISUAL_ACTION.test(text) && VISUAL_OBJECT.test(text) && !EXPLICIT_WORK.test(text);
+}
+
 export function presentationNeed(message: string): VisualKind[] {
   const text = message.slice(0, 4000);
-  const asks = ASK_TO_SEE.test(text);
+  const asks = ASK_TO_SEE.test(text) || isInlineVisualRequest(text);
   const kinds = new Set<VisualKind>();
   if (SURFACE.test(text) && (asks || FUNCTION.test(text))) kinds.add("plot3d");
-  if (FUNCTION.test(text) && (asks || PARAMETER.test(text))) kinds.add("plot");
+  if (!kinds.has("plot3d") && FUNCTION.test(text) && (asks || PARAMETER.test(text))) kinds.add("plot");
   if (DATA.test(text) || (asks && NUMBERS.test(text))) kinds.add("chart");
   if (PROCESS.test(text) && (asks || /\b(förklara|explain|beskriv|describe|hur går|how does)\b/i.test(text))) kinds.add("diagram");
   if (SITUATION.test(text) && (asks || /\b(förklara|explain|beräkna|calculate|bestäm|determine)\b/i.test(text))) kinds.add("figure");
+  // Interactive savings and similar parameterized graphs can be represented as a function of x.
+  if (isInlineVisualRequest(text) && PARAMETER.test(text) && !kinds.has("plot3d") && /\b(graf\w*|graph\w*|plot\w*)\b/i.test(text)) kinds.add("plot");
   // Asked to see something, with nothing more specific: the model picks between a figure and a chart.
   if (asks && !kinds.size) { kinds.add("figure"); if (NUMBERS.test(text)) kinds.add("chart"); }
   return [...kinds];

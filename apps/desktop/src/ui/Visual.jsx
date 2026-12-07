@@ -84,11 +84,11 @@ function usePlotly(build, deps) {
       const made = build(math);
       if (made.error) { setError(made.error); return; }
       setError(null);
-      Plotly.react(ref.current, made.data, made.layout, PLOT_CONFIG);
+      return Plotly.react(ref.current, made.data, made.layout, PLOT_CONFIG);
     }).catch((e) => live && setError(String(e?.message || e)));
     return () => { live = false; };
   }, deps); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => { if (ref.current && window.Plotly) window.Plotly.purge(ref.current); }, []);
+  useEffect(() => { const node = ref.current; return () => { if (node && window.Plotly) window.Plotly.purge(node); }; }, []);
   return { ref, error };
 }
 
@@ -118,7 +118,8 @@ function SurfaceView({ spec }) {
     const axis = (t) => ({ title: { text: t }, gridcolor: dark ? '#444' : '#ddd', backgroundcolor: 'rgba(0,0,0,0)', showbackground: false });
     layout.scene = { xaxis: axis(spec.xLabel), yaxis: axis(spec.yLabel), zaxis: axis(spec.zLabel), camera: { eye: { x: 1.35, y: 1.35, z: 0.75 } }, domain: { x: [0, 1], y: [0, 1] } };
     layout.margin = { l: 0, r: 0, t: 0, b: 0 };
-    return { data: [{ type: 'surface', x: s.x, y: s.y, z: s.z, colorscale: 'Viridis', showscale: false, contours: { z: { show: true, usecolormap: true, highlightcolor: '#fff', project: { z: true } } } }], layout };
+    layout.uirevision = 'surface';
+    return { data: [{ type: 'surface', x: s.x, y: s.y, z: s.z, colorscale: 'Viridis', showscale: false, contours: { z: { show: false } } }], layout };
   }, [spec, values, dark]);
   if (error) return <Notice lang="plot3d" title={spec.title} why={error}/>;
   return <Frame title={spec.title} foot={<><Sliders params={spec.params} values={values} onChange={setValues}/><p className="vis-hint">Drag to rotate, scroll to zoom.</p></>}><div className="vis-plot vis-plot3d" ref={ref}/></Frame>;

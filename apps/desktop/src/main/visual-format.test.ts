@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { presentationLabel, presentationNeed, visualFormat } from "./visual-format";
+import { isInlineVisualRequest, presentationLabel, presentationNeed, visualFormat } from "./visual-format";
 
 describe("presentationNeed", () => {
   it("asks for nothing visual in a plain question", () => {
@@ -46,5 +46,24 @@ describe("presentationLabel", () => {
   it("names what was asked for, or nothing", () => {
     expect(presentationLabel([])).toBeNull();
     expect(presentationLabel(["chart", "plot"])).toBe("text + interactive graph or chart");
+  });
+});
+
+
+describe("inline visual intent", () => {
+  it("uses the native 3D renderer for a mathematical surface", () => {
+    const text = "Skapa en interaktiv roterbar 3D-yta för z = sin(x) · cos(y)";
+    expect(isInlineVisualRequest(text)).toBe(true);
+    expect(presentationNeed(text)).toEqual(["plot3d"]);
+  });
+  it("uses a graph for a parameterized savings illustration", () => {
+    const text = "Skapa en interaktiv graf för ränta på ränta med reglage";
+    expect(isInlineVisualRequest(text)).toBe(true);
+    expect(presentationNeed(text)).toContain("plot");
+  });
+  it("does not override explicit software, file or team work", () => {
+    for (const text of ["Bygg en app med en 3D-graf", "Skapa en webbsida med en graf", "Create a graph in a file", "Bygg en 3D-yta med teamet", "Uppdatera projektet och skapa en graf"]) {
+      expect(isInlineVisualRequest(text)).toBe(false);
+    }
   });
 });

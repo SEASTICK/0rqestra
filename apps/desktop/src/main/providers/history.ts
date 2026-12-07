@@ -1,6 +1,6 @@
 import { TOOL_DISPLAY, type ChatTurn, type ManagerSkills, type TeamMember } from "./types";
 import { MATH_FORMAT } from "./math-format";
-import { visualFormat, type VisualKind } from "../visual-format";
+import { isInlineVisualRequest, presentationNeed, visualFormat, type VisualKind } from "../visual-format";
 import { isSpecialistWork } from "../manager-role";
 import { compactHistory, DETAIL_OPEN, managerFolderView, planningTeamExtras, type Coordination } from "../manager-context";
 
@@ -225,7 +225,7 @@ const WORK = /\b(build|create|make|write|add|implement|fix|change|update|edit|re
 
 // Whether a message asks for team work (planning), from its words alone.
 export function wantsTeamWork(text: string, history: ChatTurn[] = []): boolean {
-  if (NO_PLAN.test(text)) return false;
+  if (NO_PLAN.test(text) || isInlineVisualRequest(text)) return false;
   if (WORK.test(text)) return true;
   // An answer to the Manager's own multiple-choice question usually continues planning.
   const last = [...history].reverse().find((t) => t.role === "assistant");
@@ -388,6 +388,16 @@ export function managerPromptParts(history: ChatTurn[], text: string, team: Team
 }
 
 export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember[], teamNow?: string | null, mode: "auto" | "plan" = "auto", memory: string[] = [], manager?: ManagerSkills, strict = false, extra: ManagerExtra = {}): string {
+  // Native visual requests are answers, not software projects, even inside a project with an agent team.
+  // Keep the provider's tool restrictions; only change the instructions for this reply.
+  if (isInlineVisualRequest(text)) {
+    const kinds = extra.visual?.length ? extra.visual : presentationNeed(text);
+    const recent = history.slice(-MAX_HISTORY_TURNS).map(t => `${t.role === "user" ? "User" : "Assistant"}: ${t.text.trim()}`).join("\n").slice(-MAX_HISTORY_CHARS);
+    return [
+      "You are Orqestra. Answer directly in the user's language. Produce the requested interactive visual in this chat using the native data blocks below. Do not write an HTML app, create files, delegate, ask for a plan or emit a plan marker. Explain the result briefly. If something essential is missing, ask one short question. Do not claim to have used tools.",
+      MATH_FORMAT, visualFormat(kinds), memorySection(memory), recent ? `Conversation so far:\n${recent}` : "", `User: ${text.trim()}`,
+    ].filter(Boolean).join("\n\n");
+  }
   if (strict && team && team.some((m) => m.role !== "Manager")) return managerPromptParts(history, text, team, teamNow, mode, memory, manager, extra).map((p) => p.text).join("\n\n");
   const kept: string[] = [];
   let used = 0;

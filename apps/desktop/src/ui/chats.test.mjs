@@ -94,3 +94,12 @@ describe('Manual chat titles', () => {
     expect(renameChat(p, 'missing', 'New')).toBe(p);
   });
 });
+
+
+import { needsProject } from './chats.mjs';
+describe('Native visuals in Chats', () => {
+  it('does not promote a native mathematical visual', () => {
+    expect(needsProject('Skapa en interaktiv 3D-yta för z = sin(x)*cos(y)', () => true)).toBe(false);
+    expect(needsProject('Bygg en app med en 3D-graf')).toBe(true);
+  });
+});

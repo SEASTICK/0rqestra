@@ -63,6 +63,7 @@ modules.confirmUI = compile('Confirm.jsx', jsx);
 modules.confirmText = compile('confirm-ui.mjs', plain);
 modules.attachmentsUI = compile('Attachments.jsx', jsx);
 modules.memoryUI = compile('Memory.jsx', jsx);
+modules.visualIntent = compile('../main/visual-format.ts', plain);
 modules.chats = compile('chats.mjs', plain);
 modules.chatIO = compile('chat-io.mjs', plain);
 modules.markdown = compile('markdown.mjs', plain);
@@ -142,6 +143,7 @@ modules.agentsUI = compile('AgentsPage.jsx', jsx);
 modules.agentsHelpers = compile('agents-ui.mjs', plain);
 
 const aliases = {
+  '../main/visual-format.ts': 'visualIntent',
   '../main/teams/multiplayer/public-member-tree.ts': 'publicMemberTree', '../../team/assignment': 'assignment',
   './ImageGallery.jsx': 'imageGallery', './Confirm.jsx': 'confirmUI', './confirm-ui.mjs': 'confirmText',
   './SearchDialog.jsx': 'searchUI', './workspace-search.mjs': 'workspaceSearch',
