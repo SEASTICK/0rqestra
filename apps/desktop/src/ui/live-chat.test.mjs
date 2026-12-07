@@ -158,7 +158,7 @@ describe('questions from the Manager', () => {
   });
 });
 
-import { applyTeamEvent, newTeamRun, nodeStates, parsePlan, planAssignments, settleTeamRun, teamAgents, teamMembers } from './live-chat.mjs';
+import { applyTeamEvent, newTeamRun, nodeStates, parsePlan, planAssignments, resolveDependencies, settleTeamRun, teamAgents, teamMembers } from './live-chat.mjs';
 
 describe('plans and team runs', () => {
   const planJson = { goal: 'A workout log', tasks: [
@@ -179,9 +179,9 @@ describe('plans and team runs', () => {
     expect(plan.tasks.map((t) => t.id)).toEqual(['t1', 't2']);
     expect(parsePlan('<orqestra-plan>{"goal":"x","tasks":[]}</orqestra-plan>').plan).toBeNull();
     expect(parsePlan('<orqestra-plan>nope</orqestra-plan>').plan).toBeNull();
-    // A dependency on a task of an earlier round is dropped (the main process would refuse the plan).
+    // A dependency on a task of an earlier round is kept for resolveDependencies to check; one on itself is dropped.
     const replan = parsePlan('<orqestra-plan>{"goal":"g","tasks":[{"id":"t2","title":"Web","role":"Developer","goal":"Build it.","dependsOn":["t1","t2"],"deliverables":["a.html"]}]}</orqestra-plan>');
-    expect(replan.plan.tasks[0].dependsOn).toEqual([]);
+    expect(replan.plan.tasks[0].dependsOn).toEqual(['t1']);
     // A remember note after the plan does not hide it (it stopped auto-start in the Commercial padel test).
     const remembered = parsePlan(`${reply}\n\n<orqestra-remember>The project uses FastAPI.</orqestra-remember>`);
     expect(remembered.plan.tasks.map((t) => t.id)).toEqual(['t1', 't2']);
@@ -1155,5 +1155,32 @@ describe('Tool Engine agents in a reply (project view phase 3)', () => {
     const m = newAssistant('m1', { provider: 'claude', name: 'Claude Code', model: 'default' });
     expect(applyChatEvent(m, ev({ ...lead, status: 'dancing' })).agents).toEqual([]);
     expect(applyChatEvent(m, ev(null)).agents).toEqual([]);
+  });
+});
+
+describe('resolveDependencies', () => {
+  const web = (dependsOn) => ({ goal: 'Padel', tasks: [{ id: 't2', title: 'Web page', role: 'Developer', goal: 'Build it.', dependsOn, deliverables: ['padel/static/index.html'] }] });
+  const earlier = (status, files = []) => [{ id: 'r1', tasks: [{ id: 't1', title: 'Booking API', status, deliverables: ['padel/app/main.py'], files: files.map((path) => ({ path, bytes: 10 })) }] }];
+  it('turns a dependency on a finished earlier task into references to its files', () => {
+    const r = resolveDependencies(web(['t1']), earlier('done', ['padel/app/main.py']));
+    expect(r.plan.tasks[0].dependsOn).toEqual([]);
+    expect(r.plan.tasks[0].handoff.references).toEqual([{ file: 'padel/app/main.py', why: 'Made by "Booking API" in an earlier round.', full: true }]);
+    expect(r.met).toHaveLength(1);
+  });
+  it('waits for the task of this plan that makes an unfinished earlier task\'s files', () => {
+    const plan = web(['t1']);
+    plan.tasks.push({ id: 'api', title: 'API again', role: 'Developer', goal: 'Fix it.', dependsOn: [], deliverables: ['padel/app/main.py'] });
+    const r = resolveDependencies(plan, earlier('failed'));
+    expect(r.plan.tasks[0].dependsOn).toEqual(['api']);
+    expect(r.moved).toEqual([{ task: 't2', dependsOn: 't1', to: 'api' }]);
+  });
+  it('keeps a dependency it cannot verify, so the start is refused with the reason', () => {
+    expect(resolveDependencies(web(['t1']), earlier('failed')).plan.tasks[0].dependsOn).toEqual(['t1']);
+    expect(resolveDependencies(web(['t1']), earlier('done')).open[0].why).toMatch(/finished without files/);
+    expect(resolveDependencies(web(['zz']), earlier('done', ['padel/app/main.py'])).open).toEqual([{ task: 't2', dependsOn: 'zz', why: 'no task has that id in this plan or an earlier round' }]);
+  });
+  it('leaves a plan without outside dependencies as it is', () => {
+    const plan = web([]);
+    expect(resolveDependencies(plan, earlier('done')).plan).toBe(plan);
   });
 });

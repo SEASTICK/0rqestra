@@ -18,7 +18,7 @@ import {ChatAura} from './ChatAura.jsx';
 import {ProjectTree} from './ProjectTree.jsx';
 import {addressed,chatAddress,peopleFor,taskTitle} from './project-tree.mjs';
 import {
-parsePlan,keepRequirements,requirementsFor,outstandingRequirements,autoRecovery,chainFor,chainOf,withLead,isAutoManager,teamTools,readTarget,saveTarget,effectiveTarget,historyFor,newAssistant,applyChatEvent,settleInterrupted,parsePlanRequest,plannerOf,replanMessage,planningUsage,parseRemember,addMemory,directPlanFor,undoableRunId,placeProducts,mergeProducts,readProblem,addProblem,problemsFor,fixMessage,editMessage,isRealAgent,autoTeam,mixTeam,usesOneTool,onlyManager,starterTeam,teamNeedsSetup,teamForPlan,productProgress,readyProviders,runProblem,agentFieldsToSave,teamMembers,managerSkillRefs,teamAgents,planAssignments,newTeamRun,applyTeamEvent,nodeStates,agentTarget,nodeFieldsFor,agentBadge,TEST_PROMPT,isTerminal,greeting,teamRunText, wantsTeam, isNotice, teamChangeText, nodeActivity, hasAgentTeam, coordinationFor, busyAgents, pendingDecisions, markDecisionsAsked, decisionMessage, autoDecisionAllowed, withQuestionCards, CAPABILITIES, CAPABILITY_LABEL, PERMISSIONS, PERMISSION_LABEL, roleCapabilities, rolePermissions}
+parsePlan,keepRequirements,resolveDependencies,requirementsFor,outstandingRequirements,autoRecovery,chainFor,chainOf,withLead,isAutoManager,teamTools,readTarget,saveTarget,effectiveTarget,historyFor,newAssistant,applyChatEvent,settleInterrupted,parsePlanRequest,plannerOf,replanMessage,planningUsage,parseRemember,addMemory,directPlanFor,undoableRunId,placeProducts,mergeProducts,readProblem,addProblem,problemsFor,fixMessage,editMessage,isRealAgent,autoTeam,mixTeam,usesOneTool,onlyManager,starterTeam,teamNeedsSetup,teamForPlan,productProgress,readyProviders,runProblem,agentFieldsToSave,teamMembers,managerSkillRefs,teamAgents,planAssignments,newTeamRun,applyTeamEvent,nodeStates,agentTarget,nodeFieldsFor,agentBadge,TEST_PROMPT,isTerminal,greeting,teamRunText, wantsTeam, isNotice, teamChangeText, nodeActivity, hasAgentTeam, coordinationFor, busyAgents, pendingDecisions, markDecisionsAsked, decisionMessage, autoDecisionAllowed, withQuestionCards, CAPABILITIES, CAPABILITY_LABEL, PERMISSIONS, PERMISSION_LABEL, roleCapabilities, rolePermissions}
  from './live-chat.mjs';
 import {AgentRunsOn,TryAgent} from './AgentRuntime.jsx';
 import {PlanCard,TeamRunCard,PlannerCard,RunLine,PlanLine,PlannerLine} from './TeamRun.jsx';
@@ -674,7 +674,9 @@ const [searchOpen,setSearchOpen]=useState(false);const [pinnedOpen,setPinnedOpen
   // Live Sync phase 3 (Manager Bridge): in a shared project the newest plan is registered as planned work
   // and checked against teammates' planned and active tasks before it is assigned (main/teams/task-registry.ts).
   // A reserved file blocks Start; a shared file or work area is shown for review. Solo projects skip this.
-  const keptPlan=(m,plan)=>keepRequirements(plan,requirementsFor(project.messages,m.id));
+  // The plan as it starts: the open requirements kept, and a dependency on an earlier round's task checked (resolveDependencies).
+  const earlierRuns=m=>{const i=project.messages.findIndex(x=>x.id===m.id);return project.messages.slice(0,i<0?project.messages.length:i).filter(x=>x.kind==='team'&&x.run).map(x=>x.run);};
+  const keptPlan=(m,plan)=>{const kept=keepRequirements(plan,requirementsFor(project.messages,m.id));return {...kept,plan:resolveDependencies(kept.plan,earlierRuns(m)).plan};};
   const planOfMessage=m=>!m||m.kind==='user'?null:m.planning?.status==='done'?keptPlan(m,m.planning.plan).plan:m.status==='done'&&!m.readOnly?keptPlan(m,parsePlan(m.text||'').plan).plan:null;
   function checkCoordination(projectId,messageId,plan){
     const teams=window.orqestra?.teams;if(!teams?.checkPlan||!plan)return;

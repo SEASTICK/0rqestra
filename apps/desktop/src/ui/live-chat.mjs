@@ -466,10 +466,8 @@ export function parsePlan(raw) {
     }));
     // A task without files is kept: the main process gives it notes/<id>.md (main/team/plan.ts).
     if (parsed.some((t) => !t.id || !t.title || !t.role || !t.goal)) return { body: source, plan: null };
-    // A re-plan sometimes keeps a dependency on a task of the earlier round (seen in the Commercial padel test: "t2 depends
-    // on t1" with only t2 in the plan). That work is finished, so the dependency is dropped instead of the start being refused.
-    const ids = new Set(parsed.map((t) => t.id));
-    for (const t of parsed) t.dependsOn = t.dependsOn.filter((d) => ids.has(d) && d !== t.id);
+    // A dependency on a task that is not in this plan is kept here; resolveDependencies checks it against the earlier rounds.
+    for (const t of parsed) t.dependsOn = [...new Set(t.dependsOn.filter((d) => d !== t.id))];
     const rules = Array.isArray(value?.rules) ? value.rules.filter((r) => typeof r === 'string') : [];
     const team = planTeam(value?.team);
     return { body, plan: { goal, tasks: parsed, products: planProducts(value?.products), ...(rules.length ? { rules } : {}), ...(team.length ? { team } : {}) } };
@@ -769,6 +767,45 @@ export function outstandingRequirements(run) {
     title: String(t.title || '').slice(0, 160), role: String(t.role || '').slice(0, 40), deliverables: (t.deliverables || []).filter((d) => typeof d === 'string').slice(0, 20),
     ...(t.goal ? { goal: String(t.goal).slice(0, 600) } : {}), ...(t.status === 'unverified' ? { verify: true } : {}),
   }));
+}
+
+// A re-plan sometimes keeps a dependency on a task of an earlier round (seen in the Commercial padel test: "t2 depends on
+// t1" with only t2 in the plan). Such a dependency is never dropped unchecked (Philip, 7 December 2026):
+// - the earlier task is done and wrote files: the dependency is met, so it becomes references to those files, which the
+//   main process checks are in the project folder before anything starts;
+// - the earlier task is not done, and a task of this plan makes the same files (or has its title): it waits for that task;
+// - otherwise it stays, and the start is refused with the reason (main/team/plan.ts), instead of running on a guess.
+// earlierRuns: the chat's earlier team runs, oldest first. Returns the plan and what was done with each dependency.
+export function resolveDependencies(plan, earlierRuns = []) {
+  if (!plan || !Array.isArray(plan.tasks)) return { plan, met: [], moved: [], open: [] };
+  const ids = new Set(plan.tasks.map((t) => t.id));
+  if (plan.tasks.every((t) => (t.dependsOn || []).every((d) => ids.has(d)))) return { plan, met: [], moved: [], open: [] };
+  const earlier = (id) => { for (const r of [...earlierRuns].reverse()) { const t = (r?.tasks || []).find((x) => x.id === id); if (t) return t; } return null; };
+  const met = [], moved = [], open = [];
+  const tasks = plan.tasks.map((t) => {
+    const deps = [];
+    const refs = [];
+    for (const d of t.dependsOn || []) {
+      if (ids.has(d)) { deps.push(d); continue; }
+      const before = earlier(d);
+      const files = [...new Set((before?.files || []).map((f) => f?.path).filter((x) => typeof x === 'string' && x))];
+      if (before && before.status === 'done' && files.length) {
+        for (const file of files.slice(0, 6)) refs.push({ file, why: `Made by "${String(before.title).slice(0, 80)}" in an earlier round.`, full: true });
+        met.push({ task: t.id, dependsOn: d, files: files.slice(0, 6) });
+        continue;
+      }
+      const want = new Set((before?.deliverables || []).map(normPath));
+      const same = before && plan.tasks.find((x) => x.id !== t.id && ((x.deliverables || []).some((f) => want.has(normPath(f))) || String(x.title).trim().toLowerCase() === String(before.title).trim().toLowerCase()));
+      if (same) { deps.push(same.id); moved.push({ task: t.id, dependsOn: d, to: same.id }); continue; }
+      deps.push(d);
+      open.push({ task: t.id, dependsOn: d, why: !before ? 'no task has that id in this plan or an earlier round' : before.status === 'done' ? `"${String(before.title).slice(0, 80)}" finished without files to hand over` : `"${String(before.title).slice(0, 80)}" is not done and no task of this plan makes its files` });
+    }
+    if (!refs.length && deps.length === (t.dependsOn || []).length && deps.every((d, i) => d === t.dependsOn[i])) return t;
+    const have = new Set((t.handoff?.references || []).map((r) => normPath(r?.file)));
+    const extra = refs.filter((r) => !have.has(normPath(r.file)));
+    return { ...t, dependsOn: [...new Set(deps)], ...(extra.length ? { handoff: { ...(t.handoff || {}), references: [...(Array.isArray(t.handoff?.references) ? t.handoff.references : []), ...extra] } } : {}) };
+  });
+  return { plan: { ...plan, tasks }, met, moved, open };
 }
 
 // The message that asks the Manager to fix a run that did not finish. It says what happened, which files exist and,
