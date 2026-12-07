@@ -304,7 +304,7 @@ export class ChatService {
       const engineTool = isConnectionId(payload.provider) ? payload.provider : payload.provider === AUTO ? builtIn : null;
       if (engineTool) return this.startEngine(payload, attachments, engineTool, emit);
       // Fall back to the chat without granting command or browser permissions or changing the person's AI.
-      chatFallback = payload.provider === "codex" ? "Answering in chat: enable Run commands in Environment for Codex to change files." : "Answering in chat: no available AI can work directly with the current permissions.";
+      chatFallback = payload.provider === "codex" ? "Answering in chat: approve command access for this request to let Codex change files." : "Answering in chat: no available AI can work directly with the current permissions.";
       payload.direct = false;
     }
     // A project with a team and an Auto Manager: Orqestra chooses which model leads (lead.ts), among every model the
@@ -519,7 +519,7 @@ export class ChatService {
     } catch {
       folder = null;
     }
-    if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Manage and allow changes for the project's folder.");
+    if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Computer access and allow changes for the project's folder.");
     const model = payload.provider === tool && payload.model !== AUTO ? payload.model : null;
     emit(payload.requestId, { type: "routed", provider: tool, model, reason: `works directly in ${path.basename(folder)} with Orqestra's tools${payload.directCommands ? " and runs commands there" : ""}` });
     const handle = adapterOf(this.adapters, tool).chat({
@@ -559,10 +559,10 @@ export class ChatService {
     } catch {
       folder = null;
     }
-    if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Manage and allow changes for the project's folder.");
+    if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Computer access and allow changes for the project's folder.");
     // Chrome goes through Claude Code's extension, so with it on, Claude does the work.
-    if (payload.provider === "codex" && !payload.directCommands) throw new Error("Codex needs Run commands enabled to work directly. Enable it in Environment, or turn off Work directly to chat with Codex.");
-    if (payload.provider !== AUTO && payload.provider !== "claude" && payload.provider !== "codex") throw new Error("This AI cannot work directly in project files. Turn off Work directly to chat with the selected AI.");
+    if (payload.provider === "codex" && !payload.directCommands) throw new Error("Codex needs command access to work directly. Ask to run commands and approve the request, or continue with normal chat.");
+    if (payload.provider !== AUTO && payload.provider !== "claude" && payload.provider !== "codex") throw new Error("This AI cannot work directly in project files. Continue without direct access to chat with the selected AI.");
     const pick = directTool(ready, Boolean(this.statusCache), { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }, Boolean(payload.directCommands) && (!payload.directBrowser || payload.provider === "codex"), payload.provider === "claude" || payload.provider === "codex" ? payload.provider : null);
     if (!pick) throw new Error("Working directly uses Claude Code (or Codex, when Run commands is on). Connect one of them with your subscription in AI & Billing.");
     let tool = pick.provider;
@@ -631,7 +631,7 @@ export class ChatService {
     } catch {
       folder = null;
     }
-    if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Manage and allow changes for the project's folder.");
+    if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Computer access and allow changes for the project's folder.");
     const statuses = this.statusCache?.value ?? [];
     const known = Boolean(this.statusCache);
     const left = () => ({ ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? statuses, this.now()), ...sharedLimits.blockedLeft(this.now()) });

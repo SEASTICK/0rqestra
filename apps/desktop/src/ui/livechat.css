@@ -1248,3 +1248,16 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .messages .chat-work-details .plan-tasks{padding:4px 0 4px 20px;gap:8px}
 .messages .chat-work-inline .direct-reply{background:none;border:0;padding:0;margin:0 0 8px}
 @media (max-width:600px){.messages .chat-work-inline{margin-left:0}}
+
+/* One quiet workspace and a single Environment entry. */
+.environment-button{gap:7px}.environment-button>span{font-size:12px;color:var(--shell-muted)}
+.tree-panel>.panel-header{justify-content:space-between}.tree-panel-title:empty{min-height:1px}
+.environment-page .dialog-heading{display:flex;align-items:center;justify-content:space-between}.environment-page .dialog-heading h2{margin:0}
+.environment-page .setup-actions{flex-wrap:wrap;gap:8px}.environment-page .cap-list li{min-width:0}.environment-page .cap-list li>span{overflow-wrap:anywhere;min-width:0}
+.chat-access-request{display:flex;flex-direction:column;gap:7px;margin:0 0 10px;padding:12px 14px;border:1px solid var(--shell-line);border-radius:12px;color:var(--shell-text);font-size:13px;line-height:1.45}
+.chat-access-request p{margin:0;color:var(--shell-muted)}.chat-access-request .chat-access-prompt{white-space:pre-wrap;max-height:90px;overflow:auto;color:var(--shell-text)}.chat-access-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+/* No visible progress text or separate card: a single softly moving, tonal placeholder. */
+.vis-pending.vis-flow{position:relative;width:min(100%,520px);height:clamp(110px,22vw,190px);padding:0;margin:8px 0;border:0;border-radius:12px;overflow:hidden;background:light-dark(#ededee,#2e2e30);isolation:isolate}
+.vis-flow>span{position:absolute;inset:-55%;background:radial-gradient(ellipse at 30% 42%,light-dark(#d8d8dc,#414145),transparent 42%),radial-gradient(ellipse at 68% 60%,light-dark(#f6f6f7,#343438),transparent 50%);animation:vis-flow 5.2s ease-in-out infinite alternate;filter:blur(19px);opacity:.85}
+@keyframes vis-flow{0%{transform:translate(-9%,-4%) scale(.94);opacity:.5}100%{transform:translate(12%,7%) scale(1.13);opacity:1}}
+@media (prefers-reduced-motion:reduce){.vis-flow>span{animation:none;transform:none;opacity:.65}}

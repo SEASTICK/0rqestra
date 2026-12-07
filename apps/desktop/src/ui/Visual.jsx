@@ -142,6 +142,10 @@ function ChartView({ spec }) {
   return <Frame title={spec.title} foot={foot}><div className="vis-plot" ref={ref}/></Frame>;
 }
 
+function VisualPending({ kind }) {
+  return <div className="vis-pending vis-flow" role="status" aria-label={`Drawing ${visualNoun(kind)}`}><span aria-hidden="true"/></div>;
+}
+
 function FigureView({ spec }) {
   const [src, setSrc] = useState(null);
   const [error, setError] = useState(null);
@@ -155,7 +159,7 @@ function FigureView({ spec }) {
     return () => { live = false; };
   }, [spec]);
   if (error) return <Notice lang="figure" title={spec.title} why={error}/>;
-  return <Frame title={spec.title}>{src ? <img className="vis-figure" src={src} alt={spec.title || 'Figure'}/> : <div className="vis-pending">Drawing figure…</div>}</Frame>;
+  return <Frame title={spec.title}>{src ? <img className="vis-figure" src={src} alt={spec.title || 'Figure'}/> : <VisualPending kind="figure"/>}</Frame>;
 }
 
 // Mermaid draws one diagram at a time.
@@ -182,13 +186,13 @@ function MermaidView({ spec }) {
     return () => { live = false; };
   }, [spec, dark]);
   if (error) return <Notice lang="mermaid" title={null} why={error}/>;
-  return <Frame title={null}>{src ? <img className="vis-figure vis-diagram" src={src} alt="Diagram"/> : <div className="vis-pending">Drawing diagram…</div>}</Frame>;
+  return <Frame title={null}>{src ? <img className="vis-figure vis-diagram" src={src} alt="Diagram"/> : <VisualPending kind="mermaid"/>}</Frame>;
 }
 
 export function VisualBlock({ lang, text, closed }) {
   const kind = String(lang || '').trim().toLowerCase();
   const parsed = useMemo(() => (closed === false ? null : parseVisual(kind, text)), [kind, text, closed]);
-  if (!parsed) return <div className="vis vis-pending">Drawing {visualNoun(kind)}…</div>;
+  if (!parsed) return <VisualPending kind={kind}/>;
   if (!parsed.ok) return <Notice lang={kind} title={parsed.title} why={parsed.why}/>;
   if (kind === 'plot') return <PlotView spec={parsed.spec}/>;
   if (kind === 'plot3d') return <SurfaceView spec={parsed.spec}/>;
