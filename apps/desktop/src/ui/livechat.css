@@ -1183,6 +1183,12 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .vis-diagram{background:transparent;padding:0}
 .vis-pending{font-size:13px;color:var(--shell-muted);padding:18px 0;text-align:center}
 .vis.vis-pending{padding:18px 14px}
+/* Indeterminate, local loading feedback. No invented percentages or simulated image results.
+   The same treatment can be used by a real image tool once its request has started. */
+.vis-pending{position:relative;display:grid;place-content:center;justify-items:center;gap:12px;min-height:100px;overflow:hidden}
+.vis-pending::before{content:"";display:block;width:64px;height:4px;border-radius:999px;background:linear-gradient(90deg,transparent,#9b7bff,#d9b66d,#9b7bff,transparent);background-size:200% 100%;animation:vis-pending-flow 2.2s ease-in-out infinite}
+@keyframes vis-pending-flow{0%,100%{background-position:0% 50%;opacity:.55}50%{background-position:100% 50%;opacity:1}}
+@media (prefers-reduced-motion:reduce){.vis-pending::before{animation:none}}
 .vis-failed{font-size:13px;color:var(--shell-muted);background:transparent;padding:10px 14px}
 .vis-failed strong{color:var(--shell-text);font-weight:600}
 .vis-params{display:grid;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid var(--shell-line)}
