@@ -1257,3 +1257,19 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .github-repo-error{margin:0;color:var(--orq-accent,#b42318);font-size:13px}
 .run-github-yes{display:inline-block;margin-left:8px;padding:3px 10px;border:1px solid var(--shell-text);border-radius:999px;background:none;color:var(--shell-text);font:inherit;font-size:12.5px;cursor:pointer}
 .run-github-yes:hover,.run-github-yes:focus-visible{background:var(--shell-text);color:var(--shell-bg,#fff)}
+
+/* Compact project chrome; advanced controls are accessible in Environment. */
+.clean-project-header{gap:12px;padding:10px 24px}
+.clean-project-header>div:first-child{min-width:0;flex:1}
+.clean-project-header h1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:17px;font-weight:600}
+.clean-tree-header{justify-content:flex-end;min-height:44px;padding:6px 12px}
+.clean-tree-header .inline-actions{margin-left:auto}
+.environment-dialog .dialog-heading{align-items:center;justify-content:space-between;margin-bottom:14px}
+.environment-dialog .dialog-heading h2{margin:0}
+.environment-dialog-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:16px}
+.environment-dialog-actions .button{justify-content:flex-start}
+.environment-advanced{padding:10px 0;border-top:1px solid var(--shell-line)}
+.environment-advanced summary{cursor:pointer;color:var(--shell-muted);font-size:13px}
+.environment-dialog .environment-strip{margin:10px 0 0;padding:0;border:0;display:flex;flex-wrap:wrap;gap:8px}
+.environment-dialog .environment-label{display:none}
+.environment-dialog .environment-muted:not(button){flex-basis:100%}
