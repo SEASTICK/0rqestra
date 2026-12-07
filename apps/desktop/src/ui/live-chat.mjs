@@ -1609,7 +1609,7 @@ export function requestedAccess(text) {
   const tokens=value.match(/[\p{L}\p{N}]+/gu)||[];
   const has=(words)=>words.some(w=>tokens.includes(w));
   const action=has(['open','read','use','visit','browse','download','check','fetch','run','execute','install','push','commit','edit','modify','change','update','write','fix','work','test','build','öppna','läs','använd','besök','hämta','ladda','kolla','kontrollera','kör','installera','pusha','committa','ändra','uppdatera','skriv','fixa','jobba','arbeta','testa','bygg']);
-  if(!action) return null;
+  if(!action || /^(how|what|why|when|can you explain|hur|vad|varför|när|förklara)\b/u.test(value)) return null;
   const browser=has(['chrome','browser','webbläsare','canvas']);
   const commands=(has(['run','execute','install','push','commit','kör','installera','pusha','committa'])&&has(['command','commands','kommando','kommandon','test','tests','tester','npm','pnpm','yarn','git','build','bygge','terminal','script','scripts','main','repo']))||/\b(npm|pnpm|yarn|git)\s+(?:run|test|install|ci|push|commit|pull|build)\b/u.test(value);
   const direct=has(['repo','repository','repot','kodbasen'])||['work directly','edit directly','direct access','directly in','jobba direkt','arbeta direkt','ändra direkt','direkt i','local folder','lokal mapp','local files','lokala filer','working tree'].some(p=>value.includes(p));
