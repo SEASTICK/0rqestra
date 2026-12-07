@@ -766,9 +766,12 @@ export function outstandingRequirements(run) {
 // The message that asks the Manager to fix a run that did not finish. It says what happened, which files exist and,
 // one by one, every requirement that is still open or not verified, so the next plan builds on the work and leaves
 // nothing out.
-export function replanMessage(run) {
+// earlier: the files the project's earlier runs wrote (the window passes them). Without them a re-plan after a run that
+// wrote nothing read "Files already in the project folder: none" while the API, tests and README were there (Commercial
+// padel test), so the new plan never pointed the web page at the API and its agent had to ask the person.
+export function replanMessage(run, earlier = []) {
   const tasks = run.tasks.map((t) => `- ${t.title} (${t.role}): ${t.status}${t.note ? ` — ${t.note}` : ''}${t.review && !t.review.approved ? `; review: ${t.review.problems.slice(0, 3).join('; ')}` : ''}${t.brief?.unresolved?.length ? `; unresolved: ${t.brief.unresolved.slice(0, 3).join('; ')}` : ''}`);
-  const files = [...new Set([...(run.files || []), ...run.tasks.flatMap((t) => t.files || [])].map((f) => f.path))];
+  const files = [...new Set([...(run.files || []), ...run.tasks.flatMap((t) => t.files || [])].map((f) => f.path).concat(earlier.filter((p) => typeof p === 'string' && p)))].slice(0, 60);
   const all = outstandingRequirements(run);
   const open = all.filter((r) => !r.verify);
   const check = all.filter((r) => r.verify);
@@ -779,7 +782,7 @@ export function replanMessage(run) {
     `Files already in the project folder: ${files.length ? files.join(', ') : 'none'}.`,
     ...(open.length ? ['Requirements still open (every one must be in the new plan, with these deliverables):', ...open.map(line)] : []),
     ...(check.length ? ['Finished but not verified (the new plan must check and test each one, and fix what is wrong):', ...check.map(line)] : []),
-    `Make a new plan for what is left. Keep the goal "${run.goal}". Build on the files that exist, and change them only where needed. Fit the team to what went wrong (for example a Debugger after failed reviews, a Tester after bugs). Reply in the language I used earlier in this conversation.`,
+    `Make a new plan for what is left. Keep the goal "${run.goal}". Build on the files that exist, and change them only where needed. When a task needs an existing file (for example the API a page calls), add it to the task's handoff references as {"file": "<path>", "full": true}, so its agent reads it instead of asking. Fit the team to what went wrong (for example a Debugger after failed reviews, a Tester after bugs). Reply in the language I used earlier in this conversation.`,
   ].join('\n');
 }
 

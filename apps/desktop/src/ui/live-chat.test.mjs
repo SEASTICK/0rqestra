@@ -297,6 +297,10 @@ describe('the Planner and re-planning', () => {
     expect(text).toContain('did not finish. 1 of 2 tasks finished.');
     expect(text).toContain('- Script (Builder): failed — Not approved; review: Saving does not work');
     expect(text).toContain('Files already in the project folder: index.html.');
+    expect(text).toContain('handoff references as {"file": "<path>", "full": true}');
+    // A run that wrote nothing still names what earlier runs wrote (the padel re-plan said "none").
+    const later = replanMessage({ goal: 'Log', summary: '', files: [], tasks: [{ title: 'Page', role: 'Builder', status: 'failed', files: [] }] }, ['padel/app/main.py', 'README.md']);
+    expect(later).toContain('Files already in the project folder: padel/app/main.py, README.md.');
   });
 });
 
