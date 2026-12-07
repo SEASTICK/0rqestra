@@ -1183,11 +1183,13 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .vis-diagram{background:transparent;padding:0}
 .vis-pending{font-size:13px;color:var(--shell-muted);padding:18px 0;text-align:center}
 .vis.vis-pending{padding:18px 14px}
-/* Indeterminate, local loading feedback. No invented percentages or simulated image results.
-   The same treatment can be used by a real image tool once its request has started. */
-.vis-pending{position:relative;display:grid;place-content:center;justify-items:center;gap:12px;min-height:100px;overflow:hidden}
-.vis-pending::before{content:"";display:block;width:64px;height:4px;border-radius:999px;background:linear-gradient(90deg,transparent,#9b7bff,#d9b66d,#9b7bff,transparent);background-size:200% 100%;animation:vis-pending-flow 2.2s ease-in-out infinite}
-@keyframes vis-pending-flow{0%,100%{background-position:0% 50%;opacity:.55}50%{background-position:100% 50%;opacity:1}}
+/* A quiet, almost monochrome surface rather than a spinner or progress meter.
+   The label remains available to assistive technology; the placeholder has no visible text. */
+.vis-pending{position:relative;display:block;width:100%;min-height:180px;aspect-ratio:16/9;box-sizing:border-box;overflow:hidden;border-radius:12px;background:var(--shell-card);isolation:isolate}
+.vis.vis-pending{padding:0}
+.vis-pending::before{content:"";position:absolute;inset:-30%;background:radial-gradient(ellipse at 30% 35%,rgba(145,133,170,.14),transparent 58%),radial-gradient(ellipse at 70% 65%,rgba(145,133,170,.06),transparent 60%);animation:vis-pending-flow 5s ease-in-out infinite alternate;pointer-events:none}
+.vis-pending-label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+@keyframes vis-pending-flow{0%{transform:translate(-9%,-4%) scale(1);opacity:.55}100%{transform:translate(9%,4%) scale(1.12);opacity:1}}
 @media (prefers-reduced-motion:reduce){.vis-pending::before{animation:none}}
 .vis-failed{font-size:13px;color:var(--shell-muted);background:transparent;padding:10px 14px}
 .vis-failed strong{color:var(--shell-text);font-weight:600}

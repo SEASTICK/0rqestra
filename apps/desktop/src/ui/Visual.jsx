@@ -60,6 +60,10 @@ function Notice({ lang, title, why }) {
   return <div className="vis vis-failed" role="note"><strong>{title || `The ${visualNoun(lang)}`}</strong> could not be drawn. {why}</div>;
 }
 
+function Pending({ label, framed = false }) {
+  return <div className={framed ? 'vis vis-pending' : 'vis-pending'} role="status"><span className="vis-pending-label">{label}</span></div>;
+}
+
 function Frame({ title, children, foot = null }) {
   return <figure className="vis">{title && <figcaption className="vis-title">{title}</figcaption>}{children}{foot}</figure>;
 }
@@ -155,7 +159,7 @@ function FigureView({ spec }) {
     return () => { live = false; };
   }, [spec]);
   if (error) return <Notice lang="figure" title={spec.title} why={error}/>;
-  return <Frame title={spec.title}>{src ? <img className="vis-figure" src={src} alt={spec.title || 'Figure'}/> : <div className="vis-pending">Drawing figure…</div>}</Frame>;
+  return <Frame title={spec.title}>{src ? <img className="vis-figure" src={src} alt={spec.title || 'Figure'}/> : <Pending label="Drawing figure…"/>}</Frame>;
 }
 
 // Mermaid draws one diagram at a time.
@@ -182,13 +186,13 @@ function MermaidView({ spec }) {
     return () => { live = false; };
   }, [spec, dark]);
   if (error) return <Notice lang="mermaid" title={null} why={error}/>;
-  return <Frame title={null}>{src ? <img className="vis-figure vis-diagram" src={src} alt="Diagram"/> : <div className="vis-pending">Drawing diagram…</div>}</Frame>;
+  return <Frame title={null}>{src ? <img className="vis-figure vis-diagram" src={src} alt="Diagram"/> : <Pending label="Drawing diagram…"/>}</Frame>;
 }
 
 export function VisualBlock({ lang, text, closed }) {
   const kind = String(lang || '').trim().toLowerCase();
   const parsed = useMemo(() => (closed === false ? null : parseVisual(kind, text)), [kind, text, closed]);
-  if (!parsed) return <div className="vis vis-pending">Drawing {visualNoun(kind)}…</div>;
+  if (!parsed) return <Pending framed label={`Drawing ${visualNoun(kind)}…`}/>;
   if (!parsed.ok) return <Notice lang={kind} title={parsed.title} why={parsed.why}/>;
   if (kind === 'plot') return <PlotView spec={parsed.spec}/>;
   if (kind === 'plot3d') return <SurfaceView spec={parsed.spec}/>;
