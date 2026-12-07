@@ -138,7 +138,8 @@ describe("commands", () => {
     expect(classifyCommand("npm install express")).toBe("install");
     expect(classifyCommand("pip install requests")).toBe("install");
     expect(classifyCommand("npx create-vite app")).toBe("install");
-    expect(classifyCommand("git push origin main")).toBe("push");
+    expect(classifyCommand("git push origin main")).toBe("github");
+    expect(classifyCommand("npm publish")).toBe("push");
     expect(classifyCommand("curl https://example.com")).toBe("network");
     expect(classifyCommand("cat ~/.bashrc")).toBe("outside");
     expect(classifyCommand("cp ../other/x .")).toBe("outside");

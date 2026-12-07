@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { withoutGithubSignIn, writesToGithub } from "../github/agent-guard";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -39,7 +40,7 @@ export type Approver = (request: ApprovalRequest) => Promise<boolean>;
 
 export const denyAll: Approver = async () => false;
 
-export type CommandClass = "plain" | "install" | "push" | "network" | "outside" | "never";
+export type CommandClass = "plain" | "install" | "push" | "network" | "outside" | "never" | "github";
 
 const NEVER = [
   /(^|[;&|\s])sudo\s/i, /(^|[;&|\s])su\s/i, /\brm\s+-[a-z]*r[a-z]*f?[a-z]*\s+(\/|~|\$HOME|\*)(\s|$)/i, /\bmkfs/i, /\bdd\s+if=/i, /\b(shutdown|reboot|halt|poweroff)\b/i,
@@ -58,6 +59,8 @@ const ABSOLUTE = /(?:^|[\s"'=])(~[/\\]|\/(?:etc|usr|var|home|root|Users|opt|tmp|
 
 export function classifyCommand(command: string): CommandClass {
   if (NEVER.some((r) => r.test(command))) return "never";
+  // GitHub goes only through the broker (github/agent-guard.ts): never run, never offered for approval.
+  if (writesToGithub(command)) return "github";
   if (PUSH.some((r) => r.test(command))) return "push";
   if (INSTALL.some((r) => r.test(command))) return "install";
   if (NETWORK.some((r) => r.test(command))) return "network";
@@ -92,10 +95,12 @@ export type CommandRunner = (command: string, opts: { cwd: string; timeoutMs: nu
 
 // Runs a command in the project folder: through the shell for `run_command`, or a program with fixed arguments
 // (`args`, no shell) for git and gh. The output is kept to its last OUTPUT_LIMIT characters.
+// Agents' commands never carry the person's GitHub sign-in (github/agent-guard.ts). The one exception is gh with
+// fixed read-only arguments (tools.ts: view a pull request, its checks, an issue).
 export const runCommand: CommandRunner = (command, opts) => collect(
   opts.args
-    ? spawn(command, opts.args, { cwd: opts.cwd, env: commandEnv(), shell: false, windowsHide: true })
-    : spawn(command, { cwd: opts.cwd, env: commandEnv(), shell: true, windowsHide: true }),
+    ? spawn(command, opts.args, { cwd: opts.cwd, env: command === "gh" ? commandEnv() : withoutGithubSignIn(commandEnv()), shell: false, windowsHide: true })
+    : spawn(command, { cwd: opts.cwd, env: withoutGithubSignIn(commandEnv()), shell: true, windowsHide: true }),
   opts,
 );
 
@@ -110,7 +115,7 @@ export function sandboxedRunner(sandbox: Sandbox): CommandRunner {
       const w = sandbox.wrap({ folder: opts.cwd, home: realHome, command, network: Boolean(opts.network) });
       const tmp = path.join(realHome, "tmp");
       fs.mkdirSync(tmp);
-      const env = { ...commandEnv(), HOME: realHome, USERPROFILE: realHome, TMPDIR: tmp, TMP: tmp, TEMP: tmp, XDG_CONFIG_HOME: path.join(realHome, ".config"), XDG_CACHE_HOME: path.join(realHome, ".cache") };
+      const env = { ...withoutGithubSignIn(commandEnv()), HOME: realHome, USERPROFILE: realHome, TMPDIR: tmp, TMP: tmp, TEMP: tmp, XDG_CONFIG_HOME: path.join(realHome, ".config"), XDG_CACHE_HOME: path.join(realHome, ".cache") };
       return await collect(spawn(w.file, w.args, { cwd: opts.cwd, env, shell: false, windowsHide: true }), opts);
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
