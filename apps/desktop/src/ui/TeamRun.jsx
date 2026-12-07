@@ -6,7 +6,7 @@ import { LiveStatus, ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, workingNow } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 import { Markdown } from './Markdown.jsx';
-import { runEndMessage, runFiles, runStatusLine } from './calm-run.mjs';
+import { githubLine, runEndMessage, runFiles, runStatusLine } from './calm-run.mjs';
 
 const STATUS_LABEL = {
   waiting: 'Waiting', queued: 'Queued (agent busy)', working: 'Working', waiting_context: 'Waiting for context', reviewing: 'In review', done: 'Done', unverified: 'Done, not reviewed',
@@ -331,7 +331,7 @@ export function PlannerCard({ planning, brief, onStop, onRetry }) {
 
 // A calm chat (§5.1): a run is one quiet line while it works (who, what, how long, Pause and Stop), and an honest end
 // message composed by code when it ends, with the files it wrote. The tasks and their states are in the tree.
-export function RunLine({ run, nameOf, toolOf = () => null, onStop, onPause, onTree, onPreview, onOpenFolder, onReview, onUndo, changes, onOpenFile }) {
+export function RunLine({ run, nameOf, toolOf = () => null, onStop, onPause, onTree, onPreview, onOpenFolder, onReview, onUndo, changes, onOpenFile, onGithubApprove, onOpenLink }) {
   if (run.status === 'running') {
     const status = runStatusLine(run, toolOf, nameOf);
     return (
@@ -347,10 +347,14 @@ export function RunLine({ run, nameOf, toolOf = () => null, onStop, onPause, onT
   }
   const end = runEndMessage(run);
   const files = runFiles(run);
+  const github = githubLine(run);
   return (
     <div className={`run-end run-end-${end?.tone || 'done'}`}>
       {run.direct && <DirectReply run={run} nameOf={nameOf}/>}
       {end && <p className="run-end-text">{end.text}</p>}
+      {github && <p className="run-github">{github.text}
+        {github.ask && onGithubApprove && <button type="button" className="run-line-link" onClick={onGithubApprove}>Push and open pull request</button>}
+        {github.url && onOpenLink && <button type="button" className="run-line-link" onClick={() => onOpenLink(github.url)}>Open pull request</button>}</p>}
       {files.length > 0 && <div className="run-end-files">{files.slice(0, 12).map((f) => onOpenFile
         ? <button type="button" key={f} className="run-end-file" onClick={() => onOpenFile(f)}><code>{f}</code></button>
         : <code key={f} className="run-end-file">{f}</code>)}{files.length > 12 && <span className="run-end-more">+{files.length - 12} more</span>}</div>}

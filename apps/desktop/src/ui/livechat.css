@@ -1235,6 +1235,8 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .run-line-link:hover,.run-line-link:focus-visible{color:var(--shell-text);text-decoration-color:currentColor}
 .run-end{margin:6px 0 16px;display:flex;flex-direction:column;gap:8px}
 .run-end-text{margin:0;color:var(--shell-text);line-height:1.55}
+.run-github{margin:6px 0 0;color:var(--shell-muted,#5b6270);font-size:13px;line-height:1.5}
+.run-github .run-line-link{margin-left:8px}
 .run-end-failed .run-end-text,.run-end-unverified .run-end-text{border-left:2px solid var(--orq-accent);padding-left:10px}
 .run-end-files{display:flex;flex-wrap:wrap;gap:6px}
 .run-end-file{border:1px solid var(--shell-line);border-radius:8px;padding:3px 8px;background:var(--shell-card);font-size:12px}
@@ -1242,3 +1244,8 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .run-end-more{font-size:12px;color:var(--shell-muted);align-self:center}
 .run-end .run-line-actions{margin-left:0}
 .menu-check{display:inline-block;width:14px;text-align:center}
+.autonomy-levels{display:grid;gap:6px;margin-top:8px}
+.autonomy-levels label{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border:1px solid var(--shell-border,#e3e5ea);border-radius:8px;cursor:pointer}
+.autonomy-levels label.is-on{border-color:var(--shell-text)}
+.autonomy-levels label span{display:grid;gap:2px}
+.autonomy-levels small{color:var(--shell-muted);line-height:1.45}

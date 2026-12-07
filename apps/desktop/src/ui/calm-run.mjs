@@ -102,6 +102,19 @@ export function runEndMessage(run) {
   return { tone: open.length ? 'failed' : 'unverified', text: lines.join(' ') };
 }
 
+// What happened on GitHub after the run (main/github/publish.ts), in one plain sentence. ask: the person's yes is needed.
+export function githubLine(run) {
+  const g = run?.github;
+  if (!g) return null;
+  switch (g.state) {
+    case 'committed': return { text: `Committed on ${g.branch} in ${g.repo}.` };
+    case 'ask': return { text: `The work is committed on ${g.branch}. Push it to ${g.repo} and open a pull request?`, ask: true };
+    case 'pr': return { text: `Opened a pull request in ${g.repo} from ${g.branch}. Review and merge it yourself.`, url: g.url || null };
+    case 'refused': return { text: `Not sent to GitHub: ${g.detail.replace(/\.$/, '')}.` };
+    default: return null;
+  }
+}
+
 // The files a run wrote, for the chips under its end message (newest path once).
 export function runFiles(run) {
   const seen = new Set();

@@ -573,6 +573,13 @@ export function newTeamRun(id, plan, now = Date.now(), direct = null, planning =
   return { id, status: 'running', planning, ...(chain ? { chain: { id: String(chain.id), replans: chain.replans | 0, spentCalls: chain.spentCalls | 0, spentMicros: micros(chain.spentMicros) } } : {}), startedAt: now, log: [], ...(direct ? { direct } : {}), goal: plan.goal, products: plan.products || [], tasks: plan.tasks.map((t) => ({ id: t.id, title: t.title, role: t.role, deliverables: t.deliverables, ...(Array.isArray(t.dependsOn) && t.dependsOn.length ? { dependsOn: t.dependsOn } : {}), ...(t.product ? { product: t.product } : {}), status: 'waiting', agentId: null, attempt: 0, note: null, review: null, files: [] })), summary: null, files: [], calls: 0, usage: null };
 }
 
+const GITHUB_STATES = new Set(['committed', 'ask', 'pr', 'refused']);
+const ghText = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
+export function githubOf(event) {
+  if (!event || !GITHUB_STATES.has(event.state)) return null;
+  const url = typeof event.url === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9_.\/-]+\/pull\/\d+$/.test(event.url) ? event.url : null;
+  return { state: event.state, repo: ghText(event.repo, 140), branch: ghText(event.branch, 160), detail: ghText(event.detail || event.question, 400), ...(url ? { url } : {}) };
+}
 const TEST_STATES = new Set(['passed', 'failed', 'not_run']);
 export function testsOf(result) {
   const suites = (Array.isArray(result?.suites) ? result.suites : []).slice(0, 3).map((x) => ({ root: String(x?.root || ''), kind: x?.kind === 'node' ? 'node' : 'python', state: TEST_STATES.has(x?.state) ? x.state : 'not_run', passed: Number(x?.passed) || 0, failed: Number(x?.failed) || 0, note: String(x?.note || '').slice(0, 200), output: String(x?.output || '').slice(-1500) }));
@@ -618,6 +625,8 @@ function applyTeamEventCore(run, event) {
     case 'decision': return event.decision && typeof event.decision.key === 'string' ? { ...run, decisions: [...(run.decisions || []).filter((d) => d.key !== event.decision.key), { ...event.decision, fresh: true }] } : run;
     // The run's end has the open decisions as the runner knows them (fresh: the Manager has not been asked yet).
     case 'paused': return { ...run, paused: event.paused === true };
+    // GitHub (main/github/publish.ts): the run's work branch, the question at level 1, and the pull request.
+    case 'github': return githubOf(event) ? { ...run, github: githubOf(event) } : run;
     // The project's own tests, run by the app in a locked container (main/team/test-check.ts).
     case 'tests': return event.running ? { ...run, tests: { ...(run.tests || {}), running: true } } : event.result ? { ...run, tests: testsOf(event.result) } : run;
     case 'run-finished': return { ...run, paused: false, status: event.status, summary: event.summary, files: event.files, calls: event.calls, usage: event.usage, totals: event.totals || null, ...(Array.isArray(event.decisions) ? { decisions: event.decisions } : event.status === 'stopped' ? { decisions: [] } : {}), ...(event.starts ? { starts: event.starts } : {}), ...(event.integration ? { integration: integrationOf(event.integration) } : {}), ...(event.parallel ? { parallel: event.parallel } : {}), ...(Array.isArray(event.capacity) ? { capacity: event.capacity.slice(0, 4).map((c) => ({ kind: String(c?.kind || ''), message: String(c?.message || '').slice(0, 400) })) } : {}), ...(event.reviews ? { reviews: event.reviews } : {}), ...(typeof event.slowCalls === 'number' ? { slowCalls: event.slowCalls } : {}) };

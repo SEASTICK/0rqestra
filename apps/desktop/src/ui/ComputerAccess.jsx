@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { askConfirm } from './Confirm.jsx';
 import { FolderMenu } from './FolderMenu.jsx';
+import { GithubAutonomy } from './GithubAutonomy.jsx';
 import { SharedWorkspace, WorkspaceLocations } from './Workspace.jsx';
 
 // Project → Computer access: the folders on this computer that this project's agents may use, what
@@ -322,6 +323,7 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack }) {
           <SharedWorkspace project={project} notify={notify}/>
           <WorkspaceLocations projectId={project.id} notify={notify}/>
         </section>
+        <GithubAutonomy key={`gh-${project.id}`} projectId={project.id} notify={notify}/>
         <ProjectOrchestration key={project.id} projectId={project.id} notify={notify}/>
         <section className="access-section">
           <h3>Granted folders</h3>

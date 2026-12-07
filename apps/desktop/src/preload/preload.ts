@@ -300,6 +300,10 @@ contextBridge.exposeInMainWorld("orqestra", {
       clone: (projectId: string, fullName: string) => ipcRenderer.invoke("github:clone", String(projectId), String(fullName)),
       folder: () => ipcRenderer.invoke("github:folder"),
       chooseFolder: (choiceId: string) => ipcRenderer.invoke("github:choose-folder", String(choiceId)),
+      // The broker (github/broker.ts): the project's autonomy level, and the person's yes to publish a run at level 1.
+      autonomy: (projectId: string) => ipcRenderer.invoke("github:autonomy", String(projectId)),
+      setAutonomy: (projectId: string, level: number, approved?: boolean) => ipcRenderer.invoke("github:set-autonomy", String(projectId), level === 0 || level === 2 ? level : 1, approved === true),
+      approveRun: (projectId: string, runId: string) => ipcRenderer.invoke("github:approve-run", { projectId: String(projectId), runId: String(runId) }),
     },
     openProjectFolder: (projectId: string) => ipcRenderer.invoke("access:open-project-folder", String(projectId)),
     setFolderWrite: (projectId: string, folderId: string, write: boolean) => ipcRenderer.invoke("access:set-folder-write", String(projectId), String(folderId), write === true),

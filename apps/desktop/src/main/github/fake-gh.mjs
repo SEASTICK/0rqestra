@@ -30,6 +30,12 @@ if (a === "--version") {
   execFileSync("git", ["init", "-q", dest]);
   fs.writeFileSync(path.join(dest, "README.md"), `# ${repo}\n`);
   execFileSync("git", ["-C", dest, "remote", "add", "origin", `https://github.com/${repo}.git`]);
+} else if (a === "repo" && b === "view" && args.includes("defaultBranchRef")) {
+  console.log("main");
+} else if (a === "pr" && b === "create") {
+  if (mode === "fail-pr") { process.stderr.write("pull request create failed: GraphQL: No commits between main and the branch\n"); process.exit(1); }
+  const repo = args[args.indexOf("--repo") + 1];
+  console.log(`https://github.com/${repo}/pull/7`);
 } else if (a === "repo" && b === "view") {
   try {
     const url = execFileSync("git", ["remote", "get-url", "origin"], { encoding: "utf8" }).trim();
