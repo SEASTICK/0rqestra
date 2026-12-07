@@ -122,6 +122,9 @@ describe("the strict Manager prompt", () => {
     const status = buildPrompt([], "Hur går det med projektet?", TEAM, null, "auto", [], undefined, true);
     expect(status).not.toContain("<orqestra-plan>");
     expect(status).toContain(PLAN_NEEDED);
+    // The simplest sufficient step: a question or a chart is answered here, also in a large project.
+    expect(status).toContain("answer\nhere yourself, also in a large project");
+    expect(status).toContain("it is never a web project or a task for the team");
     expect(status).toMatch(/analysis or\nexplanation of code, a review, debugging or research/);
     // Chats with a team elsewhere: a light conversation, answered directly.
     expect(buildPrompt([], "Hej", undefined, null, "auto", [], undefined, true)).toContain("This is a conversation in Chats");

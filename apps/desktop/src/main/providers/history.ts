@@ -257,6 +257,9 @@ const STRICT_LIGHT = [
   "You can only talk in this reply. If the user wants files built, written or changed, or asks for code, an analysis or",
   "explanation of code, a review, debugging or research (even only as text), answer with exactly",
   `${PLAN_NEEDED} and nothing else; the app then asks you again with what you need to plan the work.`,
+  "Take the simplest step that is enough: a question you can answer from what you know or from this chat, you answer",
+  "here yourself, also in a large project. A chart, plot, 3D view, diagram or formula the user wants to see is drawn in",
+  "this reply with the visual blocks the app gives you; it is never a web project or a task for the team.",
 ].join("\n");
 const STRICT_PLANNING = "A review, analysis, explanation of code, debugging or research the user asks for is a task like any other (not an automatic review): give it to the specialist for it (Reviewer for a code review, Security Reviewer for a security review, Researcher for research, Developer or Debugger for code), have it write its answer to notes/<task id>.md, and list the files it must read in references.";
 const GENERAL_RULE = "This is a conversation in Chats: answer directly, code, analysis and visual answers included. When the person wants a whole app, site or larger program built, the app makes this conversation a project and the team builds it.";
