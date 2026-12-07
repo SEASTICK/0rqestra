@@ -18,7 +18,7 @@ import { adapterOf, isConnectionId, isToolId, PROVIDER_IDS, type AdapterSet, typ
 type Prepared = { playbook?: ManagerPlaybook; runId: string; projectId: string; plan: Plan; agents: TeamAgent[]; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels; spentCalls?: number };
 const modelPattern = (tool: unknown) => (isConnectionId(tool) ? MODEL_ID : MODEL_NAME);
 import { directPlan, missingProjectFiles, parsePlan, TEAM_ROLES, type Plan } from "./plan";
-import { DEFAULT_LIMITS, needsOf, reviewerFor, TeamRun, withoutManager, type TeamAgent, type TeamEvent } from "./runner";
+import { DEFAULT_LIMITS, needsOf, reviewerFor, TeamRun, withoutManager, type RunOptions, type TeamAgent, type TeamEvent } from "./runner";
 import { isCapability, isPermission, missingText, qualified } from "./assignment";
 import { knownReferences } from "./mission";
 import { ProjectDecisions, type UserQuestion } from "./communication";
@@ -154,6 +154,8 @@ export class TeamService {
   // The latest agents per project (launch, retry, and the window's changes during a run), phase 3.
   private readonly liveAgents = new Map<string, TeamAgent[]>();
   private planning = new Map<string, ChatHandle>();
+  // How runs run the project's tests (test-check.ts); set by the app at start. Unset: tests are not run.
+  private testRunner: RunOptions["tests"] | undefined;
 
   constructor(
     private readonly adapters: AdapterSet,
@@ -170,6 +172,10 @@ export class TeamService {
     private readonly router?: IntelligentRouter,
     private readonly shared?: SharedOrchestration,
   ) {}
+
+  useTests(tests: RunOptions["tests"]): void {
+    this.testRunner = tests;
+  }
 
   // Validates a start request without starting anything (so a reservation can be made first).
   prepare(raw: unknown): Prepared {
@@ -291,7 +297,7 @@ export class TeamService {
       } : undefined;
     const store = this.checkpoints;
     const checkpoints = store ? { save: (state: RunState) => store.save({ version: 1, runId, projectId, plan, savedAt: new Date().toISOString(), ...state }) } : undefined;
-    return new TeamRun({ runId, projectId, decisions: this.decisions, playbook: kept.playbook ?? sharedBook(this.shared?.view(projectId) ?? null) ?? this.decisions.playbook(projectId),
+    return new TeamRun({ runId, projectId, decisions: this.decisions, ...(this.testRunner ? { tests: this.testRunner } : {}), playbook: kept.playbook ?? sharedBook(this.shared?.view(projectId) ?? null) ?? this.decisions.playbook(projectId),
       ...(this.shared ? { sharedContext: () => this.shared?.view(projectId) ?? null, refreshSharedContext: () => this.shared!.load(projectId) } : {}), ...(access && virtualResources ? { memory: (id) => access.missionMemory(id) } : {}), plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.spentCalls && !restore ? { spentCalls: kept.spentCalls } : {}), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(this.router ? { router: this.router } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(virtualResources ? { virtualResources } : {}), ...(indexSources ? { indexSources } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
       kept.emit?.(runId, event);
       // The run's review (Manager chat → Review changes) shows what the app saw: outcomes per task.

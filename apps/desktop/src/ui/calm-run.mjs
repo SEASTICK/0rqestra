@@ -25,6 +25,7 @@ export function runStatusLine(run, toolOf = () => null, nameOf = (id) => id) {
     : run.coordination ? 'Waiting for your team'
       : one ? `${one.status === 'reviewing' ? 'Reviewing' : 'Working on'} ${String(one.title).slice(0, 70)}`
         : busy.length ? `${busy.length} agents working`
+          : run.tests?.running ? "Running the project's tests"
           : finished ? 'Checking the work' : 'Starting';
   return {
     vendor: tools.length === 1 ? tools[0] : null,
@@ -46,6 +47,11 @@ const REASON_HELP = {
 // The message the chat shows when the run has ended. recovery: what automatic recovery decided (autoRecovery in
 // live-chat.mjs, or the mark it left on the run: 'sent' / 'decision' when it planned another round, { stopped } when
 // it would not).
+const testCount = (t) => {
+  const passed = t.suites.reduce((n, x) => n + x.passed, 0);
+  const failed = t.suites.reduce((n, x) => n + x.failed, 0);
+  return [failed ? `${failed} failed` : '', passed ? `${passed} passed` : ''].filter(Boolean).join(', ') || t.note.replace(/\.$/, '');
+};
 export function runEndMessage(run) {
   if (!run || run.status === 'running') return null;
   const tasks = run.tasks || [];
@@ -58,8 +64,11 @@ export function runEndMessage(run) {
   if (run.status === 'stopped') {
     return { tone: 'stopped', text: [`Stopped. ${done.length + unverified.length} of ${total} parts were finished before the stop.`, done.length + unverified.length ? 'Files already written stay in the project folder.' : ''].filter(Boolean).join(' ') };
   }
-  if (!open.length && !unverified.length) {
-    return { tone: 'done', text: total > 1 ? `Done. All ${total} parts are finished and checked.` : 'Done. The work is finished and checked.' };
+  // The project's tests, as the app ran them: said plainly, and a failing test is never "done".
+  const tests = run.tests && !run.tests.running ? run.tests : null;
+  const testLine = !tests || !tests.suites?.length ? '' : tests.state === 'passed' ? `The project's tests pass when the app runs them (${testCount(tests)}).` : tests.state === 'failed' ? `The project's tests fail when the app runs them (${testCount(tests)}).` : `The project's tests were not run: ${tests.note.replace(/^.*?: /, '').replace(/\.$/, '')}.`;
+  if (!open.length && !unverified.length && tests?.state !== 'failed') {
+    return { tone: 'done', text: [total > 1 ? `Done. All ${total} parts are finished and checked.` : 'Done. The work is finished and checked.', testLine].filter(Boolean).join(' ') };
   }
   // Orqestra is handling it: another round is planned. Not a failure (yet), so it reads as progress.
   if (mark === 'sent' || mark === 'decision') {
@@ -83,6 +92,7 @@ export function runEndMessage(run) {
     };
     lines.push(`Not done: ${open.slice(0, 4).map((t) => `“${String(t.title).slice(0, 80)}” (${String(why(t)).replace(/\s+/g, ' ').slice(0, 160).replace(/\.$/, '')})`).join('; ')}${open.length > 4 ? `; and ${open.length - 4} more` : ''}.`);
   }
+  if (testLine) lines.push(testLine);
   const stopped = mark && typeof mark === 'object' ? mark.stopped : null;
   const kind = open.find((t) => t.reason?.kind && REASON_HELP[t.reason.kind])?.reason.kind;
   if (stopped === 'replans') lines.push('I planned two more rounds without finishing it, so I stopped here. Tell me what to change, or ask me to try again.');

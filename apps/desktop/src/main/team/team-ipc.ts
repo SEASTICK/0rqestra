@@ -10,6 +10,8 @@ import type { Plan } from "./plan";
 import type { IntelligentRouter } from "../intelligent-routing";
 import type { TeamEvent } from "./runner";
 import { TeamService } from "./team-service";
+import { createDockerCli } from "../sandbox/docker-cli";
+import { extraInstallArgs } from "../sandbox/plan";
 
 export type StartGate =
   | { kind: "solo" }
@@ -50,6 +52,8 @@ export function registerTeamIpc(
   };
   // Team runs and direct requests write to the project's staging folder (workspace/resolver.ts, "team-run").
   const service = new TeamService(adapters, (projectId) => workspaceDir(base(), projectId, "team-run"), cwd, observe, teamNow, new CheckpointStore(path.join(base(), "team-checkpoints")), projectDecisions ?? new ProjectDecisions(path.join(base(), "team-decisions")), router, orchestration);
+  // The project's tests run in a locked container after a run's work passes its checks (test-check.ts).
+  service.useTests({ docker: createDockerCli(), extraInstall: extraInstallArgs(process.env) });
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
   };

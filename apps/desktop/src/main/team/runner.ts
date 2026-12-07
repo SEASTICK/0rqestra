@@ -9,6 +9,7 @@ import type { VirtualResources } from "../workspace/virtual-resources";
 import type { ComputerGate } from "../access/access-service";
 import { adapterOf, isConnectionId, type AdapterSet, type ChatEvent, type ProviderId, type ToolId, type Usage } from "../providers/types";
 import { ancestors, CODE_FILE, DB_FILE, safeRelativePath, type Plan, type PlanTask } from "./plan";
+import { blamedFiles, findSuites, runTests, type TestDocker, type TestResult } from "./test-check";
 import { deliveryProblems, parseFiles, parseReview, reviewPrompt, workerPrompt, type AgentRef, type LoadedSkill } from "./prompts";
 import { loadSkill, skillsFor, skillStore, type SkillSummary } from "../capabilities/registry";
 import { resolveHandoff, type ResolvedHandoff, type TaskOutput } from "./handoff";
@@ -113,6 +114,8 @@ export type TeamEvent =
   | { type: "run-finished"; status: "done" | "failed" | "stopped"; summary: string; files: { path: string; bytes: number }[]; calls: number; usage: { inputTokens: number; outputTokens: number }; totals?: UsageTotals; decisions?: (DecisionRequest & { fresh: boolean })[]; starts?: { tasks: number; attempts: number; duplicates: number; repeatedDecisions: number }; integration?: IntegrationResult; parallel?: ParallelStats; reviews?: ReviewStats & { contextRequests: number }; capacity?: Bottleneck[]; slowCalls?: number }
   // Phase 7 (execution.ts): the run's changes checked together (imports between files), after parallel work.
   | { type: "integration"; result: IntegrationResult }
+  // The project's own tests, run by the app in a locked container (test-check.ts). running: they have started.
+  | { type: "tests"; running?: boolean; result?: TestResult }
   // Phase 7.1: a provider request with no output yet after slowMs (started: the provider's process is alive and began the
   // reply), reported once per request; nothing about the request changes.
   | { type: "slow"; taskId: string; agentId: string; agentName: string; tool: ToolId; model: string | null; kind: "work" | "review"; afterMs: number; started: boolean };
@@ -150,6 +153,9 @@ export interface RunOptions {
   // first. A refusal stops the run's writing; nothing is written without it.
   // taskId: which task writes (its shared-task claim must still be held, phase 5).
   writeGuard?: { authorize(paths: string[], taskId?: string): Promise<void> };
+  // Runs the project's tests in a locked container once the work passes its other checks (test-check.ts). Without it,
+  // or without Docker, tests are not run and the run says so.
+  tests?: { docker: TestDocker | null; extraInstall?: string[] };
   // Keeps the files as they were before this run first writes them, for Undo (history.ts).
   snapshot?: { before(paths: string[]): void };
   // Reads a skill's full instructions (Capabilities); the app's skill store by default.
@@ -389,6 +395,9 @@ export class TeamRun {
   private readonly codeWriters = new Map<string, string>();
   private readonly writerOf = new Map<string, string>();
   private integrationDirty = false;
+  private testsDirty = false;
+  private tests: TestResult | null = null;
+  private readonly testsRedone = new Set<string>();
   private integration: IntegrationResult | null = null;
   private readonly integrationRedone = new Set<string>();
   private readonly clashNote = new Map<string, string>();
@@ -1361,6 +1370,7 @@ The user answered: ${q.answer}`);
       for (const f of saved) {
         this.written.set(f.path.toLowerCase(), f);
         this.writerOf.set(f.path.toLowerCase(), task.id);
+        this.testsDirty = true;
         if (isCode(f.path)) { this.codeWriters.set(f.path.toLowerCase(), task.id); this.integrationDirty = true; }
       }
       this.o.emit({ type: "files", taskId: task.id, files: saved });
@@ -1742,6 +1752,58 @@ The user answered: ${q.answer}`);
   // Phase 7: the run's code changes checked together (execution.ts integrationCheck), once the run has nothing running.
   // A problem goes back to the task that should fix it (once per task, within the budget, and reviewed again); with no
   // redo left the task fails with the problem. Returns true when a task was reopened.
+  // The project's tests, run by the app (test-check.ts) after the run's tasks passed. A failing test sends the tasks
+  // whose files the output names (else the ones that wrote the tests) back once, with the output; then the tests run
+  // again. Returns true when a task was sent back.
+  private async checkTests(): Promise<boolean> {
+    this.testsDirty = false;
+    if (!this.o.tests) return false;
+    const { workspace, plan } = this.o;
+    const files = listFiles(workspace, 2000);
+    const suites = findSuites(files, (p) => readFiles(workspace, [p], 200_000)[0]?.content ?? null);
+    if (!suites.length) return false;
+    this.o.emit({ type: "tests", running: true });
+    const result = await runTests(this.o.tests.docker, workspace, suites, this.o.tests.extraInstall ?? []);
+    this.tests = result;
+    this.o.emit({ type: "tests", result });
+    const label = `The project's tests, run by the app in a locked container without network: ${result.note}`.slice(0, 300);
+    const touched = [...new Set([...this.writerOf.values()])];
+    if (result.state !== "failed") {
+      for (const id of touched) {
+        const t = plan.tasks.find((x) => x.id === id);
+        const status = this.status.get(id) ?? "";
+        if (!t || !["done", "unverified"].includes(status)) continue;
+        if (result.state === "passed") this.passedChecks.set(id, [...(this.passedChecks.get(id) ?? []).filter((c) => !c.startsWith("The project's tests")), label]);
+        else this.blockedChecks.set(id, [...(this.blockedChecks.get(id) ?? []).filter((c) => !c.startsWith("The project's tests")), label]);
+        this.publishResult(t, status);
+      }
+      return false;
+    }
+    const written = [...this.writerOf.keys()];
+    const blamed = blamedFiles(result, written).map((f) => this.writerOf.get(f.toLowerCase())!).filter(Boolean);
+    const testWriters = result.suites.filter((s) => s.state === "failed").flatMap((s) => s.files).map((f) => this.writerOf.get(f.toLowerCase())).filter((x): x is string => Boolean(x));
+    const owners = [...new Set(blamed.length ? blamed : testWriters.length ? testWriters : [...this.codeWriters.values()])];
+    const output = result.suites.filter((s) => s.state === "failed").map((s) => `${s.root || "project"}:\n${s.output.slice(-1800)}`).join("\n\n");
+    let reopened = false;
+    for (const id of owners) {
+      const t = plan.tasks.find((x) => x.id === id);
+      if (!t || !["done", "unverified"].includes(this.status.get(id) ?? "")) continue;
+      const problems = [`The project's tests fail when the app runs them (${result.note}). Output:\n${output}`, "Fix your files so the tests pass. Change a test only if it is yours and it is wrong; keep the rest as it is."];
+      this.failedChecks.set(id, problems.slice(0, 1));
+      if (this.active_ && !this.testsRedone.has(id) && this.calls < this.callLimit && !this.stopped) {
+        this.testsRedone.add(id);
+        const files = readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
+        this.carry.set(id, { problems, files });
+        this.set(t, "waiting", null, 0, `The project's tests fail: ${result.note}`.slice(0, 300));
+        reopened = true;
+        continue;
+      }
+      // No redo left: the task does not pass. A failing test is never shown as finished.
+      this.set(t, "failed", null, 0, `The project's tests fail: ${result.note}`.slice(0, 300), { kind: "review_rejected", title: "The project's tests fail when the app runs them.", detail: output.slice(-1500), findings: [result.note.slice(0, 300)], reviewer: "The project's tests" });
+    }
+    return reopened;
+  }
+
   private integrate(): boolean {
     this.integrationDirty = false;
     const { workspace, plan } = this.o;
@@ -2611,6 +2673,7 @@ The user answered: ${q.answer}`);
         if (running.size === 0) {
           // Phase 7: the combined result of the run's code changes, checked in code before the run ends.
           if (!this.stopped && !failure && this.integrationDirty && this.integrate()) continue;
+          if (!this.stopped && !failure && this.testsDirty && await this.checkTests()) continue;
           break;
         }
         // Wake when a task ends or an agent is given back (a queued task may start then).
@@ -2635,7 +2698,11 @@ The user answered: ${q.answer}`);
     if (failure) parts.push(String(failure).replace(/[.\s]+$/, ""));
     if (this.escalations.length) parts.push(`Needs the Manager or you: ${this.escalations.join("; ").replace(/[.\s]+$/, "")}`);
     if (this.notices.length) parts.push(this.notices.join(" ").replace(/[.\s]+$/, ""));
-    return this.finish(ok ? "done" : "failed", `${parts.join(". ")}.`);
+    // The project's own tests decide too: a run whose tests fail is not done, however its reviews went.
+    if (this.tests?.state === "failed") parts.push(`The project's tests fail (${this.tests.note.replace(/[.\s]+$/, "")})`);
+    else if (this.tests?.state === "passed") parts.push(`The project's tests pass (${this.tests.note.replace(/[.\s]+$/, "")})`);
+    else if (this.tests?.suites.length) parts.push(`The project's tests were not run (${this.tests.note.replace(/[.\s]+$/, "")})`);
+    return this.finish(ok && this.tests?.state !== "failed" ? "done" : "failed", `${parts.join(". ")}.`);
   }
 
   private finish(status: "done" | "failed" | "stopped", summary: string): void {

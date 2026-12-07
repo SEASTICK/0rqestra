@@ -475,3 +475,67 @@ describe("an answer cut off before its last file", () => {
     }
   });
 });
+
+// Philip, 7 December 2026: "writing pytest tests is not the same as running them". The app runs the project's tests
+// in a locked container (test-check.ts) once the work passes its checks; here the container is a fake that answers
+// from the files it was given.
+describe("the project's tests, run by the app", () => {
+  const file = (p: string, c: string) => `<orqestra-file path="${p}">\n${c}\n</orqestra-file>`;
+  const plan = () => parsePlan({ goal: "G", tasks: [{ id: "t1", title: "Booking API", role: "Developer", goal: "Build the API with tests.", dependsOn: [], deliverables: ["api/main.py", "api/test_main.py", "api/requirements.txt"] }] }, ROLES);
+  const all = (main: string) => `Done.\n${file("api/main.py", main)}\n${file("api/test_main.py", "def test_book(): ...")}\n${file("api/requirements.txt", "fastapi")}`;
+  // A fake Docker: the install step works; the test step fails while api/main.py (mounted as /work/app/main.py) says "bug".
+  const docker = () => {
+    const runs: string[][] = [];
+    return {
+      runs,
+      available: () => true,
+      async run(args: string[]) {
+        runs.push(args);
+        if (args.includes("--network") && args[args.indexOf("--network") + 1] === "none") {
+          const mount = args[args.indexOf("-v") + 1]!.split(":/work")[0]!;
+          const main = fs.readFileSync(path.join(mount, "app", "main.py"), "utf8");
+          return main.includes("bug") ? { code: 1, out: "FAILED test_main.py::test_book - main.py:2: AssertionError\n1 failed, 2 passed in 0.1s" } : { code: 0, out: "3 passed in 0.1s" };
+        }
+        return { code: 0, out: "" };
+      },
+    };
+  };
+
+  it("sends a failing test back to the task that wrote the file, and finishes when the tests pass", async () => {
+    const codex = new Tool("codex", (p, n) => (isReview(p) ? APPROVE : n === 1 ? all("x = 'bug'") : `Fixed.\n${file("api/main.py", "x = 'ok'")}\n<orqestra-edit path="api/test_main.py">\n</orqestra-edit>\n<orqestra-edit path="api/requirements.txt">\n</orqestra-edit>`));
+    const fake = docker();
+    const h = harness(plan(), [MANAGER, dev, rev], { claude: new Tool("claude"), codex }, { tests: { docker: fake } });
+    await h.run.start();
+    expect(codex.work()).toHaveLength(2);
+    expect(codex.work()[1]!.prompt).toMatch(/The project's tests fail when the app runs them/);
+    expect(codex.work()[1]!.prompt).toMatch(/AssertionError/);
+    expect(h.last("t1").status).toBe("done");
+    expect(h.finished().status).toBe("done");
+    expect(h.finished().summary).toMatch(/The project's tests pass/);
+    // The test step has no network; the install step is the only one with a network.
+    const test = fake.runs.find((a) => a.includes("none"))!;
+    expect(test).toEqual(expect.arrayContaining(["--cap-drop", "ALL", "--user", "1000:1000"]));
+    expect(fs.readFileSync(path.join(dir, "ws", "api", "main.py"), "utf8")).toBe("x = 'ok'");
+    const win = h.sync();
+    expect((win.run as { tests: { state: string } }).tests.state).toBe("passed");
+  });
+
+  it("never reports a run whose tests still fail as done", async () => {
+    const codex = new Tool("codex", (p) => (isReview(p) ? APPROVE : all("x = 'bug'")));
+    const h = harness(plan(), [MANAGER, dev, rev], { claude: new Tool("claude"), codex }, { tests: { docker: docker() } });
+    await h.run.start();
+    expect(codex.work()).toHaveLength(2);
+    expect(h.last("t1").status).toBe("failed");
+    expect(h.last("t1").reason?.kind).toBe("review_rejected");
+    expect(h.finished().status).toBe("failed");
+    expect(h.finished().summary).toMatch(/The project's tests fail/);
+  });
+
+  it("says the tests were not run when Docker is missing", async () => {
+    const codex = new Tool("codex", (p) => (isReview(p) ? APPROVE : all("x = 'bug'")));
+    const h = harness(plan(), [MANAGER, dev, rev], { claude: new Tool("claude"), codex }, { tests: { docker: null } });
+    await h.run.start();
+    expect(codex.work()).toHaveLength(1);
+    expect(h.finished().summary).toMatch(/The project's tests were not run \(The tests were not run: they run in a locked Docker container/);
+  });
+});

@@ -56,3 +56,23 @@ describe('runFiles', () => {
     expect(runFiles(run('done', [task('a', 'done', { files: [{ path: 'a.js' }, { path: 'b.js' }] })], { files: [{ path: 'a.js' }] }))).toEqual(['a.js', 'b.js']);
   });
 });
+
+describe("the project's tests in the end message", () => {
+  const suite = (state, passed, failed) => ({ root: 'padel', kind: 'python', state, passed, failed, note: '', output: '' });
+  it('says how many tests passed when the app ran them', () => {
+    const m = runEndMessage(run('done', [task('a', 'done')], { tests: { running: false, state: 'passed', note: 'padel: 14 tests passed', suites: [suite('passed', 14, 0)] } }));
+    expect(m).toEqual({ tone: 'done', text: "Done. The work is finished and checked. The project's tests pass when the app runs them (14 passed)." });
+  });
+  it('never says done while the tests fail', () => {
+    const m = runEndMessage(run('failed', [task('a', 'done')], { tests: { running: false, state: 'failed', note: 'padel: 1 test failed, 13 passed', suites: [suite('failed', 13, 1)] } }));
+    expect(m.tone).not.toBe('done');
+    expect(m.text).toMatch(/The project's tests fail when the app runs them \(1 failed, 13 passed\)/);
+  });
+  it('says plainly when the tests were not run', () => {
+    const m = runEndMessage(run('done', [task('a', 'done')], { tests: { running: false, state: 'not_run', note: 'The tests were not run: they run in a locked Docker container, and Docker is not available on this computer.', suites: [suite('not_run', 0, 0)] } }));
+    expect(m.text).toMatch(/The project's tests were not run: they run in a locked Docker container/);
+  });
+  it('shows the tests running in the status line', () => {
+    expect(runStatusLine(run('running', [task('a', 'done')], { tests: { running: true } })).activity).toBe("Running the project's tests");
+  });
+});
