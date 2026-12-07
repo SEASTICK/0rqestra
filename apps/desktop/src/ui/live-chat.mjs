@@ -738,17 +738,61 @@ export function plannerOf(graph) {
   return teamAgents(graph).filter((a) => a.role === 'Planner').sort(byPriority)[0] || null;
 }
 
-// The message that asks the Manager to fix a run that did not finish. It says what happened and
-// which files exist, so the next plan can build on them.
+// What a run that did not finish still owes: every task that is not finished, with what it was to deliver. A task's
+// deliverables that already exist (written by an earlier attempt) are kept on it, so a new plan can build on them.
+const FINISHED = new Set(['done', 'unverified']);
+export function outstandingRequirements(run) {
+  return (run?.tasks || []).filter((t) => !FINISHED.has(t.status)).map((t) => ({
+    title: String(t.title || '').slice(0, 160), role: String(t.role || '').slice(0, 40), deliverables: (t.deliverables || []).filter((d) => typeof d === 'string').slice(0, 20),
+    ...(t.goal ? { goal: String(t.goal).slice(0, 600) } : {}),
+  }));
+}
+
+// The message that asks the Manager to fix a run that did not finish. It says what happened, which files exist and,
+// one by one, every requirement that is still open, so the next plan can build on the work and leaves nothing out.
 export function replanMessage(run) {
   const tasks = run.tasks.map((t) => `- ${t.title} (${t.role}): ${t.status}${t.note ? ` — ${t.note}` : ''}${t.review && !t.review.approved ? `; review: ${t.review.problems.slice(0, 3).join('; ')}` : ''}${t.brief?.unresolved?.length ? `; unresolved: ${t.brief.unresolved.slice(0, 3).join('; ')}` : ''}`);
   const files = [...new Set([...(run.files || []), ...run.tasks.flatMap((t) => t.files || [])].map((f) => f.path))];
+  const open = outstandingRequirements(run);
   return [
     `The team run "${run.goal}" did not finish. ${run.summary || ''}`.trim(),
     'Tasks:', ...tasks,
     `Files already in the project folder: ${files.length ? files.join(', ') : 'none'}.`,
-    'Make a new plan for what is left. Build on the files that exist, and change them only where needed. Fit the team to what went wrong (for example a Debugger after failed reviews, a Tester after bugs). Reply in the language I used earlier in this conversation.',
+    ...(open.length ? ['Requirements still open (every one must be in the new plan, with these deliverables):', ...open.map((r) => `- ${r.title}${r.deliverables.length ? `: ${r.deliverables.join(', ')}` : ''}`)] : []),
+    `Make a new plan for what is left. Keep the goal "${run.goal}". Build on the files that exist, and change them only where needed. Fit the team to what went wrong (for example a Debugger after failed reviews, a Tester after bugs). Reply in the language I used earlier in this conversation.`,
   ].join('\n');
+}
+
+// A plan made in answer to a re-plan, with every open requirement of the earlier run kept: a requirement whose
+// deliverables (or, without deliverables, whose title) no task of the new plan covers is added back as its own task.
+// A plan holds at most 8 tasks; requirements that do not fit are joined into one last task. Returns the plan (the
+// same object when nothing was missing) and the titles that were added back.
+const normPath = (p) => String(p || '').trim().replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
+export function keepRequirements(plan, requirements) {
+  if (!plan || !Array.isArray(plan.tasks) || !Array.isArray(requirements) || !requirements.length) return { plan, added: [] };
+  const covered = new Set(plan.tasks.flatMap((t) => (t.deliverables || []).map(normPath)));
+  const titles = new Set(plan.tasks.map((t) => String(t.title || '').trim().toLowerCase()));
+  const missing = requirements.filter((r) => (r.deliverables.length ? r.deliverables.some((d) => !covered.has(normPath(d))) : !titles.has(r.title.trim().toLowerCase())));
+  if (!missing.length) return { plan, added: [] };
+  const ids = new Set(plan.tasks.map((t) => t.id));
+  const fresh = (i) => { let n = i, id; do { id = `kept-${++n}`; } while (ids.has(id)); ids.add(id); return id; };
+  const task = (r, i) => ({ id: fresh(i), title: r.title, role: r.role || 'Developer', goal: r.goal || r.title, dependsOn: [], deliverables: r.deliverables.filter((d) => !covered.has(normPath(d))) });
+  const room = Math.max(0, 8 - plan.tasks.length);
+  if (!room) return { plan, added: [] };
+  const fits = missing.slice(0, missing.length > room ? room - 1 : room).map(task);
+  const rest = missing.slice(fits.length);
+  if (rest.length) fits.push({ ...task(rest[0], fits.length), title: `Remaining: ${rest.map((r) => r.title).join(', ')}`.slice(0, 160), goal: rest.map((r) => r.goal || r.title).join(' ').slice(0, 3000), deliverables: rest.flatMap((r) => r.deliverables.filter((d) => !covered.has(normPath(d)))) });
+  return { plan: { ...plan, tasks: [...plan.tasks, ...fits] }, added: missing.map((r) => r.title) };
+}
+
+// The open requirements a reply's plan must keep: those of the re-plan request just before it in the conversation.
+export function requirementsFor(messages, assistantId) {
+  const i = (messages || []).findIndex((m) => m.id === assistantId);
+  for (let j = i - 1; j >= 0; j--) {
+    const m = messages[j];
+    if (m.kind === 'user') return Array.isArray(m.requirements) ? m.requirements : [];
+  }
+  return [];
 }
 
 // ---- Decision points (Lightweight Manager phase 5, Deterministic Orchestration) -------------------------
