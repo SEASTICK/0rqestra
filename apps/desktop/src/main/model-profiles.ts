@@ -60,6 +60,17 @@ export const MODEL_PROFILES: Record<string, ModelProfile> = {
     quality: { ...all(4.2), analysis: 4.5, code: 4.3, research: 4.3, data: 4.3, design: 4.2 },
     speed: "medium", agentic: 4.2,
   },
+  // Provisional quality estimates until measured by Orqestra.
+  "deepseek-flash": {
+    name: "DeepSeek V4.1 Flash",
+    quality: { ...all(3.5), chat: 3.6, analysis: 3.8, code: 3.9, test: 3.7 },
+    speed: "fast", agentic: 3.4,
+  },
+  "deepseek-v4-pro": {
+    name: "DeepSeek V4 Pro",
+    quality: { ...all(4.1), analysis: 4.5, code: 4.4, test: 4.3, data: 4.3 },
+    speed: "medium", agentic: 3.9,
+  },
   "claude-haiku-5-5": {
     name: "Claude Haiku 5.5",
     quality: { ...all(3.0), chat: 3.4, writing: 3.3, research: 2.9, analysis: 2.8, code: 2.9, test: 2.8, security: 2.5, data: 2.7, design: 3.0 },

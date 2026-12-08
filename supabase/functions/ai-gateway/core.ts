@@ -11,7 +11,7 @@
 // the cost is recorded as it is, also above what was held, and the person is never charged more than was held.
 // Keys, prompts, pictures and answers are never logged or stored; only token counts are.
 
-export type Provider = "anthropic" | "openai" | "google";
+export type Provider = "anthropic" | "openai" | "google" | "deepseek";
 
 // What a model costs Orqestra, in USD per million tokens, exactly as on the AI company's price list (GATEWAY_RATES),
 // and what it can do. cache_read and cache_write are the prices of cached input; left out, Anthropic's published
@@ -179,7 +179,7 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
   if (!v || typeof v !== "object") return out;
   for (const [model, r] of Object.entries(v as Record<string, unknown>)) {
     const x = (r ?? {}) as Record<string, unknown>;
-    if (!MODEL.test(model) || (x.provider !== "anthropic" && x.provider !== "openai" && x.provider !== "google")) continue;
+    if (!MODEL.test(model) || (x.provider !== "anthropic" && x.provider !== "openai" && x.provider !== "google" && x.provider !== "deepseek")) continue;
     const input = price(x.input);
     const output = price(x.output);
     if (input === null || output === null) continue;
@@ -208,7 +208,7 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
         ? { above, input: longInput, output: longOutput, cacheRead: cacheRead(longInput, l.cache_read), cacheWrite: cacheWrite(longInput, l.cache_write) }
         : null,
       api: x.provider === "openai" && x.api === "responses" ? "responses" : "chat",
-      efforts: x.provider === "google"
+      efforts: x.provider === "deepseek" ? ["none", "low", "high", "max"] : x.provider === "google"
         ? (Array.isArray(x.efforts) ? EFFORT_LIST.filter(e => ["minimal", "low", "medium", "high"].includes(e) && (x.efforts as unknown[]).includes(e)) : ["low", "high"])
         : x.provider === "openai" && x.api === "responses"
         ? (Array.isArray(x.efforts) ? EFFORT_LIST.filter((e) => (x.efforts as unknown[]).includes(e)) : ["none", "low", "medium", "high", "xhigh"])
@@ -232,6 +232,16 @@ export function geminiRates(now = Date.now()): string {
   });
 }
 
+// Published peak prices are conservative ceilings, not a claim about the discounted invoice.
+// Keep fixed billing rates across reservation and settlement; a separate override can change them.
+export function deepseekRates(): string {
+  const common = { provider: "deepseek", tools: true, pdf: false, reasoning: true };
+  return JSON.stringify({
+    "deepseek-flash": { ...common, vision: true, input: 0.30, output: 1.20, cache_read: 0.006, cache_write: 0.30 },
+    "deepseek-v4-pro": { ...common, vision: false, input: 1.32, output: 3.96, cache_read: 0.044, cache_write: 1.32 },
+  });
+}
+
 export function configFrom(env: (name: string) => string | undefined, now = Date.now()): GatewayConfig {
   const max = Number(env("GATEWAY_MAX_OUTPUT_TOKENS") ?? 8000);
   const markup = Number(env("GATEWAY_MARKUP") ?? 1);
@@ -242,10 +252,17 @@ export function configFrom(env: (name: string) => string | undefined, now = Date
       if (rate.provider === "google" && !Object.hasOwn(rates, id)) rates[id] = rate;
     }
   }
+  // Explicit operator opt-in: review commercial data handling before routing user content here.
+  const deepseek = env("GATEWAY_DEEPSEEK_ENABLED") === "true" ? env("DEEPSEEK_API_KEY") || undefined : undefined;
+  if (deepseek) {
+    for (const [id, rate] of Object.entries(parseRates(env("GATEWAY_DEEPSEEK_RATES") ?? deepseekRates()))) {
+      if (rate.provider === "deepseek" && !Object.hasOwn(rates, id)) rates[id] = rate;
+    }
+  }
   return {
     enabled: env("GATEWAY_ENABLED") === "true",
     rates,
-    keys: { anthropic: env("ANTHROPIC_API_KEY") || undefined, openai: env("OPENAI_API_KEY") || undefined, google },
+    keys: { anthropic: env("ANTHROPIC_API_KEY") || undefined, openai: env("OPENAI_API_KEY") || undefined, google, deepseek },
     maxOutputTokens: Number.isInteger(max) && max > 0 && max <= 64_000 ? max : 8000,
     markup: Number.isFinite(markup) && markup >= 1 && markup <= 10 ? markup : 1,
   };
@@ -624,10 +641,13 @@ export async function* providerPieces(wire: Wire, body: ReadableStream<Uint8Arra
       if (json.usage) {
         const u = json.usage as Record<string, unknown>;
         const details = (u.prompt_tokens_details ?? {}) as Record<string, unknown>;
-        const cached = num(details.cached_tokens);
+        const cached = Math.min(num(u.prompt_tokens), num(wire === "deepseek" ? u.prompt_cache_hit_tokens ?? details.cached_tokens : details.cached_tokens));
         // GPT-5.6 and later bill tokens written to the cache at the cache-write price (prompt_tokens counts them too).
         const written = Math.min(num(details.cache_write_tokens), Math.max(0, num(u.prompt_tokens) - cached));
-        yield { usage: { input: Math.max(0, num(u.prompt_tokens) - cached - written), cacheRead: cached, cacheWrite: written, output: num(u.completion_tokens) } };
+        if (wire !== "deepseek" || (typeof u.prompt_tokens === "number" && typeof u.completion_tokens === "number")) {
+          // DeepSeek completion_tokens includes reasoning tokens. Never forward reasoning_content to the UI.
+          yield { usage: { input: Math.max(0, num(u.prompt_tokens) - cached - written), cacheRead: cached, cacheWrite: written, output: num(u.completion_tokens) } };
+        }
       }
       if (json.error) yield { error: "provider_error", code: codeOf(json.error) };
     }
@@ -701,6 +721,23 @@ export function responsesInput(messages: ChatMessage[]): Record<string, unknown>
 // extra.safetyId: a stable, one-way id for the person (never their account id), which OpenAI asks for so that
 // misuse is traced to one user and not to Orqestra as a whole.
 export function providerRequest(rate: Rate, key: string, req: GatewayRequest, extra: { safetyId?: string } = {}): { url: string; headers: Record<string, string>; body: string } {
+  if (rate.provider === "deepseek") {
+    // With tools, use non-thinking mode so no private reasoning needs to be persisted or replayed.
+    const usesTools = req.tools.length > 0 || req.messages.some(m => m.role === "tool" || (m.role === "assistant" && m.toolCalls.length > 0));
+    const effort = rate.reasoning ? (req.reasoning ?? "low") : "none";
+    const thinking = !usesTools && effort !== "none";
+    const choice = typeof req.toolChoice === "string" ? req.toolChoice : { type: "function", function: { name: req.toolChoice.name } };
+    return {
+      url: "https://api.deepseek.com/chat/completions",
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model: req.model, max_tokens: req.maxTokens, stream: true, stream_options: { include_usage: true }, messages: openaiMessages(req),
+        thinking: { type: thinking ? "enabled" : "disabled" },
+        ...(thinking ? { reasoning_effort: effort } : {}),
+        ...(req.tools.length ? { tools: req.tools.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })), tool_choice: choice } : {}),
+      }),
+    };
+  }
   if (rate.provider === "google") {
     // Native GenerateContent supports inline PDF/image data and reports thought tokens explicitly.
     // Tools are intentionally not advertised until the signature round trip is supported.
@@ -870,9 +907,10 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
     return error(502, "provider_unreachable", "The AI company could not be reached. Nothing was charged.");
   }
   if (!res.ok || !res.body) {
-    const rejected = !res.ok && REJECTED.has(res.status);
+    const deepseekBalance = rate.provider === "deepseek" && res.status === 402;
+    const rejected = !res.ok && (REJECTED.has(res.status) || deepseekBalance);
     await settle(rejected ? "failed" : "unknown", none, 0, { estimated: false, status: res.ok ? null : res.status });
-    return res.status === 429 || res.status === 529 ? error(503, "provider_busy", "The AI company is busy. Try again in a moment. Nothing was charged.") : error(502, "provider_error", "The AI company could not answer. Nothing was charged.");
+    return deepseekBalance || res.status === 429 || res.status === 529 ? error(503, "provider_busy", "The AI company is busy. Try again in a moment. Nothing was charged.") : error(502, "provider_error", "The AI company could not answer. Nothing was charged.");
   }
 
   // Reads the answer; `on` gets each piece of text and each tool call as it comes. Returns how it ended.
@@ -911,7 +949,7 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
       }
       if (stop === null) console.warn(JSON.stringify({ gateway: "no_stop", model: req.model }));
       // A completed Google stream without token totals cannot be billed as an ordinary finished answer.
-      if (wire === "google" && (!reported.input || !reported.output)) return "unknown";
+      if ((wire === "google" || wire === "deepseek") && (!reported.input || !reported.output)) return "unknown";
       return stop !== null ? "ok" : "unknown";
     } catch (e) {
       if (!abort.signal.aborted) console.warn(JSON.stringify({ gateway: "read_failed", model: req.model, error: e instanceof Error ? e.name : "unknown" }));
@@ -927,7 +965,7 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
     const written = bytes(text) + [...calls.values()].reduce((n, c) => n + bytes(c.name) + bytes(c.arguments), 0);
     if (!reported.output || outcome === "cancelled") {
       // Stopped on a Responses model: hidden reasoning tokens, estimated from the time it ran.
-      const thinking = (wire === "responses" || wire === "google") && !reported.output ? Math.min(req.maxTokens, Math.ceil(((now() - started) / 1000) * REASONING_TOKENS_PER_SECOND)) : 0;
+      const thinking = (wire === "responses" || wire === "google" || wire === "deepseek") && !reported.output ? Math.min(req.maxTokens, Math.ceil(((now() - started) / 1000) * REASONING_TOKENS_PER_SECOND)) : 0;
       const guess = Math.max(pieces, Math.ceil(written / 4), thinking);
       if (!reported.output || guess > usage.output) { usage.output = Math.max(usage.output, guess); estimated = true; }
     }

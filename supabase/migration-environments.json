@@ -186,6 +186,18 @@
         "dev"
       ],
       "reason": "Phase 7.2 prototype has been approved and activated for Dev only. In hosted Dev, Supabase recorded the same SQL as 20261206182342."
+    },
+    "20261208123000_ai_gateway_google.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Commercial gateway Google provider accounting only."
+    },
+    "20261208143000_ai_gateway_deepseek.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Commercial gateway DeepSeek provider accounting only."
     }
   }
 }

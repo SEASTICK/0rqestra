@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anthropicMessages, chargeFor, configFrom, geminiRates, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, responsesInput, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
+import { anthropicMessages, chargeFor, configFrom, deepseekRates, geminiRates, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, responsesInput, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
 
 // A fake AI company and a fake database: no real requests, no real keys. Rates are made-up test numbers, in USD per
 // million tokens.
@@ -793,5 +793,55 @@ describe("native Gemini gateway", () => {
     const ai=fakeAI({events:[events[0],{candidates:[{finishReason:"STOP",index:0}]}]});const {db,settled}=fakeDb();
     const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
     expect(r.status).toBe(502);expect(settled[0]?.outcome).toBe("unknown");
+  });
+});
+
+describe("DeepSeek gateway", () => {
+  const model = "deepseek-flash";
+  const request = { ...ask, model, reasoning_effort: "high" };
+  const enabled = () => config({}, { DEEPSEEK_API_KEY: "test-d", GATEWAY_DEEPSEEK_ENABLED: "true" });
+  it("uses explicit activation and preserves other providers", () => {
+    expect(config({}, {DEEPSEEK_API_KEY:"test-d"}).keys.deepseek).toBeUndefined();
+    expect(enabled().rates["gpt-x"]).toEqual(config().rates["gpt-x"]);
+    expect(parseRates(deepseekRates())[model]).toMatchObject({provider:"deepseek",input:0.3,output:1.2,tools:true,vision:true,pdf:false});
+    expect(enabled().rates["deepseek-v4-pro"]?.vision).toBe(false);
+    expect((modelList(enabled()).data as {id:string}[]).some(m=>m.id===model)).toBe(true);
+  });
+  it("streams only visible content and bills cached input plus all completion tokens", async () => {
+    const events = [
+      {choices:[{index:0,delta:{reasoning_content:"private reasoning"},finish_reason:null}]},
+      {choices:[{index:0,delta:{content:"Hej!"},finish_reason:null}]},
+      {choices:[{index:0,delta:{},finish_reason:"stop"}]},
+      {choices:[],usage:{prompt_tokens:1000,prompt_cache_hit_tokens:500,prompt_cache_miss_tokens:500,completion_tokens:100,total_tokens:1100}},
+      "[DONE]"
+    ];
+    const ai=fakeAI({events});const {db,settled,reserved}=fakeDb();
+    const r=await handle("u1",{...request,stream:true},{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(200);
+    const output=JSON.stringify(await chunks(r));
+    expect(output).toContain("Hej!");expect(output).not.toContain("private reasoning");
+    expect(ai.sent[0]).toMatchObject({url:"https://api.deepseek.com/chat/completions",headers:{authorization:"Bearer test-d"},body:{max_tokens:1000,thinking:{type:"enabled"},reasoning_effort:"high"}});
+    expect(reserved[0]).toMatchObject({provider:"deepseek",model});
+    expect(settled[0]).toMatchObject({outcome:"ok",usage:{input:500,cacheRead:500,cacheWrite:0,output:100},cost:273,charged:273});
+  });
+  it("uses non-thinking mode for tool calls and preserves the tool result", async () => {
+    const events=[
+      {choices:[{index:0,delta:{tool_calls:[{index:0,id:"call_1",type:"function",function:{name:"read_file",arguments:"{}"}}]},finish_reason:null}]},
+      {choices:[{index:0,delta:{},finish_reason:"tool_calls"}]},
+      {choices:[],usage:{prompt_tokens:100,completion_tokens:10}}, "[DONE]"
+    ];
+    const ai=fakeAI({events});const {db}=fakeDb();
+    const r=await handle("u1",{...request,tools:[{type:"function",function:{name:"read_file",parameters:{type:"object"}}}]},{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(bodyOf(r).choices[0].message.tool_calls[0]).toMatchObject({id:"call_1",function:{name:"read_file",arguments:"{}"}});
+    expect(ai.sent[0]?.body.thinking).toEqual({type:"disabled"});
+    expect(ai.sent[0]?.body.reasoning_effort).toBeUndefined();
+  });
+  it("treats a provider balance failure or rate limit as upstream unavailable, not Orqestra quota",async()=>{
+    for(const status of [402,429]){
+      const ai=fakeAI({status});const {db,settled}=fakeDb();
+      const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe("provider_busy");
+      expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
+    }
   });
 });

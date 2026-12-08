@@ -159,6 +159,7 @@ export function gatewayModelFamily(model: string | null): string {
   if (/^(claude|anthropic[/:])/.test(name)) return "anthropic";
   if (/^(gpt-|openai[/:]|o[1-9](?:-|$))/.test(name)) return "openai";
   if (/^(gemini|google[/:])/.test(name)) return "google";
+  if (/^deepseek(?:[-/:]|$)/.test(name)) return "deepseek";
   return name;
 }
 

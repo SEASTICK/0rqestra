@@ -549,6 +549,11 @@ describe("Auto byter AI när kvoten är slut", () => {
     expect(r.used).toEqual(["claude-sonnet-5-5","gemini-3.8-flash"]);
     expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
   });
+  it("switches from a busy Claude to DeepSeek when it is the compatible alternative",async()=>{
+    const r=await gatewayReply("busy",["claude-sonnet-5-5","deepseek-v4-pro"]);
+    expect(r.used).toEqual(["claude-sonnet-5-5","deepseek-v4-pro"]);
+    expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
+  });
   it("does not bypass an account budget with another model",async()=>{
     const r=await gatewayReply("budget");expect(r.used).toEqual(["claude-sonnet-5-5"]);expect(r.events.at(-1)).toMatchObject({type:"failed",reason:"usage_limit"});
   });
