@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anthropicMessages, chargeFor, configFrom, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, responsesInput, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
+import { anthropicMessages, chargeFor, configFrom, geminiRates, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, responsesInput, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
 
 // A fake AI company and a fake database: no real requests, no real keys. Rates are made-up test numbers, in USD per
 // million tokens.
@@ -744,5 +744,51 @@ describe("the Responses API", () => {
     signal.abort();
     await r;
     expect(settled[0]!.usage.output).toBe(1000);
+  });
+});
+
+
+describe("native Gemini gateway", () => {
+  const model = "gemini-3.8-flash";
+  const request = { ...ask, model, reasoning_effort: "medium", stream: false };
+  const events = [
+    { candidates: [{ content: { parts: [{ text: "private", thought: true }, { text: "Hej!" }] }, index: 0 }] },
+    { candidates: [{ finishReason: "STOP", index: 0 }], usageMetadata: { promptTokenCount: 100, cachedContentTokenCount: 20, candidatesTokenCount: 20, thoughtsTokenCount: 40, totalTokenCount: 160 } },
+  ];
+  const enabled = () => configFrom(n => ({ ...ENV, GEMINI_API_KEY: "test-g" })[n], Date.parse("2026-12-08T00:00:00Z"));
+  it("adds Google models only with the key, without changing other rates; handles the published price change", () => {
+    expect(parseRates(geminiRates(Date.parse("2026-12-31T12:00:00Z")))[model]).toMatchObject({ provider: "google", input: 0.75, output: 3.75, tools: false });
+    expect(parseRates(geminiRates(Date.parse("2027-01-02T00:00:00Z")))[model]).toMatchObject({ input: 1.5, output: 7.5 });
+    expect(enabled().rates["gpt-x"]).toEqual(config().rates["gpt-x"]);
+    expect(config().rates[model]).toBeUndefined();
+    expect((modelList(enabled()).data as {id:string}[]).some(m=>m.id===model)).toBe(true);
+    expect(configFrom(n=>({...ENV,GEMINI_API_KEY:"test-g",GATEWAY_GEMINI_ENABLED:"false"})[n]).keys.google).toBeUndefined();
+    expect(parseRates(JSON.stringify({g:{provider:"google",input:1,output:2,tools:true}})).g?.tools).toBe(false);
+  });
+  it("sends a native authenticated request, excludes thoughts from text and bills all output including thoughts", async () => {
+    const ai = fakeAI({ events });
+    const { db, reserved, settled } = fakeDb();
+    const r = await handle("u1", request, { config: enabled(), db, fetch: ai.fetch, sleep: noSleep });
+    expect(r.status).toBe(200);
+    expect(ai.sent[0]).toMatchObject({url:"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",headers:{"x-goog-api-key":"test-g"},body:{contents:[{role:"user",parts:[{text:"Hej"}]}],systemInstruction:{parts:[{text:"Be brief."}]},generationConfig:{candidateCount:1,maxOutputTokens:1000,thinkingConfig:{thinkingLevel:"MEDIUM",includeThoughts:false}}}});
+    expect(reserved[0]).toMatchObject({ provider: "google", model });
+    expect(bodyOf(r).choices[0].message.content).toBe("Hej!");
+    expect(settled[0]).toMatchObject({outcome:"ok",usage:{input:80,cacheRead:20,cacheWrite:0,output:60},cost:287,charged:287});
+  });
+  it("relays text streaming and does not send an unsupported tool call", async () => {
+    const ai = fakeAI({events}); const {db} = fakeDb();
+    const r = await handle("u1",{...request,stream:true},{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(JSON.stringify(await chunks(r))).toContain("Hej!");
+    expect(parseRequest({...request,tools:[{type:"function",function:{name:"read_file",parameters:{type:"object"}}}]},enabled())).toEqual({error:"model_without_tools"});
+  });
+  it("keeps a Google rate refusal distinct from Orqestra budget limits",async()=>{
+    const ai=fakeAI({status:429});const {db,settled}=fakeDb();
+    const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe("provider_busy");expect(settled[0]?.charged).toBe(0);
+  });
+  it("does not settle a stopped but unmetered upstream stream as successful",async()=>{
+    const ai=fakeAI({events:events.slice(0,1).concat([{candidates:[{finishReason:"STOP",index:0}]}] as never)});const {db,settled}=fakeDb();
+    const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(502);expect(settled[0]?.outcome).toBe("unknown");
   });
 });

@@ -44,6 +44,22 @@ export const MODEL_PROFILES: Record<string, ModelProfile> = {
     quality: { ...all(4.3), chat: 4.4, writing: 4.6, research: 4.4, analysis: 4.2, code: 4.5, test: 4.3, security: 4.4, data: 4.2, design: 4.5 },
     speed: "medium", agentic: 4.5,
   },
+  // Initial conservative estimates; verified outcomes adjust these rather than treating prices as quality.
+  "gemini-3.5-flash-lite": {
+    name: "Gemini 3.5 Flash-Lite",
+    quality: { ...all(3.0), chat: 3.3, writing: 3.2, analysis: 3.0, code: 3.1, data: 3.2 },
+    speed: "fast", agentic: 2.9,
+  },
+  "gemini-3.8-flash": {
+    name: "Gemini 3.8 Flash",
+    quality: { ...all(4.0), chat: 4.1, research: 4.0, analysis: 4.2, code: 4.3, test: 4.0, design: 4.1 },
+    speed: "fast", agentic: 4.0,
+  },
+  "gemini-3.1-pro-preview": {
+    name: "Gemini 3.1 Pro (Preview)",
+    quality: { ...all(4.2), analysis: 4.5, code: 4.3, research: 4.3, data: 4.3, design: 4.2 },
+    speed: "medium", agentic: 4.2,
+  },
   "claude-haiku-5-5": {
     name: "Claude Haiku 5.5",
     quality: { ...all(3.0), chat: 3.4, writing: 3.3, research: 2.9, analysis: 2.8, code: 2.9, test: 2.8, security: 2.5, data: 2.7, design: 3.0 },

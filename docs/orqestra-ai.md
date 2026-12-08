@@ -244,3 +244,9 @@ with the AI companies' own usage pages. Set the plan sizes and prices only from 
 
 - No payment provider and no checkout.
 - Nothing here has been run against a real Supabase project, Deno or a real AI company.
+
+## Google Gemini (December 2026)
+
+The native Gemini GenerateContent streaming integration uses the server-only `GEMINI_API_KEY` secret. Apply `20261208123000_ai_gateway_google.sql` to the commercial project **before** deploying `ai-gateway`. No Dev project changes. Existing `GATEWAY_RATES` entries are preserved. When the key exists, the three Gemini models are offered with the published standard paid-tier rates, including Flash's scheduled January 2027 increase. Optionally set `GATEWAY_GEMINI_RATES` to a separate JSON rate table to override the Gemini defaults; `GATEWAY_GEMINI_ENABLED=false` disables the new models without affecting the other providers. Verify the models and costs against https://ai.google.dev/gemini-api/docs/pricing before production use.
+
+Gemini supports ordinary chat, planning and text-output agent tasks, as well as native inline images and PDFs. The new models are deliberately not advertised for direct tool calls: Gemini 3's thought signatures require a separately tested round trip through the Tool Engine. The gateway counts cached input and thought tokens separately from visible output, and a provider-side 429 is mapped to provider_busy. No external grounding tools or explicit cache storage are enabled. The native integration is covered by fake-provider tests; verify each actual model and its availability using the deployed gateway and a small real request before considering it production-tested.

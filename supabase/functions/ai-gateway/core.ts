@@ -11,7 +11,7 @@
 // the cost is recorded as it is, also above what was held, and the person is never charged more than was held.
 // Keys, prompts, pictures and answers are never logged or stored; only token counts are.
 
-export type Provider = "anthropic" | "openai";
+export type Provider = "anthropic" | "openai" | "google";
 
 // What a model costs Orqestra, in USD per million tokens, exactly as on the AI company's price list (GATEWAY_RATES),
 // and what it can do. cache_read and cache_write are the prices of cached input; left out, Anthropic's published
@@ -179,7 +179,7 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
   if (!v || typeof v !== "object") return out;
   for (const [model, r] of Object.entries(v as Record<string, unknown>)) {
     const x = (r ?? {}) as Record<string, unknown>;
-    if (!MODEL.test(model) || (x.provider !== "anthropic" && x.provider !== "openai")) continue;
+    if (!MODEL.test(model) || (x.provider !== "anthropic" && x.provider !== "openai" && x.provider !== "google")) continue;
     const input = price(x.input);
     const output = price(x.output);
     if (input === null || output === null) continue;
@@ -198,7 +198,8 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
       output,
       cacheRead: cacheRead(input, x.cache_read),
       cacheWrite: cacheWrite(input, x.cache_write),
-      tools: flag(x.tools, true),
+      // Google's thought signatures must round-trip across tool calls before direct tools can be enabled.
+      tools: x.provider !== "google" && flag(x.tools, true),
       vision: flag(x.vision, true),
       pdf: flag(x.pdf, true),
       reasoning: flag(x.reasoning, false),
@@ -207,7 +208,9 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
         ? { above, input: longInput, output: longOutput, cacheRead: cacheRead(longInput, l.cache_read), cacheWrite: cacheWrite(longInput, l.cache_write) }
         : null,
       api: x.provider === "openai" && x.api === "responses" ? "responses" : "chat",
-      efforts: x.provider === "openai" && x.api === "responses"
+      efforts: x.provider === "google"
+        ? (Array.isArray(x.efforts) ? EFFORT_LIST.filter(e => ["minimal", "low", "medium", "high"].includes(e) && (x.efforts as unknown[]).includes(e)) : ["low", "high"])
+        : x.provider === "openai" && x.api === "responses"
         ? (Array.isArray(x.efforts) ? EFFORT_LIST.filter((e) => (x.efforts as unknown[]).includes(e)) : ["none", "low", "medium", "high", "xhigh"])
         : ["low", "medium", "high"],
       listed: flag(x.listed, true),
@@ -216,13 +219,33 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
   return out;
 }
 
-export function configFrom(env: (name: string) => string | undefined): GatewayConfig {
+// Google's separate rate configuration never replaces OpenAI or Anthropic entries.
+// Standard paid-tier text/image/PDF prices from https://ai.google.dev/gemini-api/docs/pricing.
+// Flash's published introductory price ends 2026-12-31. Explicit operator overrides take precedence.
+export function geminiRates(now = Date.now()): string {
+  const promo = now < Date.parse("2027-01-01T00:00:00Z");
+  const common = { provider: "google", tools: false, vision: true, pdf: true, reasoning: true };
+  return JSON.stringify({
+    "gemini-3.5-flash-lite": { ...common, input: 0.30, output: 2.50, cache_read: 0.03, cache_write: 0.30, efforts: ["minimal", "low", "medium", "high"] },
+    "gemini-3.8-flash": { ...common, input: promo ? 0.75 : 1.50, output: promo ? 3.75 : 7.50, cache_read: promo ? 0.075 : 0.15, cache_write: promo ? 0.75 : 1.50, efforts: ["minimal", "low", "medium", "high"] },
+    "gemini-3.1-pro-preview": { ...common, input: 2, output: 12, cache_read: 0.20, cache_write: 2, efforts: ["low", "high"], long: { above: 200000, input: 4, output: 18, cache_read: 0.40, cache_write: 4 } },
+  });
+}
+
+export function configFrom(env: (name: string) => string | undefined, now = Date.now()): GatewayConfig {
   const max = Number(env("GATEWAY_MAX_OUTPUT_TOKENS") ?? 8000);
   const markup = Number(env("GATEWAY_MARKUP") ?? 1);
+  const rates = parseRates(env("GATEWAY_RATES"));
+  const google = env("GATEWAY_GEMINI_ENABLED") === "false" ? undefined : env("GEMINI_API_KEY") || undefined;
+  if (google) {
+    for (const [id, rate] of Object.entries(parseRates(env("GATEWAY_GEMINI_RATES") ?? geminiRates(now)))) {
+      if (rate.provider === "google" && !Object.hasOwn(rates, id)) rates[id] = rate;
+    }
+  }
   return {
     enabled: env("GATEWAY_ENABLED") === "true",
-    rates: parseRates(env("GATEWAY_RATES")),
-    keys: { anthropic: env("ANTHROPIC_API_KEY") || undefined, openai: env("OPENAI_API_KEY") || undefined },
+    rates,
+    keys: { anthropic: env("ANTHROPIC_API_KEY") || undefined, openai: env("OPENAI_API_KEY") || undefined, google },
     maxOutputTokens: Number.isInteger(max) && max > 0 && max <= 64_000 ? max : 8000,
     markup: Number.isFinite(markup) && markup >= 1 && markup <= 10 ? markup : 1,
   };
@@ -548,6 +571,28 @@ export async function* providerPieces(wire: Wire, body: ReadableStream<Uint8Arra
         if (response.usage) yield { usage: responsesUsage(response.usage) };
         yield { error: "provider_error", code: codeOf(type === "error" ? json : response.error) };
       }
+    } else if (wire === "google") {
+      const candidate = (Array.isArray(json.candidates) ? json.candidates[0] : null) as Record<string, unknown> | null;
+      const content = (candidate?.content ?? {}) as Record<string, unknown>;
+      for (const part of (Array.isArray(content.parts) ? content.parts : []) as Record<string, unknown>[]) {
+        // Never expose or store hidden reasoning or thought signatures.
+        if (part.thought !== true && typeof part.text === "string" && part.text) yield { text: part.text };
+      }
+      const finish = candidate?.finishReason;
+      if (typeof finish === "string" && finish !== "FINISH_REASON_UNSPECIFIED")
+        yield { stop: finish === "STOP" ? "stop" : finish === "MAX_TOKENS" ? "length" : "content_filter" };
+      if (json.usageMetadata) {
+        const u = json.usageMetadata as Record<string, unknown>;
+        if (typeof u.promptTokenCount === "number") {
+          const prompt = num(u.promptTokenCount), cached = Math.min(prompt, num(u.cachedContentTokenCount));
+          yield { usage: { input: prompt - cached, cacheRead: cached, cacheWrite: 0 } };
+        }
+        // Google bills thought tokens as output. The total is an additional guard against undercounting.
+        if (typeof u.totalTokenCount === "number" && typeof u.promptTokenCount === "number") {
+          yield { usage: { output: Math.max(num(u.candidatesTokenCount) + num(u.thoughtsTokenCount), num(u.totalTokenCount) - num(u.promptTokenCount), 0) } };
+        }
+      }
+      if (json.error || (json.promptFeedback as Record<string, unknown> | undefined)?.blockReason) yield { error: "provider_error", code: codeOf(json.error) };
     } else if (wire === "anthropic") {
       if (json.type === "message_start") {
         const u = ((json.message as Record<string, unknown> | undefined)?.usage ?? {}) as Record<string, unknown>;
@@ -656,6 +701,25 @@ export function responsesInput(messages: ChatMessage[]): Record<string, unknown>
 // extra.safetyId: a stable, one-way id for the person (never their account id), which OpenAI asks for so that
 // misuse is traced to one user and not to Orqestra as a whole.
 export function providerRequest(rate: Rate, key: string, req: GatewayRequest, extra: { safetyId?: string } = {}): { url: string; headers: Record<string, string>; body: string } {
+  if (rate.provider === "google") {
+    // Native GenerateContent supports inline PDF/image data and reports thought tokens explicitly.
+    // Tools are intentionally not advertised until the signature round trip is supported.
+    const contents = req.messages.flatMap(m => {
+      if (m.role === "user") return [{ role: "user", parts: m.content.map(p => p.type === "text"
+        ? { text: p.text } : { inlineData: { mimeType: p.type === "image" ? p.mediaType : "application/pdf", data: p.data } }) }];
+      if (m.role === "assistant") return [{ role: "model", parts: [{ text: m.content }] }];
+      return [];
+    });
+    const level = rate.reasoning ? (req.reasoning ?? (rate.efforts.includes("low") ? "low" : rate.efforts[0])) : null;
+    return {
+      url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(req.model)}:streamGenerateContent?alt=sse`,
+      headers: { "content-type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({ contents, ...(req.system ? { systemInstruction: { parts: [{ text: req.system }] } } : {}),
+        generationConfig: { candidateCount: 1, maxOutputTokens: req.maxTokens,
+          ...(level ? { thinkingConfig: { thinkingLevel: level.toUpperCase(), includeThoughts: false } } : {}) },
+      }),
+    };
+  }
   if (rate.provider === "anthropic") {
     const choice = req.toolChoice === "auto" ? { type: "auto" } : req.toolChoice === "none" ? { type: "none" } : req.toolChoice === "required" ? { type: "any" } : { type: "tool", name: req.toolChoice.name };
     return {
@@ -846,6 +910,8 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
         }
       }
       if (stop === null) console.warn(JSON.stringify({ gateway: "no_stop", model: req.model }));
+      // A completed Google stream without token totals cannot be billed as an ordinary finished answer.
+      if (wire === "google" && (!reported.input || !reported.output)) return "unknown";
       return stop !== null ? "ok" : "unknown";
     } catch (e) {
       if (!abort.signal.aborted) console.warn(JSON.stringify({ gateway: "read_failed", model: req.model, error: e instanceof Error ? e.name : "unknown" }));
@@ -861,7 +927,7 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
     const written = bytes(text) + [...calls.values()].reduce((n, c) => n + bytes(c.name) + bytes(c.arguments), 0);
     if (!reported.output || outcome === "cancelled") {
       // Stopped on a Responses model: hidden reasoning tokens, estimated from the time it ran.
-      const thinking = wire === "responses" && !reported.output ? Math.min(req.maxTokens, Math.ceil(((now() - started) / 1000) * REASONING_TOKENS_PER_SECOND)) : 0;
+      const thinking = (wire === "responses" || wire === "google") && !reported.output ? Math.min(req.maxTokens, Math.ceil(((now() - started) / 1000) * REASONING_TOKENS_PER_SECOND)) : 0;
       const guess = Math.max(pieces, Math.ceil(written / 4), thinking);
       if (!reported.output || guess > usage.output) { usage.output = Math.max(usage.output, guess); estimated = true; }
     }
