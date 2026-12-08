@@ -40,7 +40,7 @@ export function Orchestra({ tools, messages, lead, leadLog, graph, view = 'circl
   const at = (id) => (id === 'orqestra' ? layout.center : layout.nodes[model.nodes.findIndex((n) => n.id === id)]);
   const chosen = model.nodes.find((n) => n.id === picked) || model.network.find((n) => n.id === picked) || null;
   const summary = workingSummary(model);
-  if (!model.nodes.length) return <div className="orchestra orchestra-empty"><p>No AI is connected yet. Connect one in AI &amp; Billing, and its models appear here.</p></div>;
+  if (!model.nodes.length) return <div className="orchestra orchestra-empty"><p>No AI is connected yet. Connect one in AI accounts, and its models appear here.</p></div>;
   return (
     <div className={`orchestra orchestra-${view} ${model.working.length ? 'is-live' : ''}`} onClick={(e) => { if (e.target === e.currentTarget) setPicked(null); }}>
       <svg className="orchestra-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">

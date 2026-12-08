@@ -149,7 +149,7 @@ describe("Orqestra AI chat", () => {
   it("turns the gateway's refusals into plain words", async () => {
     const cases: [number, string, string, string][] = [
       [402, "no_credits", "usage_limit", "used up"],
-      [402, "budget", "usage_limit", "not enough for this request. Raise the budget in AI & Billing"],
+      [402, "budget", "usage_limit", "not enough for this request. Raise the budget in Alerts & Billing"],
       [429, "rate_limited", "usage_limit", "Wait a moment"],
       [403, "unconfirmed", "not_signed_in", "Confirm your email"],
       [503, "service_cap", "usage_limit", "spending safeguard"],
@@ -309,5 +309,21 @@ describe("the quick check of the hybrid assessment", () => {
     const { ai } = make({ "/models": () => listed, "/chat/completions": () => reply('Sure: {"level": "2", "why": "  short\\n explanation "}', null) });
     await ai.refresh();
     expect(await ai.judgeComplexity("Vad är en vektor?")).toEqual({ level: 2, why: "short explanation", ...call({ costMicros: null }) });
+  });
+});
+
+describe("Settings → AI: models switched off", () => {
+  it("are listed but never offered, routed to or called", async () => {
+    const { ai, sent } = make({ "/models": () => MODELS, "/chat/completions": () => ({ text: sse([chunk("x"), final, "[DONE]"]) }) });
+    await ai.refresh(true);
+    expect(ai.setOff(["claude-x", 7, "bad id!"])).toEqual(["claude-x"]);
+    expect(ai.listed()).toEqual([{ id: "claude-x", allowed: false }, { id: "gpt-x", allowed: true }]);
+    expect(ai.status().models.map((m) => m.id)).toEqual(["gpt-x"]);
+    expect((await events(ai.chat(request({ model: "auto" }))))[0]).toEqual({ type: "started", model: "gpt-x" });
+    const refused = await events(ai.chat(request({ model: "claude-x" })));
+    expect(refused).toEqual([expect.objectContaining({ type: "failed", message: expect.stringContaining("switched off") })]);
+    ai.setOff(["claude-x", "gpt-x"]);
+    expect(await events(ai.chat(request({ model: "auto" })))).toEqual([expect.objectContaining({ type: "failed", message: expect.stringContaining("Every Orqestra AI model is switched off") })]);
+    expect(sent.filter((s) => s.url.endsWith("/chat/completions")).map((s) => s.body?.model)).toEqual(["gpt-x"]);
   });
 });

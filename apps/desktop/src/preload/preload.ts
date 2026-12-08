@@ -373,6 +373,7 @@ contextBridge.exposeInMainWorld("orqestra", {
       setBudget: (micros: number | null) => ipcRenderer.invoke("orqestra-ai:set-budget", micros === null ? null : Number(micros)),
       projectUsage: (project: string) => ipcRenderer.invoke("orqestra-ai:project-usage", String(project)),
       setProjectBudget: (project: string, micros: number | null) => ipcRenderer.invoke("orqestra-ai:set-project-budget", String(project), micros === null ? null : Number(micros)),
+      setOffModels: (ids: string[]) => ipcRenderer.invoke("orqestra-ai:set-off-models", Array.isArray(ids) ? ids.map(String).slice(0, 200) : []),
     },
   },
 });

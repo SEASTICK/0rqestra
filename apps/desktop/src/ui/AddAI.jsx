@@ -409,9 +409,9 @@ export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chat
   const teamOn = subs.filter((t) => t.tone === 'is-ready' && t.tool && !aiSettings.off.includes(t.tool));
   const toggle = (tool, on) => onAISettings?.(toggleAI(aiSettings, tool, on));
   return (
-    <section className="accounts-page addai-page billing-page" aria-label="AI & Billing">
+    <section className="accounts-page addai-page billing-page" aria-label="AI accounts">
       <div className="accounts-heading">
-        <div><h1>AI &amp; Billing</h1></div>
+        <div><h1>AI accounts</h1></div>
         <div className="accounts-actions">
           {accountsApi && <button className="button" disabled={loading} onClick={check}>{loading ? 'Checking…' : 'Check again'}</button>}
           <button className={`button${backLabel ? ' primary-button' : ''}`} onClick={onBack}>{backLabel || 'Back'}</button>

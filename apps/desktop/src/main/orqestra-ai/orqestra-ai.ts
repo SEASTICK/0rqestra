@@ -51,7 +51,7 @@ const REFUSALS: Record<string, { reason: FailureReason; message: string }> = {
   no_credits: { reason: "usage_limit", message: "Your Orqestra AI for this month is used up. It fills up again next month." },
   // The gateway holds the most a request could cost before it starts: what is left of the budget may be enough for a
   // short question but not for a long one.
-  budget: { reason: "usage_limit", message: "What is left of your own monthly AI budget is not enough for this request. Raise the budget in AI & Billing, or ask something shorter." },
+  budget: { reason: "usage_limit", message: "What is left of your own monthly AI budget is not enough for this request. Raise the budget in Alerts & Billing, or ask something shorter." },
   project_budget: { reason: "usage_limit", message: "This project's shared AI budget is used up for this month. The team owner can raise it." },
   rate_limited: { reason: "usage_limit", message: "Too many requests in a minute. Wait a moment and try again." },
   too_many_open: { reason: "usage_limit", message: "Too many requests at the same time for your plan. Wait for one to finish." },
@@ -212,6 +212,8 @@ export function messageContent(prompt: string, attachments: Attachment[], read: 
 
 export class OrqestraAI {
   private models: string[] = [];
+  // Models the person switched off under Settings → AI: never offered, routed to or called.
+  private off = new Set<string>();
   private abilities = new Map<string, ModelAbilities>();
   private prices = new Map<string, number>();
   private inputPrices = new Map<string, number>();
@@ -294,9 +296,26 @@ export class OrqestraAI {
     return this.abilities.get(model) ?? TEXT_ONLY;
   }
 
-  // The models offered with what each can do, for the router.
+  // The person's choice under Settings → AI: the models switched off (ids the gateway may not list yet are kept, so a
+  // model that comes back stays off).
+  setOff(ids: unknown): string[] {
+    const list = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string" && MODEL_ID.test(id)).slice(0, 200) : [];
+    this.off = new Set(list);
+    return [...this.off];
+  }
+
+  // Every model the gateway lists, switched on or off (Settings → AI shows them all).
+  listed(): { id: string; allowed: boolean }[] {
+    return this.models.map((id) => ({ id, allowed: !this.off.has(id) }));
+  }
+
+  private allowedModels(): string[] {
+    return this.models.filter((id) => !this.off.has(id));
+  }
+
+  // The models offered with what each can do, for the router: only the ones the person allows.
   offered(): { id: string; abilities: ModelAbilities; outputPrice: number | null; inputPrice: number | null }[] {
-    return this.models.map((id) => ({ id, abilities: this.abilitiesFor(id), outputPrice: this.prices.get(id) ?? null, inputPrice: this.inputPrices.get(id) ?? null }));
+    return this.allowedModels().map((id) => ({ id, abilities: this.abilitiesFor(id), outputPrice: this.prices.get(id) ?? null, inputPrice: this.inputPrices.get(id) ?? null }));
   }
 
   // The quick check of the hybrid assessment (complexity-advisor.ts): the cheapest model rates how hard a message is.
@@ -441,7 +460,10 @@ export class OrqestraAI {
     // The chat routes "auto" before it gets here (chat-service.autoModelChoice); a caller that did not gets the first
     // listed model that can take the attached files.
     const needs = (a: ModelAbilities) => (!(request.attachments ?? []).some((f) => f.kind === "image") || a.vision) && (!(request.attachments ?? []).some((f) => f.kind === "pdf") || a.pdf);
-    const model = request.model && request.model !== "auto" && request.model !== "default" ? request.model : (this.models.find((id) => needs(this.abilitiesFor(id))) ?? this.models[0]!);
+    const allowed = this.allowedModels();
+    if (!allowed.length) return fail("provider_error", "Every Orqestra AI model is switched off. Switch one on under Settings → AI.");
+    const model = request.model && request.model !== "auto" && request.model !== "default" ? request.model : (allowed.find((id) => needs(this.abilitiesFor(id))) ?? allowed[0]!);
+    if (this.off.has(model)) return fail("provider_error", `${model} is switched off under Settings → AI.`);
     if (!this.models.includes(model)) return fail("provider_error", REFUSALS.model_not_offered!.message);
     const files = request.attachments ?? [];
     const can = this.abilitiesFor(model);
