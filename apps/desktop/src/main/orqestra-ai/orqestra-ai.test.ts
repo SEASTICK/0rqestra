@@ -154,6 +154,7 @@ describe("Orqestra AI chat", () => {
       [403, "unconfirmed", "not_signed_in", "Confirm your email"],
       [503, "service_cap", "usage_limit", "It is not your plan"],
       [503, "free_cap", "usage_limit", "A paid plan still works"],
+      [503, "provider_busy", "provider_error", "The AI company is busy"],
     ];
     for (const [status, code, reason, words] of cases) {
       const { ai } = make({ "/models": () => MODELS, "/chat/completions": () => ({ status, text: JSON.stringify({ error: { code, message: "x", type: "orqestra_error" } }) }) });
@@ -161,6 +162,7 @@ describe("Orqestra AI chat", () => {
       expect(e).toMatchObject({ type: "failed", reason });
       expect((e as { message: string }).message).toContain(words);
     }
+    expect(refusalFor(503, JSON.stringify({ error: { code: "provider_busy" } }))).toMatchObject({ reason: "provider_error", failureCode: "provider_busy" });
     expect(refusalFor(401, "")).toMatchObject({ reason: "not_signed_in" });
     expect(refusalFor(500, "<html>")).toMatchObject({ reason: "provider_error", message: "Orqestra AI answered 500. Nothing was charged." });
   });

@@ -149,7 +149,7 @@ export type ChatEvent =
   | { type: "completed"; text: string; usage: Usage | null; limits: RateLimit[]; elapsedMs?: number; calls?: ReplyCall[] }
   | { type: "cancelled"; text: string; calls?: ReplyCall[] }
   // resetsAt: when a usage limit resets (seconds since the epoch), only when the provider reported it.
-  | { type: "failed"; reason: FailureReason; message: string; text: string; resetsAt?: number | null; calls?: ReplyCall[] };
+  | { type: "failed"; reason: FailureReason; message: string; text: string; resetsAt?: number | null; calls?: ReplyCall[]; failureCode?: "provider_busy" };
 
 export interface ChatAgent {
   id: string;

@@ -1146,3 +1146,15 @@ describe('Tool Engine agents in a reply (project view phase 3)', () => {
     expect(applyChatEvent(m, ev(null)).agents).toEqual([]);
   });
 });
+
+ describe('Orqestra gateway limits',()=>{
+  it('does not present an upstream busy error as the account running out',()=>{
+    const error='The AI company is busy. Try again in a moment. Nothing was charged.';
+    expect(quotaNotice({status:'failed',reason:'usage_limit',providerName:'Orqestra AI',error})).toMatchObject({title:'AI temporarily unavailable',detail:error});
+    expect(quotaNotice({status:'failed',reason:'provider_error',providerName:'Orqestra AI',error})).toBeNull();
+  });
+  it('shows the actual reason for a gateway-wide limit',()=>{
+    const error='Too many requests at the same time for your plan. Wait for one to finish.';
+    expect(quotaNotice({status:'failed',reason:'usage_limit',providerName:'Orqestra AI',error})).toMatchObject({title:'Request limit reached',detail:error});
+  });
+});

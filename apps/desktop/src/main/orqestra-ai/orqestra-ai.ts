@@ -67,10 +67,10 @@ const REFUSALS: Record<string, { reason: FailureReason; message: string }> = {
   model_without_tools: { reason: "provider_error", message: "This model cannot use tools. Choose another Orqestra AI model." },
   too_many_files: { reason: "provider_error", message: "Too many pictures or files in one message for Orqestra AI." },
   file_too_large: { reason: "provider_error", message: "A picture or file is too large for Orqestra AI." },
-  provider_busy: { reason: "usage_limit", message: "The AI company is busy. Try again in a moment. Nothing was charged." },
+  provider_busy: { reason: "provider_error", message: "The AI company is busy. Try again in a moment. Nothing was charged." },
 };
 
-export function refusalFor(status: number, body: string): { reason: FailureReason; message: string } {
+export function refusalFor(status: number, body: string): { reason: FailureReason; message: string; failureCode?: "provider_busy" } {
   let code = "";
   let message = "";
   try {
@@ -81,6 +81,7 @@ export function refusalFor(status: number, body: string): { reason: FailureReaso
     // Not the gateway's format (a proxy or Supabase itself).
   }
   const known = REFUSALS[code];
+  if (code === "provider_busy") return { ...REFUSALS.provider_busy!, failureCode: "provider_busy" };
   if (known) return known;
   if (status === 401) return REFUSALS.not_signed_in!;
   return { reason: "provider_error", message: message || `Orqestra AI answered ${status}. Nothing was charged.` };
@@ -427,7 +428,7 @@ export class OrqestraAI {
       queue.push(event);
       queue.end();
     };
-    const fail = (reason: FailureReason, message: string) => finish({ type: "failed", reason, message, text });
+    const fail = (reason: FailureReason, message: string, failureCode?: "provider_busy") => finish({ type: "failed", reason, message, text, ...(failureCode ? { failureCode } : {}) });
     let timedOut = false;
     const timeout = setTimeout(() => { timedOut = true; abort.abort(); }, 10 * 60_000);
 
@@ -465,7 +466,7 @@ export class OrqestraAI {
       if (!res.ok) {
         const f = refusalFor(res.status, await res.text());
         if (f.reason === "not_signed_in" || res.status === 503) this.invalidate();
-        return fail(f.reason, f.message);
+        return fail(f.reason, f.message, f.failureCode);
       }
       if (!res.body) return fail("provider_error", "Orqestra AI sent an empty answer. Nothing was charged.");
       queue.push({ type: "started", model });

@@ -153,6 +153,15 @@ export function modelCandidates(provider: ToolId, statuses: ProviderStatus[]): R
   }));
 }
 
+// Gateway models share a connection but not necessarily an upstream provider or its capacity.
+export function gatewayModelFamily(model: string | null): string {
+  const name = (model ?? "").toLowerCase();
+  if (/^(claude|anthropic[/:])/.test(name)) return "anthropic";
+  if (/^(gpt-|openai[/:]|o[1-9](?:-|$))/.test(name)) return "openai";
+  if (/^(gemini|google[/:])/.test(name)) return "google";
+  return name;
+}
+
 // The rules' assessment of a chat message (for the hybrid check).
 export function chatAssessment(router: IntelligentRouter, payload: { text: string; history: ChatTurn[] }, attachments: { kind: string }[]): RouteAssessment {
   return router.assess(chatTask(payload.text, attachments, payload.history));
@@ -400,6 +409,8 @@ export class ChatService {
         }));
       let tool = provider;
       let selectedModel = model;
+      const unavailableFamilies = new Set<string>();
+      const attemptedGatewayModels = new Set<string>();
       let checkCost = 0;
       try {
         let routeChoice = automaticChoice?.choice ?? null;
@@ -423,8 +434,10 @@ export class ChatService {
         while (true) {
           if (isProviderId(tool)) tried.add(tool);
           let limitFailure: Extract<ChatEvent, { type: "failed" }> | null = null;
+          let busyModel: string | null = null;
           const modelAttempts: { provider: ToolId; model: string | null; effort: string | null; purpose: ReplyCall["purpose"]; startedAt: number; finishedAt: number | null; usage: Usage | null; completed: boolean; failed: boolean; cancelled: boolean; limit: boolean }[] = [];
           const beginModelAttempt = (attemptModel: string | null, purpose: ReplyCall["purpose"] = "answer", attemptEffort: string | null = selectedEffort ?? null) => {
+            if (tool === builtIn && attemptModel) attemptedGatewayModels.add(attemptModel);
             const item = { provider: tool, model: attemptModel, effort: attemptEffort, purpose, startedAt: Date.now(), finishedAt: null as number | null, usage: null as Usage | null, completed: false, failed: false, cancelled: false, limit: false };
             modelAttempts.push(item);
             allAttempts.push(item);
@@ -442,7 +455,10 @@ export class ChatService {
             if (event.type === "failed") {
               modelAttempt.failed = true;
               modelAttempt.finishedAt = Date.now();
-              if (event.reason === "usage_limit") { limitFailure = event; modelAttempt.limit = true; }
+              if (tool === builtIn && event.failureCode === "provider_busy") {
+                limitFailure = event;
+                busyModel = modelAttempt.model;
+              } else if (event.reason === "usage_limit") { limitFailure = event; modelAttempt.limit = true; }
               else { const out = shown({ ...event, calls: callsSoFar() }); if (out) emit(payload.requestId, out); }
             } else {
               if (event.type === "cancelled") { modelAttempt.failed = true; modelAttempt.cancelled = true; modelAttempt.finishedAt = Date.now(); event = { ...event, calls: callsSoFar() }; }
@@ -509,8 +525,37 @@ export class ChatService {
           }
           if (!limitFailure) break;
           const failure = limitFailure as Extract<ChatEvent, { type: "failed" }>;
-          if (isProviderId(tool)) sharedLimits.exhausted(tool, failure.resetsAt);
           if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); break; }
+          if (tool === builtIn) {
+            // A real account, project, service or concurrency limit is not a model failure.
+            // Do not bypass these limits by trying a different model or charging a different connection.
+            if (failure.failureCode !== "provider_busy") {
+              emit(payload.requestId, { ...failure, calls: callsSoFar() });
+              break;
+            }
+            const failedFamily = gatewayModelFamily(busyModel ?? selectedModel);
+            if (failedFamily) unavailableFamilies.add(failedFamily);
+            const candidates = modelCandidates(tool, this.statusCache?.value ?? []).filter(c =>
+              !attemptedGatewayModels.has(c.model) && !unavailableFamilies.has(gatewayModelFamily(c.model)));
+            const required = [...new Set(attachments.flatMap(a => a.kind === "pdf" ? ["pdf"] : a.kind === "image" ? ["vision"] : []))];
+            const next = this.router.choose({ ...answerTask, requiredAbilities: required }, candidates, routeChoice ? { assessment: routeChoice } : {});
+            if (!next) {
+              const name = busyModel ?? selectedModel ?? "The selected model";
+              emit(payload.requestId, { ...failure, message: `${name} is temporarily unavailable. No other compatible AI model is available for this request. This is not a limit on your Orqestra AI balance.`, calls: callsSoFar() });
+              break;
+            }
+            selectedModel = next.model;
+            selectedEffort = next.effort;
+            routeChoice = next;
+            filter = strict ? new CoordinatorFilter() : null;
+            // Do not reuse the previous Lead's failed model for a subsequent planning call.
+            leadDecision = null;
+            answering = null;
+            emit(payload.requestId, { type: "routed", provider: tool, model: selectedModel, reason: `${busyModel ?? "The previous AI"} is temporarily unavailable; switching to ${selectedModel}.`, restart: true });
+            emit(payload.requestId, { type: "route", route: { ...routeDetails(tool, next), ...(presentation ? { presentation } : {}) } });
+            continue;
+          }
+          if (isProviderId(tool)) sharedLimits.exhausted(tool, failure.resetsAt);
           const remaining = ready.filter(p => !tried.has(p));
           let next: ReturnType<typeof pickTool>;
           try { next = pickTool(payload.text, attachments, remaining, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }, this.router, this.statusCache?.value ?? []); }

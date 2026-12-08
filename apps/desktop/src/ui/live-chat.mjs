@@ -205,10 +205,15 @@ export function quotaNotice(message) {
   const resetsAt = Number.isFinite(message.resetsAt) && message.resetsAt > 0 ? message.resetsAt * 1000 : null;
   // Äldre sparade svar har bara leverantörens text, ingen maskinläsbar tid. Visa den utan att gissa en timer.
   const reportedReset = /\bresets?\s+(.+)$/i.exec(error)?.[1]?.trim();
-  const detail = budget ? error : resetsAt
+  const gateway = message.provider === 'conn_orqestraai' || message.providerName === 'Orqestra AI';
+  const detail = budget || (gateway && error) ? error : resetsAt
     ? `Resets ${new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(resetsAt)}`
     : reportedReset ? `Resets ${reportedReset}` : `${message.providerName || 'This AI'} has reached its usage limit. You can try another AI.`;
-  return { title, detail, resetsAt };
+  const actualTitle = gateway && /AI company is busy/i.test(error) ? 'AI temporarily unavailable'
+    : gateway && /too many requests/i.test(error) ? 'Request limit reached'
+    : gateway && /not your plan/i.test(error) ? 'Service limit reached'
+    : title;
+  return { title: actualTitle, detail, resetsAt };
 }
 
 export function withoutQuotaError(text, error) {
