@@ -184,7 +184,18 @@ await check("Orqestra's monthly cap and the free accounts' cap stop everyone, wh
   await gateway("gateway_set_plan", B, "team");
   assert((await reserve(B, 600)).ok, "a paying account still can");
   assert((await reserve(B, 600)).reason === "service_cap", "until Orqestra's cap");
+  const disabled = await gateway("gateway_set_limits", null, s.free_micros + 500);
+  assert(disabled.monthly_cap_micros === null, JSON.stringify(disabled));
+  const paid = await reserve(B, 600);
+  assert(paid.ok, "paid account can continue without a shared cap");
+  await settle(paid.hold_id, "failed", 0, 0);
+  await gateway("gateway_set_limits", 0, 0);
+  const zero = await reserve(B, 0, 0);
+  assert(zero.ok, "zero-cost reservation is allowed even above a configured cap");
+  await settle(zero.hold_id, "ok", 0, 0);
   await refuses(() => gateway("gateway_set_limits", 10, 20), "invalid_limits");
+  await refuses(() => gateway("gateway_set_limits", -1, 0), "invalid_limits");
+  await refuses(() => gateway("gateway_set_limits", null, -1), "invalid_limits");
   await psql(`update public.gateway_limits set monthly_cap_micros = 1000000000, free_cap_micros = 1000000000`);
 });
 
