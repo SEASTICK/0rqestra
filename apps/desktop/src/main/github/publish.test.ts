@@ -50,7 +50,10 @@ describe("publishing a finished run", () => {
     await p.afterRun("p1", "run-1", "Padel API", done, (e) => events.push(e));
     expect(events.map((e) => e.state)).toEqual(["committed", "ask"]);
     expect(git(bare, "branch", "--list")).toBe("");
-    expect(await p.approve("run-1", (e) => events.push(e))).toBe(true);
+    // A yes sent for another project does not reach this run.
+    expect(await p.approve("run-1", () => undefined, "p2")).toBe(false);
+    expect(git(bare, "branch", "--list")).toBe("");
+    expect(await p.approve("run-1", (e) => events.push(e), "p1")).toBe(true);
     expect(events.at(-1)).toMatchObject({ state: "pr", repo: "acme/padel", url: "https://github.com/acme/padel/pull/7" });
     expect(git(bare, "branch", "--list")).toContain("orqestra/run-1/padel-api");
     // A second yes does nothing.

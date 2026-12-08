@@ -28,7 +28,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     providers: (refresh?: boolean) => ipcRenderer.invoke("chat:providers", refresh === true),
     send: (payload: unknown) => ipcRenderer.invoke("chat:send", payload),
     stop: (requestId: string) => ipcRenderer.invoke("chat:stop", String(requestId)),
-    allowDirect: (projectId: string, needs: { commands?: boolean; browser?: boolean }, scope: "once" | "standing") => ipcRenderer.invoke("chat:allow-direct", String(projectId), { commands: needs?.commands === true, browser: needs?.browser === true }, scope === "standing" ? "standing" : "once"),
+    allowDirect: (projectId: string, needs: { commands?: boolean; browser?: boolean }, scope: "once" | "standing", requestId?: string) => ipcRenderer.invoke("chat:allow-direct", String(projectId), { commands: needs?.commands === true, browser: needs?.browser === true }, scope === "standing" ? "standing" : "once", requestId === undefined ? undefined : String(requestId)),
     revokeDirect: (projectId: string, what?: { commands?: boolean; browser?: boolean }) => ipcRenderer.invoke("chat:revoke-direct", String(projectId), { commands: what ? what.commands === true : true, browser: what ? what.browser === true : true }),
     copy: (text: string) => ipcRenderer.invoke("chat:copy", String(text)),
     projectFiles: (projectId: string) => ipcRenderer.invoke("chat:project-files", String(projectId)),

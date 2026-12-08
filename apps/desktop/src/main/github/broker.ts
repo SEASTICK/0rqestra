@@ -401,8 +401,8 @@ export class GithubBroker {
     await this.o.git(["worktree", "remove", "--force", s.tree], { cwd: s.link.path });
   }
 
-  state(runId: string): { branch: string; approved: boolean; pushed: boolean; pr: string | null } | null {
+  state(runId: string): { projectId: string; branch: string; approved: boolean; pushed: boolean; pr: string | null } | null {
     const s = this.runs.get(runId);
-    return s ? { branch: s.branch, approved: s.approved, pushed: s.pushed, pr: s.pr } : null;
+    return s ? { projectId: s.projectId, branch: s.branch, approved: s.approved, pushed: s.pushed, pr: s.pr } : null;
   }
 }

@@ -1,9 +1,12 @@
 // Approvals for working directly with commands or Chrome, kept in the main process. The window asks the person
 // (Allow / Deny, or the Environment toggles); only what is approved here reaches a tool. A single Allow covers one
-// request and is used up by it; a standing approval holds until it is revoked. Revoking stops the work it allowed.
+// request and is used up by it: it names that request's id, so an Allow that was never used cannot be taken by another
+// message, team task or agent. A standing approval holds until it is revoked. Revoking stops the work it allowed.
 
 export type DirectNeeds = { commands: boolean; browser: boolean };
-type Grant = DirectNeeds & { at: number };
+type Grant = DirectNeeds & { at: number; requestId: string };
+
+const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
 
 // A single Allow must be used soon: the request it answers is sent right after the click.
 const ONCE_MS = 10 * 60_000;
@@ -17,28 +20,29 @@ export class DirectApprovals {
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  // `once`: this one request. `standing`: until revoked (the project's Environment toggles).
-  allow(projectId: string, needs: DirectNeeds, scope: "once" | "standing"): void {
+  // `once`: the one request with this id. `standing`: until revoked (the project's Environment toggles).
+  allow(projectId: string, needs: DirectNeeds, scope: "once" | "standing", requestId?: string): void {
     if (!needs.commands && !needs.browser) return;
     if (scope === "standing") {
       const was = this.standing(projectId);
       this.standingGrants.set(projectId, { commands: was.commands || needs.commands, browser: was.browser || needs.browser });
       return;
     }
-    const fresh = (this.onceGrants.get(projectId) ?? []).filter((g) => this.now() - g.at < ONCE_MS);
-    this.onceGrants.set(projectId, [...fresh, { ...needs, at: this.now() }].slice(-4));
+    if (typeof requestId !== "string" || !REQUEST_ID.test(requestId)) return;
+    const fresh = (this.onceGrants.get(projectId) ?? []).filter((g) => this.now() - g.at < ONCE_MS && g.requestId !== requestId);
+    this.onceGrants.set(projectId, [...fresh, { commands: needs.commands, browser: needs.browser, at: this.now(), requestId }].slice(-4));
   }
 
   standing(projectId: string): DirectNeeds {
     return this.standingGrants.get(projectId) ?? { commands: false, browser: false };
   }
 
-  // Whether a request that needs this may run now. A single Allow that covers it is used up.
-  take(projectId: string, needs: DirectNeeds): boolean {
+  // Whether the request with this id may run now. A single Allow given for that request, and covering it, is used up.
+  take(projectId: string, needs: DirectNeeds, requestId: string): boolean {
     if (!needs.commands && !needs.browser) return true;
     if (covers(this.standing(projectId), needs)) return true;
     const grants = (this.onceGrants.get(projectId) ?? []).filter((g) => this.now() - g.at < ONCE_MS);
-    const i = grants.findIndex((g) => covers(g, needs));
+    const i = grants.findIndex((g) => g.requestId === requestId && covers(g, needs));
     if (i < 0) { this.onceGrants.set(projectId, grants); return false; }
     grants.splice(i, 1);
     this.onceGrants.set(projectId, grants);

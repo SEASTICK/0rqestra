@@ -296,7 +296,7 @@ export class ChatService {
     if (this.running.size >= MAX_RUNNING) throw new Error("Too many replies are running. Wait for one to finish.");
     const needs = directNeeds(payload);
     if ((needs.commands || needs.browser) && this.directApprovals) {
-      if (!this.directApprovals.take(payload.projectId, needs)) throw new Error(`${needs.commands && needs.browser ? "Running commands and using Chrome" : needs.commands ? "Running commands" : "Using Chrome"} needs your approval. Send the message again and choose Allow, or turn it on under Environment.`);
+      if (!this.directApprovals.take(payload.projectId, needs, payload.requestId)) throw new Error(`${needs.commands && needs.browser ? "Running commands and using Chrome" : needs.commands ? "Running commands" : "Using Chrome"} needs your approval. Send the message again and choose Allow, or turn it on under Environment.`);
       this.approvedRuns.set(payload.requestId, { projectId: payload.projectId, needs });
     }
     const attachments = (payload.attachments ?? []).map((id) => {

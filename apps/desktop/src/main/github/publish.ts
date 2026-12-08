@@ -55,9 +55,11 @@ export class GithubPublisher {
     await this.publish(runId, emit);
   }
 
-  // The person's yes at level 1.
-  async approve(runId: string, emit: (e: GithubEvent) => void): Promise<boolean> {
-    if (!this.pending.has(runId) || !this.broker.approve(runId)) return false;
+  // The person's yes at level 1, for this run of this project only. It is used by the one push and pull request.
+  async approve(runId: string, emit: (e: GithubEvent) => void, projectId?: string): Promise<boolean> {
+    if (!this.pending.has(runId)) return false;
+    if (projectId !== undefined && this.broker.state(runId)?.projectId !== projectId) return false;
+    if (!this.broker.approve(runId)) return false;
     await this.publish(runId, emit);
     return true;
   }

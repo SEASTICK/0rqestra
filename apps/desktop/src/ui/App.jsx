@@ -625,7 +625,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
         pendingPermission.current=request;setPermissionRequest(request);return;
       }
     }
-    const requestId=id();const messageId=id();const projectId=project.id;const history=historyFor(messages);
+    const requestId=opts.requestId||id();const messageId=id();const projectId=project.id;const history=historyFor(messages);
     // "…and create a GitHub repo for me": a card asks the person; nothing is created without their click (github-intent.mjs).
     const repoAsk=!general&&!opts.auto&&wantsNewRepo(text)&&Boolean(window.orqestra?.access?.github?.createRepo)&&!messages.some(m=>m.kind==='githubRepo'&&m.status!=='dismissed');
     const repoCard=repoAsk?[{id:id(),kind:'githubRepo',status:'ask',name:suggestRepoName(text,project.name),description:String(text).replace(/\s+/g,' ').slice(0,200)}]:[];
@@ -638,10 +638,11 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     if(replying[project.id]){setInput(request.text);setToast('Wait for the current reply, then send again.');return;}
     const messages=request.useCurrent?project.messages:request.messages;
     // The main process keeps the answer and checks it when the request arrives (direct-approvals.ts): Allow covers this
-    // one request; Deny also takes back any Allow not yet used. Messages from the window reach main in order.
-    if(allow)window.orqestra?.chat?.allowDirect?.(request.projectId,request.needs,'once')?.catch?.(()=>{});
+    // one request (its id); Deny also takes back any Allow not yet used. Messages from the window reach main in order.
+    const requestId=id();
+    if(allow)window.orqestra?.chat?.allowDirect?.(request.projectId,request.needs,'once',requestId)?.catch?.(()=>{});
     else window.orqestra?.chat?.revokeDirect?.(request.projectId)?.catch?.(()=>{});
-    sendLive(request.text,messages,request.attachments,{...request.opts,permissionChecked:true,approvedAccess:allow?request.needs:null});
+    sendLive(request.text,messages,request.attachments,{...request.opts,permissionChecked:true,approvedAccess:allow?request.needs:null,requestId});
   }
   useEffect(()=>{const request=pendingPermission.current;if(request&&(request.projectId!==project.id||request.chatId!==project.chatId)){pendingPermission.current=null;setPermissionRequest(null);setToast('The unsent access request was cancelled. No permission was granted.');}},[project.id,project.chatId]);
   // An answer to a Manager question becomes the next message; the question shows what was chosen.

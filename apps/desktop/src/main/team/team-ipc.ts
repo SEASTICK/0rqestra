@@ -221,7 +221,7 @@ export function registerTeamIpc(
     const v = (payload ?? {}) as { runId?: unknown; projectId?: unknown };
     if (typeof v.runId !== "string" || typeof v.projectId !== "string") throw new Error("Invalid run.");
     const sender = event.sender;
-    return publisher.approve(v.runId, (e) => forward(sender, v.projectId as string, "")(v.runId as string, e));
+    return publisher.approve(v.runId, (e) => forward(sender, v.projectId as string, "")(v.runId as string, e), v.projectId);
   });
   // The team as the window has it now, while a run works (phase 3): queued tasks are checked against it before they start.
   ipcMain.handle("team:agents", (event, payload: unknown) => {

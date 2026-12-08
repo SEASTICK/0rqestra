@@ -454,7 +454,10 @@ describe("Kommandon och Chrome kräver ett ja som main håller", () => {
     const ask = { ...valid, provider: "auto", model: "auto", direct: true, directCommands: true };
     expect(() => service.start(ask, () => {})).toThrow(/Running commands needs your approval/);
     expect(claude.requests.length + codex.requests.length).toBe(0);
-    approvals.allow(valid.projectId, { commands: true, browser: false }, "once");
+    // A yes given for another message cannot be used by this one.
+    approvals.allow(valid.projectId, { commands: true, browser: false }, "once", "req-another-0009");
+    expect(() => service.start(ask, () => {})).toThrow(/needs your approval/);
+    approvals.allow(valid.projectId, { commands: true, browser: false }, "once", valid.requestId);
     service.start(ask, () => {});
     await tick();
     expect(claude.requests[0]).toMatchObject({ workFolder: "/tmp", workCommands: true });

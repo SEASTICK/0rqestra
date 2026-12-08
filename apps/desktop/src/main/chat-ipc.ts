@@ -261,10 +261,11 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
   // Allow / Deny for commands and Chrome (direct-approvals.ts): the window asks, main keeps and checks the answer.
   const readNeeds = (v: unknown) => ({ commands: (v as { commands?: unknown } | null)?.commands === true, browser: (v as { browser?: unknown } | null)?.browser === true });
   const projectOk = (id: unknown): id is string => typeof id === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(id);
-  ipcMain.handle("chat:allow-direct", (event, projectId: unknown, needs: unknown, scope: unknown) => {
+  ipcMain.handle("chat:allow-direct", (event, projectId: unknown, needs: unknown, scope: unknown, requestId: unknown) => {
     guard(event);
     if (!projectOk(projectId)) return false;
-    directApprovals.allow(projectId, readNeeds(needs), scope === "standing" ? "standing" : "once");
+    if (scope !== "standing" && (typeof requestId !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(requestId))) return false;
+    directApprovals.allow(projectId, readNeeds(needs), scope === "standing" ? "standing" : "once", typeof requestId === "string" ? requestId : undefined);
     return true;
   });
   ipcMain.handle("chat:revoke-direct", (event, projectId: unknown, what: unknown) => {
