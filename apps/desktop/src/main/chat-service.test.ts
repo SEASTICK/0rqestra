@@ -443,6 +443,28 @@ describe("Auto picks the tool", () => {
 });
 
 
+describe("Kommandon och Chrome kräver ett ja som main håller", () => {
+  it("vägrar utan ja, kör efter ett ja och stoppar när det tas tillbaka", async () => {
+    const { DirectApprovals } = await import("./access/direct-approvals.js");
+    const claude = new FakeAdapter("claude"), codex = new FakeAdapter("codex");
+    const service = new ChatService({ claude, codex }, () => "/tmp", Date.now, () => null, () => null, () => "/tmp");
+    const approvals = new DirectApprovals();
+    service.useDirectApprovals(approvals);
+    await service.providers(true);
+    const ask = { ...valid, provider: "auto", model: "auto", direct: true, directCommands: true };
+    expect(() => service.start(ask, () => {})).toThrow(/Running commands needs your approval/);
+    expect(claude.requests.length + codex.requests.length).toBe(0);
+    approvals.allow(valid.projectId, { commands: true, browser: false }, "once");
+    service.start(ask, () => {});
+    await tick();
+    expect(claude.requests[0]).toMatchObject({ workFolder: "/tmp", workCommands: true });
+    approvals.revoke(valid.projectId);
+    expect(claude.stopped).toBe(1);
+    expect(service.stop(valid.requestId)).toBe(true);
+    await tick();
+  });
+});
+
 describe("Auto byter AI när kvoten är slut", () => {
   it("fortsätter direktarbetet på Codex i samma mapp efter Claudes kvotfel", async () => {
     const { sharedLimits } = await import("./providers/limits-store.js");

@@ -637,6 +637,10 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     pendingPermission.current=null;setPermissionRequest(null);
     if(replying[project.id]){setInput(request.text);setToast('Wait for the current reply, then send again.');return;}
     const messages=request.useCurrent?project.messages:request.messages;
+    // The main process keeps the answer and checks it when the request arrives (direct-approvals.ts): Allow covers this
+    // one request; Deny also takes back any Allow not yet used. Messages from the window reach main in order.
+    if(allow)window.orqestra?.chat?.allowDirect?.(request.projectId,request.needs,'once')?.catch?.(()=>{});
+    else window.orqestra?.chat?.revokeDirect?.(request.projectId)?.catch?.(()=>{});
     sendLive(request.text,messages,request.attachments,{...request.opts,permissionChecked:true,approvedAccess:allow?request.needs:null});
   }
   useEffect(()=>{const request=pendingPermission.current;if(request&&(request.projectId!==project.id||request.chatId!==project.chatId)){pendingPermission.current=null;setPermissionRequest(null);setToast('The unsent access request was cancelled. No permission was granted.');}},[project.id,project.chatId]);

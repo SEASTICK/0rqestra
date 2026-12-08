@@ -1,3 +1,4 @@
+import { DirectApprovals, directNeeds, type DirectNeeds } from "./access/direct-approvals";
 import { sharedBook, sharedManagerDecisions, type SharedContext } from "./teams/multiplayer/shared-orchestration";
 import { managerProtocol } from "./team/orchestration-context";
 import type { ProjectDecisions } from "./team/communication";
@@ -234,6 +235,20 @@ export type Emit = (requestId: string, event: ChatEvent) => void;
 
 export class ChatService {
   private running = new Map<string, { projectId: string; handle: ChatHandle }>();
+  // Commands and Chrome for working directly: only what the main process has approved (access/direct-approvals.ts).
+  // Null only in tests that build a service by hand.
+  private directApprovals: DirectApprovals | null = null;
+  private readonly approvedRuns = new Map<string, { projectId: string; needs: DirectNeeds }>();
+  useDirectApprovals(approvals: DirectApprovals): void {
+    this.directApprovals = approvals;
+    approvals.onRevoke((projectId, left) => {
+      for (const [requestId, run] of this.approvedRuns) {
+        if (!this.running.has(requestId)) { this.approvedRuns.delete(requestId); continue; }
+        if (run.projectId !== projectId) continue;
+        if ((run.needs.commands && !left.commands) || (run.needs.browser && !left.browser)) { this.running.get(requestId)!.handle.stop(); this.approvedRuns.delete(requestId); }
+      }
+    });
+  }
   private statusCache: { at: number; value: ProviderStatus[] } | null = null;
 
   constructor(
@@ -279,6 +294,11 @@ export class ChatService {
     if (this.running.has(payload.requestId)) throw new Error("This request is already running.");
     if ([...this.running.values()].some((r) => r.projectId === payload.projectId)) throw new Error("A reply is already being written in this project. Stop it or wait.");
     if (this.running.size >= MAX_RUNNING) throw new Error("Too many replies are running. Wait for one to finish.");
+    const needs = directNeeds(payload);
+    if ((needs.commands || needs.browser) && this.directApprovals) {
+      if (!this.directApprovals.take(payload.projectId, needs)) throw new Error(`${needs.commands && needs.browser ? "Running commands and using Chrome" : needs.commands ? "Running commands" : "Using Chrome"} needs your approval. Send the message again and choose Allow, or turn it on under Environment.`);
+      this.approvedRuns.set(payload.requestId, { projectId: payload.projectId, needs });
+    }
     const attachments = (payload.attachments ?? []).map((id) => {
       const found = this.attachmentFor(id);
       if (!found) throw new Error("An attached file is no longer available. Attach it again.");
