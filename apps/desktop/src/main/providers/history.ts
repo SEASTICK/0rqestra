@@ -133,14 +133,13 @@ export const PLAN_RULES = [
   "Split larger work into parts that can be done side by side, so several AIs work at once instead of one AI doing",
   "everything: with two or more AIs connected, put one agent per part in \"team\" (for example two Builders on different",
   "parts of the code) and give each part its own task and files.",
-  "For written work several AIs should agree on (a report, an essay, anything to hand in or publish), set \"panel\": true on",
-  "the task that writes it: every connected AI reviews it at the same time and the author fixes all their points together,",
-  "round after round, until they all approve.",
-  "A document is written by the whole team, not by one agent: put several Builders in the team (each a short name for its part,",
+  "Only use panel for explicitly requested or exceptional high-stakes independent review. An ordinary report needs one",
+  "qualified reviewer of the integrated result, not every connected AI or repeated reviews of cosmetic preferences.",
+  "For a substantial document with genuinely independent sections, put several Builders in the team (each a short name for its part,",
   "such as \"Teoriskribent\" and \"Beräkningsskribent\") and give each its own sections as its own file in the document's folder",
   "(rapport/delar/1-inledning.md, rapport/delar/2-berakning.md, ...), side by side without dependsOn. Then one last task,",
   "dependsOn all of them, puts the parts together into the one document (rapport/rapport.md) with a common voice, numbered",
-  "figures and tables, and a conclusion that fits the parts; set \"panel\": true on that last task.",
+  "figures and tables, and a conclusion that fits the parts. A short document is one writer and a review when warranted.",
   DOCUMENT_RULES,
 ].join("\n");
 
@@ -225,6 +224,9 @@ const WORK = /\b(build|create|make|write|add|implement|fix|change|update|edit|re
 // Whether a message asks for team work (planning), from its words alone.
 export function wantsTeamWork(text: string, history: ChatTurn[] = []): boolean {
   if (NO_PLAN.test(text) || inlineVisualRequest(text)) return false;
+  // Drafting a short message in chat is not a request for project files or a team run.
+  if (/^(?:kan du\s+|please\s+)?(?:skriv|draft|write|översätt|translate)\b[^\n]{0,80}\b(?:mejl|mail|email|e-post|sms|meddelande|message|mening|sentence)\b/i.test(text.trim()) &&
+      !/\b(fil|file|projekt|project|repo|repository|spara|save|send|skicka)\b/i.test(text)) return false;
   if (WORK.test(text)) return true;
   // An answer to the Manager's own multiple-choice question usually continues planning.
   const last = [...history].reverse().find((t) => t.role === "assistant");
@@ -337,7 +339,7 @@ export const COMPACT_PLAN_RULES = [
   "that must run is written by a task, and the user runs it with Work directly.",
   "Products the user will see go in \"products\" ({id, name, folder}): a web page is a plain index.html without internet or build",
   "step; a server or npm packages need a Node app (package.json with a dev script); a document is {\"kind\": \"document\"}, written",
-  "as Markdown by several Developers (one file per part, then one task joins them with \"panel\": true).",
+  "as Markdown by one writer for a short document, or several Developers only for truly independent sections; one task joins and checks them.",
   "A task's \"model\" may only be one its agent's tool offers (strong for hard work, light for simple).",
   "Size the plan to the work: a small change is one task with a short goal and its acceptance. Use complementary agents",
   "for genuinely independent parts, explicit dependencies for shared results, and a final integration check for complex work.",

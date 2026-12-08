@@ -747,7 +747,7 @@ The user answered: ${q.answer}`);
     let effort = agent.effort;
     // Routing fills in where the agent runs on its AI's default model (a model set by the person always wins).
     const planTask = this.o.plan.tasks.find((t) => t.id === meta.taskId);
-    const task = this.o.routing && !managerChose && (!agent.model || agent.model === "default") ? planTask : undefined;
+    const task = this.o.routing && !managerChose && (!agent.model || agent.model === "default" || agent.model === "auto") ? planTask : undefined;
     if (task && this.o.routing) {
       const offered = this.o.toolModels?.[agent.tool] ?? [];
       const retryLevel = Math.max(0, meta.attempt - 1);

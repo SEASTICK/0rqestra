@@ -4,6 +4,7 @@
 
 import { assessTask, EFFORT_ORDER, IntelligentRouter, withoutRank, type RoutingChoice, type RoutingNeed, type RoutingTask } from "../intelligent-routing";
 import type { ModelAbilities } from "./standard";
+import { upstreamFamily } from "../quality-policy";
 
 export interface OfferedModel {
   id: string;
@@ -25,9 +26,10 @@ export const effortsOf = (m: OfferedModel): string[] => (m.abilities.reasoning ?
 export function chooseModel(
   offered: OfferedModel[],
   need: Need,
-  opts: { vision?: boolean; pdf?: boolean; avoid?: string | string[] | null; router?: IntelligentRouter; task?: RoutingTask; budgetMicros?: number | null; retryLevel?: number; minEffort?: string | null; escalateFrom?: { model: string; effort: string | null } } = {},
+  opts: { qualityFirst?: boolean; avoidFamilies?: string[]; vision?: boolean; pdf?: boolean; avoid?: string | string[] | null; router?: IntelligentRouter; task?: RoutingTask; budgetMicros?: number | null; retryLevel?: number; minEffort?: string | null; escalateFrom?: { model: string; effort: string | null } } = {},
 ): { model: string; reasoning: Reasoning | null; choice: RoutingChoice } | null {
   let usable = offered.filter((model) => model.abilities.tools && (!opts.vision || model.abilities.vision) && (!opts.pdf || model.abilities.pdf));
+  if (opts.avoidFamilies?.length) usable = usable.filter(m => !opts.avoidFamilies!.includes(upstreamFamily(m.id)));
   if (!usable.length) return null;
   // A reviewer on another model than the ones that wrote the work, when there is one: a model tends to miss its own
   // mistakes.
@@ -41,7 +43,7 @@ export function chooseModel(
   }));
   // With a task, the task decides, but never below the need the caller asked for; without one, the need alone.
   const retryLevel = opts.retryLevel ?? opts.task?.retryLevel ?? 0;
-  const own: RoutingTask = { surface: "tool-engine", agentic: true, ...(opts.task ?? {}), retryLevel };
+  const own: RoutingTask = { surface: "tool-engine", agentic: true, ...(opts.task ?? {}), retryLevel, ...(opts.qualityFirst ? { qualityFirst: true } : {}) };
   const asked: RoutingTask = { ...own, explicitNeed: need };
   // The asked need is a floor only when it is a higher tier than the task's own assessment (a lead asking for strong
   // work); the same tier keeps the task's own, finer score.

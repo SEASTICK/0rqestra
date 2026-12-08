@@ -231,3 +231,22 @@ describe("the conversation's part in a chat assessment", () => {
     expect(choice?.effort).toBeDefined();expect(choice?.effort).not.toBe("low");
   });
 });
+
+describe("quality-first commercial routing", () => {
+  const router = new IntelligentRouter();
+  it("uses the lowest sufficient effort for a free model on a simple question", () => {
+    const choice = router.choose({ surface: "chat", text: "Vad är huvudstaden i Sverige?", qualityFirst: true }, [
+      { provider: "conn_orqestraai", model: "groq-gpt-oss-120b", efforts: ["low", "medium", "high"], inputPrice: 0, outputPrice: 0 },
+    ]);
+    expect(choice?.effort).toBe("low");
+  });
+  it("does not mistake a free model for a premium expert merely because it costs nothing", () => {
+    const choice = router.choose({ surface: "chat", text: "Härled differentialekvationen och bevisa resultatet steg för steg.", qualityFirst: true }, [
+      { provider: "conn_orqestraai", model: "groq-gpt-oss-120b", efforts: ["low", "medium", "high"], inputPrice: 0, outputPrice: 0 },
+      { provider: "conn_orqestraai", model: "gpt-6.2-sol", efforts: ["low", "medium", "high", "xhigh"], inputPrice: 2, outputPrice: 10 },
+    ]);
+    expect(choice?.model).toBe("gpt-6.2-sol");
+    expect(["high", "xhigh"]).toContain(choice?.effort);
+    expect(choice?.requiredQuality).toBeGreaterThanOrEqual(4.5);
+  });
+});

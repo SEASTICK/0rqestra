@@ -10,6 +10,7 @@
 //    whether its result was verified (tests passed, a reviewer approved). Only verified outcomes count as quality.
 //    Nothing of the prompt or the answer is kept.
 
+import { routineArithmetic } from "./quality-policy";
 import { presentationNeed } from "./visual-format";
 import fs from "node:fs";
 import path from "node:path";
@@ -39,6 +40,8 @@ export interface RoutingTask {
   expectedOutputTokens?: number;
   // Many steps with tools on its own (the Tool Engine's lead and workers): agentic skill counts too.
   agentic?: boolean;
+  // Commercial automatic routing: quality first, proportional reasoning, cost second.
+  qualityFirst?: boolean;
 }
 
 export interface RouteAssessment {
@@ -483,11 +486,17 @@ export class IntelligentRouter {
 
   // Every option with its expected quality and cost, best first (for choose and for a report).
   rank(task: RoutingTask, candidates: RoutingCandidate[], options: ChooseOptions = {}): (RoutingChoice & { rank: number })[] {
-    const assessment = options.assessment ?? assessTask(task);
+    const raw = options.assessment ?? assessTask(task);
+    const routine = task.surface === "chat" && routineArithmetic(task.message ?? task.text ?? "") && raw.score < 2;
+    const assessment = task.qualityFirst ? {
+      ...raw,
+      requiredQuality: Math.max(raw.requiredQuality, raw.score <= 0 || routine ? 3.1 : raw.score < 2 ? 3.7 : raw.score < 2.5 ? 4.3 : 4.55),
+    } : raw;
     const avoid = new Set(options.avoid ?? []);
     const required = new Set([...(task.requiredAbilities ?? []), ...(options.requiredAbilities ?? [])]);
     const reasoned = assessment.reasons.includes("proof or derivation requires full reasoning") || assessment.reasons.includes("a visual explanation helps");
-    const minAt = Math.max(options.minEffort ? EFFORT_ORDER.indexOf(options.minEffort) : -1, reasoned ? EFFORT_ORDER.indexOf("medium") : -1);
+    const minAt = Math.max(options.minEffort ? EFFORT_ORDER.indexOf(options.minEffort) : -1, reasoned ? EFFORT_ORDER.indexOf("medium") : -1,
+      task.qualityFirst && assessment.score >= 2.5 ? EFFORT_ORDER.indexOf("high") : task.qualityFirst && assessment.score >= 2 ? EFFORT_ORDER.indexOf("medium") : -1);
     const viable = candidates.filter((candidate) => !avoid.has(candidate.model) && [...required].every((ability) => (candidate.abilities ?? []).includes(ability)) && (candidate.quotaRemaining === undefined || candidate.quotaRemaining === null || candidate.quotaRemaining > 0));
     const options2: (RoutingChoice & { relative: number })[] = [];
     for (const candidate of viable) {
@@ -503,11 +512,13 @@ export class IntelligentRouter {
         const quota = candidate.quotaRemaining === null || candidate.quotaRemaining === undefined ? 1 : 1 + (100 - Math.max(0, Math.min(100, candidate.quotaRemaining))) / 25;
         const busy = 1 + Math.max(0, candidate.activeRequests ?? 0) * 0.5 + Math.max(0, candidate.requestsUsed ?? 0) * 0.05;
         const speed = SPEED_FACTOR[profileOf(candidate.model)?.speed ?? "medium"];
-        options2.push({ ...assessment, provider: candidate.provider, model: candidate.model, effort, estimatedCostMicros: cost.micros, expectedQuality: Math.round(quality * 100) / 100, sufficient: quality >= assessment.requiredQuality - 1e-9, relative: cost.relative * quota * busy * speed });
+        options2.push({ ...assessment, provider: candidate.provider, model: candidate.model, effort, estimatedCostMicros: cost.micros, expectedQuality: Math.round(quality * 100) / 100, sufficient: quality >= assessment.requiredQuality - 1e-9, relative: (cost.relative === 0 ? 0.0001 * (effort ? EFFORT_OUTPUT[effort] ?? 1 : 1) : cost.relative) * quota * busy * speed });
       }
     }
     // Enough quality: the cheapest, where quality above what is needed lowers the cost a little (each 0.1 about 5%),
     // so near-equal costs go to the better model. Not enough anywhere: the most quality, then the cheapest.
+    // Even free tokens consume latency and quota. For easy tasks, use the lowest sufficient effort on each model,
+    // instead of rewarding extra hidden reasoning at zero price. For harder work keep the stronger quality floor.
     const value = (o: { relative: number; expectedQuality: number; requiredQuality: number }) => o.relative * Math.exp(-0.5 * Math.min(1, o.expectedQuality - o.requiredQuality));
     options2.sort((a, b) => {
       if (a.sufficient !== b.sufficient) return a.sufficient ? -1 : 1;

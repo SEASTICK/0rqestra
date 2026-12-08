@@ -411,7 +411,7 @@ export class OrqestraAI {
         },
       });
       if (stopped) { queue.push({ type: "cancelled", text: "" }); queue.end(); return; }
-      inner = directWork(request, { client, models, approve, projectId: request.sharedProjectId ?? null });
+      inner = directWork(request, { client, models, approve, projectId: request.sharedProjectId ?? null, qualityFirst: true });
       for await (const event of inner.events) queue.push(event);
       queue.end();
     })();

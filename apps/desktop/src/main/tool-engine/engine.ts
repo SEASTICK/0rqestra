@@ -7,6 +7,7 @@ import { commandsAllowed, type Sandbox, type SandboxPolicy } from "./isolation";
 import { denyAll, runCommand, sandboxedRunner, type Approver, type CommandRunner, type Permissions } from "./permissions";
 import { chooseModel, type Need, type OfferedModel, type Reasoning } from "./router";
 import { assessTask, IntelligentRouter, type RoutingTask } from "../intelligent-routing";
+import { upstreamFamily } from "../quality-policy";
 import { ModelError, type EngineMessage, type ModelClient, type ModelErrorKind, type ModelTurn } from "./standard";
 import { runTool, toolsFor, type BrowseFetch, type TeamHooks, type ToolContext } from "./tools";
 
@@ -23,6 +24,9 @@ export interface EngineOptions {
   folder: string;
   // What the person asked, with the conversation so far.
   goal: string;
+  // Assess the current request, not the entire prior conversation; production quality policy is opt-in.
+  currentRequest?: string;
+  qualityFirst?: boolean;
   client: ModelClient;
   models: OfferedModel[];
   // The model the person chose for the lead, when they chose one.
@@ -125,9 +129,9 @@ function systemPrompt(agent: Agent, opts: EngineOptions, commandsOff: string | n
     return `You are ${agent.name}, the lead engineer of Orqestra, working directly in the person's project folder. You can ${can}.
 Plan the work, then do it until it is done:
 1. Look at the project first (list_files, read_file, search_files).
-2. For a small change, do it yourself. For larger work (a new app, several parts), split it into subtasks with delegate: give each agent clear instructions and its own files or folders, so agents working at the same time never share a file. Start the independent subtasks together, then wait_for_agents.
+2. For a small change, do it yourself. For larger work with genuinely independent parts, split it into subtasks with delegate: give each agent a precise goal, expected result, shared interfaces, acceptance checks and its own files or folders, so agents working at the same time never share a file. Start only useful independent subtasks together, then wait_for_agents. Read their results and reconcile conflicting assumptions before integration.
 3. Put the parts together, run the tests (run_tests) and fix what fails.
-4. For anything more than a small change, ask for a review with request_review, fix what it finds, and review again if needed.
+4. For high-impact or multi-part work, request one independent review of the integrated result with request_review. Fix concrete findings; do not loop for cosmetic differences. If a necessary check cannot run, report that limitation rather than claiming success.
 5. End with finish.${Number.isFinite(agentCap) ? `\nThis task is sized for at most ${agentCap} agent${agentCap === 1 ? "" : "s"} in all, you and reviewers included${agentCap <= 2 ? ": do the work yourself" : ""}.` : ""}
 ${RULES}${memory}`;
   }
@@ -174,6 +178,7 @@ export class ToolEngine {
   private readonly runId = randomUUID();
   private readonly router: IntelligentRouter;
   private agentCap = Infinity;
+  private readonly unavailableFamilies = new Set<string>();
 
   constructor(private readonly o: EngineOptions) {
     this.router = o.router ?? new IntelligentRouter();
@@ -194,15 +199,15 @@ export class ToolEngine {
   }
 
   async run(): Promise<EngineResult> {
-    const leadTask: RoutingTask = { surface: "tool-engine", text: this.o.goal, agentic: true };
+    const leadTask: RoutingTask = { surface: "tool-engine", text: this.o.goal, ...(this.o.currentRequest ? { message: this.o.currentRequest } : {}), agentic: true, qualityFirst: this.o.qualityFirst };
     const assessed = assessTask(leadTask);
     // As many agents as the task is big: a small change is the lead's own (with room for a reviewer); ordinary work up
     // to three workers and a reviewer; large work up to the run's limit.
-    this.agentCap = Math.min(this.budget.limits.maxAgents, assessed.score <= 0 ? 2 : assessed.score <= 2 ? 5 : this.budget.limits.maxAgents);
+    this.agentCap = Math.min(this.budget.limits.maxAgents, assessed.score <= 0 ? 2 : assessed.score <= 2 ? (this.o.qualityFirst ? 3 : 5) : this.budget.limits.maxAgents);
     const chosenLead = this.o.leadModel ? this.o.models.find((m) => m.id === this.o.leadModel && m.abilities.tools) : undefined;
     // A lead the person chose keeps their model; the router picks only how much it reasons.
-    const lead = chooseModel(chosenLead ? [chosenLead] : this.o.models, assessed.need, { router: this.router, task: leadTask, budgetMicros: this.o.limits?.maxMicros ?? null })
-      ?? (chosenLead ? chooseModel([chosenLead], assessed.need, { router: this.router, task: leadTask }) : null);
+    const lead = chooseModel(chosenLead ? [chosenLead] : this.o.models, assessed.need, { router: this.router, task: leadTask, budgetMicros: this.o.limits?.maxMicros ?? null, qualityFirst: this.o.qualityFirst })
+      ?? (chosenLead ? chooseModel([chosenLead], assessed.need, { router: this.router, task: leadTask, qualityFirst: this.o.qualityFirst }) : null);
     const model = chosenLead?.id ?? lead?.model;
     const result = (status: RunStatus, summary: string, failure?: AgentEnd["failure"]): EngineResult => ({
       status, summary, files: [...this.files.entries()].map(([path, f]) => ({ path, ...f })), usage: this.budget.usage(), totals: this.budget.totals(), ...(failure ? { failure } : {}),
@@ -250,7 +255,7 @@ export class ToolEngine {
         if (this.agents >= this.cap() - 1) return `No more agents: this task is sized for ${this.cap()} agents, and the last place is kept for a review. Do the rest yourself.`;
         const delegatedTask: RoutingTask = { surface: "tool-engine", text: `${args.title}\n${args.instructions}`, agentic: true };
         // The task's own size decides, but never below the need the lead asked for.
-        const choice = chooseModel(this.o.models, args.need as Need, { router: this.router, task: delegatedTask, budgetMicros: this.remaining() });
+        const choice = chooseModel(this.o.models, args.need as Need, { router: this.router, task: delegatedTask, budgetMicros: this.remaining(), qualityFirst: this.o.qualityFirst, avoidFamilies: [...this.unavailableFamilies] });
         if (!choice) return "No model with tools is available for a subtask.";
         agent.started = (agent.started ?? 0) + 1;
         const n = agent.started;
@@ -287,8 +292,10 @@ export class ToolEngine {
         if (this.agents >= this.cap()) return "No more agents: this task's agents are in use. Check the work yourself.";
         // Not the model of whoever wrote the work: the agents it started, or else the agent itself.
         const reviewTask: RoutingTask = { surface: "tool-engine", text: `${args.summary}\n${args.files.join("\n")}`, review: true, agentic: true };
-        const authors = agent.delegatedModels.size ? [...agent.delegatedModels] : [agent.model];
-        const choice = chooseModel(this.o.models, "standard", { avoid: authors, router: this.router, task: reviewTask, budgetMicros: this.remaining() });
+        const authors = this.o.qualityFirst ? [...new Set([agent.model, ...agent.delegatedModels])] : agent.delegatedModels.size ? [...agent.delegatedModels] : [agent.model];
+        const reviewOptions = { avoid: authors, router: this.router, task: reviewTask, budgetMicros: this.remaining(), qualityFirst: this.o.qualityFirst, avoidFamilies: [...this.unavailableFamilies] };
+        const independent = this.o.qualityFirst ? chooseModel(this.o.models, "standard", { ...reviewOptions, avoidFamilies: [...new Set([...this.unavailableFamilies, ...authors.map(upstreamFamily)])] }) : null;
+        const choice = independent && independent.choice.expectedQuality >= 3.8 ? independent : chooseModel(this.o.models, "standard", reviewOptions);
         if (!choice) return "No model with tools is available for a review.";
         const reviewer = this.makeAgent({ name: "Reviewer", role: "Reviewer", kind: "reviewer", taskId: `${agent.taskId}.review`, model: choice.model, reasoning: choice.reasoning, parent: agent, title: `Review: ${args.summary.slice(0, 80)}`, instructions: `Review this work.\n\nWhat was done: ${args.summary}\n\nFiles: ${args.files.join(", ") || "(see the project)"}`, write: false, delegate: false });
         const end = await this.waiting(async () => {
@@ -349,6 +356,7 @@ export class ToolEngine {
         const e = error instanceof ModelError ? error : new ModelError(error instanceof Error ? error.message : String(error), "broken");
         if (this.abort.signal.aborted) throw new ModelError("Stopped.", "cancelled");
         // A broken answer or a busy provider is tried again, twice, after a pause.
+        if (e.code === "provider_busy" && this.o.qualityFirst) throw e; // Re-reserve on another upstream in the outer loop.
         if ((e.kind === "broken" || e.kind === "unreachable" || (e.kind === "limit" && e.status === 503)) && tries < 2) {
           tries += 1;
           await (this.o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(1000 * 3 ** tries);
@@ -418,6 +426,18 @@ export class ToolEngine {
         this.budget.record(agent, agent.model, null);
         // Orqestra AI refused the turn for the run's own limit: the run is at its limit, it did not fail.
         if (e.code === "run_budget") return end({ status: "limit", summary: `${e.message}${lastText ? `\n\nWhere ${agent.name} was: ${lastText.slice(0, 1500)}` : ""}` });
+        if (e.code === "provider_busy" && this.o.qualityFirst) {
+          this.unavailableFamilies.add(upstreamFamily(modelUsed));
+          const task: RoutingTask = { surface: "tool-engine", text: agent.instructions, agentic: true, qualityFirst: true };
+          const next = chooseModel(this.o.models, assessTask(task).need, { router: this.router, task, qualityFirst: true, avoidFamilies: [...this.unavailableFamilies], budgetMicros: this.remaining() });
+          if (next) {
+            agent.model = next.model; agent.reasoning = next.reasoning;
+            agent.parent?.delegatedModels.add(next.model);
+            this.emit(this.agentEvent(agent, "working"));
+            this.emit({ type: "step", agentId: agent.id, name: agent.name, text: `${modelUsed} is unavailable; continuing the same task on ${next.model}.` });
+            continue;
+          }
+        }
         return end({ status: "failed", summary: e.message, failure: { kind: e.kind, message: e.message } });
       }
       const stats = statsOf(modelUsed);
@@ -461,7 +481,7 @@ export class ToolEngine {
             statsOf(modelUsed).failedTests += 1;
             // Not good enough yet: the router picks again with the failures counted, and must change something (more
             // reasoning on the same model, or another model). Whatever is cheapest to be good enough wins, not the dearest.
-            const escalated = chooseModel(this.o.models, "standard", { router: this.router, task: { surface: "tool-engine", text: agent.instructions, agentic: true }, retryLevel: failedTests, escalateFrom: { model: agent.model, effort: agent.reasoning }, budgetMicros: this.remaining() });
+            const escalated = chooseModel(this.o.models, "standard", { router: this.router, task: { surface: "tool-engine", text: agent.instructions, agentic: true }, retryLevel: failedTests, escalateFrom: { model: agent.model, effort: agent.reasoning }, budgetMicros: this.remaining(), qualityFirst: this.o.qualityFirst, avoidFamilies: [...this.unavailableFamilies] });
             if (escalated && (escalated.model !== agent.model || escalated.reasoning !== agent.reasoning)) {
               const switched = escalated.model !== agent.model;
               agent.model = escalated.model;

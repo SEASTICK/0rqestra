@@ -18,6 +18,7 @@ export interface DirectOptions {
   approve: Approver;
   // Orqestra AI: the project id the gateway records (shared budgets). Absent for a connection.
   projectId?: string | null;
+  qualityFirst?: boolean;
   limits?: EngineOptions["limits"];
   // For tests.
   engine?: Partial<EngineOptions>;
@@ -95,7 +96,7 @@ export function directWork(request: ChatRequest, o: DirectOptions): ChatHandle {
       const box = request.workCommands ? commandSandbox() : { sandbox: null, policy: "preferred" as const };
       engine = new ToolEngine({
         sandbox: box.sandbox, sandboxPolicy: box.policy,
-        folder, goal, client: o.client, models: o.models, leadModel: request.model && request.model !== "auto" && request.model !== "default" ? request.model : null,
+        folder, goal, currentRequest: request.text, qualityFirst: o.qualityFirst, client: o.client, models: o.models, leadModel: request.model && request.model !== "auto" && request.model !== "default" ? request.model : null,
         commands: Boolean(request.workCommands), browse: Boolean(request.workBrowser), approve: o.approve, projectId: o.projectId ?? null, ...(o.limits ? { limits: o.limits } : {}),
         ...(request.memory?.length ? { memory: request.memory } : {}), ...(request.router ? { router: request.router } : {}), onEvent, ...o.engine,
       });

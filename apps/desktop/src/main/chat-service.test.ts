@@ -581,3 +581,32 @@ describe("Auto byter AI när kvoten är slut", () => {
     const r=await gatewayReply("busy",["claude-sonnet-5-5","claude-haiku-5-5"]);expect(r.used).toEqual(["claude-sonnet-5-5"]);expect(r.events.at(-1)).toMatchObject({type:"failed",reason:"provider_error",message:expect.stringContaining("No other compatible AI model")});
   });
 });
+
+describe("commercial quality workflow", () => {
+  it("adds the real charge of each model call", async () => {
+    const { addUsage } = await import("./chat-service.js");
+    expect(addUsage({ inputTokens: 10, outputTokens: 20, chargedMicros: 10 }, { inputTokens: 30, outputTokens: 40, chargedMicros: 20 })).toMatchObject({ inputTokens: 40, outputTokens: 60, chargedMicros: 30 });
+  });
+  it("holds the draft and returns a different upstream's checked answer only for complex Auto chat", async () => {
+    const used: string[] = [];
+    const models = [
+      {id:"gpt-6.2-sol",efforts:["low","medium","high"],abilities:[],inputPrice:2,outputPrice:10},
+      {id:"claude-sonnet-5-5",efforts:[],abilities:[],inputPrice:3,outputPrice:15},
+    ];
+    const off=(id:string)=>({id,status:async()=>({provider:id,installed:false,subscription:false,models:[],limits:[]}),chat:()=>{throw Error("No subscription tool available");}});
+    const builtIn={id:"conn_orqestraai",status:async()=>({provider:"conn_orqestraai",name:"Orqestra AI",installed:true,signedIn:true,subscription:true,billing:"orqestra",models,limits:[],problem:null}),chat:(r:{model:string;text:string})=>{
+      used.push(r.model);
+      const text=r.text.includes("Candidate answer:")?"Checked complete answer":"Initial draft";
+      return {events:(async function*(){yield {type:"delta",text};yield {type:"completed",text,usage:{inputTokens:10,outputTokens:20,chargedMicros:100},limits:[]};})(),stop(){}};
+    }};
+    const connections={adapter:(id:string)=>id===builtIn.id?builtIn:null,statuses:async()=>[await builtIn.status()]};
+    const {ChatService}=await import("./chat-service.js");
+    const service=new ChatService({claude:off("claude"),codex:off("codex"),connections} as never,()=>"/tmp");
+    await service.providers(true);
+    const events: ChatEvent[]=[];
+    await new Promise<void>(resolve=>service.start({...valid,provider:"auto",model:"auto",text:"Härled Eulers knäckningsformel från differentialekvationen och bevisa varje steg."},(_id,e)=>{events.push(e);if(e.type==="completed"||e.type==="failed")resolve();}));
+    expect(new Set(used).size).toBe(2);
+    expect(events.filter(e=>e.type==="delta").map(e=>e.text)).toEqual(["Checked complete answer"]);
+    expect(events.at(-1)).toMatchObject({type:"completed",text:"Checked complete answer",usage:{chargedMicros:200}});
+  });
+});
