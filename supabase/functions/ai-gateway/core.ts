@@ -686,8 +686,8 @@ export async function* providerPieces(wire: Wire, body: ReadableStream<Uint8Arra
         }
         if (delta.finish_reason === "COMPLETE") yield { stop: "stop" };
         else if (delta.finish_reason === "MAX_TOKENS") yield { stop: "length" };
-        else yield { error: "provider_error", code: null };
-      } else if (json.type === "error") yield { error: "provider_error", code: null };
+        else yield { error: "provider_error" };
+      } else if (json.type === "error") yield { error: "provider_error" };
     } else if (wire === "google") {
       const candidate = (Array.isArray(json.candidates) ? json.candidates[0] : null) as Record<string, unknown> | null;
       const content = (candidate?.content ?? {}) as Record<string, unknown>;
