@@ -1053,7 +1053,8 @@ describe("Cohere trial gateway", () => {
   const model = "command-a-plus-05-2026";
   const env = { COHERE_API_KEY: "test-co", GATEWAY_COHERE_TRIAL_ENABLED: "true", GATEWAY_COHERE_TEST_USERS: user };
   const enabled = () => config({}, env);
-  const request = { ...ask, model };
+  // The shared ask fixture has a project ID; the trial only allows personal requests.
+  const request = { ...ask, model, project_id: null };
   const visible = (c: GatewayConfig, id?: string) => (modelList(c, id).data as {id:string}[]).some(m => m.id === model);
   it("fails closed for missing opt-in or test user and never lists the trial model to other accounts", () => {
     expect(config({}, { ...env, GATEWAY_COHERE_TRIAL_ENABLED: "false" }).keys.cohere).toBeUndefined();
@@ -1086,7 +1087,7 @@ describe("Cohere trial gateway", () => {
     expect(r.status).toBe(200);
     expect(bodyOf(r).choices[0].message.content).toBe("Hej!");
     expect(ai.sent[0]).toMatchObject({url:"https://api.cohere.com/v2/chat",headers:{authorization:"Bearer test-co"},body:{model,stream:true,max_tokens:1000,thinking:{type:"disabled"}}});
-    expect(reserved[0]).toMatchObject({provider:"cohere",model,micros:0,providerMicros:0});
+    expect(reserved[0]).toMatchObject({provider:"cohere",model,project:null,micros:0,providerMicros:0});
     expect(settled[0]).toMatchObject({outcome:"ok",cost:0,charged:0,usage:{input:100,output:10,cacheRead:0,cacheWrite:0}});
   });
   it("returns provider busy at the trial rate limit", async () => {
