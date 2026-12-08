@@ -80,6 +80,7 @@ function check() {
   console.log(`Secrets (names only): ${names.join(", ")}`);
   const missing = missingSecrets(names);
   console.log(missing.length ? `MISSING: ${missing.join(", ")}` : "All expected secrets are present.");
+  console.log(`  Cohere trial: key ${names.includes("COHERE_API_KEY") ? "present" : "not set"}; flag ${names.includes("GATEWAY_COHERE_TRIAL_ENABLED") ? "set" : "not set"}; dedicated test users ${names.includes("GATEWAY_COHERE_TEST_USERS") ? "set" : "not set"}`);
   for (const [p, f] of Object.entries(FLAGS)) console.log(`  ${p.padEnd(10)} flag ${f}: ${names.includes(f) ? "set" : "not set"}`);
   const dir = workingCopy();
   run("supabase", ["migration", "list", ...remote()], { cwd: dir });

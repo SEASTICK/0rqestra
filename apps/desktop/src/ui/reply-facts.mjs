@@ -19,6 +19,7 @@ export const MODEL_NAMES = {
   'groq-gpt-oss-120b': 'GPT-OSS 120B (Groq)',
   'openrouter-free': 'OpenRouter Free',
   'kimi-k3.1-pro': 'Kimi K3.1 Pro',
+  'command-a-plus-05-2026': 'Cohere Command A+ (Trial)',
   'cloudflare-gemma-4-26b': 'Gemma 4 26B (Cloudflare)',
   'cloudflare-glm-4.7-flash': 'GLM 4.7 Flash (Cloudflare)',
   'cloudflare-nemotron-3-120b': 'Nemotron 3 Super 120B (Cloudflare)',
@@ -65,6 +66,7 @@ export function vendorOf(model, provider) {
   if (/^(gpt|o\d|codex|chatgpt)/.test(m)) return 'openai';
   if (/^gemini|^gemma/.test(m)) return 'google';
   if (/^(kimi|moonshot)/.test(m)) return 'moonshot';
+  if (/^(cohere|command|aya)/.test(m)) return 'cohere';
   if (/^deepseek/.test(m)) return 'deepseek';
   if (/^(mistral|codestral|magistral|devstral)/.test(m)) return 'mistral';
   if (/^grok/.test(m)) return 'xai';

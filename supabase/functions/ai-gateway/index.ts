@@ -33,7 +33,7 @@ Deno.serve(async (req) => {
   const { data, error } = await createClient(url, anon).auth.getUser(token);
   if (error || !data.user) return refuse(401, "not_signed_in", "Sign in to Orqestra first.");
   const config = configFrom(env);
-  if (models) return json(200, modelList(config));
+  if (models) return json(200, modelList(config, data.user.id));
 
   const admin = createClient(url, service, { auth: { persistSession: false } });
   const rpc = async <T>(fn: string, args: Record<string, unknown>): Promise<T> => {

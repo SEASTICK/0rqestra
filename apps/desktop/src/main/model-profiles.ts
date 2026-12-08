@@ -102,6 +102,11 @@ export const MODEL_PROFILES: Record<string, ModelProfile> = {
     speed: "fast", agentic: 2.5,
   },
   // Provisional quality estimates; update using independently checked outcomes.
+  "command-a-plus-05-2026": {
+    name: "Cohere Command A+ (Trial)",
+    quality: { ...all(3.4), writing: 3.8, analysis: 3.5, research: 3.5 },
+    speed: "medium", agentic: 2.4,
+  },
   "kimi-k3.1-pro": {
     name: "Kimi K3.1 Pro",
     quality: { ...all(4.1), analysis: 4.4, code: 4.5, research: 4.3, writing: 4.2 },

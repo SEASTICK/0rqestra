@@ -228,6 +228,12 @@
         "commercial"
       ],
       "reason": "Commercial gateway Moonshot Kimi provider accounting only."
+    },
+    "20261208193000_ai_gateway_cohere.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Commercial gateway accounting for isolated Cohere evaluation requests only."
     }
   }
 }

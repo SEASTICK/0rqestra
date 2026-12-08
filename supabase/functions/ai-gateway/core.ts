@@ -11,7 +11,7 @@
 // the cost is recorded as it is, also above what was held, and the person is never charged more than was held.
 // Keys, prompts, pictures and answers are never logged or stored; only token counts are.
 
-export type Provider = "anthropic" | "openai" | "google" | "deepseek" | "openrouter" | "xai" | "groq" | "cloudflare" | "kimi";
+export type Provider = "anthropic" | "openai" | "google" | "deepseek" | "openrouter" | "xai" | "groq" | "cloudflare" | "kimi" | "cohere";
 
 // What a model costs Orqestra, in USD per million tokens, exactly as on the AI company's price list (GATEWAY_RATES),
 // and what it can do. cache_read and cache_write are the prices of cached input; left out, Anthropic's published
@@ -62,6 +62,7 @@ export interface GatewayConfig {
   rates: Record<string, Rate>;
   keys: Partial<Record<Provider, string>>;
   cloudflareAccountId?: string;
+  cohereTestUsers?: readonly string[];
   maxOutputTokens: number;
   markup: number;
 }
@@ -180,18 +181,19 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
   if (!v || typeof v !== "object") return out;
   for (const [model, r] of Object.entries(v as Record<string, unknown>)) {
     const x = (r ?? {}) as Record<string, unknown>;
-    if (!MODEL.test(model) || (x.provider !== "anthropic" && x.provider !== "openai" && x.provider !== "google" && x.provider !== "deepseek" && x.provider !== "openrouter" && x.provider !== "xai" && x.provider !== "groq" && x.provider !== "cloudflare" && x.provider !== "kimi")) continue;
+    if (!MODEL.test(model) || (x.provider !== "anthropic" && x.provider !== "openai" && x.provider !== "google" && x.provider !== "deepseek" && x.provider !== "openrouter" && x.provider !== "xai" && x.provider !== "groq" && x.provider !== "cloudflare" && x.provider !== "kimi" && x.provider !== "cohere")) continue;
     // The initial OpenRouter integration offers only the fixed free router. Paid or arbitrary upstream models
     // require separately reviewed rates and a cost-accounting contract.
     if (x.provider === "openrouter" && model !== "openrouter-free") continue;
     if (x.provider === "groq" && !["groq-gpt-oss-20b", "groq-gpt-oss-120b"].includes(model)) continue;
     if (x.provider === "cloudflare" && !Object.hasOwn(CLOUDFLARE_MODELS, model)) continue;
     if (x.provider === "kimi" && model !== "kimi-k3.1-pro") continue;
+    if (x.provider === "cohere" && model !== "command-a-plus-05-2026") continue;
     const input = price(x.input);
     const output = price(x.output);
     if (input === null || output === null) continue;
     if (x.provider === "openrouter" && (input !== 0 || output !== 0)) continue;
-    if ((x.provider === "groq" || x.provider === "cloudflare") && (input !== 0 || output !== 0 || x.long != null || (x.cache_read !== undefined && x.cache_read !== 0) || (x.cache_write !== undefined && x.cache_write !== 0))) continue;
+    if ((x.provider === "groq" || x.provider === "cloudflare" || x.provider === "cohere") && (input !== 0 || output !== 0 || x.long != null || (x.cache_read !== undefined && x.cache_read !== 0) || (x.cache_write !== undefined && x.cache_write !== 0))) continue;
     const anthropic = x.provider === "anthropic";
     const cacheRead = (inp: number, v: unknown) => price(v) ?? (anthropic ? round6(inp * 0.1) : inp);
     const cacheWrite = (inp: number, v: unknown) => price(v) ?? round6(inp * 1.25);
@@ -208,10 +210,10 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
       cacheRead: cacheRead(input, x.cache_read),
       cacheWrite: cacheWrite(input, x.cache_write),
       // Google's thought signatures must round-trip across tool calls before direct tools can be enabled.
-      tools: x.provider !== "google" && x.provider !== "openrouter" && x.provider !== "groq" && x.provider !== "cloudflare" && x.provider !== "kimi" && flag(x.tools, true),
-      vision: x.provider !== "openrouter" && x.provider !== "groq" && x.provider !== "cloudflare" && x.provider !== "kimi" && flag(x.vision, true),
-      pdf: x.provider !== "openrouter" && x.provider !== "xai" && x.provider !== "groq" && x.provider !== "cloudflare" && x.provider !== "kimi" && flag(x.pdf, true),
-      reasoning: x.provider !== "openrouter" && x.provider !== "cloudflare" && x.provider !== "kimi" && flag(x.reasoning, false),
+      tools: x.provider !== "google" && x.provider !== "openrouter" && x.provider !== "groq" && x.provider !== "cloudflare" && x.provider !== "kimi" && x.provider !== "cohere" && flag(x.tools, true),
+      vision: x.provider !== "openrouter" && x.provider !== "groq" && x.provider !== "cloudflare" && x.provider !== "kimi" && x.provider !== "cohere" && flag(x.vision, true),
+      pdf: x.provider !== "openrouter" && x.provider !== "xai" && x.provider !== "groq" && x.provider !== "cloudflare" && x.provider !== "kimi" && x.provider !== "cohere" && flag(x.pdf, true),
+      reasoning: x.provider !== "openrouter" && x.provider !== "cloudflare" && x.provider !== "kimi" && x.provider !== "cohere" && flag(x.reasoning, false),
       effort: x.provider === "openai" && EFFORTS.has(x.effort) ? (x.effort as Effort) : null,
       long: l && above !== null && longInput !== null && longOutput !== null
         ? { above, input: longInput, output: longOutput, cacheRead: cacheRead(longInput, l.cache_read), cacheWrite: cacheWrite(longInput, l.cache_write) }
@@ -328,11 +330,19 @@ export function configFrom(env: (name: string) => string | undefined, now = Date
       if (rate.provider === "kimi" && !Object.hasOwn(rates, id)) rates[id] = rate;
     }
   }
+  // Trial keys are for evaluation, not customer traffic. Both a separate flag and dedicated test user UUIDs
+  // are required. No production mode is available through this adapter.
+  const cohereTestUsers = (env("GATEWAY_COHERE_TEST_USERS") ?? "").split(",").map(s => s.trim().toLowerCase()).filter(id => RUN_ID.test(id));
+  const cohere = env("GATEWAY_COHERE_TRIAL_ENABLED") === "true" && cohereTestUsers.length ? env("COHERE_API_KEY") || undefined : undefined;
+  if (cohere && !Object.hasOwn(rates, "command-a-plus-05-2026")) {
+    Object.assign(rates, parseRates(JSON.stringify({ "command-a-plus-05-2026": { provider: "cohere", input: 0, output: 0, cache_read: 0, cache_write: 0, tools: false, vision: false, pdf: false, reasoning: false } })));
+  }
   return {
     enabled: env("GATEWAY_ENABLED") === "true",
     rates,
+    cohereTestUsers,
     ...(cloudflareAccountId ? { cloudflareAccountId } : {}),
-    keys: { anthropic: env("ANTHROPIC_API_KEY") || undefined, openai: env("OPENAI_API_KEY") || undefined, google, deepseek, openrouter, xai, groq, cloudflare, kimi },
+    keys: { anthropic: env("ANTHROPIC_API_KEY") || undefined, openai: env("OPENAI_API_KEY") || undefined, google, deepseek, openrouter, xai, groq, cloudflare, kimi, cohere },
     maxOutputTokens: Number.isInteger(max) && max > 0 && max <= 64_000 ? max : 8000,
     markup: Number.isFinite(markup) && markup >= 1 && markup <= 10 ? markup : 1,
   };
@@ -340,9 +350,13 @@ export function configFrom(env: (name: string) => string | undefined, now = Date
 
 // The models offered (GET /models), in the OpenAI format, with what each can do and costs (USD per million tokens, as
 // charged to the person), so the app's router can choose per task.
-export function modelList(config: GatewayConfig): Record<string, unknown> {
+function cohereAllowed(config: GatewayConfig, user?: string): boolean {
+  return Boolean(user && config.keys.cohere && config.cohereTestUsers?.includes(user.toLowerCase()));
+}
+
+export function modelList(config: GatewayConfig, user?: string): Record<string, unknown> {
   const data = config.enabled
-    ? Object.entries(config.rates).filter(([, r]) => r.listed && config.keys[r.provider]).map(([id, r]) => ({
+    ? Object.entries(config.rates).filter(([, r]) => r.listed && config.keys[r.provider] && (r.provider !== "cohere" || cohereAllowed(config, user))).map(([id, r]) => ({
         id, object: "model", owned_by: r.provider,
         orqestra: { tools: r.tools, vision: r.vision, pdf: r.pdf, reasoning: r.reasoning, ...(r.reasoning ? { efforts: r.efforts } : {}), api: r.provider === "anthropic" ? "messages" : r.api, input_per_million: round6(r.input * config.markup), output_per_million: round6(r.output * config.markup) },
       }))
@@ -658,6 +672,22 @@ export async function* providerPieces(wire: Wire, body: ReadableStream<Uint8Arra
         if (response.usage) yield { usage: responsesUsage(response.usage) };
         yield { error: "provider_error", code: codeOf(type === "error" ? json : response.error) };
       }
+    } else if (wire === "cohere") {
+      const delta = (json.delta ?? {}) as Record<string, unknown>;
+      const message = (delta.message ?? {}) as Record<string, unknown>;
+      const content = (message.content ?? {}) as Record<string, unknown>;
+      // Thinking content is not returned to the client.
+      if (json.type === "content-delta" && typeof content.text === "string" && content.text) yield { text: content.text };
+      else if (json.type === "message-end") {
+        const usage = (delta.usage ?? {}) as Record<string, unknown>;
+        const tokens = (usage.tokens ?? usage.billed_units ?? {}) as Record<string, unknown>;
+        if (typeof tokens.input_tokens === "number" && typeof tokens.output_tokens === "number") {
+          yield { usage: { input: num(tokens.input_tokens), output: num(tokens.output_tokens), cacheRead: 0, cacheWrite: 0 } };
+        }
+        if (delta.finish_reason === "COMPLETE") yield { stop: "stop" };
+        else if (delta.finish_reason === "MAX_TOKENS") yield { stop: "length" };
+        else yield { error: "provider_error", code: null };
+      } else if (json.type === "error") yield { error: "provider_error", code: null };
     } else if (wire === "google") {
       const candidate = (Array.isArray(json.candidates) ? json.candidates[0] : null) as Record<string, unknown> | null;
       const content = (candidate?.content ?? {}) as Record<string, unknown>;
@@ -791,6 +821,13 @@ export function responsesInput(messages: ChatMessage[]): Record<string, unknown>
 // extra.safetyId: a stable, one-way id for the person (never their account id), which OpenAI asks for so that
 // misuse is traced to one user and not to Orqestra as a whole.
 export function providerRequest(rate: Rate, key: string, req: GatewayRequest, extra: { safetyId?: string; cloudflareAccountId?: string } = {}): { url: string; headers: Record<string, string>; body: string } {
+  if (rate.provider === "cohere") {
+    return {
+      url: "https://api.cohere.com/v2/chat",
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify({ model: req.model, messages: openaiMessages(req), max_tokens: Math.min(req.maxTokens, 2048), stream: true, thinking: { type: "disabled" } }),
+    };
+  }
   if (rate.provider === "kimi") {
     return {
       url: "https://api.moonshot.ai/v1/chat/completions",
@@ -991,6 +1028,7 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
   const req = parseRequest(body, config);
   if ("error" in req) return error(400, req.error, BAD_REQUEST[req.error] ?? "The request could not be read.");
   const rate = config.rates[req.model]!;
+  if (rate.provider === "cohere" && (!cohereAllowed(config, user) || req.projectId !== null)) return error(400, "model_not_offered", "This model is not offered for this account or project.");
   const key = config.keys[rate.provider];
   if (!key) return error(503, "not_enabled", "Orqestra AI is not switched on for this model yet.");
   const mostCost = maxProviderMicros(rate, req);
@@ -1033,7 +1071,7 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
   }
   if (!res.ok || !res.body) {
     const upstreamUnavailable = ((rate.provider === "deepseek" || rate.provider === "xai" || rate.provider === "kimi") && res.status === 402)
-      || ((rate.provider === "openrouter" || rate.provider === "groq" || rate.provider === "cloudflare") && [402, 404, 410, 429, 503].includes(res.status));
+      || ((rate.provider === "openrouter" || rate.provider === "groq" || rate.provider === "cloudflare" || rate.provider === "cohere") && [402, 404, 410, 429, 503].includes(res.status));
     const rejected = !res.ok && (REJECTED.has(res.status) || upstreamUnavailable);
     await settle(rejected ? "failed" : "unknown", none, 0, { estimated: false, status: res.ok ? null : res.status });
     return upstreamUnavailable || res.status === 429 || res.status === 529 ? error(503, "provider_busy", "The AI company is busy. Try again in a moment. Nothing was charged.") : error(502, "provider_error", "The AI company could not answer. Nothing was charged.");
@@ -1075,7 +1113,7 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
       }
       if (stop === null) console.warn(JSON.stringify({ gateway: "no_stop", model: req.model }));
       // A completed Google stream without token totals cannot be billed as an ordinary finished answer.
-      if ((wire === "google" || wire === "deepseek" || wire === "openrouter" || wire === "xai" || wire === "groq" || wire === "cloudflare" || wire === "kimi") && (!reported.input || !reported.output)) return "unknown";
+      if ((wire === "google" || wire === "deepseek" || wire === "openrouter" || wire === "xai" || wire === "groq" || wire === "cloudflare" || wire === "kimi" || wire === "cohere") && (!reported.input || !reported.output)) return "unknown";
       return stop !== null ? "ok" : "unknown";
     } catch (e) {
       if (!abort.signal.aborted) console.warn(JSON.stringify({ gateway: "read_failed", model: req.model, error: e instanceof Error ? e.name : "unknown" }));

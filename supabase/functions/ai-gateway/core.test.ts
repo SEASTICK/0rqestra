@@ -1047,3 +1047,53 @@ describe("Kimi gateway", () => {
     }
   });
 });
+
+describe("Cohere trial gateway", () => {
+  const user = "12345678-1234-1234-1234-123456789abc";
+  const model = "command-a-plus-05-2026";
+  const env = { COHERE_API_KEY: "test-co", GATEWAY_COHERE_TRIAL_ENABLED: "true", GATEWAY_COHERE_TEST_USERS: user };
+  const enabled = () => config({}, env);
+  const request = { ...ask, model };
+  const visible = (c: GatewayConfig, id?: string) => (modelList(c, id).data as {id:string}[]).some(m => m.id === model);
+  it("fails closed for missing opt-in or test user and never lists the trial model to other accounts", () => {
+    expect(config({}, { ...env, GATEWAY_COHERE_TRIAL_ENABLED: "false" }).keys.cohere).toBeUndefined();
+    expect(config({}, { ...env, GATEWAY_COHERE_TEST_USERS: "invalid" }).keys.cohere).toBeUndefined();
+    expect(visible(enabled())).toBe(false);
+    expect(visible(enabled(), "u1")).toBe(false);
+    expect(visible(enabled(), user)).toBe(true);
+    expect(enabled().rates[model]).toMatchObject({ provider: "cohere", input: 0, output: 0, tools: false, vision: false, pdf: false, reasoning: false });
+    expect(parseRates(JSON.stringify({ [model]: { provider: "cohere", input: 1, output: 1 } }))).toEqual({});
+  });
+  it("blocks direct requests from other users and shared projects before any reservation or upstream call", async () => {
+    const {db,reserved} = fakeDb();
+    const ai = fakeAI({});
+    for (const [id,body] of [[ "u1", request ], [ user, { ...request, project_id: "p1" } ]] as const) {
+      const r = await handle(id, body, { config: enabled(), db, fetch: ai.fetch, sleep: noSleep });
+      expect(r.status).toBe(400);
+      expect(bodyOf(r).error.code).toBe("model_not_offered");
+    }
+    expect(reserved).toEqual([]);
+    expect(ai.sent).toEqual([]);
+  });
+  it("uses native streaming, hides reasoning and records zero-cost trial usage for the dedicated tester", async () => {
+    const ai = fakeAI({ events: [
+      { type: "content-delta", index: 0, delta: { message: { content: { thinking: "private" } } } },
+      { type: "content-delta", index: 1, delta: { message: { content: { text: "Hej!" } } } },
+      { type: "message-end", delta: { finish_reason: "COMPLETE", usage: { tokens: { input_tokens: 100, output_tokens: 10 } } } }
+    ] });
+    const {db,reserved,settled} = fakeDb();
+    const r = await handle(user, request, { config: enabled(), db, fetch: ai.fetch, sleep: noSleep });
+    expect(r.status).toBe(200);
+    expect(bodyOf(r).choices[0].message.content).toBe("Hej!");
+    expect(ai.sent[0]).toMatchObject({url:"https://api.cohere.com/v2/chat",headers:{authorization:"Bearer test-co"},body:{model,stream:true,max_tokens:1000,thinking:{type:"disabled"}}});
+    expect(reserved[0]).toMatchObject({provider:"cohere",model,micros:0,providerMicros:0});
+    expect(settled[0]).toMatchObject({outcome:"ok",cost:0,charged:0,usage:{input:100,output:10,cacheRead:0,cacheWrite:0}});
+  });
+  it("returns provider busy at the trial rate limit", async () => {
+    const ai = fakeAI({status:429}); const {db,settled} = fakeDb();
+    const r = await handle(user,request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(503);
+    expect(bodyOf(r).error.code).toBe("provider_busy");
+    expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
+  });
+});

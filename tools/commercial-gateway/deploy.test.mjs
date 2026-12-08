@@ -11,14 +11,14 @@ describe("commercial gateway deploy", () => {
     expect(COMMERCIAL_REF).not.toBe(DEV_REF);
   });
 
-  it("sends no Dev-only migration and includes all seven provider migrations in order", () => {
+  it("sends no Dev-only migration and includes all eight provider migrations in order", () => {
     const map = JSON.parse(fs.readFileSync(path.join(root, "supabase/migration-environments.json"), "utf8"));
     const files = fs.readdirSync(path.join(root, "supabase/migrations")).filter((f) => f.endsWith(".sql"));
     const chosen = commercialMigrations(map, files);
     for (const f of chosen) expect(map.migrations[f].environments).toContain("commercial");
     expect(chosen).not.toContain("20261206171811_shared_orchestration_resources.sql");
-    const providers = chosen.filter((f) => /ai_gateway_(google|deepseek|openrouter|xai|groq|cloudflare|kimi)/.test(f));
-    expect(providers).toHaveLength(7);
+    const providers = chosen.filter((f) => /ai_gateway_(google|deepseek|openrouter|xai|groq|cloudflare|kimi|cohere)/.test(f));
+    expect(providers).toHaveLength(8);
     expect([...chosen].sort()).toEqual(chosen);
   });
 
