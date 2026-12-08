@@ -1329,3 +1329,11 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .reply-failure-text span{color:var(--shell-muted)}
 .reply-failure-text small{font-size:11px;color:var(--shell-muted);opacity:.8;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .reply-failure-actions{display:flex;gap:6px;flex:none;align-self:center}
+/* The working mark: a violet dot with a ring that grows and fades, and a soft glow under the AI's logo. */
+.live-status-dot{position:relative;background:#7c6cf0;animation:live-status-pulse 1.6s ease-in-out infinite}
+.live-status-dot::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:1.5px solid #7c6cf0;opacity:0;animation:live-status-ring 1.6s ease-out infinite}
+.live-status-logo,.live-status-mark{animation:live-status-glow 2.4s ease-in-out infinite;border-radius:4px}
+@keyframes live-status-pulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(.7);opacity:.7}}
+@keyframes live-status-ring{0%{transform:scale(.6);opacity:.7}100%{transform:scale(1.9);opacity:0}}
+@keyframes live-status-glow{0%,100%{opacity:1;filter:drop-shadow(0 0 0 #7c6cf000)}50%{opacity:.75;filter:drop-shadow(0 0 4px #7c6cf0aa)}}
+@media (prefers-reduced-motion:reduce){.live-status-dot,.live-status-dot::after,.live-status-logo,.live-status-mark{animation:none}}

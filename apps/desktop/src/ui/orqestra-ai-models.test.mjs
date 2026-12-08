@@ -38,7 +38,7 @@ describe("Orqestra AI's models in the window", () => {
     const tree = projectTree({ tools });
     expect(ids(tree)).toContain('open');
     expect(tree.families.find((f) => f.id === 'open').connected).toBe(true);
-    expect(tree.families.find((f) => f.id === 'kimi').connected).toBe(false);
+    expect(ids(tree)).not.toContain('kimi');
   });
 
   it('lays out thirteen families with the second row in the gaps of the first', () => {

@@ -11,14 +11,28 @@ const runMessage = (status, outputs, tasks, extra = {}) => ({ id: 'm-run', kind:
 const out = (taskId, kind, model, over = {}) => ({ taskId, agentId: `${kind}-${taskId}`, kind, attempt: 1, tool: 'conn_orqestraai', model, done: false, startedAt: 10, at: 10, ...over });
 
 describe('the families', () => {
-  it('always shows the same twelve families in the same order, connected or not', () => {
+  it('shows only the families the person has switched on, in the usual order, and every family when none is', () => {
     const tree = projectTree({ tools, catalog });
-    expect(tree.families.map((f) => f.id)).toEqual(['claude', 'openai', 'gemini', 'deepseek', 'kimi', 'mistral', 'grok', 'qwen', 'llama', 'copilot', 'perplexity', 'cohere']);
-    expect(tree.families.filter((f) => f.connected).map((f) => f.id)).toEqual(['claude', 'openai']);
-    expect(tree.families.find((f) => f.id === 'deepseek').line).toBe('Not connected');
+    expect(tree.families.map((f) => f.id)).toEqual(['claude', 'openai']);
+    expect(tree.families.every((f) => f.connected)).toBe(true);
+    // A family that is not switched on shows only while it works.
+    const working = projectTree({ tools, catalog, messages: [runMessage('running', [out('a', 'work', 'deepseek-v4-pro')], [{ id: 'a', title: 'A', status: 'working' }])] });
+    expect(working.families.map((f) => f.id)).toEqual(['claude', 'openai', 'deepseek']);
+    // Nothing switched on: all twelve, dimmed, so the tree says what can be connected.
+    const none = projectTree({ tools: [], catalog });
+    expect(none.families.map((f) => f.id)).toEqual(['claude', 'openai', 'gemini', 'deepseek', 'kimi', 'mistral', 'grok', 'qwen', 'llama', 'copilot', 'perplexity', 'cohere']);
+    expect(none.families.find((f) => f.id === 'deepseek').line).toBe('Not connected');
     // Only what the catalogue really supports is marked as possible to connect.
-    expect(tree.families.find((f) => f.id === 'gemini').available).toBe(true);
-    expect(tree.families.find((f) => f.id === 'cohere').available).toBe(false);
+    expect(none.families.find((f) => f.id === 'gemini').available).toBe(true);
+    expect(none.families.find((f) => f.id === 'cohere').available).toBe(false);
+  });
+
+  it('centres the families that are shown, up to six a row', () => {
+    const four = [{ provider: 'conn_orqestraai', models: ['claude-sonnet-5-5', 'gpt-6.2-sol', 'deepseek-v4-pro', 'kimi-k3'].map((id) => ({ id })) }];
+    const layout = treeLayout(projectTree({ tools: four }));
+    const xs = ['claude', 'openai', 'deepseek', 'kimi'].map((f) => layout.pos[`fam:${f}`].x);
+    expect((xs[0] + xs[3]) / 2).toBeCloseTo(720);
+    expect(new Set(['claude', 'openai', 'deepseek', 'kimi'].map((f) => layout.pos[`fam:${f}`].y)).size).toBe(1);
   });
 
   it('knows the family of models and tools from every company', () => {
@@ -206,7 +220,7 @@ describe('the layout', () => {
   it('keeps earlier boxes in place when a new one joins another family', () => {
     const tasks = ['a', 'b'].map((id) => ({ id, title: id, status: 'working' }));
     const one = treeLayout(projectTree({ tools, messages: [runMessage('running', [out('a', 'work', 'gpt-6.2-sol', { startedAt: 1 })], tasks)] }));
-    const two = treeLayout(projectTree({ tools, messages: [runMessage('running', [out('a', 'work', 'gpt-6.2-sol', { startedAt: 1 }), out('b', 'work', 'llama-5-70b', { startedAt: 2 })], tasks)] }));
+    const two = treeLayout(projectTree({ tools, messages: [runMessage('running', [out('a', 'work', 'gpt-6.2-sol', { startedAt: 1 }), out('b', 'work', 'claude-haiku-5-5', { startedAt: 2 })], tasks)] }));
     const id = Object.keys(one.pos).find((k) => one.kinds[k] === 'agent');
     expect(two.pos[id]).toEqual(one.pos[id]);
     // The fixed layer never moves.
@@ -221,18 +235,21 @@ describe('the layout', () => {
   });
 
   it('makes the families compact in a narrow panel, without moving anything else', () => {
-    const wide = treeLayout(projectTree({ tools }));
-    const narrow = treeLayout(projectTree({ tools }), { compact: true });
+    // Every family shown (nothing switched on yet): the widest tree.
+    const wide = treeLayout(projectTree({ tools: [] }));
+    const narrow = treeLayout(projectTree({ tools: [] }), { compact: true });
     expect(narrow.bounds.w).toBeLessThan(wide.bounds.w * 0.75);
     expect(narrow.pos.orq).toEqual(wide.pos.orq);
     expect(narrow.pos['fam:grok'].x - narrow.pos['fam:claude'].x).toBe(66);
+    const two = treeLayout(projectTree({ tools }), { compact: true });
+    expect(two.pos['fam:openai'].x - two.pos['fam:claude'].x).toBe(132);
   });
 
-  it('draws rails to every family, dashed for families that are not connected', () => {
+  it('draws rails to every family shown, dashed for families that are not connected', () => {
     const layout = treeLayout(projectTree({ tools }));
     const rails = layout.edges.filter((e) => e.from === 'orq');
-    expect(rails).toHaveLength(12);
     expect(rails.filter((e) => e.kind === 'rail').map((e) => e.to)).toEqual(['fam:claude', 'fam:openai']);
+    expect(treeLayout(projectTree({ tools: [] })).edges.filter((e) => e.from === 'orq')).toHaveLength(12);
     expect(layout.bounds.w).toBeGreaterThan(0);
   });
 });

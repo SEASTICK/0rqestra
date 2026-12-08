@@ -63,6 +63,11 @@ describe("products", () => {
   it("reads titles carefully", () => {
     expect(titleOf("<title>  A  \n b </title>")).toBe("A b");
     expect(titleOf("<title></title>")).toBeNull();
+    // Template titles: only the plain text, or no name when there is none.
+    expect(titleOf("<title>{% block title %}Padelbokning{% endblock %}</title>")).toBe("Padelbokning");
+    expect(titleOf("<title>{% block title %}{% endblock %}</title>")).toBeNull();
+    expect(titleOf("<title>{{ page_title }} · Padel</title>")).toBe("Padel");
+    expect(titleOf("<title><%= title %></title>")).toBeNull();
     expect(titleOf("<h1>No</h1>")).toBeNull();
     expect(titleOf(`<title>${"x".repeat(100)}</title>`)).toHaveLength(60);
   });
