@@ -422,13 +422,13 @@ export function ProjectEnvironment({ project, Icon, onOpen, onShare, onClose, on
   return (
     <div className="access-page environment-page">
       <div className="dialog-heading"><h2 id="dialog-title">Environment</h2><button className="icon-button" type="button" aria-label="Close Environment" onClick={onClose}><Icon name="close"/></button></div>
+      {onShare&&<button type="button" className="environment-access-entry" onClick={onShare}><Icon name="user" size={18}/><span><strong>Access</strong><small>Invite friends and manage permissions</small></span><Icon name="chevron" size={14}/></button>}
       <section className="access-section">
         <h3>Workspace</h3>
         {!view ? <p className="agent-muted">Loading…</p> : folders.length ? <ul className="cap-list">{folders.map(f=><li key={f.id}><span><strong title={f.path}>{lastPart(f.path)}</strong><small>{f.path}</small></span><small>{f.write?'Changes allowed':'Read only'}</small></li>)}</ul> : <p className="agent-muted">Using this project's own folder.</p>}
         <div className="setup-actions">
           <FolderMenu className="button" disabled={busy} menuLabel="Add a repository or folder" onPick={(choice) => run((a) => a.addFolder(project.id, choice.id))}><Icon name="plus" size={14}/> Add repository…</FolderMenu>
           <button type="button" className="button" onClick={onOpen}>Computer access</button>{onGithub&&<button type="button" className="button" onClick={onGithub}>Connect GitHub</button>}{onNetwork&&<button type="button" className="button" onClick={onNetwork}>Network storage</button>}{onExport&&<button type="button" className="button" onClick={onExport}>Export chat</button>}
-          {onShare&&<button type="button" className="button" onClick={onShare}>Sharing &amp; access</button>}
         </div>
         <p className="agent-muted">{folders.length?level+'. ':''}Direct work, commands and Chrome access are requested for individual messages rather than enabled for the whole project.</p>
       </section>

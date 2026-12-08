@@ -1296,3 +1296,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .messages .chat-work-inline button:focus-visible,.messages .chat-work-disclosure>summary:focus-visible,.messages .chat-team-note>summary:focus-visible{outline:2px solid var(--shell-muted);outline-offset:3px;border-radius:3px}
 @keyframes chat-quiet-pulse{0%,100%{opacity:.85;transform:scale(1)}50%{opacity:.35;transform:scale(.8)}}
 @media(prefers-reduced-motion:reduce){.messages .chat-work-toolbar .working-spark{animation:none}}
+
+/* People access is the first Environment action, separate from local computer grants. */
+.environment-access-entry{display:flex;align-items:center;text-align:left;width:100%;gap:12px;padding:12px 0;border:0;border-bottom:1px solid var(--shell-line);color:var(--shell-text);background:transparent;cursor:pointer}
+.environment-access-entry>span{display:flex;flex:1;min-width:0;flex-direction:column;gap:3px}.environment-access-entry strong{font-size:14px;font-weight:550}.environment-access-entry small{font-size:12px;color:var(--shell-muted)}.environment-access-entry:hover{color:var(--shell-muted)}.environment-access-entry:focus-visible{outline:2px solid var(--shell-muted);outline-offset:3px;border-radius:4px}.share-invite-heading{font-size:14px;font-weight:550;margin:0 0 8px}
