@@ -5,8 +5,8 @@ import { MODEL_NAMES, modelLabel } from './reply-facts.mjs';
 import { BOX, FAMILIES, familyOf, familyPositions, projectTree, treeLayout } from './project-tree.mjs';
 import { logoFor } from './ai-logos.mjs';
 
-// The 19 models of Orqestra AI (supabase/functions/ai-gateway and main/model-profiles.ts).
-const GATEWAY = ['gpt-6.2-sol', 'gpt-6-luna', 'gpt-5.6-terra', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.1-pro-preview', 'deepseek-flash', 'deepseek-v4-pro', 'grok-4.7', 'grok-4.3', 'groq-gpt-oss-20b', 'groq-gpt-oss-120b', 'openrouter-free', 'cloudflare-gemma-4-26b', 'cloudflare-glm-4.7-flash', 'cloudflare-nemotron-3-120b', 'kimi-k3.1-pro'];
+// Models offered by Orqestra AI plus retired IDs retained for historical replies.
+const GATEWAY = ['gpt-6.2-sol', 'gpt-6-luna', 'gpt-5.6-terra', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.1-pro-preview', 'deepseek-flash', 'deepseek-v4-pro', 'grok-4.7', 'grok-4.3', 'groq-gpt-oss-20b', 'groq-gpt-oss-120b', 'openrouter-free', 'cloudflare-gemma-4-26b', 'cloudflare-glm-4.7-flash', 'cloudflare-nemotron-3-120b', 'kimi-k3.1-pro', 'cloudflare-llama-3.3-70b', 'cloudflare-mistral-small-3.1'];
 
 describe("Orqestra AI's models in the window", () => {
   it('names every model as the routing profiles do', () => {
@@ -23,6 +23,8 @@ describe("Orqestra AI's models in the window", () => {
     for (const id of GATEWAY) expect(familyOf(id, 'orqestra'), id).toBeTruthy();
     expect(familyOf('groq-gpt-oss-120b')).toBe('openai');
     expect(familyOf('cloudflare-gemma-4-26b')).toBe('gemini');
+    expect(familyOf('cloudflare-llama-3.3-70b')).toBe('llama');
+    expect(familyOf('cloudflare-mistral-small-3.1')).toBe('mistral');
     expect(familyOf('cloudflare-glm-4.7-flash')).toBe('open');
     expect(familyOf('openrouter-free')).toBe('open');
     expect(logoFor('open')).toBeTruthy();

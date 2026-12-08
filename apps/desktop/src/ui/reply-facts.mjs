@@ -22,6 +22,8 @@ export const MODEL_NAMES = {
   'cloudflare-gemma-4-26b': 'Gemma 4 26B (Cloudflare)',
   'cloudflare-glm-4.7-flash': 'GLM 4.7 Flash (Cloudflare)',
   'cloudflare-nemotron-3-120b': 'Nemotron 3 Super 120B (Cloudflare)',
+  'cloudflare-llama-3.3-70b': 'Llama 3.3 70B (Cloudflare)',
+  'cloudflare-mistral-small-3.1': 'Mistral Small 3.1 (Cloudflare)',
 };
 
 export function modelLabel(id) {
@@ -57,6 +59,8 @@ export function vendorOf(model, provider) {
   // Open models that Orqestra AI runs on Cloudflare, Groq or OpenRouter: by their maker where it has a family.
   if (/^groq-gpt-oss/.test(m)) return 'openai';
   if (/^cloudflare-gemma/.test(m)) return 'google';
+  if (/^cloudflare-llama/.test(m)) return 'meta';
+  if (/^cloudflare-mistral/.test(m)) return 'mistral';
   if (/^(cloudflare-|openrouter-|groq-)/.test(m)) return 'open';
   if (/^(gpt|o\d|codex|chatgpt)/.test(m)) return 'openai';
   if (/^gemini|^gemma/.test(m)) return 'google';

@@ -966,8 +966,28 @@ describe("Cloudflare Workers Free gateway", () => {
     expect(enabled().rates["gpt-x"]).toEqual(config().rates["gpt-x"]);
     expect(enabled().rates[model]).toMatchObject({ provider: "cloudflare", input: 0, output: 0, tools: false, vision: false, pdf: false });
     expect(enabled().rates["cloudflare-glm-4.7-flash"]?.provider).toBe("cloudflare");
-    expect(enabled().rates["cloudflare-nemotron-3-120b"]?.provider).toBe("cloudflare");
+    expect(enabled().rates["cloudflare-nemotron-3-120b"]).toBeUndefined();
+    expect(enabled().rates["cloudflare-llama-3.3-70b"]).toMatchObject({ provider: "cloudflare", input: 0, output: 0, tools: false, vision: false, pdf: false });
+    expect(enabled().rates["cloudflare-mistral-small-3.1"]).toMatchObject({ provider: "cloudflare", input: 0, output: 0, tools: false, vision: false, pdf: false });
     expect(parseRates(JSON.stringify({ "cloudflare-unapproved": { provider: "cloudflare", input: 0, output: 0 } }))).toEqual({});
+  });
+  it("routes Llama and Mistral through the existing free Cloudflare connection", async () => {
+    for (const [id, upstream] of [
+      ["cloudflare-llama-3.3-70b", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"],
+      ["cloudflare-mistral-small-3.1", "@cf/mistralai/mistral-small-3.1-24b-instruct"],
+    ]) {
+      const ai = fakeAI({ events: [
+        { choices: [{ index: 0, delta: { content: "Hej!" }, finish_reason: null }] },
+        { choices: [], usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } },
+        { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }, "[DONE]"
+      ] });
+      const { db, reserved, settled } = fakeDb();
+      const r = await handle("u1", { ...request, model: id }, { config: enabled(), db, fetch: ai.fetch, sleep: noSleep });
+      expect(r.status).toBe(200);
+      expect(ai.sent[0]).toMatchObject({ body: { model: upstream, stream: true } });
+      expect(reserved[0]).toMatchObject({ provider: "cloudflare", model: id, micros: 0 });
+      expect(settled[0]).toMatchObject({ outcome: "ok", cost: 0, charged: 0 });
+    }
   });
   it("maps local IDs to documented models and records zero charges", async () => {
     const ai = fakeAI({ events: [

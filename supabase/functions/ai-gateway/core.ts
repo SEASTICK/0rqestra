@@ -263,7 +263,8 @@ export function grokRates(): string {
 const CLOUDFLARE_MODELS: Readonly<Record<string, string>> = {
   "cloudflare-gemma-4-26b": "@cf/google/gemma-4-26b-a4b-it",
   "cloudflare-glm-4.7-flash": "@cf/zai-org/glm-4.7-flash",
-  "cloudflare-nemotron-3-120b": "@cf/nvidia/nemotron-3-120b-a12b",
+  "cloudflare-llama-3.3-70b": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "cloudflare-mistral-small-3.1": "@cf/mistralai/mistral-small-3.1-24b-instruct",
 };
 
 export function configFrom(env: (name: string) => string | undefined, now = Date.now()): GatewayConfig {
@@ -1032,7 +1033,7 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
   }
   if (!res.ok || !res.body) {
     const upstreamUnavailable = ((rate.provider === "deepseek" || rate.provider === "xai" || rate.provider === "kimi") && res.status === 402)
-      || ((rate.provider === "openrouter" || rate.provider === "groq" || rate.provider === "cloudflare") && [402, 404, 429, 503].includes(res.status));
+      || ((rate.provider === "openrouter" || rate.provider === "groq" || rate.provider === "cloudflare") && [402, 404, 410, 429, 503].includes(res.status));
     const rejected = !res.ok && (REJECTED.has(res.status) || upstreamUnavailable);
     await settle(rejected ? "failed" : "unknown", none, 0, { estimated: false, status: res.ok ? null : res.status });
     return upstreamUnavailable || res.status === 429 || res.status === 529 ? error(503, "provider_busy", "The AI company is busy. Try again in a moment. Nothing was charged.") : error(502, "provider_error", "The AI company could not answer. Nothing was charged.");

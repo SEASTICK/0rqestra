@@ -74,6 +74,18 @@ export const MODEL_PROFILES: Record<string, ModelProfile> = {
     quality: { ...all(3.1), code: 3.4, analysis: 3.2 },
     speed: "fast", agentic: 2.5,
   },
+  // Conservative starting estimates, not measured benchmark scores.
+  "cloudflare-llama-3.3-70b": {
+    name: "Llama 3.3 70B (Cloudflare)",
+    quality: { ...all(3.2), writing: 3.5, chat: 3.5, analysis: 3.1 },
+    speed: "medium", agentic: 2.4,
+  },
+  "cloudflare-mistral-small-3.1": {
+    name: "Mistral Small 3.1 (Cloudflare)",
+    quality: { ...all(3.0), writing: 3.3, chat: 3.3, code: 3.0 },
+    speed: "fast", agentic: 2.4,
+  },
+  // Retain the retired model profile for historical replies.
   "cloudflare-nemotron-3-120b": {
     name: "Nemotron 3 Super 120B (Cloudflare)",
     quality: { ...all(3.3), analysis: 3.5, code: 3.5 },
