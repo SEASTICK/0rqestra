@@ -17,16 +17,24 @@ const PROCESS = /\b(flödesschema\w*|flowchart|flow chart|processen?|process|arb
 const SITUATION = /\b(frikroppsdiagram\w*|free[- ]body|kraftdiagram\w*|krafter\w* på|forces on|balk\w*|beam|fackverk\w*|truss|triangel\w*|triangle|vektor\w*|vector|vinkel\w*|angle|geometri\w*|geometry|krets\w*|circuit|lutande plan\w*|inclined plane|pendel\w*|pendulum|utbud och efterfrågan|supply and demand)\b/i;
 
 // An explicit visual explanation is an inline answer, not a request for a separate app or files.
+// "Skapa en roterbar 3D-yta för z = …" asks to see a surface without a word like "visualisera".
+const MAKE = /\b(skapa|gör|bygg|rita|visa|create|make|build|draw|show|generate|generera)\b/i;
+const asksToSee = (text: string) => ASK_TO_SEE.test(text) || (MAKE.test(text) && SURFACE.test(text) && /\b(3d|3-d|yta|ytan|surface|z\s*=)/i.test(text));
+// Work on the project or by the team is never an inline answer, whatever it also asks to see.
+const PROJECT_WORK = /\b(med teamet|with the team|teamet ska|agenterna|the agents|(?:uppdatera|ändra|update|change|edit|bygg|build) .{0,30}(?:projekt|project)\w*)\b/i;
 export function inlineVisualRequest(message: string): boolean {
-  return ASK_TO_SEE.test(message) && !/\b(website|web page|webpage|web app|application|app|webbsida|hemsida|webbapp|applikation|(?:save|export|download|spara|exportera|ladda ner) .{0,30}(?:file|fil|png|pdf|svg)|(?:write|create|build|edit|update|add|skriv|skapa|bygg|ändra|uppdatera|lägg till) .{0,45}(?:report|document|rapport|dokument|presentation|repo|repository|codebase|kodbas|file|fil)(?:s|en|et|er|erna)?)\b/i.test(message);
+  return asksToSee(message) && !PROJECT_WORK.test(message) && !/\b(website|web page|webpage|web app|application|app|webbsida|hemsida|webbapp|applikation|(?:save|export|download|spara|exportera|ladda ner) .{0,30}(?:file|fil|png|pdf|svg)|(?:write|create|build|edit|update|add|skriv|skapa|bygg|ändra|uppdatera|lägg till) .{0,45}(?:report|document|rapport|dokument|presentation|repo|repository|codebase|kodbas|file|fil)(?:s|en|et|er|erna)?)\b/i.test(message);
 }
 
 export function presentationNeed(message: string): VisualKind[] {
   const text = message.slice(0, 4000);
-  const asks = ASK_TO_SEE.test(text);
+  const asks = asksToSee(text);
   const kinds = new Set<VisualKind>();
   if (SURFACE.test(text) && (asks || FUNCTION.test(text))) kinds.add("plot3d");
-  if (FUNCTION.test(text) && (asks || PARAMETER.test(text))) kinds.add("plot");
+  // A surface's own formula (z = sin(x)·cos(y)) is not also a 2D graph.
+  if (!kinds.has("plot3d") && FUNCTION.test(text) && (asks || PARAMETER.test(text))) kinds.add("plot");
+  // "En interaktiv graf … med reglage": a graph with sliders is a plot of x, even when no formula is named.
+  if (!kinds.has("plot3d") && asks && PARAMETER.test(text) && /\b(graf\w*|graph\w*|plot\w*|kurva\w*|curve)\b/i.test(text)) kinds.add("plot");
   if (DATA.test(text) || (asks && NUMBERS.test(text))) kinds.add("chart");
   if (PROCESS.test(text) && (asks || /\b(förklara|explain|beskriv|describe|hur går|how does)\b/i.test(text))) kinds.add("diagram");
   if (SITUATION.test(text) && (asks || /\b(förklara|explain|beräkna|calculate|bestäm|determine)\b/i.test(text))) kinds.add("figure");

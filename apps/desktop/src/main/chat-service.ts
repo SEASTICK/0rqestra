@@ -273,7 +273,9 @@ export class ChatService {
   // Starts a reply. Throws (so the window gets the message) when the request is invalid, the same
   // project already has a reply running, or too many replies are running at once.
   start(raw: unknown, emit: Emit): string {
-    const payload = parseSend(raw);
+    const parsed = parseSend(raw);
+    // A native visual is an answer drawn in the chat: it needs no files, commands or browser, even with Work directly on.
+    const payload = inlineVisualRequest(parsed.text) ? { ...parsed, direct: false, directCommands: false, directBrowser: false } : parsed;
     if (this.running.has(payload.requestId)) throw new Error("This request is already running.");
     if ([...this.running.values()].some((r) => r.projectId === payload.projectId)) throw new Error("A reply is already being written in this project. Stop it or wait.");
     if (this.running.size >= MAX_RUNNING) throw new Error("Too many replies are running. Wait for one to finish.");

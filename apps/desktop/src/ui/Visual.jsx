@@ -88,7 +88,7 @@ function usePlotly(build, deps) {
     }).catch((e) => live && setError(String(e?.message || e)));
     return () => { live = false; };
   }, deps); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => { if (ref.current && window.Plotly) window.Plotly.purge(ref.current); }, []);
+  useEffect(() => { const node = ref.current; return () => { if (node && window.Plotly) window.Plotly.purge(node); }; }, []);
   return { ref, error };
 }
 
@@ -118,6 +118,8 @@ function SurfaceView({ spec }) {
     const axis = (t) => ({ title: { text: t }, gridcolor: dark ? '#444' : '#ddd', backgroundcolor: 'rgba(0,0,0,0)', showbackground: false });
     layout.scene = { xaxis: axis(spec.xLabel), yaxis: axis(spec.yLabel), zaxis: axis(spec.zLabel), camera: { eye: { x: 1.35, y: 1.35, z: 0.75 } }, domain: { x: [0, 1], y: [0, 1] } };
     layout.margin = { l: 0, r: 0, t: 0, b: 0 };
+    // Moving a slider keeps the person's rotation and zoom.
+    layout.uirevision = 'surface';
     return { data: [{ type: 'surface', x: s.x, y: s.y, z: s.z, colorscale: 'Viridis', showscale: false, contours: { z: { show: true, usecolormap: true, highlightcolor: '#fff', project: { z: true } } } }], layout };
   }, [spec, values, dark]);
   if (error) return <Notice lang="plot3d" title={spec.title} why={error}/>;

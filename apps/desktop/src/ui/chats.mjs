@@ -1,3 +1,4 @@
+import { inlineVisualRequest } from '../main/visual-format.ts';
 // Several conversations per project, and "Ask anything" (a workspace for questions that belong to no
 // project). The conversation open now keeps its messages in `project.messages`, as before, so the rest
 // of the window is unchanged; the others wait in `project.chats`. Team, memory and files are the
@@ -121,5 +122,5 @@ const BUILD_VERBS = /(^|[^\p{L}])(bygg\p{L}*|build|skapa|create|make|gör|utveck
 const BUILD_THINGS = /(^|[^\p{L}])(app\p{L}*|webbapp\p{L}*|webbplats\p{L}*|hemsida\p{L}*|website|web ?site|site|sajt\p{L}*|program\p{L}*|spel\p{L}*|game|system\p{L}*|tjänst\p{L}*|service|backend|frontend|api|databas\p{L}*|database|plugin|tillägg|extension|bot)(?![\p{L}])/iu;
 export function needsProject(text, wantsTeam = () => false) {
   const t = String(text || '');
-  return wantsTeam(t) || (BUILD_VERBS.test(t) && BUILD_THINGS.test(t));
+  return !inlineVisualRequest(t) && (wantsTeam(t) || (BUILD_VERBS.test(t) && BUILD_THINGS.test(t)));
 }

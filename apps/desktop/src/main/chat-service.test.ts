@@ -308,6 +308,10 @@ describe("Auto picks the tool", () => {
     expect(seen[0]!.workFolder).toBe(repo);
     expect(events[0]).toMatchObject({ type: "routed", provider: "claude", reason: expect.stringContaining("works directly") });
     expect(events.at(-1)!.text).toMatch(/Klart\.\n\nChanged in .+ \(not committed\):\n- fix\.txt \(new\)/);
+    // A native visual is drawn in the chat: Work directly neither needs nor gets a folder (p2 has none).
+    seen.length = 0;
+    await new Promise<void>((resolve) => service.start({ ...valid, requestId: "req-vis-0001", projectId: "p2", provider: "auto", model: "auto", text: "Skapa en roterbar 3D-yta för z = sin(x) · cos(y)", direct: true }, (_id, e) => { if (e.type === "completed" || e.type === "failed") resolve(); }));
+    expect(seen[0]?.workFolder).toBeUndefined();
     // No folder that allows changes: refused before anything runs.
     const none = new ChatService({ claude, codex: claude } as never, () => "/tmp", Date.now, () => null, () => null, () => null);
     expect(() => none.start({ ...valid, requestId: "r-none-1", text: "x", direct: true }, () => {})).toThrow(/allows changes/);
