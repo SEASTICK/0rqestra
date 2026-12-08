@@ -62,6 +62,17 @@ export const MODEL_PROFILES: Record<string, ModelProfile> = {
   },
   // Provisional quality estimates until measured by Orqestra.
   // The actual upstream model varies; do not assume frontier quality or tool support.
+  // Preliminary estimates, not measured performance.
+  "groq-gpt-oss-20b": {
+    name: "GPT-OSS 20B (Groq)",
+    quality: { ...all(2.6), chat: 3.0, writing: 2.8, analysis: 2.9 },
+    speed: "fast", agentic: 2.0,
+  },
+  "groq-gpt-oss-120b": {
+    name: "GPT-OSS 120B (Groq)",
+    quality: { ...all(3.4), analysis: 3.7, code: 3.5, chat: 3.5 },
+    speed: "fast", agentic: 2.5,
+  },
   "grok-4.7": {
     name: "Grok 4.7",
     quality: { ...all(4.0), analysis: 4.3, code: 4.3, research: 4.1 },

@@ -162,6 +162,7 @@ export function gatewayModelFamily(model: string | null): string {
   if (/^deepseek(?:[-/:]|$)/.test(name)) return "deepseek";
   if (/^openrouter(?:[-/:]|$)/.test(name)) return "openrouter";
   if (/^(grok|xai)(?:[-/:]|$)/.test(name)) return "xai";
+  if (/^groq(?:[-/:]|$)/.test(name)) return "groq";
   return name;
 }
 

@@ -210,6 +210,12 @@
         "commercial"
       ],
       "reason": "Commercial gateway xAI provider accounting only."
+    },
+    "20261208162000_ai_gateway_groq.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Commercial gateway Groq provider accounting only."
     }
   }
 }

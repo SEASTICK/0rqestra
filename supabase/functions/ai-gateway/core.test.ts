@@ -918,3 +918,37 @@ describe("Grok gateway", () => {
     }
   });
 });
+
+describe("Groq free-plan gateway", () => {
+  const model = "groq-gpt-oss-120b";
+  const request = { ...ask, model, reasoning_effort: "medium" };
+  const enabled = () => config({}, { GROQ_API_KEY: "test-q", GATEWAY_GROQ_FREE_ENABLED: "true" });
+  it("only exposes explicitly enabled free models with verified capabilities", () => {
+    expect(config({}, {GROQ_API_KEY:"test-q"}).keys.groq).toBeUndefined();
+    expect(enabled().rates["gpt-x"]).toEqual(config().rates["gpt-x"]);
+    expect(enabled().rates[model]).toMatchObject({provider:"groq",input:0,output:0,tools:false,vision:false,pdf:false,reasoning:true});
+    expect(enabled().rates["groq-gpt-oss-20b"]).toMatchObject({provider:"groq",input:0,output:0});
+    expect(chargeFor(enabled(),0)).toBe(0);
+  });
+  it("sends a bounded text-only request and settles free usage at zero cost", async () => {
+    const ai=fakeAI({events:[
+      {choices:[{index:0,delta:{content:"Hej!"},finish_reason:null}]},
+      {choices:[{index:0,delta:{},finish_reason:"stop"}]},
+      {choices:[],usage:{prompt_tokens:100,completion_tokens:10,total_tokens:110}}, "[DONE]"
+    ]});
+    const {db,reserved,settled}=fakeDb();
+    const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(200);
+    expect(bodyOf(r).choices[0].message.content).toBe("Hej!");
+    expect(ai.sent[0]).toMatchObject({url:"https://api.groq.com/openai/v1/chat/completions",headers:{authorization:"Bearer test-q"},body:{model:"openai/gpt-oss-120b",max_completion_tokens:1000,reasoning_effort:"medium",include_reasoning:false}});
+    expect(reserved[0]).toMatchObject({provider:"groq",model,micros:0,providerMicros:0});
+    expect(settled[0]).toMatchObject({outcome:"ok",cost:0,charged:0});
+    expect(parseRequest({...request,tools:[{type:"function",function:{name:"read_file",parameters:{type:"object"}}}]},enabled())).toEqual({error:"model_without_tools"});
+  });
+  it("handles quota exhaustion without bypassing the account budget",async()=>{
+    const ai=fakeAI({status:429});const {db,settled}=fakeDb();
+    const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe("provider_busy");
+    expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
+  });
+});
