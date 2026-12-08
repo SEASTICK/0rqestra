@@ -22,8 +22,10 @@ export const AI_LOGOS = {
 const BY_ID = {
   claude: 'claude', anthropic: 'claude', codex: 'openai', openai: 'openai', gemini: 'gemini', google: 'gemini',
   copilot: 'githubcopilot', github: 'githubcopilot', kimi: 'kimi', moonshot: 'kimi', xai: 'grok', mistral: 'mistral',
-  deepseek: 'deepseek', alibaba: 'qwen', meta: 'meta', perplexity: 'perplexity', cohere: 'cohere',
+  deepseek: 'deepseek', alibaba: 'qwen', meta: 'meta', perplexity: 'perplexity', cohere: 'cohere', open: 'open',
 };
+// Open models (GLM, Nemotron, OpenRouter's free router): a plain mark of linked nodes, not any company's logo.
+AI_LOGOS.open = { mono: true, url: "data:image/svg+xml,%3Csvg viewBox=%220 0 24 24%22 xmlns=%22http://www.w3.org/2000/svg%22%3E%3Ccircle cx=%226%22 cy=%2212%22 r=%223%22/%3E%3Ccircle cx=%2218%22 cy=%226%22 r=%223%22/%3E%3Ccircle cx=%2218%22 cy=%2218%22 r=%223%22/%3E%3Cpath d=%22M8.5 10.8l7-3.6M8.5 13.2l7 3.6%22 stroke=%22black%22 stroke-width=%221.6%22 fill=%22none%22/%3E%3C/svg%3E" };
 export const logoFor = (id) => AI_LOGOS[BY_ID[id]] || null;
 
 // Each AI's colour, for its arms in the tree: Claude orange, Codex (OpenAI) green, Gemini blue, Copilot purple, Kimi cyan.
