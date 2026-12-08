@@ -234,6 +234,12 @@
         "commercial"
       ],
       "reason": "Commercial gateway accounting for isolated Cohere evaluation requests only."
+    },
+    "20261208220000_ai_gateway_optional_service_cap.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Commercial gateway: optional global service spending safeguard; retain user and free subsidy budgets."
     }
   }
 }
