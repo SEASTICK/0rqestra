@@ -152,7 +152,7 @@ describe("Orqestra AI chat", () => {
       [402, "budget", "usage_limit", "not enough for this request. Raise the budget in AI & Billing"],
       [429, "rate_limited", "usage_limit", "Wait a moment"],
       [403, "unconfirmed", "not_signed_in", "Confirm your email"],
-      [503, "service_cap", "usage_limit", "It is not your plan"],
+      [503, "service_cap", "usage_limit", "spending safeguard"],
       [503, "free_cap", "usage_limit", "A paid plan still works"],
       [503, "provider_busy", "provider_error", "The AI company is busy"],
     ];
