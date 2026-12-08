@@ -1,3 +1,4 @@
+import { DirectApprovals, directNeeds, type DirectNeeds } from "./access/direct-approvals";
 import { sharedBook, sharedManagerDecisions, type SharedContext } from "./teams/multiplayer/shared-orchestration";
 import { managerProtocol } from "./team/orchestration-context";
 import type { ProjectDecisions } from "./team/communication";
@@ -91,7 +92,7 @@ export function parseSend(value: unknown): SendPayload {
   if (!Array.isArray(attachments) || attachments.length > MAX_PER_MESSAGE || !attachments.every((a) => typeof a === "string")) throw new Error("Invalid attachments.");
   const memory = v.memory ?? [];
   if (!Array.isArray(memory) || memory.length > MAX_MEMORY || !memory.every((m) => typeof m === "string" && m.trim() && m.length <= 300)) throw new Error("Invalid project memory.");
-  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}), ...(!team && v.teamConfigured === true ? { teamConfigured: true } : {}), ...(team && parseCoordination(v.coordination) ? { coordination: parseCoordination(v.coordination)! } : {}), ...(team && readLead(v.lead) ? { lead: readLead(v.lead)! } : {}) };
+  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}), ...(team && parseCoordination(v.coordination) ? { coordination: parseCoordination(v.coordination)! } : {}), ...(team && readLead(v.lead) ? { lead: readLead(v.lead)! } : {}) };
 }
 
 // What the Manager may use, read from the skill store now (so a skill added, turned off or removed
@@ -234,6 +235,20 @@ export type Emit = (requestId: string, event: ChatEvent) => void;
 
 export class ChatService {
   private running = new Map<string, { projectId: string; handle: ChatHandle }>();
+  // Commands and Chrome for working directly: only what the main process has approved (access/direct-approvals.ts).
+  // Null only in tests that build a service by hand.
+  private directApprovals: DirectApprovals | null = null;
+  private readonly approvedRuns = new Map<string, { projectId: string; needs: DirectNeeds }>();
+  useDirectApprovals(approvals: DirectApprovals): void {
+    this.directApprovals = approvals;
+    approvals.onRevoke((projectId, left) => {
+      for (const [requestId, run] of this.approvedRuns) {
+        if (!this.running.has(requestId)) { this.approvedRuns.delete(requestId); continue; }
+        if (run.projectId !== projectId) continue;
+        if ((run.needs.commands && !left.commands) || (run.needs.browser && !left.browser)) { this.running.get(requestId)!.handle.stop(); this.approvedRuns.delete(requestId); }
+      }
+    });
+  }
   private statusCache: { at: number; value: ProviderStatus[] } | null = null;
 
   constructor(
@@ -273,10 +288,17 @@ export class ChatService {
   // Starts a reply. Throws (so the window gets the message) when the request is invalid, the same
   // project already has a reply running, or too many replies are running at once.
   start(raw: unknown, emit: Emit): string {
-    const payload = parseSend(raw);
+    const parsed = parseSend(raw);
+    // A native visual is an answer drawn in the chat: it needs no files, commands or browser, even with Work directly on.
+    const payload = inlineVisualRequest(parsed.text) ? { ...parsed, direct: false, directCommands: false, directBrowser: false } : parsed;
     if (this.running.has(payload.requestId)) throw new Error("This request is already running.");
     if ([...this.running.values()].some((r) => r.projectId === payload.projectId)) throw new Error("A reply is already being written in this project. Stop it or wait.");
     if (this.running.size >= MAX_RUNNING) throw new Error("Too many replies are running. Wait for one to finish.");
+    const needs = directNeeds(payload);
+    if ((needs.commands || needs.browser) && this.directApprovals) {
+      if (!this.directApprovals.take(payload.projectId, needs, payload.requestId)) throw new Error(`${needs.commands && needs.browser ? "Running commands and using Chrome" : needs.commands ? "Running commands" : "Using Chrome"} needs your approval. Send the message again and choose Allow, or turn it on under Environment.`);
+      this.approvedRuns.set(payload.requestId, { projectId: payload.projectId, needs });
+    }
     const attachments = (payload.attachments ?? []).map((id) => {
       const found = this.attachmentFor(id);
       if (!found) throw new Error("An attached file is no longer available. Attach it again.");

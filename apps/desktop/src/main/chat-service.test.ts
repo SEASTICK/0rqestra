@@ -217,7 +217,7 @@ describe("the Manager builds with its team, not in the chat", () => {
     expect(empty).toContain("No agents yet");
     expect(empty).toContain("\"team\"");
     const general = buildPrompt([], "Vad är en loop?");
-    expect(general).toContain("This is Ask anything");
+    expect(general).toContain("This is a conversation in Chats");
     expect(general).not.toContain("No agents yet");
   });
 });
@@ -308,6 +308,10 @@ describe("Auto picks the tool", () => {
     expect(seen[0]!.workFolder).toBe(repo);
     expect(events[0]).toMatchObject({ type: "routed", provider: "claude", reason: expect.stringContaining("works directly") });
     expect(events.at(-1)!.text).toMatch(/Klart\.\n\nChanged in .+ \(not committed\):\n- fix\.txt \(new\)/);
+    // A native visual is drawn in the chat: Work directly neither needs nor gets a folder (p2 has none).
+    seen.length = 0;
+    await new Promise<void>((resolve) => service.start({ ...valid, requestId: "req-vis-0001", projectId: "p2", provider: "auto", model: "auto", text: "Skapa en roterbar 3D-yta för z = sin(x) · cos(y)", direct: true }, (_id, e) => { if (e.type === "completed" || e.type === "failed") resolve(); }));
+    expect(seen[0]?.workFolder).toBeUndefined();
     // No folder that allows changes: refused before anything runs.
     const none = new ChatService({ claude, codex: claude } as never, () => "/tmp", Date.now, () => null, () => null, () => null);
     expect(() => none.start({ ...valid, requestId: "r-none-1", text: "x", direct: true }, () => {})).toThrow(/allows changes/);
@@ -438,6 +442,31 @@ describe("Auto picks the tool", () => {
   });
 });
 
+
+describe("Kommandon och Chrome kräver ett ja som main håller", () => {
+  it("vägrar utan ja, kör efter ett ja och stoppar när det tas tillbaka", async () => {
+    const { DirectApprovals } = await import("./access/direct-approvals.js");
+    const claude = new FakeAdapter("claude"), codex = new FakeAdapter("codex");
+    const service = new ChatService({ claude, codex }, () => "/tmp", Date.now, () => null, () => null, () => "/tmp");
+    const approvals = new DirectApprovals();
+    service.useDirectApprovals(approvals);
+    await service.providers(true);
+    const ask = { ...valid, provider: "auto", model: "auto", direct: true, directCommands: true };
+    expect(() => service.start(ask, () => {})).toThrow(/Running commands needs your approval/);
+    expect(claude.requests.length + codex.requests.length).toBe(0);
+    // A yes given for another message cannot be used by this one.
+    approvals.allow(valid.projectId, { commands: true, browser: false }, "once", "req-another-0009");
+    expect(() => service.start(ask, () => {})).toThrow(/needs your approval/);
+    approvals.allow(valid.projectId, { commands: true, browser: false }, "once", valid.requestId);
+    service.start(ask, () => {});
+    await tick();
+    expect(claude.requests[0]).toMatchObject({ workFolder: "/tmp", workCommands: true });
+    approvals.revoke(valid.projectId);
+    expect(claude.stopped).toBe(1);
+    expect(service.stop(valid.requestId)).toBe(true);
+    await tick();
+  });
+});
 
 describe("Auto byter AI när kvoten är slut", () => {
   it("fortsätter direktarbetet på Codex i samma mapp efter Claudes kvotfel", async () => {

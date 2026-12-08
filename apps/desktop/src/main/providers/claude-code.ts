@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { CLAUDE_GITHUB_DENIED, withoutGithubSignIn } from "../github/agent-guard";
 import { MATH_FORMAT } from "./math-format";
 import { claudeUsage } from "./usage";
 import os from "node:os";
@@ -95,7 +96,7 @@ export function claudeArgs(settingsFile: string, model: string | null, work = fa
       ...(commands || browser ? ["--allowedTools", ...(commands ? ["Bash"] : []), ...(browser ? [CHROME_TOOLS] : [])] : []),
       // With Chrome on, other MCP tools are simply not allowed (a call that is not allowed is refused, as
       // --permission-prompts none says); without it, every MCP tool is denied outright.
-      "--disallowedTools", "Agent", ...(commands ? WORK_DENIED_COMMANDS : ["Bash"]), "WebFetch", "WebSearch", ...(browser ? [] : ["mcp__*"]),
+      "--disallowedTools", "Agent", ...(commands ? [...WORK_DENIED_COMMANDS, ...CLAUDE_GITHUB_DENIED] : ["Bash"]), "WebFetch", "WebSearch", ...(browser ? [] : ["mcp__*"]),
       "--permission-mode", "acceptEdits",
       "--permission-prompts", "none",
       "--max-turns", String(WORK_MAX_TURNS),
@@ -161,9 +162,9 @@ export function workPrompt(history: ChatTurn[], text: string, memory: string[], 
     "You work directly in the user's project folder (your working directory), like a developer in their checkout. The user asks in the app 0rqestra.",
     "Do what they ask: read the code you need, then make the changes with your edit tools. Keep changes focused and in the project's own style.",
     commands
-      ? "You may run commands in this folder like a developer: read the project's own scripts and instructions (README, CLAUDE.md, AGENTS.md), run its tests, type checks and builds, and fix what fails. When the change is done and the checks pass, commit it with a clear message in the project's language and push it to the current branch (git pull --rebase first if the push is refused; never force). Then follow the GitHub checks with `gh run list` / `gh run watch` if gh is installed, and fix what fails. Never publish a release (the user clicks Publish release), install anything globally, delete things outside this folder, or rewrite git history. Do not search the web."
+      ? "You may run commands in this folder like a developer: read the project's own scripts and instructions (README, CLAUDE.md, AGENTS.md), run its tests, type checks and builds, and fix what fails. When the change is done and the checks pass, commit it with a clear message in the project's language. Never push, open pull requests or create repositories: you have no GitHub sign-in here, and Orqestra publishes the work through its own GitHub step. You may read the GitHub checks with `gh run list` / `gh pr checks` if gh is installed. Never publish a release (the user clicks Publish release), install anything globally, delete things outside this folder, or rewrite git history. Do not search the web."
       : "You cannot run commands, tests or git here, and you have no web access. Say what the user should run to check the change.",
-    ...(commands && !canPush ? ["Your sandbox has no network, so you cannot push or reach GitHub: commit, and tell the user to push."] : []),
+    ...(commands && !canPush ? ["Your sandbox has no network, so you cannot reach GitHub."] : []),
     ...(browser ? [
       "You can use the user's own Chrome (the Claude in Chrome tools), where they are signed in, for example to their school's Canvas. Open the pages you need, read them, click through course pages and download the files the task needs. Chrome saves downloads in the user's Downloads folder: " + (commands ? "move the ones you need into this project folder (for example into canvas/ or sources/) with commands." : "tell the user which files to move into the project folder, since you cannot run commands."),
       "You see only the tabs in your own Chrome tab group, never the user's other tabs: open the pages you need yourself in a new tab. If the user names a site without an address, go to it directly (Canvas at Chalmers is https://chalmers.instructure.com; for other schools try <school>.instructure.com or ask). If they mean a tab they already have open, ask them to drag it into your tab group or to give you its address.",
@@ -322,7 +323,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     }
 
     const child = spawnTool({
-      bin, prefixArgs: this.options.prefixArgs, args: claudeArgs(this.settingsFile(), request.model, Boolean(request.workFolder), Boolean(request.workFolder && request.workCommands), Boolean(request.workFolder && request.workBrowser)), cwd: request.workFolder ?? request.cwd, env: this.env(),
+      bin, prefixArgs: this.options.prefixArgs, args: claudeArgs(this.settingsFile(), request.model, Boolean(request.workFolder), Boolean(request.workFolder && request.workCommands), Boolean(request.workFolder && request.workBrowser)), cwd: request.workFolder ?? request.cwd, env: request.workFolder && request.workCommands ? withoutGithubSignIn(this.env()) : this.env(),
     });
     let finished = false;
     let sawDelta = false;

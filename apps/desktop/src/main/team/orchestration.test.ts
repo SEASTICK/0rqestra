@@ -8,6 +8,7 @@ import { TeamRun, type TeamAgent, type TeamEvent } from "./runner.js";
 import type { RunState } from "./checkpoint.js";
 import { blockerDisposition, blockerKey, DecisionLog, failureAction, mayAttempt, teamSignature } from "./orchestration.js";
 import type { TaskReason } from "./recovery.js";
+import { ProjectDecisions } from "./communication.js";
 // @ts-expect-error The window's code is plain JavaScript.
 import { applyTeamEvent, autoDecisionAllowed, decisionMessage, DECISION_PREFIX, markDecisionsAsked, newTeamRun, pendingDecisions } from "../../ui/live-chat.mjs";
 
@@ -32,6 +33,8 @@ const deliver = (p: string) => `Done.\n<orqestra-file path="${fileOf(p)}">\n${/\
 // A tool whose answer is scripted per request; it records who was asked for what, and when.
 class Tool implements ProviderAdapter {
   calls: { prompt: string; who: string; review: boolean; at: number }[] = [];
+  // What Orqestra AI would charge per request (micro-dollars); 0: a subscription, which reports no cost.
+  charge = 0;
   constructor(readonly id: ProviderId, public script: (prompt: string, n: number) => Answer = (p) => (isReview(p) ? APPROVE : deliver(p)), public delay = 5) {}
   async status(): Promise<ProviderStatus> { return { provider: this.id, name: this.id, installed: true, version: "1", signedIn: true, plan: "pro", subscription: true, models: [], limits: [], problem: null } as ProviderStatus; }
   chat(request: ChatRequest) {
@@ -39,7 +42,7 @@ class Tool implements ProviderAdapter {
     const queue = new EventQueue<ChatEvent>();
     const answer = this.script(request.text, this.calls.length);
     setTimeout(() => {
-      if (typeof answer === "string") queue.push({ type: "completed", text: answer, usage: { inputTokens: 100, outputTokens: 20 } as never, limits: [] });
+      if (typeof answer === "string") queue.push({ type: "completed", text: answer, usage: { inputTokens: 100, outputTokens: 20, ...(this.charge ? { chargedMicros: this.charge } : {}) } as never, limits: [] });
       else if ("limit" in answer) queue.push({ type: "failed", reason: "usage_limit", message: "You've hit your usage limit.", text: "" });
       else queue.push({ type: "failed", reason: answer.fail, message: "It failed.", text: "" });
       queue.end();
@@ -248,6 +251,47 @@ describe("retries, budgets and permissions, decided in code", () => {
     expect(h.sync().managerCalls).toBe(0);
   });
 
+  it("counts the requests an earlier run of the same chain used: a re-plan never gets a fresh budget", async () => {
+    const claude = new Tool("claude", (p) => (isReview(p) ? reject("Still wrong") : deliver(p)));
+    const codex = new Tool("codex");
+    const h = harness(planOf([task("t1", "Developer", "a.js")]), [dev, rev], { claude, codex }, { limits: { maxCalls: 5, maxAttempts: 5 }, spentCalls: 3 });
+    await h.run.start();
+    expect(h.last("t1")).toMatchObject({ status: "failed", reason: { kind: "limit" } });
+    expect(claude.calls.length + codex.calls.length).toBe(2);
+  });
+
+  it("pauses parallel tasks: running requests finish, no new request starts until Resume", async () => {
+    const claude = new Tool("claude");
+    const codex = new Tool("codex", undefined, 30);
+    const h = harness(planOf([task("t1", "Developer", "a.js"), task("t2", "Developer", "b.js")]), [dev, agent("dev2", "Developer", 2, "codex"), rev], { claude, codex });
+    const done = h.run.start();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(codex.calls.length).toBe(2);
+    expect(h.run.pause()).toBe(true);
+    await new Promise((r) => setTimeout(r, 80));
+    // Both work requests finished while paused; their reviews wait.
+    expect(claude.calls.length).toBe(0);
+    expect(h.events.filter((e) => e.type === "paused")).toEqual([{ type: "paused", paused: true }]);
+    expect(h.run.resume()).toBe(true);
+    await done;
+    expect(h.last("t1")).toMatchObject({ status: "done" });
+    expect(h.last("t2")).toMatchObject({ status: "done" });
+  });
+
+  it("stops a paused run: the waiting tasks end without another request", async () => {
+    const claude = new Tool("claude");
+    const codex = new Tool("codex", undefined, 20);
+    const h = harness(planOf([task("t1", "Developer", "a.js"), task("t2", "Developer", "b.js")]), [dev, agent("dev2", "Developer", 2, "codex"), rev], { claude, codex });
+    const done = h.run.start();
+    await new Promise((r) => setTimeout(r, 5));
+    h.run.pause();
+    await new Promise((r) => setTimeout(r, 50));
+    h.run.stop();
+    await done;
+    expect(claude.calls.length).toBe(0);
+    expect(h.events.at(-1)).toMatchObject({ type: "run-finished", status: "stopped" });
+  });
+
   it("checks the agent's permission before every new attempt: a revoked agent never starts it again", async () => {
     let now: TeamAgent[] = [dev, rev];
     const claude = new Tool("claude", (p) => {
@@ -411,5 +455,154 @@ describe("decision points: enough context, asked once per unresolved blocker", (
     expect(pendingDecisions(finished(true), ["k1"])).toHaveLength(0);
     // A stopped run asks nothing.
     expect(pendingDecisions(applyTeamEvent(run, { type: "run-finished", status: "stopped", summary: "", files: [], calls: 0, usage: null }))).toHaveLength(0);
+  });
+});
+
+describe("an answer cut off before its last file", () => {
+  it("keeps the files that arrived whole and asks only for the missing one", async () => {
+    // Seen in the Commercial padel test: three web files in one answer hit the model's output limit, so style.css never
+    // arrived; every retry wrote all three again and was cut off at the same place.
+    const plan = parsePlan({ goal: "G", tasks: [{ id: "t1", title: "Web page", role: "Developer", goal: "Build the page.", dependsOn: [], deliverables: ["web/index.html", "web/app.js", "web/style.css"] }] }, ROLES);
+    const file = (p: string, c: string) => `<orqestra-file path="${p}">\n${c}\n</orqestra-file>`;
+    const codex = new Tool("codex", (p, n) => (n === 1
+      ? `Done.\n${file("web/index.html", "<h1>Padel</h1>")}\n${file("web/app.js", "// app")}\n<orqestra-file path="web/style.css">\nbody{`
+      : `Here is the stylesheet.\n${file("web/style.css", "body{}")}`));
+    const claude = new Tool("claude");
+    const h = harness(plan, [MANAGER, dev, rev], { claude, codex });
+    await h.run.start();
+    expect(h.last("t1").status).toBe("done");
+    expect(codex.work()).toHaveLength(2);
+    expect(codex.work()[1]!.prompt).toMatch(/Received and kept: web\/index\.html, web\/app\.js/);
+    for (const [p, c] of [["web/index.html", "<h1>Padel</h1>"], ["web/app.js", "// app"], ["web/style.css", "body{}"]] as const) {
+      expect(fs.readFileSync(path.join(dir, "ws", p), "utf8")).toBe(c);
+    }
+  });
+});
+
+// Philip, 7 December 2026: "writing pytest tests is not the same as running them". The app runs the project's tests
+// in a locked container (test-check.ts) once the work passes its checks; here the container is a fake that answers
+// from the files it was given.
+describe("the project's tests, run by the app", () => {
+  const file = (p: string, c: string) => `<orqestra-file path="${p}">\n${c}\n</orqestra-file>`;
+  const plan = () => parsePlan({ goal: "G", tasks: [{ id: "t1", title: "Booking API", role: "Developer", goal: "Build the API with tests.", dependsOn: [], deliverables: ["api/main.py", "api/test_main.py", "api/requirements.txt"] }] }, ROLES);
+  const all = (main: string) => `Done.\n${file("api/main.py", main)}\n${file("api/test_main.py", "def test_book(): ...")}\n${file("api/requirements.txt", "fastapi")}`;
+  // A fake Docker: the install step works; the test step fails while api/main.py (mounted as /work/app/main.py) says "bug".
+  const docker = () => {
+    const runs: string[][] = [];
+    return {
+      runs,
+      available: () => true,
+      async run(args: string[]) {
+        runs.push(args);
+        if (args.includes("--network") && args[args.indexOf("--network") + 1] === "none") {
+          const mount = args[args.indexOf("-v") + 1]!.split(":/work")[0]!;
+          const main = fs.readFileSync(path.join(mount, "app", "main.py"), "utf8");
+          return main.includes("bug") ? { code: 1, out: "FAILED test_main.py::test_book - main.py:2: AssertionError\n1 failed, 2 passed in 0.1s" } : { code: 0, out: "3 passed in 0.1s" };
+        }
+        return { code: 0, out: "" };
+      },
+    };
+  };
+
+  it("sends a failing test back to the task that wrote the file, and finishes when the tests pass", async () => {
+    const codex = new Tool("codex", (p, n) => (isReview(p) ? APPROVE : n === 1 ? all("x = 'bug'") : `Fixed.\n${file("api/main.py", "x = 'ok'")}\n<orqestra-edit path="api/test_main.py">\n</orqestra-edit>\n<orqestra-edit path="api/requirements.txt">\n</orqestra-edit>`));
+    const fake = docker();
+    const h = harness(plan(), [MANAGER, dev, rev], { claude: new Tool("claude"), codex }, { tests: { docker: fake } });
+    await h.run.start();
+    expect(codex.work()).toHaveLength(2);
+    expect(codex.work()[1]!.prompt).toMatch(/The project's tests fail when the app runs them/);
+    expect(codex.work()[1]!.prompt).toMatch(/AssertionError/);
+    expect(h.last("t1").status).toBe("done");
+    expect(h.finished().status).toBe("done");
+    expect(h.finished().summary).toMatch(/The project's tests pass/);
+    // The test step has no network; the install step is the only one with a network.
+    const test = fake.runs.find((a) => a.includes("none"))!;
+    expect(test).toEqual(expect.arrayContaining(["--cap-drop", "ALL", "--user", "1000:1000"]));
+    expect(fs.readFileSync(path.join(dir, "ws", "api", "main.py"), "utf8")).toBe("x = 'ok'");
+    const win = h.sync();
+    expect((win.run as { tests: { state: string } }).tests.state).toBe("passed");
+  });
+
+  it("never reports a run whose tests still fail as done", async () => {
+    const codex = new Tool("codex", (p) => (isReview(p) ? APPROVE : all("x = 'bug'")));
+    const h = harness(plan(), [MANAGER, dev, rev], { claude: new Tool("claude"), codex }, { tests: { docker: docker() } });
+    await h.run.start();
+    expect(codex.work()).toHaveLength(2);
+    expect(h.last("t1").status).toBe("failed");
+    expect(h.last("t1").reason?.kind).toBe("review_rejected");
+    expect(h.finished().status).toBe("failed");
+    expect(h.finished().summary).toMatch(/The project's tests fail/);
+  });
+
+  it("says the tests were not run when Docker is missing", async () => {
+    const codex = new Tool("codex", (p) => (isReview(p) ? APPROVE : all("x = 'bug'")));
+    const h = harness(plan(), [MANAGER, dev, rev], { claude: new Tool("claude"), codex }, { tests: { docker: null } });
+    await h.run.start();
+    expect(codex.work()).toHaveLength(1);
+    expect(h.finished().summary).toMatch(/The project's tests were not run \(The tests were not run: they run in a locked Docker container/);
+  });
+});
+
+// Seen in the Commercial padel test: the web page's agent asked the person for the API's status codes while the API,
+// written by another agent in an earlier round, was in the project folder.
+describe("a question that another agent's file answers", () => {
+  it("first gets the project's files and reads the one that answers it, instead of asking the person", async () => {
+    const plan = parsePlan({ goal: "G", tasks: [{ id: "t1", title: "Web page", role: "Developer", goal: "Build the booking page on the API.", dependsOn: [], deliverables: ["padel/static/app.js"] }] }, ROLES);
+    const asked = '<orqestra-need>[{"kind": "question", "ref": "Which HTTP status does the API return for a double booking?", "why": "error handling"}]</orqestra-need>';
+    const read = '<orqestra-need>[{"kind": "file", "ref": "padel/app/main.py", "why": "the API"}]</orqestra-need>';
+    const codex = new Tool("codex", (p) => (isReview(p) ? APPROVE : p.includes("status_code=409") ? `Done.\n<orqestra-file path="padel/static/app.js">\n// 409 means taken\n</orqestra-file>` : p.includes("The project folder already has these files") ? read : asked));
+    fs.mkdirSync(path.join(dir, "ws", "padel", "app"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "ws", "padel", "app", "main.py"), "raise HTTPException(status_code=409)\n");
+    fs.mkdirSync(path.join(dir, "ws", "padel", ".deps", "x"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "ws", "padel", ".deps", "x", "y.py"), "");
+    const h = harness(plan, [MANAGER, dev, rev], { claude: new Tool("claude"), codex }, { decisions: new ProjectDecisions(null), projectId: "p1" });
+    await h.run.start();
+    expect(h.last("t1").status).toBe("done");
+    const second = codex.work()[1]!.prompt;
+    expect(second).toMatch(/The project folder already has these files, made by other agents or the person: padel\/app\/main\.py\./);
+    expect(second).not.toMatch(/\.deps/);
+    expect(h.events.some((e) => e.type === "question")).toBe(false);
+  });
+});
+
+describe("a delivery in parts", () => {
+  it("continues while each answer adds whole files, beyond the attempt limit, and does not count the parts as failures", async () => {
+    const files = ["padel/static/index.html", "padel/static/app.js", "padel/static/style.css", "padel/static/admin.js"];
+    const plan = parsePlan({ goal: "G", tasks: [{ id: "t1", title: "Web", role: "Developer", goal: "Build it.", dependsOn: [], deliverables: files }] }, ROLES);
+    const codex = new Tool("codex", (p, n) => (isReview(p) ? APPROVE : `Part ${n}.\n<orqestra-file path="${files[n - 1]}">\n// ${files[n - 1]}\n</orqestra-file>`));
+    const h = harness(plan, [MANAGER, dev, rev], { claude: new Tool("claude"), codex });
+    await h.run.start();
+    expect(codex.work()).toHaveLength(4);
+    expect(codex.work()[0]!.prompt).toMatch(/Long files: never cut a file short/);
+    expect(h.last("t1").status).toBe("done");
+    expect(h.last("t1").attempt).toBe(1);
+  });
+});
+
+// Philip, 7 December 2026: the whole chain uses one cost budget, including re-plans and reviews.
+describe("the chain's cost budget", () => {
+  it("stops before a request once earlier rounds, the work and its reviews have spent the budget", async () => {
+    const plan = parsePlan({ goal: "G", tasks: [
+      { id: "t1", title: "API", role: "Developer", goal: "Build it.", dependsOn: [], deliverables: ["a.js"] },
+      { id: "t2", title: "Page", role: "Developer", goal: "Build it.", dependsOn: ["t1"], deliverables: ["b.js"] },
+    ] }, ROLES);
+    const claude = new Tool("claude"), codex = new Tool("codex");
+    claude.charge = 200_000; codex.charge = 200_000;
+    // 0.70 spent by earlier rounds and re-plans; the work (0.20) and its review (0.20) reach the 1.00 budget.
+    const h = harness(plan, [MANAGER, dev, rev], { claude, codex }, { budget: { maxMicros: 1_000_000, spentMicros: 700_000 } });
+    await h.run.start();
+    expect(h.last("t1").status).toBe("done");
+    expect(codex.work()).toHaveLength(1);
+    expect(h.last("t2").status).toBe("failed");
+    expect(h.last("t2").reason?.kind).toBe("limit");
+    expect(h.last("t2").note).toMatch(/cost budget of \$1\.00 for this piece of work is used up \(\$1\.10 spent/);
+    expect(h.finished().status).toBe("failed");
+  });
+
+  it("does not limit subscriptions, which report no cost", async () => {
+    const plan = parsePlan({ goal: "G", tasks: [{ id: "t1", title: "API", role: "Developer", goal: "Build it.", dependsOn: [], deliverables: ["a.js"] }] }, ROLES);
+    const h = harness(plan, [MANAGER, dev, rev], { claude: new Tool("claude"), codex: new Tool("codex") }, { budget: { maxMicros: 1, spentMicros: 0 } });
+    await h.run.start();
+    expect(h.last("t1").status).toBe("done");
   });
 });

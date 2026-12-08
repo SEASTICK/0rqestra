@@ -3,6 +3,8 @@ import React, { useEffect, useState } from 'react';
 import { ActivityLog, Working } from './Activity.jsx';
 import { runFacts } from './reply-facts.mjs';
 import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
+// The notice under a run that did not fully finish: what is done, unverified or open, written by code (never the model's claim).
+import { githubLine, runEndMessage } from './calm-run.mjs';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 import { Markdown } from './Markdown.jsx';
@@ -238,18 +240,20 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
 
 // `changes` is { pending, current } for this run (main/access): files it delivered that wait to be
 // applied, and how many of them this run's review could still apply.
-export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, changes, recovery, toolOf = () => null }) {
+export function TeamRunCard({ run, nameOf, onStop, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, changes, recovery, toolOf = () => null }) {
   const running = run.status === 'running';
   const attention = runNeedsAttention(run);
   return (
     <div className={`team-card team-${run.status} chat-work-inline`} role="group" aria-label="Team work">
       {running && run.coordination && <p className="plan-coord plan-coord-warn" role="status">{run.coordination.message}</p>}
       {run.direct && <DirectReply run={run} nameOf={nameOf} />}
-      {attention && <p className="chat-work-notice" role="status">{run.status === 'failed' ? 'Work did not finish.' : run.status === 'stopped' ? 'Work stopped.' : 'Some work needs attention.'}</p>}
+      {attention && <p className="chat-work-notice" role="status">{runEndMessage(run)?.text || (run.status === 'failed' ? 'Work did not finish.' : run.status === 'stopped' ? 'Work stopped.' : 'Some work needs attention.')}</p>}
+      <GithubLine run={run} onApprove={onGithubApprove} onOpenLink={onOpenLink}/>
       <div className="chat-work-toolbar">
-      {running && <Working label="Working" since={run.startedAt} className="team-working" />}
+      {running && <Working label={run.paused ? 'Paused' : 'Working'} since={run.startedAt} className="team-working" />}
       <div className="team-foot">
         <span className="team-actions">
+          {running && onPause && <button type="button" className="shell-button" onClick={() => onPause(!run.paused)}>{run.paused ? 'Resume' : 'Pause'}</button>}
           {running && <button type="button" className="shell-button" onClick={onStop}>Stop</button>}
           {run.status === 'failed' && onReplan && <button type="button" className="shell-button" onClick={onReplan}>Ask the Manager to fix it</button>}
           {onUndo && !running && !run.undone ? <button type="button" className="shell-button" title="Put the files back as they were before this run" onClick={onUndo}>Undo</button> : null}
@@ -300,6 +304,15 @@ export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPre
       {run.undone && <p className="chat-work-notice" role="status">Changes undone.</p>}
     </div>
   );
+}
+
+// Where the run's work went on GitHub (main/github/broker.ts), and the one question level 1 asks.
+function GithubLine({ run, onApprove, onOpenLink }) {
+  const github = githubLine(run);
+  if (!github) return null;
+  return <p className="run-github">{github.text}
+    {github.ask && onApprove && <button type="button" className="run-github-yes" onClick={onApprove}>Push and open pull request</button>}
+    {github.url && onOpenLink && <button type="button" className="run-line-link" onClick={() => onOpenLink(github.url)}>Open pull request</button>}</p>;
 }
 
 // A request the user gave one agent directly: who answered, and what it said (files as one line each).

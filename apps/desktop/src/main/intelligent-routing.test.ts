@@ -250,3 +250,13 @@ describe("quality-first commercial routing", () => {
     expect(choice?.requiredQuality).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+describe("trial models", () => {
+  it("never chooses the Cohere trial on its own, even when it is free and alone", () => {
+    const router = new IntelligentRouter();
+    const cohere: RoutingCandidate = { provider: "orqestra", model: "command-a-plus-05-2026", tier: "standard", inputPrice: 0, outputPrice: 0 };
+    const gemini: RoutingCandidate = { provider: "orqestra", model: "gemini-3.5-flash-lite", tier: "light", inputPrice: 0.1, outputPrice: 0.4 };
+    expect(router.choose({ surface: "chat", text: "Skriv ett kort mejl" }, [cohere, gemini])?.model).toBe("gemini-3.5-flash-lite");
+    expect(router.choose({ surface: "chat", text: "Skriv ett kort mejl" }, [cohere])).toBeNull();
+  });
+});

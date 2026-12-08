@@ -71,3 +71,21 @@ describe("presentationLabel", () => {
     expect(withoutVisualPlan("<orqestra-plan-needed/>")).toBe("");
   });
 });
+
+describe("inline visual intent", () => {
+  it("draws a mathematical surface natively in 3D", () => {
+    const text = "Skapa en interaktiv roterbar 3D-yta för z = sin(x) · cos(y)";
+    expect(inlineVisualRequest(text)).toBe(true);
+    expect(presentationNeed(text)).toEqual(["plot3d"]);
+  });
+  it("draws a graph with sliders as a plot", () => {
+    const text = "Skapa en interaktiv graf för ränta på ränta med reglage";
+    expect(inlineVisualRequest(text)).toBe(true);
+    expect(presentationNeed(text)).toContain("plot");
+  });
+  it("leaves software, files and team or project work alone", () => {
+    for (const text of ["Bygg en app med en 3D-graf", "Skapa en webbsida med en graf", "Create a graph in a file", "Bygg en 3D-yta med teamet", "Uppdatera projektet och skapa en graf"]) {
+      expect(inlineVisualRequest(text), text).toBe(false);
+    }
+  });
+});

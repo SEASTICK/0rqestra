@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { GITHUB_REFUSAL } from "../github/agent-guard";
 import path from "node:path";
 import { hashOf, type WorkAreas } from "./areas";
 import { GuardError, isSecretPath, SKIP_DIRS, type WorkspaceGuard } from "./guard";
@@ -136,6 +137,7 @@ async function commandProblem(ctx: ToolContext, command: string, install: boolea
   if (!ctx.permissions.commands) return ctx.commandsOff ?? "Running commands is off for this project. Ask the person to turn on Run commands, or do without.";
   const kind = classifyCommand(command);
   if (kind === "never") return "This command is never run by agents (it could harm the computer or reveal secrets).";
+  if (kind === "github") return GITHUB_REFUSAL;
   if (install && kind !== "install" && kind !== "plain") return "install_dependencies is for installing packages only.";
   if (kind === "plain" && !install) return null;
   const why = install || kind === "install" ? { kind: "install" as const, title: `${ctx.agentName} wants to install packages` }
@@ -338,11 +340,11 @@ export const TOOLS: Tool[] = [
     },
   },
   {
-    spec: { name: "git", description: "Use git in the project folder: status, diff, log, init, add, commit, create_branch, push. Pushing asks the person first.", parameters: obj({ action: { type: "string", enum: ["status", "diff", "log", "init", "add", "commit", "create_branch", "push"] }, paths: { type: "array", items: { type: "string" }, description: "For add and diff." }, message: S("For commit."), branch: S("For create_branch.") }, ["action"]) },
+    spec: { name: "git", description: "Use git in the project folder: status, diff, log, init, add, commit, create_branch. You never push: when the run is done, Orqestra publishes the work through its GitHub step.", parameters: obj({ action: { type: "string", enum: ["status", "diff", "log", "init", "add", "commit", "create_branch"] }, paths: { type: "array", items: { type: "string" }, description: "For add and diff." }, message: S("For commit."), branch: S("For create_branch.") }, ["action"]) },
     async run(args, ctx) {
       const action = str(args.action, 20);
       const paths = (Array.isArray(args.paths) ? args.paths : []).slice(0, 100).map((p) => ctx.guard.forRead(p).rel).filter(Boolean);
-      const writes = ["init", "add", "commit", "create_branch", "push"].includes(action);
+      const writes = ["init", "add", "commit", "create_branch"].includes(action);
       if (writes && !ctx.permissions.write) return { content: "You may only read here." };
       let argv: string[];
       if (action === "status") argv = ["status", "--short", "--branch"];
@@ -363,17 +365,15 @@ export const TOOLS: Tool[] = [
         if (!BRANCH.test(branch) || branch.startsWith("-") || branch.includes("..")) return { content: "That is not a valid branch name." };
         if (ctx.areas.areasOf(ctx.agentId)[0] !== "") return { content: "Only the lead agent may switch branches (it changes every file for everyone)." };
         argv = ["switch", "-c", branch];
-      } else if (action === "push") {
-        if (!(await ctx.approve({ kind: "push", agent: ctx.agentName, title: `${ctx.agentName} wants to push to the remote repository`, detail: "git push -u origin HEAD" }))) return { content: "The person did not approve pushing." };
-        argv = ["push", "-u", "origin", "HEAD"];
-      } else return { content: "Unknown git action." };
+      } else if (action === "push") return { content: GITHUB_REFUSAL };
+      else return { content: "Unknown git action." };
       ctx.step(`› Ran ${code(`git ${argv.join(" ")}`)}`);
       const r = await ctx.run("git", { args: argv, cwd: ctx.guard.root, timeoutMs: 120_000, signal: ctx.signal });
       return { content: runResult(`git ${argv.join(" ")}`, r).slice(0, 30_000) };
     },
   },
   {
-    spec: { name: "github", description: "Use GitHub through the gh tool the person signed in with: view a pull request, its checks or an issue, or create a pull request (asks the person first).", parameters: obj({ action: { type: "string", enum: ["pr_view", "pr_checks", "issue_view", "pr_create"] }, number: { type: "integer" }, title: S("For pr_create."), body: S("For pr_create.") }, ["action"]) },
+    spec: { name: "github", description: "Read GitHub through the gh tool the person signed in with: a pull request, its checks or an issue. Pull requests are opened by Orqestra's GitHub step after the run, never by agents.", parameters: obj({ action: { type: "string", enum: ["pr_view", "pr_checks", "issue_view"] }, number: { type: "integer" } }, ["action"]) },
     needs: "commands",
     async run(args, ctx) {
       const action = str(args.action, 20);
@@ -382,12 +382,8 @@ export const TOOLS: Tool[] = [
       if (action === "pr_view" || action === "pr_checks" || action === "issue_view") {
         if (!n) return { content: "Give the number." };
         argv = action === "pr_view" ? ["pr", "view", n] : action === "pr_checks" ? ["pr", "checks", n] : ["issue", "view", n];
-      } else if (action === "pr_create") {
-        const title = str(args.title, 200).trim();
-        if (!title) return { content: "Give a title." };
-        if (!(await ctx.approve({ kind: "github", agent: ctx.agentName, title: `${ctx.agentName} wants to open a pull request on GitHub`, detail: title }))) return { content: "The person did not approve it." };
-        argv = ["pr", "create", "--title", title, "--body", str(args.body, 20_000) || title];
-      } else return { content: "Unknown GitHub action." };
+      } else if (action === "pr_create") return { content: GITHUB_REFUSAL };
+      else return { content: "Unknown GitHub action." };
       ctx.step(`› Ran ${code(`gh ${argv.slice(0, 3).join(" ")}`)}`);
       const r = await ctx.run("gh", { args: argv, cwd: ctx.guard.root, timeoutMs: 120_000, signal: ctx.signal });
       return { content: runResult(`gh ${argv.slice(0, 3).join(" ")}`, r).slice(0, 30_000) };

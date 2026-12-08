@@ -162,6 +162,22 @@ export function registerAccessIpc(
     const cloned = await github.clone(fullName, parent);
     return { ...(await setupAt(id, cloned.path)), repo: fullName, reused: cloned.reused };
   });
+  // A new private repository for the project, on the person's click in the chat's card: created on the signed-in
+  // account, cloned into the folder for repositories, set up like any folder and linked as the project's repository,
+  // so the team's finished runs are published there through the broker (github/broker.ts).
+  ipcMain.handle("github:create-repo", async (event, projectId: unknown, name: unknown, description: unknown) => {
+    guard(event);
+    const id = project(projectId);
+    const created = await github.createRepo(name, description);
+    const parent = githubFolder();
+    fs.mkdirSync(parent, { recursive: true });
+    const cloned = await github.clone(created.fullName, parent);
+    const setup = await setupAt(id, cloned.path);
+    const [owner, repoName] = created.fullName.split("/") as [string, string];
+    workspaces()?.recordCheckout(id, { path: setup.folder, owner, name: repoName });
+    send("access:event", { projectId: id, kind: "github" });
+    return { ...setup, repo: created.fullName, url: created.url };
+  });
   // Grants this computer's linked checkout of a shared project (a path main already has).
   ipcMain.handle("access:add-checkout", (event, projectId: unknown) => {
     guard(event);

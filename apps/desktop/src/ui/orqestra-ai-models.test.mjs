@@ -51,3 +51,21 @@ describe("Orqestra AI's models in the window", () => {
     expect(layout.pos['fam:open']).toBeTruthy();
   });
 });
+
+describe('What the server offers', () => {
+  const core = fs.readFileSync(path.resolve(import.meta.dirname, '../../../../supabase/functions/ai-gateway/core.ts'), 'utf8');
+  const cloudflare = [...core.match(/const CLOUDFLARE_MODELS[^{]*\{([^}]*)\}/)[1].matchAll(/"([a-z0-9.-]+)":/g)].map((m) => m[1]);
+  it('never offers Nemotron again: it stays only to name old replies', () => {
+    expect(cloudflare).toEqual(expect.arrayContaining(['cloudflare-llama-3.3-70b', 'cloudflare-mistral-small-3.1']));
+    expect(cloudflare.some((id) => id.includes('nemotron'))).toBe(false);
+    expect(core).not.toMatch(/nemotron/i);
+    for (const id of cloudflare) expect(GATEWAY, id).toContain(id);
+  });
+  it('offers Cohere only to its named test users, and never in a project', () => {
+    expect(core).toMatch(/r\.provider !== "cohere" \|\| cohereAllowed\(config, user\)/);
+    expect(core).toMatch(/rate\.provider === "cohere" && \(!cohereAllowed\(config, user\) \|\| req\.projectId !== null\)/);
+  });
+  it('has a logo for every family', () => {
+    for (const f of FAMILIES) expect(logoFor(f.vendor) || logoFor(f.id), f.id).toBeTruthy();
+  });
+});
