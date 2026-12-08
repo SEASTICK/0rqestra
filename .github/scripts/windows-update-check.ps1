@@ -140,7 +140,9 @@ function Update-InApp([string]$flavor, [int]$port, [string]$expected) {
   Check ($after.stored.version -eq $now.Version) "$($name): the window reports the new version ($($after.stored.version))"
   Check ($after.stored.marker -eq $seen.stored.marker -and $seen.stored.marker) "$($name): data in the app's storage is kept"
   Check ($after.stored.theme -eq "dark") "$($name): settings are kept (theme dark)"
-  Check ((($after.stored.projects -join "|") -eq ($seen.stored.projects -join "|"))) "$($name): projects are kept ($($seen.stored.projects.Count))"
+  # Projects are compared by id: a release may rename a built-in project (0.2.7 renamed "Ask anything" to "Chats").
+  $ids = { param($list) (@($list) | ForEach-Object { ($_ -split ":", 2)[0] }) -join "|" }
+  Check ((& $ids $after.stored.projects) -eq (& $ids $seen.stored.projects)) "$($name): projects are kept ($($seen.stored.projects.Count))"
   Check ($after.stored.flavor -eq $flavor) "$($name): it is still the same app ($($after.stored.flavor))"
   $p = Packed $i.Folder
   Say "Update config after: channel $($p.Channel), feed $($p.Feed)"
