@@ -57,7 +57,7 @@ const REFUSALS: Record<string, { reason: FailureReason; message: string }> = {
   too_many_open: { reason: "usage_limit", message: "Too many requests at the same time for your plan. Wait for one to finish." },
   unconfirmed: { reason: "not_signed_in", message: "Confirm your email address to use Orqestra AI." },
   not_signed_in: { reason: "not_signed_in", message: "Sign in to Orqestra again to use Orqestra AI." },
-  service_cap: { reason: "usage_limit", message: "Orqestra AI has reached its limit for this month. It is not your plan; try again later." },
+  service_cap: { reason: "usage_limit", message: "Orqestra AI is temporarily unavailable because a service spending safeguard is active. Contact support." },
   free_cap: { reason: "usage_limit", message: "Free Orqestra AI is used up for this month. A paid plan still works." },
   not_enabled: { reason: "provider_error", message: PROBLEMS.not_enabled },
   model_not_offered: { reason: "provider_error", message: "Orqestra AI does not offer this model. Choose another in the agent's settings." },

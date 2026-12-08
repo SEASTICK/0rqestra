@@ -50,7 +50,7 @@ Errors use the OpenAI shape, `{ error: { message, type: "orqestra_error", code }
 | `no_credits`, `budget`, `project_budget` | 402 | Nothing left this month, the person's own cap, or the project's shared budget. |
 | `rate_limited`, `too_many_open` | 429 | Too many requests a minute, or at the same time, for the plan. |
 | `unconfirmed` | 403 | The email address is not confirmed. |
-| `service_cap`, `free_cap` | 503 | Orqestra's own monthly cap, for everyone or for free accounts. |
+| `service_cap`, `free_cap` | 503 | Optional service spending safeguard, or the shared free-account subsidy cap. |
 | `provider_error`, `provider_unreachable`, `provider_busy` | 502/503 | The AI company. Nothing is charged. |
 
 ## In the customer app
@@ -171,9 +171,7 @@ cost, rounded up to the next micro-dollar, not to a cent.
 
 ## Protection against runaway cost
 
-- **Orqestra's own monthly cap** (`gateway_limits`): one for everyone, one for all free accounts together. When it is
-  reached, new requests are refused with `service_cap` or `free_cap` until the next month. The test values are
-  10 USD and 2 USD. Change them with `select gateway_set_limits(<monthly micros>, <free micros>)` (service role only).
+- **Optional service spending safeguard** (`gateway_limits`): the old 10 USD shared monthly test cap is disabled (`NULL`), so one account's spending cannot exhaust every paying account's access. An operator can still configure an emergency cap. The separate free-account subsidy cap remains in force (initial test value 2 USD). Set the caps with `select gateway_set_limits(<monthly micros or null>, <free micros>)` (service role only). Zero-provider-cost reservations bypass these two spending caps, not the other account and request checks.
 - **Per plan**: requests a minute and requests open at the same time (Free 10/4, Pro 60/20, Team 120/40; test values).
 - **A confirmed email address** is required, so new free accounts cost an attacker a real inbox each.
 - **Locks** are always taken in the same order (the account, the project's budget, the month's spend, then the hold), so requests at
