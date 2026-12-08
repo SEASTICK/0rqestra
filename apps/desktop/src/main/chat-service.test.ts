@@ -559,6 +559,11 @@ describe("Auto byter AI när kvoten är slut", () => {
     expect(r.used).toEqual(["claude-sonnet-5-5","openrouter-free"]);
     expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
   });
+  it("can fall back to Grok when xAI is the available alternative",async()=>{
+    const r=await gatewayReply("busy",["claude-sonnet-5-5","grok-4.7"]);
+    expect(r.used).toEqual(["claude-sonnet-5-5","grok-4.7"]);
+    expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
+  });
   it("does not bypass an account budget with another model",async()=>{
     const r=await gatewayReply("budget");expect(r.used).toEqual(["claude-sonnet-5-5"]);expect(r.events.at(-1)).toMatchObject({type:"failed",reason:"usage_limit"});
   });

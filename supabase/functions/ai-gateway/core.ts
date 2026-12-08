@@ -11,7 +11,7 @@
 // the cost is recorded as it is, also above what was held, and the person is never charged more than was held.
 // Keys, prompts, pictures and answers are never logged or stored; only token counts are.
 
-export type Provider = "anthropic" | "openai" | "google" | "deepseek" | "openrouter";
+export type Provider = "anthropic" | "openai" | "google" | "deepseek" | "openrouter" | "xai";
 
 // What a model costs Orqestra, in USD per million tokens, exactly as on the AI company's price list (GATEWAY_RATES),
 // and what it can do. cache_read and cache_write are the prices of cached input; left out, Anthropic's published
@@ -179,7 +179,7 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
   if (!v || typeof v !== "object") return out;
   for (const [model, r] of Object.entries(v as Record<string, unknown>)) {
     const x = (r ?? {}) as Record<string, unknown>;
-    if (!MODEL.test(model) || (x.provider !== "anthropic" && x.provider !== "openai" && x.provider !== "google" && x.provider !== "deepseek" && x.provider !== "openrouter")) continue;
+    if (!MODEL.test(model) || (x.provider !== "anthropic" && x.provider !== "openai" && x.provider !== "google" && x.provider !== "deepseek" && x.provider !== "openrouter" && x.provider !== "xai")) continue;
     // The initial OpenRouter integration offers only the fixed free router. Paid or arbitrary upstream models
     // require separately reviewed rates and a cost-accounting contract.
     if (x.provider === "openrouter" && model !== "openrouter-free") continue;
@@ -205,14 +205,14 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
       // Google's thought signatures must round-trip across tool calls before direct tools can be enabled.
       tools: x.provider !== "google" && x.provider !== "openrouter" && flag(x.tools, true),
       vision: x.provider !== "openrouter" && flag(x.vision, true),
-      pdf: x.provider !== "openrouter" && flag(x.pdf, true),
+      pdf: x.provider !== "openrouter" && x.provider !== "xai" && flag(x.pdf, true),
       reasoning: x.provider !== "openrouter" && flag(x.reasoning, false),
       effort: x.provider === "openai" && EFFORTS.has(x.effort) ? (x.effort as Effort) : null,
       long: l && above !== null && longInput !== null && longOutput !== null
         ? { above, input: longInput, output: longOutput, cacheRead: cacheRead(longInput, l.cache_read), cacheWrite: cacheWrite(longInput, l.cache_write) }
         : null,
       api: x.provider === "openai" && x.api === "responses" ? "responses" : "chat",
-      efforts: x.provider === "deepseek" ? ["none", "low", "high", "max"] : x.provider === "google"
+      efforts: x.provider === "xai" ? (Array.isArray(x.efforts) ? EFFORT_LIST.filter(e => ["low", "medium", "high", "xhigh"].includes(e) && (x.efforts as unknown[]).includes(e)) : ["low", "medium", "high"]) : x.provider === "deepseek" ? ["none", "low", "high", "max"] : x.provider === "google"
         ? (Array.isArray(x.efforts) ? EFFORT_LIST.filter(e => ["minimal", "low", "medium", "high"].includes(e) && (x.efforts as unknown[]).includes(e)) : ["low", "high"])
         : x.provider === "openai" && x.api === "responses"
         ? (Array.isArray(x.efforts) ? EFFORT_LIST.filter((e) => (x.efforts as unknown[]).includes(e)) : ["none", "low", "medium", "high", "xhigh"])
@@ -246,6 +246,14 @@ export function deepseekRates(): string {
   });
 }
 
+// Global standard token rates, including long-context pricing; no paid server-side tools or priority tier.
+export function grokRates(): string {
+  return JSON.stringify({
+    "grok-4.7": { provider: "xai", input: 2, output: 6, cache_read: 0.50, cache_write: 2, vision: true, pdf: false, tools: true, reasoning: true, efforts: ["low", "medium", "high", "xhigh"], long: { above: 199999, input: 4, output: 12, cache_read: 1, cache_write: 4 } },
+    "grok-4.3": { provider: "xai", input: 1.25, output: 2.50, cache_read: 0.20, cache_write: 1.25, vision: true, pdf: false, tools: true, reasoning: false, long: { above: 199999, input: 2.50, output: 5, cache_read: 0.40, cache_write: 2.50 } },
+  });
+}
+
 export function configFrom(env: (name: string) => string | undefined, now = Date.now()): GatewayConfig {
   const max = Number(env("GATEWAY_MAX_OUTPUT_TOKENS") ?? 8000);
   const markup = Number(env("GATEWAY_MARKUP") ?? 1);
@@ -271,10 +279,17 @@ export function configFrom(env: (name: string) => string | undefined, now = Date
       tools: false, vision: false, pdf: false, reasoning: false,
     } })));
   }
+  // Accept the existing GROK_API_KEY secret as well as xAI's conventional XAI_API_KEY name.
+  const xai = env("GATEWAY_GROK_ENABLED") === "true" ? env("GROK_API_KEY") || env("XAI_API_KEY") || undefined : undefined;
+  if (xai) {
+    for (const [id, rate] of Object.entries(parseRates(env("GATEWAY_GROK_RATES") ?? grokRates()))) {
+      if (rate.provider === "xai" && !Object.hasOwn(rates, id)) rates[id] = rate;
+    }
+  }
   return {
     enabled: env("GATEWAY_ENABLED") === "true",
     rates,
-    keys: { anthropic: env("ANTHROPIC_API_KEY") || undefined, openai: env("OPENAI_API_KEY") || undefined, google, deepseek, openrouter },
+    keys: { anthropic: env("ANTHROPIC_API_KEY") || undefined, openai: env("OPENAI_API_KEY") || undefined, google, deepseek, openrouter, xai },
     maxOutputTokens: Number.isInteger(max) && max > 0 && max <= 64_000 ? max : 8000,
     markup: Number.isFinite(markup) && markup >= 1 && markup <= 10 ? markup : 1,
   };
@@ -656,9 +671,9 @@ export async function* providerPieces(wire: Wire, body: ReadableStream<Uint8Arra
         const cached = Math.min(num(u.prompt_tokens), num(wire === "deepseek" ? u.prompt_cache_hit_tokens ?? details.cached_tokens : details.cached_tokens));
         // GPT-5.6 and later bill tokens written to the cache at the cache-write price (prompt_tokens counts them too).
         const written = Math.min(num(details.cache_write_tokens), Math.max(0, num(u.prompt_tokens) - cached));
-        if ((wire !== "deepseek" && wire !== "openrouter") || (typeof u.prompt_tokens === "number" && typeof u.completion_tokens === "number")) {
+        if ((wire !== "deepseek" && wire !== "openrouter" && wire !== "xai") || (typeof u.prompt_tokens === "number" && typeof u.completion_tokens === "number")) {
           // DeepSeek completion_tokens includes reasoning tokens. Never forward reasoning_content to the UI.
-          yield { usage: { input: Math.max(0, num(u.prompt_tokens) - cached - written), cacheRead: cached, cacheWrite: written, output: num(u.completion_tokens) } };
+          yield { usage: { input: Math.max(0, num(u.prompt_tokens) - cached - written), cacheRead: cached, cacheWrite: written, output: wire === "xai" ? Math.max(num(u.completion_tokens), num(u.total_tokens) - num(u.prompt_tokens)) : num(u.completion_tokens) } };
         }
       }
       if (json.error) yield { error: "provider_error", code: codeOf(json.error) };
@@ -733,6 +748,18 @@ export function responsesInput(messages: ChatMessage[]): Record<string, unknown>
 // extra.safetyId: a stable, one-way id for the person (never their account id), which OpenAI asks for so that
 // misuse is traced to one user and not to Orqestra as a whole.
 export function providerRequest(rate: Rate, key: string, req: GatewayRequest, extra: { safetyId?: string } = {}): { url: string; headers: Record<string, string>; body: string } {
+  if (rate.provider === "xai") {
+    const choice = typeof req.toolChoice === "string" ? req.toolChoice : { type: "function", function: { name: req.toolChoice.name } };
+    return {
+      url: "https://api.x.ai/v1/chat/completions",
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model: req.model, max_tokens: req.maxTokens, stream: true, stream_options: { include_usage: true }, messages: openaiMessages(req),
+        ...(req.reasoning ? { reasoning_effort: req.reasoning } : {}),
+        ...(req.tools.length ? { tools: req.tools.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })), tool_choice: choice } : {}),
+      }),
+    };
+  }
   if (rate.provider === "openrouter") {
     // Use the upstream free-only router, not openrouter/auto. Never send attachments or tool definitions.
     // The local id avoids changing existing model-id constraints in billing and the desktop.
@@ -932,7 +959,7 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
     return error(502, "provider_unreachable", "The AI company could not be reached. Nothing was charged.");
   }
   if (!res.ok || !res.body) {
-    const upstreamUnavailable = (rate.provider === "deepseek" && res.status === 402)
+    const upstreamUnavailable = ((rate.provider === "deepseek" || rate.provider === "xai") && res.status === 402)
       || (rate.provider === "openrouter" && [402, 404, 429, 503].includes(res.status));
     const rejected = !res.ok && (REJECTED.has(res.status) || upstreamUnavailable);
     await settle(rejected ? "failed" : "unknown", none, 0, { estimated: false, status: res.ok ? null : res.status });
@@ -975,7 +1002,7 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
       }
       if (stop === null) console.warn(JSON.stringify({ gateway: "no_stop", model: req.model }));
       // A completed Google stream without token totals cannot be billed as an ordinary finished answer.
-      if ((wire === "google" || wire === "deepseek" || wire === "openrouter") && (!reported.input || !reported.output)) return "unknown";
+      if ((wire === "google" || wire === "deepseek" || wire === "openrouter" || wire === "xai") && (!reported.input || !reported.output)) return "unknown";
       return stop !== null ? "ok" : "unknown";
     } catch (e) {
       if (!abort.signal.aborted) console.warn(JSON.stringify({ gateway: "read_failed", model: req.model, error: e instanceof Error ? e.name : "unknown" }));
@@ -991,7 +1018,7 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
     const written = bytes(text) + [...calls.values()].reduce((n, c) => n + bytes(c.name) + bytes(c.arguments), 0);
     if (!reported.output || outcome === "cancelled") {
       // Stopped on a Responses model: hidden reasoning tokens, estimated from the time it ran.
-      const thinking = (wire === "responses" || wire === "google" || wire === "deepseek") && !reported.output ? Math.min(req.maxTokens, Math.ceil(((now() - started) / 1000) * REASONING_TOKENS_PER_SECOND)) : 0;
+      const thinking = (wire === "responses" || wire === "google" || wire === "deepseek" || wire === "xai") && !reported.output ? Math.min(req.maxTokens, Math.ceil(((now() - started) / 1000) * REASONING_TOKENS_PER_SECOND)) : 0;
       const guess = Math.max(pieces, Math.ceil(written / 4), thinking);
       if (!reported.output || guess > usage.output) { usage.output = Math.max(usage.output, guess); estimated = true; }
     }

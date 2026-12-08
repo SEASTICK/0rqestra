@@ -62,6 +62,16 @@ export const MODEL_PROFILES: Record<string, ModelProfile> = {
   },
   // Provisional quality estimates until measured by Orqestra.
   // The actual upstream model varies; do not assume frontier quality or tool support.
+  "grok-4.7": {
+    name: "Grok 4.7",
+    quality: { ...all(4.0), analysis: 4.3, code: 4.3, research: 4.1 },
+    speed: "medium", agentic: 4.0,
+  },
+  "grok-4.3": {
+    name: "Grok 4.3",
+    quality: { ...all(3.6), chat: 3.8, analysis: 3.9, code: 3.8 },
+    speed: "medium", agentic: 3.5,
+  },
   "openrouter-free": {
     name: "OpenRouter Free",
     quality: { ...all(2.7), chat: 3.0, writing: 3.0 },

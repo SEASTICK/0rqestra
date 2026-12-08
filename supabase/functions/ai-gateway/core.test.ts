@@ -882,3 +882,39 @@ describe("OpenRouter free-only gateway", () => {
     }
   });
 });
+
+describe("Grok gateway", () => {
+  const model = "grok-4.7";
+  const request = { ...ask, model, reasoning_effort: "high" };
+  const enabled = () => config({}, { GROK_API_KEY: "test-xai", GATEWAY_GROK_ENABLED: "true" });
+  it("accepts the existing GROK_API_KEY and the conventional alias, only with opt-in", () => {
+    expect(config({}, {GROK_API_KEY:"test-xai"}).keys.xai).toBeUndefined();
+    expect(config({}, {XAI_API_KEY:"alias",GATEWAY_GROK_ENABLED:"true"}).keys.xai).toBe("alias");
+    expect(enabled().keys.xai).toBe("test-xai");
+    expect(enabled().rates["gpt-x"]).toEqual(config().rates["gpt-x"]);
+    expect(enabled().rates[model]).toMatchObject({provider:"xai",input:2,output:6,tools:true,vision:true,pdf:false,reasoning:true,long:{above:199999,input:4,output:12}});
+  });
+  it("sends a native Grok request and includes reasoning in cost accounting", async () => {
+    const ai=fakeAI({events:[
+      {choices:[{index:0,delta:{reasoning_content:"hidden"},finish_reason:null}]},
+      {choices:[{index:0,delta:{content:"Hej!"},finish_reason:null}]},
+      {choices:[{index:0,delta:{},finish_reason:"stop"}]},
+      {choices:[],usage:{prompt_tokens:100,prompt_tokens_details:{cached_tokens:20},completion_tokens:10,total_tokens:140}}, "[DONE]"
+    ]});
+    const {db,reserved,settled}=fakeDb();
+    const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(200);
+    expect(bodyOf(r).choices[0].message.content).toBe("Hej!");
+    expect(ai.sent[0]).toMatchObject({url:"https://api.x.ai/v1/chat/completions",headers:{authorization:"Bearer test-xai"},body:{model,max_tokens:1000,reasoning_effort:"high"}});
+    expect(reserved[0]).toMatchObject({provider:"xai",model});
+    expect(settled[0]).toMatchObject({outcome:"ok",usage:{input:80,cacheRead:20,cacheWrite:0,output:40},cost:410,charged:410});
+  });
+  it("separates upstream balance and rate limits from user budgets",async()=>{
+    for(const status of [402,429]){
+      const ai=fakeAI({status});const {db,settled}=fakeDb();
+      const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe("provider_busy");
+      expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
+    }
+  });
+});
