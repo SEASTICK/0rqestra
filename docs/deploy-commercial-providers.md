@@ -5,10 +5,10 @@ The desktop release and Supabase gateway deployment are separate. A green GitHub
 ## Operator checklist
 
 1. Update the checked-out `main` branch and verify the corresponding CI is green.
-2. In the **orqestra-commercial** project, confirm the eight provider credentials by name only (do not print values). The existing OpenAI and Anthropic secrets and rates must remain untouched. Confirm `GEMINI_API_KEY`, `DEEPSEEK_API_KEY`, `GROK_API_KEY` (or `XAI_API_KEY`), `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `CLOUDFLARE_API_TOKEN`, and `CLOUDFLARE_ACCOUNT_ID`.
+2. In the **orqestra-commercial** project, confirm the nine provider credentials by name only (do not print values). The existing OpenAI and Anthropic secrets and rates must remain untouched. Confirm `GEMINI_API_KEY`, `DEEPSEEK_API_KEY`, `GROK_API_KEY` (or `XAI_API_KEY`), `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, and `KIMI_API_KEY` (or `MOONSHOT_API_KEY`).
 3. Review current model availability and rates against the provider consoles. Review data-handling terms before enabling providers for other people. In particular, verify Groq Free and Workers Free (no paid plan); OpenRouter stays free-only.
 4. Use the Supabase CLI from a clean checkout of this repository. Link to the verified **commercial** project. Never link to Dev (`wlwspolislzdkdqukdfd`). Inspect the remote migration history. Filter the local migration set using `supabase/migration-environments.json`: the commercial project must never receive a Dev-only migration. Use a disposable working copy for the filtered migration set. Run `supabase db push --dry-run` and inspect the planned migrations before applying. Do not repair migration history or reset the database as a workaround; investigate any unexpected difference first.
-5. Apply all pending commercial migrations, including the six provider accounting migrations (Google, DeepSeek, OpenRouter, xAI, Groq and Cloudflare) in timestamp order. Verify both provider constraints include all eight provider identifiers.
+5. Apply all pending commercial migrations, including the seven provider accounting migrations (Google, DeepSeek, OpenRouter, xAI, Groq, Cloudflare and Kimi) in timestamp order. Verify both provider constraints include all nine provider identifiers.
 6. Deploy the updated function using `supabase functions deploy ai-gateway --project-ref <verified-commercial-ref>`. Preserve JWT verification and all existing secrets.
 7. Only after the review in step 3, enable each approved integration with its individual server-side flag (literal `true`):
 
@@ -20,6 +20,7 @@ The desktop release and Supabase gateway deployment are separate. A green GitHub
 | Groq Free | GATEWAY_GROQ_FREE_ENABLED |
 | OpenRouter Free | GATEWAY_OPENROUTER_ENABLED |
 | Cloudflare Workers Free | GATEWAY_CLOUDFLARE_FREE_ENABLED |
+| Kimi | GATEWAY_KIMI_ENABLED |
 
 Keep unreviewed integrations disabled. Do not alter the master gateway setting or existing OpenAI/Anthropic rate table unless separately required. Do not add credit or change any provider's billing plan.
 

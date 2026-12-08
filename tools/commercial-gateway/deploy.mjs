@@ -4,7 +4,7 @@
 //
 //   node tools/commercial-gateway/deploy.mjs check            names of secrets, pending migrations, dry run (changes nothing)
 //   node tools/commercial-gateway/deploy.mjs apply            applies the pending commercial migrations, then deploys ai-gateway
-//   node tools/commercial-gateway/deploy.mjs enable gemini deepseek grok groq openrouter cloudflare
+//   node tools/commercial-gateway/deploy.mjs enable gemini deepseek grok groq openrouter cloudflare kimi
 //                                                              sets the chosen GATEWAY_*_ENABLED flags to "true"
 //   node tools/commercial-gateway/deploy.mjs disable deepseek  sets a flag to "false" (switch a broken provider off)
 //
@@ -25,8 +25,9 @@ export const FLAGS = {
   groq: "GATEWAY_GROQ_FREE_ENABLED",
   openrouter: "GATEWAY_OPENROUTER_ENABLED",
   cloudflare: "GATEWAY_CLOUDFLARE_FREE_ENABLED",
+  kimi: "GATEWAY_KIMI_ENABLED",
 };
-export const EXPECTED_SECRETS = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY", "GROK_API_KEY|XAI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "GATEWAY_ENABLED", "GATEWAY_RATES"];
+export const EXPECTED_SECRETS = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY", "GROK_API_KEY|XAI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "KIMI_API_KEY|MOONSHOT_API_KEY", "GATEWAY_ENABLED", "GATEWAY_RATES"];
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 

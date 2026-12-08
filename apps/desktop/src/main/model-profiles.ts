@@ -89,6 +89,12 @@ export const MODEL_PROFILES: Record<string, ModelProfile> = {
     quality: { ...all(3.4), analysis: 3.7, code: 3.5, chat: 3.5 },
     speed: "fast", agentic: 2.5,
   },
+  // Provisional quality estimates; update using independently checked outcomes.
+  "kimi-k3.1-pro": {
+    name: "Kimi K3.1 Pro",
+    quality: { ...all(4.1), analysis: 4.4, code: 4.5, research: 4.3, writing: 4.2 },
+    speed: "medium", agentic: 3.8,
+  },
   "grok-4.7": {
     name: "Grok 4.7",
     quality: { ...all(4.0), analysis: 4.3, code: 4.3, research: 4.1 },

@@ -10,6 +10,7 @@ export function upstreamFamily(model: string | null): string {
   if (/^(grok|xai)(?:[-/:]|$)/.test(name)) return "xai";
   if (/^groq(?:[-/:]|$)/.test(name)) return "groq";
   if (/^cloudflare(?:[-/:]|$)/.test(name)) return "cloudflare";
+  if (/^(kimi|moonshot)(?:[-/:]|$)/.test(name)) return "kimi";
   return name;
 }
 

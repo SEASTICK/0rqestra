@@ -222,6 +222,12 @@
         "commercial"
       ],
       "reason": "Commercial gateway Cloudflare Workers AI accounting only."
+    },
+    "20261208190000_ai_gateway_kimi.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Commercial gateway Moonshot Kimi provider accounting only."
     }
   }
 }

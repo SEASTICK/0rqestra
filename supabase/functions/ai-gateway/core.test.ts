@@ -991,3 +991,39 @@ describe("Cloudflare Workers Free gateway", () => {
     expect(settled[0]).toMatchObject({ outcome: "failed", charged: 0 });
   });
 });
+
+describe("Kimi gateway", () => {
+  const model = "kimi-k3.1-pro";
+  const request = { ...ask, model };
+  const enabled = () => config({}, { KIMI_API_KEY: "test-k", GATEWAY_KIMI_ENABLED: "true" });
+  it("only exposes explicitly enabled Kimi with conservative capabilities", () => {
+    expect(config({}, {KIMI_API_KEY:"test-k"}).keys.kimi).toBeUndefined();
+    expect(config({}, {MOONSHOT_API_KEY:"alias",GATEWAY_KIMI_ENABLED:"true"}).keys.kimi).toBe("alias");
+    expect(enabled().rates["gpt-x"]).toEqual(config().rates["gpt-x"]);
+    expect(enabled().rates[model]).toMatchObject({provider:"kimi",input:2,output:10,tools:false,vision:false,pdf:false,reasoning:false});
+    expect(parseRequest({...request,tools:[{type:"function",function:{name:"read_file",parameters:{type:"object"}}}]},enabled())).toEqual({error:"model_without_tools"});
+  });
+  it("streams only visible content and accounts for cached and reasoning tokens", async () => {
+    const ai=fakeAI({events:[
+      {choices:[{index:0,delta:{reasoning_content:"private"},finish_reason:null}]},
+      {choices:[{index:0,delta:{content:"Hej!"},finish_reason:null}]},
+      {choices:[{index:0,delta:{},finish_reason:"stop"}]},
+      {choices:[],usage:{prompt_tokens:100,prompt_tokens_details:{cached_tokens:20},completion_tokens:10,total_tokens:140}}, "[DONE]"
+    ]});
+    const {db,reserved,settled}=fakeDb();
+    const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(200);
+    expect(bodyOf(r).choices[0].message.content).toBe("Hej!");
+    expect(ai.sent[0]).toMatchObject({url:"https://api.moonshot.ai/v1/chat/completions",headers:{authorization:"Bearer test-k"},body:{model,max_tokens:1000,stream:true}});
+    expect(reserved[0]).toMatchObject({provider:"kimi",model});
+    expect(settled[0]).toMatchObject({outcome:"ok",usage:{input:80,cacheRead:20,cacheWrite:0,output:40},cost:564,charged:564});
+  });
+  it("handles credit and rate refusals without charging the request",async()=>{
+    for(const status of [402,429]){
+      const ai=fakeAI({status});const {db,settled}=fakeDb();
+      const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe("provider_busy");
+      expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
+    }
+  });
+});
