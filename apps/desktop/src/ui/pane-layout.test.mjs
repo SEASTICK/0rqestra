@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHAT_MIN, DEFAULT_RATIO, DIVIDER, LAYOUT_KEY, TREE_MIN, chatWidth, clampRatio, fitsSplit, ratioAt, ratioForKey, readLayout, saveLayout, shownView } from './pane-layout.mjs';
+import { CHAT_MIN, DEFAULT_RATIO, DIVIDER, LAYOUT_KEY, TREE_MIN, chatWidth, clampRatio, fitsSplit, ratioAt, ratioForKey, readLayout, saveLayout, shownView, panelFor } from './pane-layout.mjs';
 
 const memory = (entries = {}) => ({
   data: new Map(Object.entries(entries)),
@@ -82,5 +82,17 @@ describe('shown view', () => {
     expect(shownView('split', { containerWidth: 500 })).toBe('tree');
     expect(shownView('chat', { containerWidth: 300 })).toBe('chat');
     expect(shownView('nonsense')).toBe('chat');
+  });
+});
+
+describe('the Orchestra in Chats', () => {
+  it('shows the tree beside a plain conversation too', () => {
+    expect(shownView('split', { hasTree: true })).toBe('split');
+  });
+  it('shows Row in place of the classic tree in Chats, and keeps it in projects', () => {
+    expect(panelFor('tree', { general: true })).toBe('row');
+    expect(panelFor('circle', { general: true })).toBe('circle');
+    expect(panelFor('tree')).toBe('tree');
+    expect(panelFor('nonsense')).toBe('circle');
   });
 });
