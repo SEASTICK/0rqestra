@@ -92,3 +92,10 @@ export function shownView(view, { hasTree = true, containerWidth = Infinity } = 
   if (v === 'split' && !fitsSplit(containerWidth)) return 'tree';
   return v;
 }
+
+// The view inside the panel. Chats has the Orchestra (Circle and Row) like every project; the classic tree is for
+// building a project's own team, so Chats shows Row in its place.
+export function panelFor(panelView, { general = false } = {}) {
+  const v = ['circle', 'row', 'tree'].includes(panelView) ? panelView : 'circle';
+  return general && v === 'tree' ? 'row' : v;
+}
