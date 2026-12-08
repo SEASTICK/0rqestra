@@ -160,6 +160,9 @@ const NOTATION = /[=∫∑∏√≤≥±∂∞πλσθ]|\\(?:frac|int|sum|partia
 const SMALL_TALK = /^\s*(?:hej|hejsan|hallå|tja|tjena|god (?:morgon|kväll|dag)|hi|hello|hey|tack(?: så mycket)?|thanks?(?: you)?|thx|ok(?:ej|ay)?|ja|nej|yes|no|bra|good|great|perfekt|perfect)[\s!.?,:)]*$/i;
 
 // Strength by name, for models without a profile (a subscription's own model names).
+// Trial integrations run only when the person picks them: Auto, fallbacks and teams never choose them on their own.
+export const EXPLICIT_ONLY: ReadonlySet<string> = new Set(["command-a-plus-05-2026"]);
+
 export function modelTier(model: string): RoutingNeed {
   const profile = profileOf(model);
   if (profile) return tierOfQuality(average(profile.quality));
@@ -497,7 +500,7 @@ export class IntelligentRouter {
     const reasoned = assessment.reasons.includes("proof or derivation requires full reasoning") || assessment.reasons.includes("a visual explanation helps");
     const minAt = Math.max(options.minEffort ? EFFORT_ORDER.indexOf(options.minEffort) : -1, reasoned ? EFFORT_ORDER.indexOf("medium") : -1,
       task.qualityFirst && assessment.score >= 2.5 ? EFFORT_ORDER.indexOf("high") : task.qualityFirst && assessment.score >= 2 ? EFFORT_ORDER.indexOf("medium") : -1);
-    const viable = candidates.filter((candidate) => !avoid.has(candidate.model) && [...required].every((ability) => (candidate.abilities ?? []).includes(ability)) && (candidate.quotaRemaining === undefined || candidate.quotaRemaining === null || candidate.quotaRemaining > 0));
+    const viable = candidates.filter((candidate) => !avoid.has(candidate.model) && !EXPLICIT_ONLY.has(candidate.model) && [...required].every((ability) => (candidate.abilities ?? []).includes(ability)) && (candidate.quotaRemaining === undefined || candidate.quotaRemaining === null || candidate.quotaRemaining > 0));
     const options2: (RoutingChoice & { relative: number })[] = [];
     for (const candidate of viable) {
       const stats = this.telemetry.profile(candidate.provider, candidate.model, assessment.taskType);
