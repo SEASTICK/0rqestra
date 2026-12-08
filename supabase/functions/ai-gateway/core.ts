@@ -977,7 +977,7 @@ const REFUSED: Record<string, { status: number; message: string }> = {
   rate_limited: { status: 429, message: "Too many requests in a minute. Wait a moment." },
   too_many_open: { status: 429, message: "Too many requests at the same time for your plan." },
   unconfirmed: { status: 403, message: "Confirm your email address first." },
-  service_cap: { status: 503, message: "Orqestra AI has reached its limit for this month. It is not your plan; try again later." },
+  service_cap: { status: 503, message: "Orqestra AI is temporarily unavailable because a service spending safeguard is active. Contact support." },
   free_cap: { status: 503, message: "Orqestra AI's free use is used up for this month. A paid plan still works." },
 };
 const BAD_REQUEST: Record<string, string> = {
