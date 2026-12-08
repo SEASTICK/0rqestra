@@ -38,7 +38,7 @@ describe('the families', () => {
     expect(at.grok.x - at.claude.x).toBe(WORLD.COL / 2);
     for (const f of FAMILIES.slice(0, 6)) {
       // No box in the second row sits under a first-row family, so the branch drops through a gap.
-      for (const g of FAMILIES.slice(6)) expect(Math.abs(at[f.id].x - at[g.id].x)).toBeGreaterThanOrEqual(BOX.fam.w / 2);
+      for (const g of FAMILIES.slice(6).filter((x) => !x.optional)) expect(Math.abs(at[f.id].x - at[g.id].x)).toBeGreaterThanOrEqual(BOX.fam.w / 2);
     }
   });
 });

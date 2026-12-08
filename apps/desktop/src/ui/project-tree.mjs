@@ -28,6 +28,9 @@ export const FAMILIES = [
   { id: 'copilot', name: 'Copilot', vendor: 'github' },
   { id: 'perplexity', name: 'Perplexity', vendor: 'perplexity' },
   { id: 'cohere', name: 'Cohere', vendor: 'cohere' },
+  // Open models served for Orqestra AI by Cloudflare, Groq or OpenRouter's free router whose maker has no family above
+  // (GLM, Nemotron, whatever the free router picks). Shown only while connected or working, so it is never noise.
+  { id: 'open', name: 'Open models', vendor: 'open', optional: true },
 ];
 const BY_VENDOR = Object.fromEntries(FAMILIES.map((f) => [f.vendor, f.id]));
 
@@ -167,7 +170,7 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
   const active = work.filter((w) => w.state !== 'past');
   const past = work.filter((w) => w.state === 'past').sort((a, b) => (b.at || 0) - (a.at || 0));
 
-  const families = FAMILIES.map((f) => {
+  const families = FAMILIES.filter((f) => !f.optional || connected.has(f.id) || active.some((w) => w.family === f.id) || past.some((w) => w.family === f.id)).map((f) => {
     const mine = active.filter((w) => w.family === f.id);
     const earlier = past.filter((w) => w.family === f.id);
     const leadHere = lead?.model && familyOf(lead.model, lead.provider) === f.id;
@@ -255,9 +258,18 @@ const SLOT = 196;
 
 // In a narrow panel the families are compact (logo and name), so the whole tree stays readable.
 export const COMPACT = { COL: 132, famW: 120 };
-export function familyPositions(COL = WORLD.COL) {
+// With a thirteenth family (Open models), the first row holds seven and moves half a column left, so the second row
+// still sits in its gaps.
+export function familyPositions(COL = WORLD.COL, ids = FAMILIES.filter((f) => !f.optional).map((f) => f.id)) {
   const { mid, ROW1, ROW2 } = WORLD;
-  return Object.fromEntries(FAMILIES.map((f, i) => {
+  if (ids.length === 13) {
+    return Object.fromEntries(ids.map((id, i) => {
+      const row = i < 7 ? 0 : 1;
+      const c = row ? i - 7 : i;
+      return [id, { x: row ? mid - 2.5 * COL + c * COL : mid - 3 * COL + c * COL, y: row ? ROW2 : ROW1, row }];
+    }));
+  }
+  return Object.fromEntries(ids.map((id) => FAMILIES.find((f) => f.id === id)).filter(Boolean).map((f, i) => {
     const row = Math.floor(i / 6);
     const c = i % 6;
     return [f.id, { x: mid - 2.75 * COL + c * COL + (row % 2) * (COL / 2), y: row % 2 ? ROW2 : ROW1 + Math.floor(row / 2) * 2 * (ROW2 - ROW1), row }];
@@ -323,7 +335,7 @@ const half = (kind) => BOX[kind].h / 2;
 // history and to products whose maker has folded away.
 export function treeLayout(tree, { compact = false } = {}) {
   const { mid, PEOPLE, ORQ, RAIL, ROW2, LANE, STEP } = WORLD;
-  const fam = familyPositions(compact ? COMPACT.COL : WORLD.COL);
+  const fam = familyPositions(compact ? COMPACT.COL : WORLD.COL, tree.families.map((f) => f.id));
   const box = compact ? { ...BOX, fam: { ...BOX.fam, w: COMPACT.famW } } : BOX;
   const famXs = Object.values(fam).map((p) => p.x);
   // Work and products stay within the families' outer edges.
