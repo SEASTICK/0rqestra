@@ -17,7 +17,7 @@ export function upstreamFamily(model: string | null): string {
 export function routineArithmetic(message: string): boolean {
   const m = message.trim();
   if (m.length > 150 || /[\n;]|\b(bevisa|prove|härled|derive|förklara|explain|optimera|optimize)\b/i.test(m)) return false;
-  return /\d[\d., ]*\s*%\s*(av|of)\s*\d/i.test(m) || /\d\s*[+×÷·*\/−-]\s*\d/.test(m);
+  return /\d[\d., ]*\s*%\s*(av|of)\s*\d/i.test(m) || /\d\s*[+×÷·*/−-]\s*\d/.test(m);
 }
 
 // Proportional collaboration: one bounded peer pass on complex in-chat work, never a swarm.
