@@ -324,6 +324,17 @@ await check("bad numbers are refused", async () => {
   await refuses(() => ann("set_ai_budget", { p_micros: -5 }), "invalid_budget");
 });
 
+await check("Gemini can reserve and settle with its own provider identity", async () => {
+  // The earlier tests leave deliberately small caps; restore room for this independent check.
+  await psql("update public.gateway_limits set monthly_cap_micros = 1000000000, free_cap_micros = 1000000000");
+  await ann("set_ai_budget", { p_micros: null });
+  const held = await gateway("gateway_reserve", A, "google", "gemini-3.8-flash", null, 100, 100);
+  assert(held.ok && held.hold_id, JSON.stringify(held));
+  await settle(held.hold_id, "ok", 30, 30);
+  const row = JSON.parse(last(await psql("select row_to_json(u)::text from public.ai_usage u where provider = 'google'")));
+  assert(row.provider === "google" && row.model === "gemini-3.8-flash" && row.charged_micros === 30, JSON.stringify(row));
+});
+
 await db.drop();
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

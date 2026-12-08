@@ -544,6 +544,11 @@ describe("Auto byter AI när kvoten är slut", () => {
     expect(r.used).toHaveLength(3);expect(r.used[1]).toMatch(/^gpt-/);expect(r.used[2]).toBe(r.used[1]);
     expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
   });
+  it("switches from a busy Claude to Gemini if Google is the available alternative",async()=>{
+    const r=await gatewayReply("busy",["claude-sonnet-5-5","claude-haiku-5-5","gemini-3.8-flash"]);
+    expect(r.used).toEqual(["claude-sonnet-5-5","gemini-3.8-flash"]);
+    expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
+  });
   it("does not bypass an account budget with another model",async()=>{
     const r=await gatewayReply("budget");expect(r.used).toEqual(["claude-sonnet-5-5"]);expect(r.events.at(-1)).toMatchObject({type:"failed",reason:"usage_limit"});
   });

@@ -755,14 +755,17 @@ describe("native Gemini gateway", () => {
     { candidates: [{ content: { parts: [{ text: "private", thought: true }, { text: "Hej!" }] }, index: 0 }] },
     { candidates: [{ finishReason: "STOP", index: 0 }], usageMetadata: { promptTokenCount: 100, cachedContentTokenCount: 20, candidatesTokenCount: 20, thoughtsTokenCount: 40, totalTokenCount: 160 } },
   ];
-  const enabled = () => configFrom(n => ({ ...ENV, GEMINI_API_KEY: "test-g" })[n], Date.parse("2026-12-08T00:00:00Z"));
+  const enabled = () => {
+    const env: Record<string, string> = { ...ENV, GEMINI_API_KEY: "test-g" };
+    return configFrom(n => env[n], Date.parse("2026-12-08T00:00:00Z"));
+  };
   it("adds Google models only with the key, without changing other rates; handles the published price change", () => {
     expect(parseRates(geminiRates(Date.parse("2026-12-31T12:00:00Z")))[model]).toMatchObject({ provider: "google", input: 0.75, output: 3.75, tools: false });
     expect(parseRates(geminiRates(Date.parse("2027-01-02T00:00:00Z")))[model]).toMatchObject({ input: 1.5, output: 7.5 });
     expect(enabled().rates["gpt-x"]).toEqual(config().rates["gpt-x"]);
     expect(config().rates[model]).toBeUndefined();
     expect((modelList(enabled()).data as {id:string}[]).some(m=>m.id===model)).toBe(true);
-    expect(configFrom(n=>({...ENV,GEMINI_API_KEY:"test-g",GATEWAY_GEMINI_ENABLED:"false"})[n]).keys.google).toBeUndefined();
+    expect(config({}, { GEMINI_API_KEY: "test-g", GATEWAY_GEMINI_ENABLED: "false" }).keys.google).toBeUndefined();
     expect(parseRates(JSON.stringify({g:{provider:"google",input:1,output:2,tools:true}})).g?.tools).toBe(false);
   });
   it("sends a native authenticated request, excludes thoughts from text and bills all output including thoughts", async () => {
@@ -787,7 +790,7 @@ describe("native Gemini gateway", () => {
     expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe("provider_busy");expect(settled[0]?.charged).toBe(0);
   });
   it("does not settle a stopped but unmetered upstream stream as successful",async()=>{
-    const ai=fakeAI({events:events.slice(0,1).concat([{candidates:[{finishReason:"STOP",index:0}]}] as never)});const {db,settled}=fakeDb();
+    const ai=fakeAI({events:[events[0],{candidates:[{finishReason:"STOP",index:0}]}]});const {db,settled}=fakeDb();
     const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
     expect(r.status).toBe(502);expect(settled[0]?.outcome).toBe("unknown");
   });
