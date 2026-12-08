@@ -514,14 +514,14 @@ describe("Auto byter AI när kvoten är slut", () => {
 });
 
  describe("Orqestra AI upstream fallback",()=>{
-  async function gatewayReply(failure: "busy" | "budget", models=["claude-sonnet-5-5","claude-haiku-5-5","gpt-6.2-sol","gpt-6-luna"]){
+  async function gatewayReply(failure: "busy" | "budget", models=["claude-sonnet-5-5","claude-haiku-5-5","gpt-6.2-sol","gpt-6-luna"], plan=false){
     const used: string[]=[];
     const off=(id:string)=>({id,status:async()=>({provider:id,installed:false,subscription:false,models:[],limits:[]}),chat:()=>{throw Error("No subscription tool available");}});
-    const builtIn={id:"conn_orqestraai",status:async()=>({provider:"conn_orqestraai",name:"Orqestra AI",installed:true,signedIn:true,subscription:true,billing:"orqestra",models:models.map(id=>({id,abilities:["pdf","vision"],efforts:["medium"]})),limits:[],problem:null}),chat:(r:{model:string})=>{
+    const builtIn={id:"conn_orqestraai",status:async()=>({provider:"conn_orqestraai",name:"Orqestra AI",installed:true,signedIn:true,subscription:true,billing:"orqestra",models:models.map(id=>({id,abilities:["pdf","vision"],efforts:["medium"]})),limits:[],problem:null}),chat:(r:{model:string;planMode?:boolean})=>{
       used.push(r.model);
       return {events:(async function*(){
         if(r.model.startsWith("claude"))yield failure==="busy"?{type:"failed",reason:"provider_error",failureCode:"provider_busy",message:"The AI company is busy.",text:""}:{type:"failed",reason:"usage_limit",message:"Your own monthly AI budget is used up.",text:""};
-        else yield {type:"completed",text:"Answer from another AI",usage:null,limits:[]};
+        else yield {type:"completed",text:plan&&!r.planMode?"<orqestra-plan-needed/>":"Answer from another AI",usage:null,limits:[]};
       })(),stop(){}};
     }};
     const connections={adapter:(id:string)=>id===builtIn.id?builtIn:null,statuses:async()=>[await builtIn.status()]};
@@ -538,6 +538,11 @@ describe("Auto byter AI när kvoten är slut", () => {
     expect(r.events).toContainEqual(expect.objectContaining({type:"routed",provider:"conn_orqestraai",restart:true}));
     expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
     expect(r.events.some(e=>e.type==="failed")).toBe(false);
+  });
+  it("keeps the working model for a subsequent planning call",async()=>{
+    const r=await gatewayReply("busy",undefined,true);
+    expect(r.used).toHaveLength(3);expect(r.used[1]).toMatch(/^gpt-/);expect(r.used[2]).toBe(r.used[1]);
+    expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
   });
   it("does not bypass an account budget with another model",async()=>{
     const r=await gatewayReply("budget");expect(r.used).toEqual(["claude-sonnet-5-5"]);expect(r.events.at(-1)).toMatchObject({type:"failed",reason:"usage_limit"});

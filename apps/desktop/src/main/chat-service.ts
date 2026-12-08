@@ -510,7 +510,7 @@ export class ChatService {
             // With a team, planning is the Lead's job: a plan asked of a cheaper model that answered goes to the Lead (on
             // the same tool). A harder task is the specialists' work, so the plan is never moved to a stronger model.
             const leadPlans = strict && leadDecision && answering && !answering.byLead && leadDecision.lead.provider === tool;
-            const planChoice = leadPlans ? { model: leadDecision!.choice.model, effort: leadDecision!.choice.effort } : strict || !(payload.model === AUTO || routed) ? { model: selectedModel, effort: selectedEffort } : autoModelChoice(tool, { text: payload.text, history: payload.history }, attachments, this.statusCache?.value ?? [], this.router, "planning");
+            const planChoice = leadPlans ? { model: leadDecision!.choice.model, effort: leadDecision!.choice.effort } : strict || (tool === builtIn && unavailableFamilies.size > 0) || !(payload.model === AUTO || routed) ? { model: selectedModel, effort: selectedEffort } : autoModelChoice(tool, { text: payload.text, history: payload.history }, attachments, this.statusCache?.value ?? [], this.router, "planning");
             const planModel = planChoice.model ?? selectedModel;
             const planAttempt = beginModelAttempt(planModel, "plan", planChoice.effort ?? null);
             const second = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: planModel, effort: planChoice.effort, planMode: true });
