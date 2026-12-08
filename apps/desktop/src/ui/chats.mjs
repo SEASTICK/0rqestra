@@ -60,8 +60,9 @@ export function chatList(project) {
 
 // "Ask anything" exists once, first, with only its Manager: no team, so it answers rather than plans.
 export function ensureGeneral(projects) {
-  if ((projects || []).some((p) => p.id === GENERAL_ID)) return projects;
-  const general = { id: GENERAL_ID, name: 'Ask anything', kind: 'general', graph: { nodes: [{ id: 'manager', name: 'Manager', role: 'Manager', priority: 1, x: 410, y: 75, agent: null }], edges: [] }, messages: [] };
+  // "Ask anything" is called Chats now; a stored one keeps everything but the name.
+  if ((projects || []).some((p) => p.id === GENERAL_ID)) return projects.some((p) => p.id === GENERAL_ID && p.name === 'Ask anything') ? projects.map((p) => (p.id === GENERAL_ID ? { ...p, name: 'Chats' } : p)) : projects;
+  const general = { id: GENERAL_ID, name: 'Chats', kind: 'general', graph: { nodes: [{ id: 'manager', name: 'Manager', role: 'Manager', priority: 1, x: 410, y: 75, agent: null }], edges: [] }, messages: [] };
   return [general, ...(projects || [])];
 }
 
@@ -85,4 +86,40 @@ export function renameChat(project, chatId, title) {
   if (!clean) return project;
   const p=withChats(project);
   return {...p,chats:p.chats.map(c=>c.id===chatId?{...c,title:clean,named:true}:c)};
+}
+
+// Promotion in place (unified-conversation-plan §2): a conversation in Chats that needs a project (files, the team)
+// becomes one, with the same id, history, attachments (kept by id, so nothing is copied) and title. Both halves
+// change in one update of the stored projects, so a crash leaves the conversation in its old place or in its new
+// one, never in neither. Returns { general, project } (null when the conversation is not there or is empty).
+export const PROMOTED_NOTE = 'This conversation is now a project. Its files are kept in its own private folder, and the team works on it here.';
+export function promoteChat(general, chatId, project, now = Date.now()) {
+  const g = withChats(general, now);
+  // A conversation that was never put away has no id yet: it is the open one.
+  if (!chatId) chatId = g.chatId;
+  const open = chatId === g.chatId;
+  const stored = open ? null : g.chats.find((c) => c.id === chatId);
+  if (!open && !stored) return null;
+  const messages = open ? g.messages : stored.messages || [];
+  if (!messages.length) return null;
+  const meta = open ? g.chats.find((c) => c.id === chatId) || {} : stored;
+  const title = meta.named ? meta.title : chatTitle(messages, meta.title || 'New project');
+  const rest = removeChat(g, chatId, `c${now.toString(36)}`, now);
+  return {
+    general: rest,
+    project: {
+      ...project, name: String(title).slice(0, 50), messages: [...messages, { id: `promoted-${chatId}`, kind: 'teamInfo', infoType: 'team', text: PROMOTED_NOTE }],
+      chatId, chats: [{ id: chatId, title, updatedAt: now, ...(meta.named ? { named: true } : {}) }], promotedFrom: { projectId: general.id, chatId, at: now },
+      ...(general.lead ? { lead: general.lead } : {}),
+    },
+  };
+}
+
+// A message in Chats that asks for something to be built (an app, a site, a program, a document by the team): the
+// conversation becomes a project first, decided by code. A question about code, an explanation or a chart stays here.
+const BUILD_VERBS = /(^|[^\p{L}])(bygg\p{L}*|build|skapa|create|make|gör|utveckla|develop|programmera|implement\p{L}*|koda)(?![\p{L}])/iu;
+const BUILD_THINGS = /(^|[^\p{L}])(app\p{L}*|webbapp\p{L}*|webbplats\p{L}*|hemsida\p{L}*|website|web ?site|site|sajt\p{L}*|program\p{L}*|spel\p{L}*|game|system\p{L}*|tjänst\p{L}*|service|backend|frontend|api|databas\p{L}*|database|plugin|tillägg|extension|bot)(?![\p{L}])/iu;
+export function needsProject(text, wantsTeam = () => false) {
+  const t = String(text || '');
+  return wantsTeam(t) || (BUILD_VERBS.test(t) && BUILD_THINGS.test(t));
 }

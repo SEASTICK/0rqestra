@@ -441,7 +441,9 @@ export function planProducts(value) {
 }
 
 export function parsePlan(raw) {
-  const source = String(raw ?? '');
+  // A "remember" note may follow the plan (seen in the Commercial padel test): it is not part of the plan, and left in
+  // place it hid the plan from auto-start while the chat, which strips it first, showed the plan as starting.
+  const source = String(raw ?? '').replace(REMEMBER, '').trimEnd();
   const match = PLAN.exec(source);
   if (!match) return { body: source, plan: null };
   const body = source.slice(0, match.index).trimEnd();
@@ -469,6 +471,8 @@ export function parsePlan(raw) {
     }));
     // A task without files is kept: the main process gives it notes/<id>.md (main/team/plan.ts).
     if (parsed.some((t) => !t.id || !t.title || !t.role || !t.goal)) return { body: source, plan: null };
+    // A dependency on a task that is not in this plan is kept here; resolveDependencies checks it against the earlier rounds.
+    for (const t of parsed) t.dependsOn = [...new Set(t.dependsOn.filter((d) => d !== t.id))];
     const rules = Array.isArray(value?.rules) ? value.rules.filter((r) => typeof r === 'string') : [];
     const team = planTeam(value?.team);
     return { body, plan: { goal, tasks: parsed, products: planProducts(value?.products), ...(rules.length ? { rules } : {}), ...(team.length ? { team } : {}) } };
@@ -570,8 +574,14 @@ export function planningUsage(message) {
   return { by: 'Manager', name: message.providerName || 'Manager', usage: message.usage || null, tool: message.provider || null, model, effort: message.route?.effort ?? message.effort ?? null, elapsedMs: Number.isFinite(message.elapsedMs) ? message.elapsedMs : null };
 }
 
-export function newTeamRun(id, plan, now = Date.now(), direct = null, planning = null) {
-  return { id, status: 'running', planning, startedAt: now, log: [], ...(direct ? { direct } : {}), goal: plan.goal, products: plan.products || [], tasks: plan.tasks.map((t) => ({ id: t.id, title: t.title, role: t.role, deliverables: t.deliverables, ...(Array.isArray(t.dependsOn) && t.dependsOn.length ? { dependsOn: t.dependsOn } : {}), ...(t.product ? { product: t.product } : {}), status: 'waiting', agentId: null, attempt: 0, note: null, review: null, files: [] })), summary: null, files: [], calls: 0, usage: null };
+export function newTeamRun(id, plan, now = Date.now(), direct = null, planning = null, chain = null) {
+  return { id, status: 'running', planning, ...(chain ? { chain: { id: String(chain.id), replans: chain.replans | 0, spentCalls: chain.spentCalls | 0, spentMicros: micros(chain.spentMicros) } } : {}), startedAt: now, log: [], ...(direct ? { direct } : {}), goal: plan.goal, products: plan.products || [], tasks: plan.tasks.map((t) => ({ id: t.id, title: t.title, role: t.role, deliverables: t.deliverables, ...(Array.isArray(t.dependsOn) && t.dependsOn.length ? { dependsOn: t.dependsOn } : {}), ...(t.product ? { product: t.product } : {}), status: 'waiting', agentId: null, attempt: 0, note: null, review: null, files: [] })), summary: null, files: [], calls: 0, usage: null };
+}
+
+const TEST_STATES = new Set(['passed', 'failed', 'not_run']);
+export function testsOf(result) {
+  const suites = (Array.isArray(result?.suites) ? result.suites : []).slice(0, 3).map((x) => ({ root: String(x?.root || ''), kind: x?.kind === 'node' ? 'node' : 'python', state: TEST_STATES.has(x?.state) ? x.state : 'not_run', passed: Number(x?.passed) || 0, failed: Number(x?.failed) || 0, note: String(x?.note || '').slice(0, 200), output: String(x?.output || '').slice(-1500) }));
+  return { running: false, state: TEST_STATES.has(result?.state) ? result.state : 'not_run', note: String(result?.note || '').slice(0, 400), suites };
 }
 
 function applyTeamEventCore(run, event) {
@@ -612,7 +622,10 @@ function applyTeamEventCore(run, event) {
     case 'share': return event.share && typeof event.share.key === 'string' ? { ...run, shares: [...(run.shares || []).filter((s) => s.key !== event.share.key), { key: event.share.key, from: String(event.share.from), fromAgent: String(event.share.fromAgent || '').slice(0, 48), to: (event.share.to || []).slice(0, 8), topic: String(event.share.topic || 'note'), title: String(event.share.title || '').slice(0, 100) }].slice(-20) } : run;
     case 'decision': return event.decision && typeof event.decision.key === 'string' ? { ...run, decisions: [...(run.decisions || []).filter((d) => d.key !== event.decision.key), { ...event.decision, fresh: true }] } : run;
     // The run's end has the open decisions as the runner knows them (fresh: the Manager has not been asked yet).
-    case 'run-finished': return { ...run, status: event.status, summary: event.summary, files: event.files, calls: event.calls, usage: event.usage, totals: event.totals || null, ...(Array.isArray(event.decisions) ? { decisions: event.decisions } : event.status === 'stopped' ? { decisions: [] } : {}), ...(event.starts ? { starts: event.starts } : {}), ...(event.integration ? { integration: integrationOf(event.integration) } : {}), ...(event.parallel ? { parallel: event.parallel } : {}), ...(Array.isArray(event.capacity) ? { capacity: event.capacity.slice(0, 4).map((c) => ({ kind: String(c?.kind || ''), message: String(c?.message || '').slice(0, 400) })) } : {}), ...(event.reviews ? { reviews: event.reviews } : {}), ...(typeof event.slowCalls === 'number' ? { slowCalls: event.slowCalls } : {}) };
+    case 'paused': return { ...run, paused: event.paused === true };
+    // The project's own tests, run by the app in a locked container (main/team/test-check.ts).
+    case 'tests': return event.running ? { ...run, tests: { ...(run.tests || {}), running: true } } : event.result ? { ...run, tests: testsOf(event.result) } : run;
+    case 'run-finished': return { ...run, paused: false, status: event.status, summary: event.summary, files: event.files, calls: event.calls, usage: event.usage, totals: event.totals || null, ...(Array.isArray(event.decisions) ? { decisions: event.decisions } : event.status === 'stopped' ? { decisions: [] } : {}), ...(event.starts ? { starts: event.starts } : {}), ...(event.integration ? { integration: integrationOf(event.integration) } : {}), ...(event.parallel ? { parallel: event.parallel } : {}), ...(Array.isArray(event.capacity) ? { capacity: event.capacity.slice(0, 4).map((c) => ({ kind: String(c?.kind || ''), message: String(c?.message || '').slice(0, 400) })) } : {}), ...(event.reviews ? { reviews: event.reviews } : {}), ...(typeof event.slowCalls === 'number' ? { slowCalls: event.slowCalls } : {}) };
     // Phase 7: the run's changes checked together (main/team/execution.ts), shown on the run card.
     case 'integration': return event.result ? { ...run, integration: integrationOf(event.result) } : run;
     // Phase 7.1: a provider request with no output yet (still working when it started); the latest per task and kind.
@@ -761,12 +774,54 @@ export function outstandingRequirements(run) {
   }));
 }
 
+// A re-plan sometimes keeps a dependency on a task of an earlier round (seen in the Commercial padel test: "t2 depends on
+// t1" with only t2 in the plan). Such a dependency is never dropped unchecked (Philip, 7 December 2026):
+// - the earlier task is done and wrote files: the dependency is met, so it becomes references to those files, which the
+//   main process checks are in the project folder before anything starts;
+// - the earlier task is not done, and a task of this plan makes the same files (or has its title): it waits for that task;
+// - otherwise it stays, and the start is refused with the reason (main/team/plan.ts), instead of running on a guess.
+// earlierRuns: the chat's earlier team runs, oldest first. Returns the plan and what was done with each dependency.
+export function resolveDependencies(plan, earlierRuns = []) {
+  if (!plan || !Array.isArray(plan.tasks)) return { plan, met: [], moved: [], open: [] };
+  const ids = new Set(plan.tasks.map((t) => t.id));
+  if (plan.tasks.every((t) => (t.dependsOn || []).every((d) => ids.has(d)))) return { plan, met: [], moved: [], open: [] };
+  const earlier = (id) => { for (const r of [...earlierRuns].reverse()) { const t = (r?.tasks || []).find((x) => x.id === id); if (t) return t; } return null; };
+  const met = [], moved = [], open = [];
+  const tasks = plan.tasks.map((t) => {
+    const deps = [];
+    const refs = [];
+    for (const d of t.dependsOn || []) {
+      if (ids.has(d)) { deps.push(d); continue; }
+      const before = earlier(d);
+      const files = [...new Set((before?.files || []).map((f) => f?.path).filter((x) => typeof x === 'string' && x))];
+      if (before && before.status === 'done' && files.length) {
+        for (const file of files.slice(0, 6)) refs.push({ file, why: `Made by "${String(before.title).slice(0, 80)}" in an earlier round.`, full: true });
+        met.push({ task: t.id, dependsOn: d, files: files.slice(0, 6) });
+        continue;
+      }
+      const want = new Set((before?.deliverables || []).map(normPath));
+      const same = before && plan.tasks.find((x) => x.id !== t.id && ((x.deliverables || []).some((f) => want.has(normPath(f))) || String(x.title).trim().toLowerCase() === String(before.title).trim().toLowerCase()));
+      if (same) { deps.push(same.id); moved.push({ task: t.id, dependsOn: d, to: same.id }); continue; }
+      deps.push(d);
+      open.push({ task: t.id, dependsOn: d, why: !before ? 'no task has that id in this plan or an earlier round' : before.status === 'done' ? `"${String(before.title).slice(0, 80)}" finished without files to hand over` : `"${String(before.title).slice(0, 80)}" is not done and no task of this plan makes its files` });
+    }
+    if (!refs.length && deps.length === (t.dependsOn || []).length && deps.every((d, i) => d === t.dependsOn[i])) return t;
+    const have = new Set((t.handoff?.references || []).map((r) => normPath(r?.file)));
+    const extra = refs.filter((r) => !have.has(normPath(r.file)));
+    return { ...t, dependsOn: [...new Set(deps)], ...(extra.length ? { handoff: { ...(t.handoff || {}), references: [...(Array.isArray(t.handoff?.references) ? t.handoff.references : []), ...extra] } } : {}) };
+  });
+  return { plan: { ...plan, tasks }, met, moved, open };
+}
+
 // The message that asks the Manager to fix a run that did not finish. It says what happened, which files exist and,
 // one by one, every requirement that is still open or not verified, so the next plan builds on the work and leaves
 // nothing out.
-export function replanMessage(run) {
+// earlier: the files the project's earlier runs wrote (the window passes them). Without them a re-plan after a run that
+// wrote nothing read "Files already in the project folder: none" while the API, tests and README were there (Commercial
+// padel test), so the new plan never pointed the web page at the API and its agent had to ask the person.
+export function replanMessage(run, earlier = []) {
   const tasks = run.tasks.map((t) => `- ${t.title} (${t.role}): ${t.status}${t.note ? ` — ${t.note}` : ''}${t.review && !t.review.approved ? `; review: ${t.review.problems.slice(0, 3).join('; ')}` : ''}${t.brief?.unresolved?.length ? `; unresolved: ${t.brief.unresolved.slice(0, 3).join('; ')}` : ''}`);
-  const files = [...new Set([...(run.files || []), ...run.tasks.flatMap((t) => t.files || [])].map((f) => f.path))];
+  const files = [...new Set([...(run.files || []), ...run.tasks.flatMap((t) => t.files || [])].map((f) => f.path).concat(earlier.filter((p) => typeof p === 'string' && p)))].slice(0, 60);
   const all = outstandingRequirements(run);
   const open = all.filter((r) => !r.verify);
   const check = all.filter((r) => r.verify);
@@ -775,10 +830,64 @@ export function replanMessage(run) {
     `The team run "${run.goal}" did not finish. ${run.summary || ''}`.trim(),
     'Tasks:', ...tasks,
     `Files already in the project folder: ${files.length ? files.join(', ') : 'none'}.`,
+    ...(run.tests?.state === 'failed' ? [`The project's tests fail when the app runs them (${run.tests.note}). Output:`, ...run.tests.suites.filter((x) => x.state === 'failed').map((x) => `${x.root || 'project'}:\n${x.output.slice(-1200)}`), 'The new plan must make these tests pass.'] : []),
     ...(open.length ? ['Requirements still open (every one must be in the new plan, with these deliverables):', ...open.map(line)] : []),
     ...(check.length ? ['Finished but not verified (the new plan must check and test each one, and fix what is wrong):', ...check.map(line)] : []),
-    `Make a new plan for what is left. Keep the goal "${run.goal}". Build on the files that exist, and change them only where needed. Fit the team to what went wrong (for example a Debugger after failed reviews, a Tester after bugs). Reply in the language I used earlier in this conversation.`,
+    `Make a new plan for what is left. Keep the goal "${run.goal}". Build on the files that exist, and change them only where needed. When a task needs an existing file (for example the API a page calls), add it to the task's handoff references as {"file": "<path>", "full": true}, so its agent reads it instead of asking. Fit the team to what went wrong (for example a Debugger after failed reviews, a Tester after bugs). Reply in the language I used earlier in this conversation.`,
   ].join('\n');
+}
+
+// Automatic recovery (unified-conversation-plan §4.4). A run that failed, or finished with work nobody verified, is
+// re-planned without the person: the open requirements go back to the Manager, which plans what is left. Bounded:
+// at most MAX_AUTO_REPLANS per chain (the first run and every re-plan after it), and the chain shares one request
+// budget (CHAIN_CALLS, the runner's limit) and the account's cost cap on the server. Never after Stop, and never
+// for a problem only the person can solve (sign-in, usage limit, a model that is gone, a question for them): the
+// run then ends honestly with what was finished. Plain code; the Manager is only asked for the new plan.
+export const MAX_AUTO_REPLANS = 2;
+export const CHAIN_CALLS = 25;
+// The chain's cost budget (micro-dollars, what Orqestra AI charges): the first plan, every run with its reviews and tests,
+// and every re-plan count against it (Philip, 7 December 2026: "the whole chain uses the same cost budget"). The runner
+// stops at it (main/team/runner.ts budget); recovery never plans another round past it. Subscriptions report no cost.
+export const CHAIN_MICROS = 2_000_000;
+const micros = (v) => (Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
+// What a run's requests cost (its usage ledger).
+export function runCostMicros(run) {
+  return (run?.usageEntries || []).reduce((n, e) => n + micros(e?.costMicros), 0);
+}
+// The chain a plan starts in: the one its request carried (a re-plan), or a new one; the plan's own cost (the Planner or
+// Lead that wrote it) is added, so planning is paid from the same budget.
+export function startChain(chain, runId, planMessage) {
+  const plan = micros(planningUsage(planMessage)?.usage?.chargedMicros);
+  return { id: typeof chain?.id === 'string' && chain.id ? chain.id : String(runId), replans: chain?.replans | 0, spentCalls: chain?.spentCalls | 0, spentMicros: micros(chain?.spentMicros) + plan };
+}
+const PERSON_KINDS = new Set(['signed_out', 'usage_limit', 'limit', 'model_unavailable', 'unknown', 'user_input']);
+export function chainOf(run) {
+  const c = run?.chain;
+  return { id: typeof c?.id === 'string' && c.id ? c.id : run?.id || null, replans: Number.isInteger(c?.replans) && c.replans > 0 ? c.replans : 0, spentCalls: Number.isInteger(c?.spentCalls) && c.spentCalls > 0 ? c.spentCalls : 0, spentMicros: micros(c?.spentMicros) };
+}
+export function autoRecovery(run) {
+  if (!run || run.status === 'running') return { replan: false, why: 'running' };
+  if (run.status === 'stopped') return { replan: false, why: 'stopped' };
+  const requirements = outstandingRequirements(run);
+  if (!requirements.length) return { replan: false, why: run.status === 'done' ? 'done' : 'nothing' };
+  const person = (run.tasks || []).find((t) => t.status !== 'done' && t.status !== 'unverified' && t.reason && PERSON_KINDS.has(t.reason.kind));
+  if (person) return { replan: false, why: 'person', task: person.title, kind: person.reason.kind };
+  const chain = chainOf(run);
+  if (chain.replans >= MAX_AUTO_REPLANS) return { replan: false, why: 'replans' };
+  const spentCalls = chain.spentCalls + (Number.isInteger(run.calls) && run.calls > 0 ? run.calls : 0);
+  if (spentCalls >= CHAIN_CALLS) return { replan: false, why: 'budget' };
+  const spentMicros = chain.spentMicros + runCostMicros(run);
+  if (spentMicros >= CHAIN_MICROS) return { replan: false, why: 'budget' };
+  return { replan: true, requirements, chain: { id: chain.id, replans: chain.replans + 1, spentCalls, spentMicros } };
+}
+// The chain a plan continues: the one its user message carried (an automatic re-plan), or none (a new chain).
+export function chainFor(messages, assistantId) {
+  const i = (messages || []).findIndex((m) => m.id === assistantId);
+  for (let j = i - 1; j >= 0; j--) {
+    const m = messages[j];
+    if (m.kind === 'user') return m.chain && typeof m.chain.id === 'string' ? m.chain : null;
+  }
+  return null;
 }
 
 // A plan made in answer to a re-plan, with every open requirement of the earlier run kept. A requirement is covered

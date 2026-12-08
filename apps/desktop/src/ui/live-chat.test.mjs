@@ -158,7 +158,7 @@ describe('questions from the Manager', () => {
   });
 });
 
-import { applyTeamEvent, newTeamRun, nodeStates, parsePlan, planAssignments, settleTeamRun, teamAgents, teamMembers } from './live-chat.mjs';
+import { applyTeamEvent, newTeamRun, nodeStates, parsePlan, planAssignments, resolveDependencies, settleTeamRun, teamAgents, teamMembers } from './live-chat.mjs';
 
 describe('plans and team runs', () => {
   const planJson = { goal: 'A workout log', tasks: [
@@ -179,6 +179,13 @@ describe('plans and team runs', () => {
     expect(plan.tasks.map((t) => t.id)).toEqual(['t1', 't2']);
     expect(parsePlan('<orqestra-plan>{"goal":"x","tasks":[]}</orqestra-plan>').plan).toBeNull();
     expect(parsePlan('<orqestra-plan>nope</orqestra-plan>').plan).toBeNull();
+    // A dependency on a task of an earlier round is kept for resolveDependencies to check; one on itself is dropped.
+    const replan = parsePlan('<orqestra-plan>{"goal":"g","tasks":[{"id":"t2","title":"Web","role":"Developer","goal":"Build it.","dependsOn":["t1","t2"],"deliverables":["a.html"]}]}</orqestra-plan>');
+    expect(replan.plan.tasks[0].dependsOn).toEqual(['t1']);
+    // A remember note after the plan does not hide it (it stopped auto-start in the Commercial padel test).
+    const remembered = parsePlan(`${reply}\n\n<orqestra-remember>The project uses FastAPI.</orqestra-remember>`);
+    expect(remembered.plan.tasks.map((t) => t.id)).toEqual(['t1', 't2']);
+    expect(remembered.body).toBe('Here is the plan.');
     // A decision's answer without a goal still becomes a plan, headed by its first task.
     const noGoal = parsePlan('Changed.\n<orqestra-plan> {"tasks":[{"id":"t1","title":"Write the module","role":"Developer","goal":"Write it."}]} </orqestra-plan>');
     expect(noGoal.body).toBe('Changed.');
@@ -290,6 +297,10 @@ describe('the Planner and re-planning', () => {
     expect(text).toContain('did not finish. 1 of 2 tasks finished.');
     expect(text).toContain('- Script (Builder): failed — Not approved; review: Saving does not work');
     expect(text).toContain('Files already in the project folder: index.html.');
+    expect(text).toContain('handoff references as {"file": "<path>", "full": true}');
+    // A run that wrote nothing still names what earlier runs wrote (the padel re-plan said "none").
+    const later = replanMessage({ goal: 'Log', summary: '', files: [], tasks: [{ title: 'Page', role: 'Builder', status: 'failed', files: [] }] }, ['padel/app/main.py', 'README.md']);
+    expect(later).toContain('Files already in the project folder: padel/app/main.py, README.md.');
   });
 });
 
@@ -1156,5 +1167,32 @@ describe('Tool Engine agents in a reply (project view phase 3)', () => {
   it('shows the actual reason for a gateway-wide limit',()=>{
     const error='Too many requests at the same time for your plan. Wait for one to finish.';
     expect(quotaNotice({status:'failed',reason:'usage_limit',providerName:'Orqestra AI',error})).toMatchObject({title:'Request limit reached',detail:error});
+  });
+});
+
+describe('resolveDependencies', () => {
+  const web = (dependsOn) => ({ goal: 'Padel', tasks: [{ id: 't2', title: 'Web page', role: 'Developer', goal: 'Build it.', dependsOn, deliverables: ['padel/static/index.html'] }] });
+  const earlier = (status, files = []) => [{ id: 'r1', tasks: [{ id: 't1', title: 'Booking API', status, deliverables: ['padel/app/main.py'], files: files.map((path) => ({ path, bytes: 10 })) }] }];
+  it('turns a dependency on a finished earlier task into references to its files', () => {
+    const r = resolveDependencies(web(['t1']), earlier('done', ['padel/app/main.py']));
+    expect(r.plan.tasks[0].dependsOn).toEqual([]);
+    expect(r.plan.tasks[0].handoff.references).toEqual([{ file: 'padel/app/main.py', why: 'Made by "Booking API" in an earlier round.', full: true }]);
+    expect(r.met).toHaveLength(1);
+  });
+  it('waits for the task of this plan that makes an unfinished earlier task\'s files', () => {
+    const plan = web(['t1']);
+    plan.tasks.push({ id: 'api', title: 'API again', role: 'Developer', goal: 'Fix it.', dependsOn: [], deliverables: ['padel/app/main.py'] });
+    const r = resolveDependencies(plan, earlier('failed'));
+    expect(r.plan.tasks[0].dependsOn).toEqual(['api']);
+    expect(r.moved).toEqual([{ task: 't2', dependsOn: 't1', to: 'api' }]);
+  });
+  it('keeps a dependency it cannot verify, so the start is refused with the reason', () => {
+    expect(resolveDependencies(web(['t1']), earlier('failed')).plan.tasks[0].dependsOn).toEqual(['t1']);
+    expect(resolveDependencies(web(['t1']), earlier('done')).open[0].why).toMatch(/finished without files/);
+    expect(resolveDependencies(web(['zz']), earlier('done', ['padel/app/main.py'])).open).toEqual([{ task: 't2', dependsOn: 'zz', why: 'no task has that id in this plan or an earlier round' }]);
+  });
+  it('leaves a plan without outside dependencies as it is', () => {
+    const plan = web([]);
+    expect(resolveDependencies(plan, earlier('done')).plan).toBe(plan);
   });
 });

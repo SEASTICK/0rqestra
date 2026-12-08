@@ -102,12 +102,17 @@ export const TEAM_RULES = [
 
 const CAPABILITY_PLAN_RULE = 'Only when the user or approved context gives the exact ID, use handoff.requiredSkills or handoff.reviewSkills for mandatory skill IDs, and handoff.tools for required /tools/ or /resources/connectors/ references. A plan cannot grant access.';
 
+// Each agent answers in one reply with an output limit (8000 tokens through Orqestra AI): a task with many or long files
+// was cut off (Commercial padel test). Small tasks fit; runner.ts still keeps whole files when one is cut off.
+export const TASK_SIZE_RULE = "Keep each task small enough for one answer: at most 3 files, and a long file (a full page's script, a stylesheet, an API) with at most one other.";
+
 export const PLAN_RULES = [
   CAPABILITY_PLAN_RULE,
   TEAM_RULES,
   "Rules for a plan: never give a task to the Manager; 1 to 8 tasks; every file",
   "in deliverables belongs to exactly one task; use plain relative file names such as index.html or src/app.js; do not add",
   "review tasks, since reviews happen automatically; write each task's goal so an agent can do it without asking.",
+  TASK_SIZE_RULE,
   "To change a file that already exists, make it a deliverable and name it in the task's goal; the agent gets its content.",
   "The team's agents only read and write text files: they cannot run scripts, install packages, compute with code, build",
   "figures or zip files. Never plan a task that needs code to be run (recomputing results, generating plots, checking hashes):",
@@ -264,10 +269,12 @@ const STRICT_LIGHT = [
   "If the user wants files built, written or changed, or asks for code, an analysis or",
   "explanation of code, a review, debugging or research (even only as text), answer with exactly",
   `${PLAN_NEEDED} and nothing else; the app then asks you again with what you need to plan the work.`,
+  "Take the simplest step that is enough: a question you can answer from what you know or from this chat, you answer",
+  "here yourself, also in a large project. A chart, plot, 3D view, diagram or formula the user wants to see is drawn in",
+  "this reply with the visual blocks the app gives you; it is never a web project or a task for the team.",
 ].join("\n");
 const STRICT_PLANNING = "A review, analysis, explanation of code, debugging or research the user asks for is a task like any other (not an automatic review): give it to the specialist for it (Reviewer for a code review, Security Reviewer for a security review, Researcher for research, Developer or Debugger for code), have it write its answer to notes/<task id>.md, and list the files it must read in references.";
-const STRICT_GENERAL = "This is Ask anything, and the user has an agent team in their projects. Answer general questions and talk, but do not write code, analyse or review code, debug or research: for that, tell the user to ask in their project, where you hand it to the team. Put no code in a reply (the app removes it).";
-const GENERAL_RULE = "This is Ask anything: answer directly. Keep code short; for a whole app, site or larger program, suggest starting a project, where a team builds it.";
+const GENERAL_RULE = "This is a conversation in Chats: answer directly, code, analysis and visual answers included. When the person wants a whole app, site or larger program built, the app makes this conversation a project and the team builds it.";
 
 // The Manager's own skills (Capabilities), apart from its agents' skills: names and short descriptions,
 // so it can say what it has. Full instructions only for a skill the user invoked by name (/id).
@@ -331,6 +338,7 @@ export const COMPACT_PLAN_RULES = [
   "needs another task's result, and handoff.acceptance; add handoff references ({\"file\": ...} or {\"task\": \"t1\"}), decisions or",
   "findings only for what the agent cannot know. Do not repeat the user's message, the plan's \"rules\" or general working rules",
   "in tasks: the agents get them. To change an existing file, make it a deliverable.",
+  TASK_SIZE_RULE,
   "Team (\"team\", 2 to 8 agents {role, name, why}): roles Developer, Researcher, Reviewer, Security Reviewer, Database, Tester,",
   "Debugger; always a Reviewer; one Developer per part that can be done side by side; keep agents that did well. The app gives",
   "each task to a qualified free agent by the team's priority; name one with \"agent\" only when it matters.",
@@ -403,7 +411,7 @@ export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember
   if (team) parts.push(strict ? DIRECT_HELP.replace("(Claude Code works in the project's folder)", "(a Builder in your team works in the project's folder)") : DIRECT_HELP);
   // A project (team given, even an empty one) builds with its team; Ask anything (no team) only answers.
   // With an agent team (strict), the Manager's role is held to coordination (manager-role.ts).
-  parts.push(team ? (strict ? STRICT_RULE : BUILD_RULE) : strict ? STRICT_GENERAL : GENERAL_RULE);
+  parts.push(team ? (strict ? STRICT_RULE : BUILD_RULE) : GENERAL_RULE);
   if (team) {
     // An empty team is fine: the plan names the team and the app creates it. With a team, specialist work (code, a
     // review, an analysis, research) is planned for the team too, decided from the words in code (no model call).

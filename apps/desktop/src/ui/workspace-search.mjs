@@ -6,7 +6,7 @@ const lower = value => plain(value).normalize('NFC').toLocaleLowerCase();
 // Den öppna chattens meddelanden finns på projektet; sparade chattar har egna meddelanden.
 export function searchIndex(projects) {
   return projects.flatMap(project => {
-    const projectName = isGeneral(project) ? 'Ask anything' : project.name;
+    const projectName = isGeneral(project) ? 'Chats' : project.name;
     const entries = isGeneral(project) ? [] : [{ key: `project:${project.id}`, kind: 'project', projectId: project.id, title: project.name, projectName, text: '' }];
     for (const chat of chatList(project)) {
       const messages = chat.current ? project.messages : project.chats?.find(c => c.id === chat.id)?.messages;
