@@ -713,6 +713,13 @@ ul.reply-facts-plain{gap:4px}
 .chat-panel .messages .message-actions .action-button{width:26px;height:26px}
 .chat-panel .messages .live-status{margin:4px 0 2px;gap:6px;font-size:12px}
 .chat-panel .messages .live-status-name{font-weight:400;color:var(--shell-muted)}
-.chat-panel .messages .live-status-activity{color:var(--shell-muted);background:none;animation:none}
+/* While the AI works, the activity shimmers and the mark pulses violet: alive, but calm (none with reduced motion). */
 .chat-panel .messages .live-status-time{font-size:11px;opacity:.8}
-.chat-panel .messages .live-status-logo,.chat-panel .messages .live-status-mark{filter:grayscale(1);opacity:.65}
+
+/* Sidebar rows: the title gets the whole row. The pin and ⋯ appear on hover or keyboard focus (and while the menu is
+   open), so they never cut a title short; a working chat keeps only its small spinner next to the title. */
+.navigation .nav-project>.project-button{padding-right:6px}
+.navigation :is(.nav-project,.nav-chat)>:is(.nav-row-pin,.project-menu){display:none}
+.navigation :is(.nav-project,.nav-chat):is(:hover,:focus-within)>:is(.nav-row-pin,.project-menu),
+.navigation .nav-project>.project-menu:has([aria-expanded="true"]){display:inline-flex}
+.navigation .nav-empty{margin:2px 12px 6px;font-size:12px;color:var(--shell-muted)}

@@ -171,7 +171,11 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
   const active = work.filter((w) => w.state !== 'past');
   const past = work.filter((w) => w.state === 'past').sort((a, b) => (b.at || 0) - (a.at || 0));
 
-  const families = FAMILIES.filter((f) => !f.optional || connected.has(f.id) || active.some((w) => w.family === f.id) || past.some((w) => w.family === f.id)).map((f) => {
+  // Only the AIs the person has switched on (connected, after Settings → AI), plus any that is working right now. With
+  // none switched on, every family shows dimmed, so the tree still says what can be connected.
+  const shownFamily = (f) => connected.has(f.id) || active.some((w) => w.family === f.id);
+  const familyList = FAMILIES.some(shownFamily) ? FAMILIES.filter(shownFamily) : FAMILIES.filter((f) => !f.optional);
+  const families = familyList.map((f) => {
     const mine = active.filter((w) => w.family === f.id);
     const earlier = past.filter((w) => w.family === f.id);
     const leadHere = lead?.model && familyOf(lead.model, lead.provider) === f.id;
@@ -293,10 +297,16 @@ export function familyPositions(COL = WORLD.COL, ids = FAMILIES.filter((f) => !f
       return [id, { x: row ? mid - 2.5 * COL + c * COL : mid - 3 * COL + c * COL, y: row ? ROW2 : ROW1, row }];
     }));
   }
-  return Object.fromEntries(ids.map((id) => FAMILIES.find((f) => f.id === id)).filter(Boolean).map((f, i) => {
+  // Up to six a row, each row centred; with two or more rows they sit half a column apart, so the second row's boxes
+  // sit in the first row's gaps (twelve families: the same places as always).
+  const list = ids.map((id) => FAMILIES.find((f) => f.id === id)).filter(Boolean);
+  const rows = Math.ceil(list.length / 6);
+  return Object.fromEntries(list.map((f, i) => {
     const row = Math.floor(i / 6);
     const c = i % 6;
-    return [f.id, { x: mid - 2.75 * COL + c * COL + (row % 2) * (COL / 2), y: row % 2 ? ROW2 : ROW1 + Math.floor(row / 2) * 2 * (ROW2 - ROW1), row }];
+    const n = Math.min(6, list.length - row * 6);
+    const shift = rows > 1 ? (row % 2 ? 0.25 : -0.25) * COL : 0;
+    return [f.id, { x: mid + (c - (n - 1) / 2) * COL + shift, y: row % 2 ? ROW2 : ROW1 + Math.floor(row / 2) * 2 * (ROW2 - ROW1), row }];
   }));
 }
 
@@ -361,7 +371,8 @@ export function treeLayout(tree, { compact = false } = {}) {
   const { mid, PEOPLE, ORQ, RAIL, ROW2, LANE, STEP } = WORLD;
   const fam = familyPositions(compact ? COMPACT.COL : WORLD.COL, tree.families.map((f) => f.id));
   const box = compact ? { ...BOX, fam: { ...BOX.fam, w: COMPACT.famW } } : BOX;
-  const famXs = Object.values(fam).map((p) => p.x);
+  // Work spreads over the full width of all twelve families, however few are shown, so boxes never squeeze together.
+  const famXs = [...Object.values(fam), ...Object.values(familyPositions(compact ? COMPACT.COL : WORLD.COL))].map((p) => p.x);
   // Work and products stay within the families' outer edges.
   const inset = BOX.agent.w / 2 - box.fam.w / 2;
   const lo = Math.min(...famXs) + inset, hi = Math.max(...famXs) - inset;
