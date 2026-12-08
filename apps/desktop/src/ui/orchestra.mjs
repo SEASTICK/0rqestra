@@ -240,7 +240,7 @@ export function nodeFacts(node) {
   if (node.network) return [
     { label: 'Status', value: 'Not connected' },
     { label: 'Company', value: node.tool.replace(/ · not connected$/, '') },
-    { label: 'To use it', value: 'Connect it in AI & Billing, and Orqestra can give it work.' },
+    { label: 'To use it', value: 'Connect it in AI accounts, and Orqestra can give it work.' },
   ];
   const usd = (micros) => { const v = micros / 1e6; return v === 0 ? '$0' : v < 0.01 ? `$${v.toPrecision(2)}` : `$${v.toFixed(v < 1 ? 3 : 2)}`; };
   const rows = [

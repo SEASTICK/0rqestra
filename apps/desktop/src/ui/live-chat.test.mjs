@@ -1129,8 +1129,8 @@ describe('the project keeps its Lead (Orqestra owns it, not a model)', () => {
 import { quotaNotice } from './live-chat.mjs';
 describe('the card for a refused reply', () => {
   it('says a budget is the limit, in Orqestra AI’s own words, not that the AI reached its usage limit', () => {
-    const error = 'What is left of your own monthly AI budget is not enough for this request. Raise the budget in AI & Billing, or ask something shorter.';
-    expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error, providerName: 'Orqestra AI' })).toEqual({ title: 'Budget limit reached', detail: error, resetsAt: null });
+    const error = 'What is left of your own monthly AI budget is not enough for this request. Raise the budget in Alerts & Billing, or ask something shorter.';
+    expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error, providerName: 'Orqestra AI' })).toEqual({ title: 'Budget limit reached', detail: error, resetsAt: null, service: false });
   });
   it('keeps the usage limit card for an AI’s own limit', () => {
     expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error: 'limit', providerName: 'Claude Code' })).toMatchObject({ title: 'Usage limit reached', detail: 'Claude Code has reached its usage limit. You can try another AI.' });
@@ -1194,5 +1194,32 @@ describe('resolveDependencies', () => {
   it('leaves a plan without outside dependencies as it is', () => {
     const plan = web([]);
     expect(resolveDependencies(plan, earlier('done')).plan).toBe(plan);
+  });
+});
+
+import { failureView } from './live-chat.mjs';
+
+describe('failureView: a calm card when a reply does not finish', () => {
+  it('says the connection was lost when the AI could not be reached, and keeps the code small', () => {
+    const v = failureView({ error: 'The AI could not be reached (net::ERR_NAME_NOT_RESOLVED)' });
+    expect(v.kind).toBe('offline');
+    expect(v.title).toBe('No connection');
+    expect(v.detail).toBe('net::ERR_NAME_NOT_RESOLVED');
+  });
+  it('shows any other error as it is', () => {
+    const v = failureView({ error: 'The model refused the request.' });
+    expect(v).toMatchObject({ kind: 'error', title: 'The reply did not finish', text: 'The model refused the request.' });
+  });
+});
+
+describe('quotaNotice: Orqestra AI service safeguard', () => {
+  it('says the service is paused, not the person, and offers no usage settings', () => {
+    const error = 'Orqestra AI is temporarily unavailable because a service spending safeguard is active. Contact support.';
+    expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error, provider: 'conn_orqestraai' })).toMatchObject({ title: 'Service temporarily paused', detail: error, service: true });
+    // Answers saved by 0.2.7 and earlier keep their old text.
+    expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error: 'Orqestra AI has reached its limit for this month. It is not your plan; try again later.', providerName: 'Orqestra AI' }).service).toBe(true);
+  });
+  it('names the free allowance, which a paid plan does not share', () => {
+    expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error: 'Free Orqestra AI is used up for this month. A paid plan still works.', providerName: 'Orqestra AI' })).toMatchObject({ title: 'Free use used up', service: false });
   });
 });

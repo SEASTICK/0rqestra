@@ -6,7 +6,7 @@ import { Markdown, MarkdownImages } from './Markdown.jsx';
 import { OpenAs, looksLikeDocument } from './OpenAs.jsx';
 import { stripNotes } from './markdown.mjs';
 import { changesLabel, liveLabel, splitSteps, stepImages, stepsLabel } from './work-steps.mjs';
-import { parseRemember, quotaNotice, withoutQuotaError } from './live-chat.mjs';
+import { failureView, parseRemember, quotaNotice, withoutQuotaError } from './live-chat.mjs';
 import { chatFacts, liveStatus } from './reply-facts.mjs';
 import { LiveStatus, ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 import { answersFor, parsePlan, parsePlanRequest, parseQuestion, readyProviders, usageLine, visibleText } from './live-chat.mjs';
@@ -146,7 +146,7 @@ function QuotaCard({ notice, Icon, onRetry, onUsage, busy }) {
     {resume && <p className="quota-auto-hint">Keep this chat open to continue automatically.</p>}
     <div className="quota-card-actions">
       {onRetry && <button type="button" className="quota-button" disabled={!canRetry} onClick={() => { setResume(false); onRetry(); }}>Try again</button>}
-      {onUsage && <button type="button" className="quota-button quota-button-primary" onClick={onUsage}><Icon name="clock" size={16}/>Open usage settings</button>}
+      {onUsage && !notice.service && <button type="button" className="quota-button quota-button-primary" onClick={onUsage}><Icon name="clock" size={16}/>Open usage settings</button>}
     </div>
   </section>;
 }
@@ -196,10 +196,19 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
       {m.status === 'stopped' && <div className="live-note">Stopped.</div>}
       {quota && <QuotaCard notice={quota} Icon={Icon} onRetry={onRetry} onUsage={onUsage || onAccounts} busy={busy}/>}
       {m.status === 'failed' && !quota && (
-        <div className="live-note live-error" role="alert">
-          <strong>{m.error || 'The reply failed.'}</strong>
-          {['not_installed', 'not_signed_in', 'not_subscription'].includes(m.reason) && <button type="button" className="chat-connect" onClick={onAccounts}>Open AI &amp; Billing</button>}
-        </div>
+        (() => { const f = failureView(m); return (
+          <div className={`reply-failure is-${f.kind}`} role="alert">
+            <Icon name={f.kind === 'offline' ? 'globe' : 'info'} size={15}/>
+            <div className="reply-failure-text">
+              <strong>{f.title}</strong>
+              <span>{f.text}</span>
+              {f.detail && <small>{f.detail}</small>}
+            </div>
+            <div className="reply-failure-actions">
+              {['not_installed', 'not_signed_in', 'not_subscription'].includes(m.reason) && <button type="button" className="button" onClick={onAccounts}>Open AI settings</button>}
+              {onRetry && <button type="button" className="button" disabled={busy} onClick={onRetry}>Try again</button>}
+            </div>
+          </div>); })()
       )}
       {m.status === 'failed' && m.fallback && <div className="message-body team-fallback">{m.fallback}</div>}
       {plan && renderPlan && renderPlan(plan, m)}

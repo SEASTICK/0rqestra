@@ -5,16 +5,16 @@ const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ??
 
 describe('AI settings', () => {
   it('defaults to every AI on and Balanced, and keeps only known values', () => {
-    expect(readAISettings(memory())).toEqual({ off: [], mode: 'balanced' });
-    expect(cleanAISettings({ off: ['kimi', 'kimi', 'evil', 3], mode: 'turbo' })).toEqual({ off: ['kimi'], mode: 'balanced' });
+    expect(readAISettings(memory())).toEqual({ off: [], offModels: [], mode: 'balanced' });
+    expect(cleanAISettings({ off: ['kimi', 'kimi', 'evil', 3], mode: 'turbo' })).toEqual({ off: ['kimi'], offModels: [], mode: 'balanced' });
   });
   it('saves and reads back, and survives storage that throws', () => {
     const s = memory();
     expect(saveAISettings(s, { off: ['copilot'], mode: 'economy' })).toBe(true);
-    expect(JSON.parse(s.getItem(AI_SETTINGS_KEY))).toEqual({ off: ['copilot'], mode: 'economy' });
-    expect(readAISettings(s)).toEqual({ off: ['copilot'], mode: 'economy' });
+    expect(JSON.parse(s.getItem(AI_SETTINGS_KEY))).toEqual({ off: ['copilot'], offModels: [], mode: 'economy' });
+    expect(readAISettings(s)).toEqual({ off: ['copilot'], offModels: [], mode: 'economy' });
     const broken = { getItem: () => { throw new Error('no'); }, setItem: () => { throw new Error('no'); } };
-    expect(readAISettings(broken)).toEqual({ off: [], mode: 'balanced' });
+    expect(readAISettings(broken)).toEqual({ off: [], offModels: [], mode: 'balanced' });
     expect(saveAISettings(broken, {})).toBe(false);
   });
   it('switches an AI off and on for the team only', () => {
@@ -82,5 +82,39 @@ describe('Orqestra AI card', () => {
   it('shows what is left, what was used and per model, from the server', () => {
     const v = orqestraAIView({ state: 'ready', models: ['claude-x'], billing: { plan: 'free', planMicros: 1_000_000, balanceMicros: 250_000, spentMicros: 750_000, budgetMicros: null, periodStart: '2026-12-01', paymentsMode: 'test', models: [{ provider: 'anthropic', model: 'claude-x', requests: 3, inputTokens: 1200, outputTokens: 300, chargedMicros: 750_000 }] } });
     expect(v.credits).toEqual({ plan: 'Free', left: '$0.25', of: '$1.00', used: '$0.75', periodStart: '2026-12-01', share: 0.25, budget: null, test: true, models: [{ provider: 'anthropic', model: 'claude-x', requests: 3, inputTokens: 1200, outputTokens: 300, charged: '$0.75' }] });
+  });
+});
+
+import { modelChoices, toggleModel } from './ai-settings.mjs';
+import { familyOf } from './project-tree.mjs';
+
+describe('Settings → AI: models switched on and off', () => {
+  const base = cleanAISettings({});
+  const statuses = [
+    { provider: 'orqestra-ai', name: 'Orqestra AI', signedIn: true, models: [{ id: 'claude-sonnet-5-5' }, { id: 'gpt-6.2-sol' }] },
+    { provider: 'codex', name: 'Codex', signedIn: true, models: [] },
+    { provider: 'kimi', name: 'Kimi', signedIn: false, models: [{ id: 'kimi-k3' }] },
+  ];
+  it('keeps switched-off models by id, without duplicates or junk', () => {
+    expect(cleanAISettings({ offModels: ['gpt-6.2-sol', 'gpt-6.2-sol', 'bad id', 7] }).offModels).toEqual(['gpt-6.2-sol']);
+    const off = toggleModel(base, 'gpt-6.2-sol', false);
+    expect(off.offModels).toEqual(['gpt-6.2-sol']);
+    expect(toggleModel(off, 'gpt-6.2-sol', true).offModels).toEqual([]);
+  });
+  it('leaves switched-off models out of the team and the tree, and drops a tool with none left', () => {
+    const off = toggleModel(base, 'gpt-6.2-sol', false);
+    expect(forTeam(statuses, off)[0].models.map((m) => m.id)).toEqual(['claude-sonnet-5-5']);
+    const none = toggleModel(off, 'claude-sonnet-5-5', false);
+    expect(forTeam(statuses, none).map((s) => s.provider)).toEqual(['codex', 'kimi']);
+    // A tool that lists no models is never dropped by a model switch.
+    expect(forTeam(statuses, none).find((s) => s.provider === 'codex')).toBe(statuses[1]);
+  });
+  it('lists every usable model once, with its company and whether it is on, including ones main switched off', () => {
+    const listed = [{ id: 'claude-sonnet-5-5', allowed: true }, { id: 'gpt-6.2-sol', allowed: false }, { id: 'deepseek-v4', allowed: true }];
+    const rows = modelChoices(statuses, listed, toggleModel(base, 'gpt-6.2-sol', false), familyOf);
+    expect(rows.map((r) => [r.id, r.family, r.on])).toEqual([['claude-sonnet-5-5', 'claude', true], ['gpt-6.2-sol', 'openai', false], ['deepseek-v4', 'deepseek', true]]);
+    // Signed-out tools and tools switched off are not listed.
+    expect(modelChoices(statuses, [], base, familyOf).map((r) => r.id)).toEqual(['claude-sonnet-5-5', 'gpt-6.2-sol']);
+    expect(modelChoices(statuses, null, cleanAISettings({ off: ['kimi'] }), familyOf).some((r) => r.id === 'kimi-k3')).toBe(false);
   });
 });

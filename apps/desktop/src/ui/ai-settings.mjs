@@ -8,7 +8,7 @@ export const ROUTING_MODES = [
   { id: 'balanced', name: 'Balanced', text: 'A light model for simple tasks, a strong one for planning, hard code and the final review.' },
   { id: 'performance', name: 'Performance', text: 'The strongest model for every task that writes or decides. Uses your limits faster.' },
 ];
-export const DEFAULT_AI_SETTINGS = { off: [], mode: 'balanced' };
+export const DEFAULT_AI_SETTINGS = { off: [], offModels: [], mode: 'balanced' };
 // Commercial plans use automatic routing; no pricing, credit allowance or capacity is activated here.
 export const CUSTOMER_PLAN_PREVIEW = [
   { id: 'free', name: 'Free', subtitle: 'Discover Orqestra', features: ['Automatic AI routing', 'Basic AI allowance', 'Shared projects', 'Limited agent capacity'] },
@@ -16,12 +16,15 @@ export const CUSTOMER_PLAN_PREVIEW = [
   { id: 'pro', name: 'Pro', subtitle: 'For ambitious projects', features: ['Everything in Plus', 'Much more AI usage', 'Larger autonomous projects', 'Higher parallel capacity'] },
 ];
 const TOOLS = ['claude', 'codex', 'gemini', 'copilot', 'kimi'];
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
 
 export function cleanAISettings(raw) {
   const v = raw && typeof raw === 'object' ? raw : {};
   const off = Array.isArray(v.off) ? [...new Set(v.off.filter((t) => TOOLS.includes(t)))] : [];
   const mode = v.mode === 'automatic' || ROUTING_MODES.some((m) => m.id === v.mode) ? v.mode : DEFAULT_AI_SETTINGS.mode;
-  return { off, mode };
+  // Models switched off under Settings → AI (by id, so one the server lists again later stays off).
+  const offModels = Array.isArray(v.offModels) ? [...new Set(v.offModels.filter((m) => typeof m === 'string' && MODEL_ID.test(m)))].slice(0, 200) : [];
+  return { off, offModels, mode };
 }
 
 export function readAISettings(storage) {
@@ -34,8 +37,35 @@ export function saveAISettings(storage, settings) {
 
 export const toggleAI = (settings, tool, on) => cleanAISettings({ ...settings, off: on ? settings.off.filter((t) => t !== tool) : [...settings.off, tool] });
 
-// The AI statuses a team run may use: the ones switched off here are left out (they stay usable in the chat).
-export const forTeam = (statuses, settings) => (Array.isArray(statuses) ? statuses : []).filter((s) => !settings.off.includes(s?.provider));
+export const toggleModel = (settings, model, on) => cleanAISettings({ ...settings, offModels: on ? (settings.offModels || []).filter((m) => m !== model) : [...(settings.offModels || []), model] });
+
+// The AI statuses a team run may use, and the tree shows: tools switched off here are left out (they stay usable in the
+// chat), and so are models switched off under Settings → AI. A tool whose every model is off is left out too.
+export const forTeam = (statuses, settings) => (Array.isArray(statuses) ? statuses : []).filter((s) => !settings.off.includes(s?.provider)).flatMap((s) => {
+  const offModels = settings.offModels || [];
+  if (!offModels.length || !Array.isArray(s?.models) || !s.models.length) return [s];
+  const models = s.models.filter((m) => !offModels.includes(m?.id));
+  return models.length ? [{ ...s, models }] : [];
+});
+
+// Settings → AI: every model the person can use, grouped by company, with whether it is switched on. Orqestra AI's
+// list comes from its server with the models switched off still in it (`listed`); other tools list their own.
+export function modelChoices(statuses, listed, settings, familyOf) {
+  const offModels = settings?.offModels || [];
+  const rows = [];
+  const seen = new Set();
+  const push = (id, provider, source) => {
+    if (typeof id !== 'string' || !MODEL_ID.test(id) || id === 'auto' || id === 'default' || seen.has(id)) return;
+    seen.add(id);
+    rows.push({ id, provider, source, family: familyOf(id, provider) || 'open', on: !offModels.includes(id) });
+  };
+  for (const m of Array.isArray(listed) ? listed : []) push(m?.id, 'orqestra-ai', 'Orqestra AI');
+  for (const s of Array.isArray(statuses) ? statuses : []) {
+    if (!s?.signedIn || settings?.off?.includes(s.provider)) continue;
+    for (const m of s.models || []) push(m?.id, s.provider, s.name || s.provider);
+  }
+  return rows;
+}
 
 // What was used in a month, from the app's own records: every team request (its usage ledger) and every chat
 // answer. Tokens only where the AI reported them; nothing is estimated. `at` is the month (any date in it).

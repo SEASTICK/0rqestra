@@ -153,7 +153,7 @@ export function gitBash(env: NodeJS.ProcessEnv): string | null {
 export function classifyText(spec: TextCliSpec, message: string): { reason: Extract<ChatEvent, { type: "failed" }>["reason"]; message: string } {
   const clean = message.replace(ANSI, "").replace(/\s+/g, " ").trim();
   if (spec.quota.test(clean)) return { reason: "usage_limit", message: clean.slice(0, 300) || `Your ${spec.name} usage limit is reached.` };
-  if (spec.notSignedIn.test(clean)) return { reason: "not_signed_in", message: `${spec.name} is not signed in. Open AI & Billing and choose Sign in.` };
+  if (spec.notSignedIn.test(clean)) return { reason: "not_signed_in", message: `${spec.name} is not signed in. Open AI accounts and choose Sign in.` };
   return { reason: "provider_error", message: clean.slice(0, 400) || `${spec.name} could not answer.` };
 }
 

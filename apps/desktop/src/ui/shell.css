@@ -214,3 +214,16 @@ html,body,.application>.titlebar,.workspace,.main-area{background:var(--shell-bg
 .settings-row input[type=checkbox][role=switch]:focus-visible{outline:2px solid light-dark(#333,#ddd);outline-offset:2px}
 .settings-row input[type=checkbox][role=switch]:disabled{opacity:.55;cursor:not-allowed}
 @media (prefers-reduced-motion:reduce){.settings-row input[type=checkbox][role=switch],.settings-row input[type=checkbox][role=switch]::before{transition:none}}
+/* Settings → AI: the model list, grouped by company, with a switch per model. */
+.settings-lead{margin:0 0 6px}
+.ai-model-group{margin-top:10px}
+.ai-model-family{padding:12px 0 8px}
+.ai-model-name{display:flex!important;flex-direction:row!important;align-items:center;gap:10px!important}
+.ai-model-name>span:last-child{display:flex;flex-direction:column;gap:2px}
+.ai-model-logo{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;background:var(--shell-hover);flex:none}
+.ai-model-row{padding:9px 0 9px 38px}
+.ai-model-row strong{font-weight:500}
+.settings-row input[type=checkbox][role=switch]:disabled{opacity:.5;cursor:not-allowed}
+.settings-empty{padding:18px;border:1px dashed var(--shell-line);border-radius:12px;margin-top:12px}
+.settings-empty p{margin:0 0 12px;font-size:12.5px;color:var(--shell-muted)}
+.settings-link{appearance:none;border:0;background:none;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}

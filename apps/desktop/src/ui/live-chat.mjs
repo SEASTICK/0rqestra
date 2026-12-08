@@ -214,9 +214,12 @@ export function quotaNotice(message) {
     : reportedReset ? `Resets ${reportedReset}` : `${message.providerName || 'This AI'} has reached its usage limit. You can try another AI.`;
   const actualTitle = gateway && /AI company is busy/i.test(error) ? 'AI temporarily unavailable'
     : gateway && /too many requests/i.test(error) ? 'Request limit reached'
-    : gateway && /not your plan/i.test(error) ? 'Service limit reached'
+    : gateway && /not your plan|spending safeguard/i.test(error) ? 'Service temporarily paused'
+    : gateway && /free (orqestra ai|use)/i.test(error) ? 'Free use used up'
     : title;
-  return { title: actualTitle, detail, resetsAt };
+  // Orqestra's own safeguard is not the person's limit or setting: no button to their usage settings.
+  const service = gateway && /not your plan|spending safeguard/i.test(error);
+  return { title: actualTitle, detail, resetsAt, service };
 }
 
 export function withoutQuotaError(text, error) {
@@ -1740,4 +1743,16 @@ export function requestedAccess(text) {
   const commands=(has(['run','execute','install','push','commit','kör','installera','pusha','committa'])&&has(['command','commands','kommando','kommandon','test','tests','tester','npm','pnpm','yarn','git','build','bygge','terminal','script','scripts','main','repo']))||/\b(npm|pnpm|yarn|git)\s+(?:run|test|install|ci|push|commit|pull|build)\b/u.test(value);
   const direct=has(['repo','repository','repot','kodbasen'])||['work directly','edit directly','direct access','directly in','jobba direkt','arbeta direkt','ändra direkt','direkt i','local folder','lokal mapp','local files','lokala filer','working tree'].some(p=>value.includes(p));
   return browser||commands||direct?{browser,commands}:null;
+}
+
+// What a failed reply says, in plain words. A lost connection (net::ERR_…, "could not be reached", offline) gets a calm
+// title and what to do; the technical code is kept as a small detail. Anything else shows its own message.
+const OFFLINE = /net::ERR_|could not be reached|ENOTFOUND|ECONNRE|ETIMEDOUT|EAI_AGAIN|fetch failed|network|offline/i;
+export function failureView(m) {
+  const raw = String(m?.error || '').trim();
+  if (m?.reason === 'unreachable' || OFFLINE.test(raw)) {
+    const code = /net::ERR_[A-Z_]+|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN/.exec(raw)?.[0] ?? null;
+    return { kind: 'offline', title: 'No connection', text: 'The AI could not be reached. Check your internet connection, then try again.', detail: code };
+  }
+  return { kind: 'error', title: 'The reply did not finish', text: raw || 'Something went wrong. Try again.', detail: null };
 }

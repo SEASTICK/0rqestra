@@ -1,4 +1,4 @@
-// The quiet animation behind a new, empty chat: slow ribbons of purple and gold light drifting through the hero (the
+// The quiet animation behind a new, empty chat: slow ribbons of violet and indigo light drifting through the hero (the
 // logo, the greeting and the input box), partly behind them. Its band is measured from where those really are, so it
 // stays with them at every window size; the input box is opaque and the ribbons are faint, so text stays readable.
 // Only decoration: it shows no data, sits behind everything (pointer-events off), fades out softly once the first
@@ -30,7 +30,7 @@ function ribbon(count, base, amp, spread, twist) {
 
 const RIBBONS = [
   { id: 'a', gradient: 'aura-violet', paths: ribbon(22, 185, 70, 46, 0.4), width: 1.1 },
-  { id: 'b', gradient: 'aura-gold', paths: ribbon(16, 215, 56, 38, 2.1), width: 1 },
+  { id: 'b', gradient: 'aura-indigo', paths: ribbon(16, 215, 56, 38, 2.1), width: 1 },
   { id: 'c', gradient: 'aura-mix', paths: ribbon(10, 160, 84, 28, 4.2), width: 0.9 },
 ];
 
@@ -69,18 +69,18 @@ export function ChatAura({ show, chatKey }) {
   return (
     <div ref={root} className={`chat-aura ${state === 'leaving' ? 'is-leaving' : ''}`} aria-hidden="true" style={band ? { '--aura-top': `${band.top}px`, '--aura-h': `${band.height}px` } : undefined}>
       <div className="chat-aura-glow chat-aura-glow-violet"/>
-      <div className="chat-aura-glow chat-aura-glow-gold"/>
+      <div className="chat-aura-glow chat-aura-glow-indigo"/>
       <svg className="chat-aura-waves" viewBox={`0 0 ${PERIOD} 420`} preserveAspectRatio="xMidYMid slice">
         {/* Gradients repeat every period and move with the strands, so the loop has no seam; the edges fade with a mask. */}
         <defs>
           <linearGradient id="aura-violet" gradientUnits="userSpaceOnUse" x1="0" x2={PERIOD} y1="0" y2="0" spreadMethod="repeat">
             <stop offset="0" stopColor="#6d4dff"/><stop offset=".5" stopColor="#b9a2ff"/><stop offset="1" stopColor="#6d4dff"/>
           </linearGradient>
-          <linearGradient id="aura-gold" gradientUnits="userSpaceOnUse" x1="0" x2={PERIOD} y1="0" y2="0" spreadMethod="repeat">
-            <stop offset="0" stopColor="#f0d79c"/><stop offset=".5" stopColor="#c9952f"/><stop offset="1" stopColor="#f0d79c"/>
+          <linearGradient id="aura-indigo" gradientUnits="userSpaceOnUse" x1="0" x2={PERIOD} y1="0" y2="0" spreadMethod="repeat">
+            <stop offset="0" stopColor="#5b4bd8"/><stop offset=".5" stopColor="#8f7bff"/><stop offset="1" stopColor="#5b4bd8"/>
           </linearGradient>
           <linearGradient id="aura-mix" gradientUnits="userSpaceOnUse" x1="0" x2={PERIOD} y1="0" y2="0" spreadMethod="repeat">
-            <stop offset="0" stopColor="#9b7bff"/><stop offset=".5" stopColor="#e2b866"/><stop offset="1" stopColor="#9b7bff"/>
+            <stop offset="0" stopColor="#9b7bff"/><stop offset=".5" stopColor="#d4c8ff"/><stop offset="1" stopColor="#9b7bff"/>
           </linearGradient>
         </defs>
         {RIBBONS.map((r) => (

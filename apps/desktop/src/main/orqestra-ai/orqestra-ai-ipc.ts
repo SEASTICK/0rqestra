@@ -14,7 +14,15 @@ export function registerOrqestraAIIpc(isTrusted: (event: IpcMainInvokeEvent) => 
     await ai.refresh(refresh === true);
     if (ai.currentState() !== before) changed();
     const billing = await ai.billing();
-    return { state: ai.currentState(), billing: billing.ok ? billing.billing : null, billingState: billing.ok ? "ready" : billing.state, models: ai.status().models.map((m) => m.id) };
+    return { state: ai.currentState(), billing: billing.ok ? billing.billing : null, billingState: billing.ok ? "ready" : billing.state, models: ai.status().models.map((m) => m.id), listed: ai.listed() };
+  });
+  // Settings → AI: the models the person switched off. Kept by the window and sent again at every start.
+  ipcMain.handle("orqestra-ai:set-off-models", (event, ids: unknown) => {
+    guard(event);
+    if (!ai) return [];
+    const off = ai.setOff(ids);
+    changed();
+    return off;
   });
   const micros = (v: unknown) => (v === null ? null : typeof v === "number" ? v : NaN);
   // The person's own monthly cap (micro-dollars, or null to remove it).

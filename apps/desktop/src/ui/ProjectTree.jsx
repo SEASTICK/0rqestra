@@ -106,7 +106,7 @@ function factsFor(item, tree, now) {
   }
   if (item.kind === 'fam') {
     const f = item.data;
-    if (!f.connected) return [{ label: 'Status', value: 'Not connected' }, { label: 'To use it', value: f.available ? 'Connect it in AI & Billing, and Orqestra can give it work.' : 'Not available in Orqestra yet.' }];
+    if (!f.connected) return [{ label: 'Status', value: 'Not connected' }, { label: 'To use it', value: f.available ? 'Connect it in AI accounts, and Orqestra can give it work.' : 'Not available in Orqestra yet.' }];
     return [
       { label: 'Status', value: f.working ? `${f.working} working now` : 'Connected' },
       { label: 'Models', value: 'Each model shows as its own box while it works.' },
