@@ -24,3 +24,21 @@ describe('a new GitHub repository from the chat', () => {
     expect(h[1].text).toMatch(/Created the private GitHub repository philip-s\/a/);
   });
 });
+
+import { hasRepoCard } from './github-intent.mjs';
+
+describe('repository name and one card per project', () => {
+  it('names the repository after what is built, never a git step', () => {
+    expect(suggestRepoName('Bygg en padelplattform för en padelhall. Skapa ett privat GitHub-repo och skapa en pull request när applikationen är färdig.', 'x')).toBe('padelplattform');
+    expect(suggestRepoName('Skapa ett privat GitHub-repo och skapa en pull request när applikationen är färdig.', 'Padelhall app')).toBe('padelhall-app');
+    expect(suggestRepoName('Create a private GitHub repo and open a pull request when it is done', 'General')).toBe('orqestra-project');
+  });
+  it('does not offer a new repository for the connected one', () => {
+    expect(wantsNewRepo('Testa hela applikationen och skapa en pull request i det anslutna GitHub-repot.')).toBe(false);
+    expect(wantsNewRepo('Skapa ett nytt GitHub-repo åt mig')).toBe(true);
+  });
+  it('knows a card already exists in any of the project\'s chats', () => {
+    expect(hasRepoCard({ messages: [], chats: [{ messages: [{ kind: 'githubRepo', status: 'created' }] }] })).toBe(true);
+    expect(hasRepoCard({ messages: [{ kind: 'githubRepo', status: 'dismissed' }] })).toBe(false);
+  });
+});

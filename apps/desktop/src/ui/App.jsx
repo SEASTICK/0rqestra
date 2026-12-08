@@ -63,7 +63,7 @@ import {ProjectMenu,ProjectActionDialog,RenameProjectForm} from './ProjectMenu.j
 import {FolderSetup} from './FolderSetup.jsx';
 import {GithubSetup} from './GithubSetup.jsx';
 import {GithubRepoCard} from './GithubRepoCard.jsx';
-import {REPO_NOTE, suggestRepoName, wantsNewRepo} from './github-intent.mjs';
+import {REPO_NOTE, hasRepoCard, suggestRepoName, wantsNewRepo} from './github-intent.mjs';
 import {ImportChats} from './ImportChats.jsx';
 import {AGENT_LIBRARY_KEY,isRunning,readLibrary,renameProject,retireAgents,teamLinkFor,withoutProject} from './project-removal.mjs';
 import {ComputerAccess,ProjectEnvironment} from './ComputerAccess.jsx';
@@ -631,7 +631,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     }
     const requestId=opts.requestId||id();const messageId=id();const projectId=project.id;const history=historyFor(messages);
     // "…and create a GitHub repo for me": a card asks the person; nothing is created without their click (github-intent.mjs).
-    const repoAsk=!general&&!opts.auto&&wantsNewRepo(text)&&Boolean(window.orqestra?.access?.github?.createRepo)&&!messages.some(m=>m.kind==='githubRepo'&&m.status!=='dismissed');
+    const repoAsk=!general&&!opts.auto&&wantsNewRepo(text)&&Boolean(window.orqestra?.access?.github?.createRepo)&&!messages.some(m=>m.kind==='githubRepo'&&m.status!=='dismissed')&&!hasRepoCard(project);
     const repoCard=repoAsk?[{id:id(),kind:'githubRepo',status:'ask',name:suggestRepoName(text,project.name),description:String(text).replace(/\s+/g,' ').slice(0,200)}]:[];
     patchProject({messages:[...messages,{id:id(),kind:'user',text,...(opts.requirements?.length?{requirements:opts.requirements}:{}),...(opts.chain?{chain:opts.chain}:{}),...(opts.auto?{auto:opts.auto}:{}),...(attachments.length?{attachments:attachments.map(a=>({id:a.id,name:a.name,kind:a.kind,size:a.size,thumb:a.thumb||null,...(a.pasted?{pasted:true,preview:a.preview}:{})}))}:{})},...repoCard,newAssistant(messageId,target)]});replies.current.set(requestId,{projectId,messageId});setReplying(x=>({...x,[projectId]:requestId}));window.orqestra.chat.send({requestId,projectId,notifyOnCompletion:true,...(linkedTeam?{sharedProjectId:linkedTeam.project.id}:{}),provider:target.provider,model:target.model,effort:target.effort,history,text:repoAsk?text+REPO_NOTE:text,...(general?(hasAgentTeam(projects,isGeneral)?{teamConfigured:true}:{}):{team:teamMembers(graph,chatProviders,busyAgents(messages)),manager:managerSkillRefs(graph),...(coordinationFor(messages,graph)?{coordination:coordinationFor(messages,graph)}:{}),...(project.lead?{lead:project.lead}:{})}),...((project.memory||[]).length?{memory:project.memory.map(m=>m.text)}:{}),...(attachments.length?{attachments:attachments.map(a=>a.id)}:{}),...(!general&&!opts.team&&opts.approvedAccess?{direct:true,...(opts.approvedAccess.commands?{directCommands:true}:{}),...(opts.approvedAccess.browser?{directBrowser:true}:{})}:{})}).catch(error=>{endReply(requestId,projectId);updateReply(projectId,messageId,{type:'failed',reason:'provider_error',message:String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,''),text:''});});}
   const activePermission=permissionRequest?.projectId===project.id&&permissionRequest?.chatId===project.chatId?permissionRequest:null;

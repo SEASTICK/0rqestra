@@ -723,3 +723,6 @@ ul.reply-facts-plain{gap:4px}
 .navigation :is(.nav-project,.nav-chat):is(:hover,:focus-within)>:is(.nav-row-pin,.project-menu),
 .navigation .nav-project>.project-menu:has([aria-expanded="true"]){display:inline-flex}
 .navigation .nav-empty{margin:2px 12px 6px;font-size:12px;color:var(--shell-muted)}
+/* The message box grows with what is written or pasted, like Claude and ChatGPT: from two lines up to about 40% of the
+   window, then it scrolls inside. */
+.composer textarea{field-sizing:content;height:auto;min-height:52px;max-height:min(40vh,420px);overflow-y:auto;resize:none}
