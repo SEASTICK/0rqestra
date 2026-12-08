@@ -163,6 +163,7 @@ export function gatewayModelFamily(model: string | null): string {
   if (/^openrouter(?:[-/:]|$)/.test(name)) return "openrouter";
   if (/^(grok|xai)(?:[-/:]|$)/.test(name)) return "xai";
   if (/^groq(?:[-/:]|$)/.test(name)) return "groq";
+  if (/^cloudflare(?:[-/:]|$)/.test(name)) return "cloudflare";
   return name;
 }
 

@@ -952,3 +952,42 @@ describe("Groq free-plan gateway", () => {
     expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
   });
 });
+
+describe("Cloudflare Workers Free gateway", () => {
+  const account = "1234567890abcdef1234567890abcdef";
+  const model = "cloudflare-gemma-4-26b";
+  const env = { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: "test-cf", GATEWAY_CLOUDFLARE_FREE_ENABLED: "true" };
+  const enabled = () => config({}, env);
+  const request = { ...ask, model };
+  it("requires explicit free-plan confirmation, a valid account ID and token", () => {
+    expect(config({}, { ...env, GATEWAY_CLOUDFLARE_FREE_ENABLED: "false" }).keys.cloudflare).toBeUndefined();
+    expect(config({}, { ...env, CLOUDFLARE_ACCOUNT_ID: "invalid" }).keys.cloudflare).toBeUndefined();
+    expect(config({}, { ...env, CLOUDFLARE_API_TOKEN: "" }).keys.cloudflare).toBeUndefined();
+    expect(enabled().rates["gpt-x"]).toEqual(config().rates["gpt-x"]);
+    expect(enabled().rates[model]).toMatchObject({ provider: "cloudflare", input: 0, output: 0, tools: false, vision: false, pdf: false });
+    expect(enabled().rates["cloudflare-glm-4.7-flash"]?.provider).toBe("cloudflare");
+    expect(enabled().rates["cloudflare-nemotron-3-120b"]?.provider).toBe("cloudflare");
+    expect(parseRates(JSON.stringify({ "cloudflare-unapproved": { provider: "cloudflare", input: 0, output: 0 } }))).toEqual({});
+  });
+  it("maps local IDs to documented models and records zero charges", async () => {
+    const ai = fakeAI({ events: [
+      { choices: [{ index: 0, delta: { content: "Hej!" }, finish_reason: null }] },
+      { choices: [], usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } },
+      { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }, "[DONE]"
+    ] });
+    const { db, reserved, settled } = fakeDb();
+    const r = await handle("u1", request, { config: enabled(), db, fetch: ai.fetch, sleep: noSleep });
+    expect(r.status).toBe(200);
+    expect(bodyOf(r).choices[0].message.content).toBe("Hej!");
+    expect(ai.sent[0]).toMatchObject({ url: "https://api.cloudflare.com/client/v4/accounts/" + account + "/ai/v1/chat/completions", headers: { authorization: "Bearer test-cf" }, body: { model: "@cf/google/gemma-4-26b-a4b-it", max_completion_tokens: 1000, stream: true, store: false } });
+    expect(reserved[0]).toMatchObject({ provider: "cloudflare", model, micros: 0, providerMicros: 0 });
+    expect(settled[0]).toMatchObject({ outcome: "ok", cost: 0, charged: 0 });
+  });
+  it("rejects tool requests and supports fallback on provider quota exhaustion", async () => {
+    expect(parseRequest({ ...request, tools: [{ type: "function", function: { name: "read_file", parameters: { type: "object" } } }] }, enabled())).toEqual({ error: "model_without_tools" });
+    const ai = fakeAI({ status: 429 }); const { db, settled } = fakeDb();
+    const r = await handle("u1", request, { config: enabled(), db, fetch: ai.fetch, sleep: noSleep });
+    expect(r.status).toBe(503); expect(bodyOf(r).error.code).toBe("provider_busy");
+    expect(settled[0]).toMatchObject({ outcome: "failed", charged: 0 });
+  });
+});

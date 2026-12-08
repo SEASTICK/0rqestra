@@ -63,6 +63,22 @@ export const MODEL_PROFILES: Record<string, ModelProfile> = {
   // Provisional quality estimates until measured by Orqestra.
   // The actual upstream model varies; do not assume frontier quality or tool support.
   // Preliminary estimates, not measured performance.
+  // Provisional estimates; these models have not yet been benchmarked in Orqestra.
+  "cloudflare-gemma-4-26b": {
+    name: "Gemma 4 26B (Cloudflare)",
+    quality: { ...all(3.0), chat: 3.2, writing: 3.2 },
+    speed: "fast", agentic: 2.4,
+  },
+  "cloudflare-glm-4.7-flash": {
+    name: "GLM 4.7 Flash (Cloudflare)",
+    quality: { ...all(3.1), code: 3.4, analysis: 3.2 },
+    speed: "fast", agentic: 2.5,
+  },
+  "cloudflare-nemotron-3-120b": {
+    name: "Nemotron 3 Super 120B (Cloudflare)",
+    quality: { ...all(3.3), analysis: 3.5, code: 3.5 },
+    speed: "medium", agentic: 2.6,
+  },
   "groq-gpt-oss-20b": {
     name: "GPT-OSS 20B (Groq)",
     quality: { ...all(2.6), chat: 3.0, writing: 2.8, analysis: 2.9 },

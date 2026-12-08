@@ -216,6 +216,12 @@
         "commercial"
       ],
       "reason": "Commercial gateway Groq provider accounting only."
+    },
+    "20261208164500_ai_gateway_cloudflare.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Commercial gateway Cloudflare Workers AI accounting only."
     }
   }
 }
