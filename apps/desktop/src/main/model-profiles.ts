@@ -61,6 +61,12 @@ export const MODEL_PROFILES: Record<string, ModelProfile> = {
     speed: "medium", agentic: 4.2,
   },
   // Provisional quality estimates until measured by Orqestra.
+  // The actual upstream model varies; do not assume frontier quality or tool support.
+  "openrouter-free": {
+    name: "OpenRouter Free",
+    quality: { ...all(2.7), chat: 3.0, writing: 3.0 },
+    speed: "medium", agentic: 2.0,
+  },
   "deepseek-flash": {
     name: "DeepSeek V4.1 Flash",
     quality: { ...all(3.5), chat: 3.6, analysis: 3.8, code: 3.9, test: 3.7 },

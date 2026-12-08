@@ -845,3 +845,40 @@ describe("DeepSeek gateway", () => {
     }
   });
 });
+
+describe("OpenRouter free-only gateway", () => {
+  const model = "openrouter-free";
+  const request = { ...ask, model };
+  const enabled = () => config({}, { OPENROUTER_API_KEY: "test-r", GATEWAY_OPENROUTER_ENABLED: "true" });
+  it("only offers the free router on explicit activation and does not change paid rates", () => {
+    expect(config({}, {OPENROUTER_API_KEY:"test-r"}).keys.openrouter).toBeUndefined();
+    expect(enabled().rates["gpt-x"]).toEqual(config().rates["gpt-x"]);
+    expect(enabled().rates[model]).toMatchObject({provider:"openrouter",input:0,output:0,tools:false,vision:false,pdf:false,reasoning:false});
+    expect(parseRates(JSON.stringify({"openrouter-paid":{provider:"openrouter",input:1,output:2}}))).toEqual({});
+    expect((modelList(enabled()).data as {id:string}[]).some(m=>m.id===model)).toBe(true);
+  });
+  it("sends a free-only request with privacy filters and settles at zero cost", async () => {
+    const ai=fakeAI({events:[
+      {choices:[{index:0,delta:{content:"Hej!"},finish_reason:null}]},
+      {choices:[{index:0,delta:{},finish_reason:"stop"}]},
+      {choices:[],usage:{prompt_tokens:100,completion_tokens:10,total_tokens:110,cost:0}}, "[DONE]"
+    ]});
+    const {db,reserved,settled}=fakeDb();
+    const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(200);
+    expect(bodyOf(r).choices[0].message.content).toBe("Hej!");
+    expect(ai.sent[0]).toMatchObject({url:"https://openrouter.ai/api/v1/chat/completions",headers:{authorization:"Bearer test-r"},body:{model:"openrouter/free",provider:{data_collection:"deny",zdr:true,max_price:{prompt:0,completion:0}}}});
+    expect(reserved[0]).toMatchObject({provider:"openrouter",model,micros:0,providerMicros:0});
+    expect(settled[0]).toMatchObject({outcome:"ok",cost:0,charged:0});
+    expect(parseRequest({...request,tools:[{type:"function",function:{name:"read_file",parameters:{type:"object"}}}]},enabled())).toEqual({error:"model_without_tools"});
+  });
+  it("treats a refused free route as upstream unavailability and never attempts a paid OpenRouter model", async () => {
+    for(const status of [402,404,429,503]){
+      const ai=fakeAI({status});const {db,settled}=fakeDb();
+      const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe("provider_busy");
+      expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
+      expect(ai.sent).toHaveLength(1);
+    }
+  });
+});

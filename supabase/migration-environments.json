@@ -198,6 +198,12 @@
         "commercial"
       ],
       "reason": "Commercial gateway DeepSeek provider accounting only."
+    },
+    "20261208153000_ai_gateway_openrouter.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Commercial gateway OpenRouter provider accounting only."
     }
   }
 }

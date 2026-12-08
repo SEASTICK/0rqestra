@@ -11,7 +11,7 @@
 // the cost is recorded as it is, also above what was held, and the person is never charged more than was held.
 // Keys, prompts, pictures and answers are never logged or stored; only token counts are.
 
-export type Provider = "anthropic" | "openai" | "google" | "deepseek";
+export type Provider = "anthropic" | "openai" | "google" | "deepseek" | "openrouter";
 
 // What a model costs Orqestra, in USD per million tokens, exactly as on the AI company's price list (GATEWAY_RATES),
 // and what it can do. cache_read and cache_write are the prices of cached input; left out, Anthropic's published
@@ -179,10 +179,14 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
   if (!v || typeof v !== "object") return out;
   for (const [model, r] of Object.entries(v as Record<string, unknown>)) {
     const x = (r ?? {}) as Record<string, unknown>;
-    if (!MODEL.test(model) || (x.provider !== "anthropic" && x.provider !== "openai" && x.provider !== "google" && x.provider !== "deepseek")) continue;
+    if (!MODEL.test(model) || (x.provider !== "anthropic" && x.provider !== "openai" && x.provider !== "google" && x.provider !== "deepseek" && x.provider !== "openrouter")) continue;
+    // The initial OpenRouter integration offers only the fixed free router. Paid or arbitrary upstream models
+    // require separately reviewed rates and a cost-accounting contract.
+    if (x.provider === "openrouter" && model !== "openrouter-free") continue;
     const input = price(x.input);
     const output = price(x.output);
     if (input === null || output === null) continue;
+    if (x.provider === "openrouter" && (input !== 0 || output !== 0)) continue;
     const anthropic = x.provider === "anthropic";
     const cacheRead = (inp: number, v: unknown) => price(v) ?? (anthropic ? round6(inp * 0.1) : inp);
     const cacheWrite = (inp: number, v: unknown) => price(v) ?? round6(inp * 1.25);
@@ -199,10 +203,10 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
       cacheRead: cacheRead(input, x.cache_read),
       cacheWrite: cacheWrite(input, x.cache_write),
       // Google's thought signatures must round-trip across tool calls before direct tools can be enabled.
-      tools: x.provider !== "google" && flag(x.tools, true),
-      vision: flag(x.vision, true),
-      pdf: flag(x.pdf, true),
-      reasoning: flag(x.reasoning, false),
+      tools: x.provider !== "google" && x.provider !== "openrouter" && flag(x.tools, true),
+      vision: x.provider !== "openrouter" && flag(x.vision, true),
+      pdf: x.provider !== "openrouter" && flag(x.pdf, true),
+      reasoning: x.provider !== "openrouter" && flag(x.reasoning, false),
       effort: x.provider === "openai" && EFFORTS.has(x.effort) ? (x.effort as Effort) : null,
       long: l && above !== null && longInput !== null && longOutput !== null
         ? { above, input: longInput, output: longOutput, cacheRead: cacheRead(longInput, l.cache_read), cacheWrite: cacheWrite(longInput, l.cache_write) }
@@ -259,10 +263,18 @@ export function configFrom(env: (name: string) => string | undefined, now = Date
       if (rate.provider === "deepseek" && !Object.hasOwn(rates, id)) rates[id] = rate;
     }
   }
+  // Opt in after reviewing customer data handling. No paid OpenRouter models are offered.
+  const openrouter = env("GATEWAY_OPENROUTER_ENABLED") === "true" ? env("OPENROUTER_API_KEY") || undefined : undefined;
+  if (openrouter && !Object.hasOwn(rates, "openrouter-free")) {
+    Object.assign(rates, parseRates(JSON.stringify({ "openrouter-free": {
+      provider: "openrouter", input: 0, output: 0, cache_read: 0, cache_write: 0,
+      tools: false, vision: false, pdf: false, reasoning: false,
+    } })));
+  }
   return {
     enabled: env("GATEWAY_ENABLED") === "true",
     rates,
-    keys: { anthropic: env("ANTHROPIC_API_KEY") || undefined, openai: env("OPENAI_API_KEY") || undefined, google, deepseek },
+    keys: { anthropic: env("ANTHROPIC_API_KEY") || undefined, openai: env("OPENAI_API_KEY") || undefined, google, deepseek, openrouter },
     maxOutputTokens: Number.isInteger(max) && max > 0 && max <= 64_000 ? max : 8000,
     markup: Number.isFinite(markup) && markup >= 1 && markup <= 10 ? markup : 1,
   };
@@ -644,7 +656,7 @@ export async function* providerPieces(wire: Wire, body: ReadableStream<Uint8Arra
         const cached = Math.min(num(u.prompt_tokens), num(wire === "deepseek" ? u.prompt_cache_hit_tokens ?? details.cached_tokens : details.cached_tokens));
         // GPT-5.6 and later bill tokens written to the cache at the cache-write price (prompt_tokens counts them too).
         const written = Math.min(num(details.cache_write_tokens), Math.max(0, num(u.prompt_tokens) - cached));
-        if (wire !== "deepseek" || (typeof u.prompt_tokens === "number" && typeof u.completion_tokens === "number")) {
+        if ((wire !== "deepseek" && wire !== "openrouter") || (typeof u.prompt_tokens === "number" && typeof u.completion_tokens === "number")) {
           // DeepSeek completion_tokens includes reasoning tokens. Never forward reasoning_content to the UI.
           yield { usage: { input: Math.max(0, num(u.prompt_tokens) - cached - written), cacheRead: cached, cacheWrite: written, output: num(u.completion_tokens) } };
         }
@@ -721,6 +733,19 @@ export function responsesInput(messages: ChatMessage[]): Record<string, unknown>
 // extra.safetyId: a stable, one-way id for the person (never their account id), which OpenAI asks for so that
 // misuse is traced to one user and not to Orqestra as a whole.
 export function providerRequest(rate: Rate, key: string, req: GatewayRequest, extra: { safetyId?: string } = {}): { url: string; headers: Record<string, string>; body: string } {
+  if (rate.provider === "openrouter") {
+    // Use the upstream free-only router, not openrouter/auto. Never send attachments or tool definitions.
+    // The local id avoids changing existing model-id constraints in billing and the desktop.
+    return {
+      url: "https://openrouter.ai/api/v1/chat/completions",
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model: "openrouter/free", messages: openaiMessages(req), max_tokens: req.maxTokens,
+        stream: true, stream_options: { include_usage: true },
+        provider: { data_collection: "deny", zdr: true, max_price: { prompt: 0, completion: 0 } },
+      }),
+    };
+  }
   if (rate.provider === "deepseek") {
     // With tools, use non-thinking mode so no private reasoning needs to be persisted or replayed.
     const usesTools = req.tools.length > 0 || req.messages.some(m => m.role === "tool" || (m.role === "assistant" && m.toolCalls.length > 0));
@@ -907,10 +932,11 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
     return error(502, "provider_unreachable", "The AI company could not be reached. Nothing was charged.");
   }
   if (!res.ok || !res.body) {
-    const deepseekBalance = rate.provider === "deepseek" && res.status === 402;
-    const rejected = !res.ok && (REJECTED.has(res.status) || deepseekBalance);
+    const upstreamUnavailable = (rate.provider === "deepseek" && res.status === 402)
+      || (rate.provider === "openrouter" && [402, 404, 429, 503].includes(res.status));
+    const rejected = !res.ok && (REJECTED.has(res.status) || upstreamUnavailable);
     await settle(rejected ? "failed" : "unknown", none, 0, { estimated: false, status: res.ok ? null : res.status });
-    return deepseekBalance || res.status === 429 || res.status === 529 ? error(503, "provider_busy", "The AI company is busy. Try again in a moment. Nothing was charged.") : error(502, "provider_error", "The AI company could not answer. Nothing was charged.");
+    return upstreamUnavailable || res.status === 429 || res.status === 529 ? error(503, "provider_busy", "The AI company is busy. Try again in a moment. Nothing was charged.") : error(502, "provider_error", "The AI company could not answer. Nothing was charged.");
   }
 
   // Reads the answer; `on` gets each piece of text and each tool call as it comes. Returns how it ended.
@@ -949,7 +975,7 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
       }
       if (stop === null) console.warn(JSON.stringify({ gateway: "no_stop", model: req.model }));
       // A completed Google stream without token totals cannot be billed as an ordinary finished answer.
-      if ((wire === "google" || wire === "deepseek") && (!reported.input || !reported.output)) return "unknown";
+      if ((wire === "google" || wire === "deepseek" || wire === "openrouter") && (!reported.input || !reported.output)) return "unknown";
       return stop !== null ? "ok" : "unknown";
     } catch (e) {
       if (!abort.signal.aborted) console.warn(JSON.stringify({ gateway: "read_failed", model: req.model, error: e instanceof Error ? e.name : "unknown" }));
