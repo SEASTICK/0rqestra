@@ -22,7 +22,7 @@ function taskSignals(task: RoutingTaskShape, kind: CallKind, retryLevel = 0): Ro
     ...(task.deliverables ? { deliverables: task.deliverables.length } : {}),
     ...(task.dependsOn ? { dependencies: task.dependsOn.length } : {}),
     acceptanceChecks: task.handoff?.acceptance?.length ?? 0,
-    review: kind === "review" || Boolean(task.review?.length),
+    review: kind === "review",
     discovery: Boolean(task.discovery),
     panel: Boolean(task.panel),
     requiredAbilities: task.requires ?? [],

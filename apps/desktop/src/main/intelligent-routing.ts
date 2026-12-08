@@ -214,7 +214,7 @@ export function leansOnContext(message: string): boolean {
 }
 
 export function assessTask(task: RoutingTask): RouteAssessment {
-  const alone = task.message !== undefined && task.message.trim() !== "" && !leansOnContext(task.message);
+  const alone = task.message !== undefined && task.message.trim() !== "" && (!leansOnContext(task.message) || (task.qualityFirst && (SMALL_TALK.test(task.message) || routineArithmetic(task.message))));
   const text = alone ? task.message! : task.text ?? "";
   const lower = text.toLowerCase();
   const proof = task.surface === "chat" && (stem(task.message ?? text, "härled|derive|bevis|prove|visa att|show that") || word(task.message ?? text,"proof|proofs|derivation|derivations|demonstrate"));

@@ -752,7 +752,7 @@ The user answered: ${q.answer}`);
       const offered = this.o.toolModels?.[agent.tool] ?? [];
       const retryLevel = Math.max(0, meta.attempt - 1);
       const need = routingNeed(this.o.routing, task, meta.kind, retryLevel);
-      const routeSignals: RoutingTask = { surface: "team", text: [task.title, task.goal, ...task.deliverables, ...(task.handoff?.acceptance ?? []), task.handoff?.verify].filter(Boolean).join("\n"), role: task.role, deliverables: task.deliverables.length, dependencies: task.dependsOn.length, acceptanceChecks: task.handoff?.acceptance.length ?? 0, review: meta.kind === "review" || Boolean(task.review?.length), discovery: Boolean(task.discovery), panel: Boolean(task.panel), requiredAbilities: task.requires ?? [], retryLevel };
+      const routeSignals: RoutingTask = { surface: "team", text: [task.title, task.goal, ...task.deliverables, ...(task.handoff?.acceptance ?? []), task.handoff?.verify].filter(Boolean).join("\n"), role: task.role, deliverables: task.deliverables.length, dependencies: task.dependsOn.length, acceptanceChecks: task.handoff?.acceptance.length ?? 0, review: meta.kind === "review", discovery: Boolean(task.discovery), panel: Boolean(task.panel), retryLevel };
       const routed = routeModel(need, offered, this.o.router, this.o.routing === "automatic" ? routeSignals : undefined, agent.tool);
       if (routed.model) {
         model = routed.model;

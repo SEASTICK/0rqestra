@@ -124,7 +124,7 @@ export const PLAN_RULES = [
   "and have the task write it as Markdown in that folder (rapport/rapport.md): the user watches it as a page while it is",
   "written and saves it as a Word file. Code with nothing to look at has no products.",
   "You may give a task to one agent by name: \"agent\": \"<its name>\" and \"why\": \"<a few words>\" (it must have the task's role);",
-  "without it, the app spreads the role's tasks over its agents, so each agent (and each AI) gets its share.",
+  "otherwise the app assigns a qualified agent. Do not spread tasks to models just to give every AI a turn; pick by fit.",
   "Choose the smallest team that can deliver the actual request. Don't split a simple answer into fake tasks. For complex work,",
   "assign complementary work, explicit shared requirements and acceptance checks. Each agent must receive predecessor results",
   "when its task depends on them; the final task reconciles disagreements and verifies the whole deliverable.",

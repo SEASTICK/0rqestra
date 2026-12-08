@@ -134,7 +134,7 @@ export function parseToolModels(raw: unknown): ToolModels {
     if (!isToolId(tool) || !Array.isArray(list)) continue;
     out[tool] = list.slice(0, 32).flatMap((m) => {
       const v = (m ?? {}) as Record<string, unknown>;
-      if (typeof v.id !== "string" || !MODEL_NAME.test(v.id)) return [];
+      if (typeof v.id !== "string" || !modelPattern(tool).test(v.id)) return [];
       const efforts = Array.isArray(v.efforts) ? v.efforts.filter((e): e is string => typeof e === "string" && EFFORT_NAME.test(e)).slice(0, 8) : [];
       return [{ id: v.id, efforts }];
     });

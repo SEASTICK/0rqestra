@@ -199,15 +199,15 @@ export class ToolEngine {
   }
 
   async run(): Promise<EngineResult> {
-    const leadTask: RoutingTask = { surface: "tool-engine", text: this.o.goal, ...(this.o.currentRequest ? { message: this.o.currentRequest } : {}), agentic: true, qualityFirst: this.o.qualityFirst };
+    const leadTask: RoutingTask = { surface: "tool-engine", text: this.o.goal, ...(this.o.currentRequest ? { message: this.o.currentRequest } : {}), agentic: true, qualityFirst: Boolean(this.o.qualityFirst) };
     const assessed = assessTask(leadTask);
     // As many agents as the task is big: a small change is the lead's own (with room for a reviewer); ordinary work up
     // to three workers and a reviewer; large work up to the run's limit.
     this.agentCap = Math.min(this.budget.limits.maxAgents, assessed.score <= 0 ? 2 : assessed.score <= 2 ? (this.o.qualityFirst ? 3 : 5) : this.budget.limits.maxAgents);
     const chosenLead = this.o.leadModel ? this.o.models.find((m) => m.id === this.o.leadModel && m.abilities.tools) : undefined;
     // A lead the person chose keeps their model; the router picks only how much it reasons.
-    const lead = chooseModel(chosenLead ? [chosenLead] : this.o.models, assessed.need, { router: this.router, task: leadTask, budgetMicros: this.o.limits?.maxMicros ?? null, qualityFirst: this.o.qualityFirst })
-      ?? (chosenLead ? chooseModel([chosenLead], assessed.need, { router: this.router, task: leadTask, qualityFirst: this.o.qualityFirst }) : null);
+    const lead = chooseModel(chosenLead ? [chosenLead] : this.o.models, assessed.need, { router: this.router, task: leadTask, budgetMicros: this.o.limits?.maxMicros ?? null, qualityFirst: Boolean(this.o.qualityFirst) })
+      ?? (chosenLead ? chooseModel([chosenLead], assessed.need, { router: this.router, task: leadTask, qualityFirst: Boolean(this.o.qualityFirst) }) : null);
     const model = chosenLead?.id ?? lead?.model;
     const result = (status: RunStatus, summary: string, failure?: AgentEnd["failure"]): EngineResult => ({
       status, summary, files: [...this.files.entries()].map(([path, f]) => ({ path, ...f })), usage: this.budget.usage(), totals: this.budget.totals(), ...(failure ? { failure } : {}),
@@ -255,7 +255,7 @@ export class ToolEngine {
         if (this.agents >= this.cap() - 1) return `No more agents: this task is sized for ${this.cap()} agents, and the last place is kept for a review. Do the rest yourself.`;
         const delegatedTask: RoutingTask = { surface: "tool-engine", text: `${args.title}\n${args.instructions}`, agentic: true };
         // The task's own size decides, but never below the need the lead asked for.
-        const choice = chooseModel(this.o.models, args.need as Need, { router: this.router, task: delegatedTask, budgetMicros: this.remaining(), qualityFirst: this.o.qualityFirst, avoidFamilies: [...this.unavailableFamilies] });
+        const choice = chooseModel(this.o.models, args.need as Need, { router: this.router, task: delegatedTask, budgetMicros: this.remaining(), qualityFirst: Boolean(this.o.qualityFirst), avoidFamilies: [...this.unavailableFamilies] });
         if (!choice) return "No model with tools is available for a subtask.";
         agent.started = (agent.started ?? 0) + 1;
         const n = agent.started;
@@ -293,7 +293,7 @@ export class ToolEngine {
         // Not the model of whoever wrote the work: the agents it started, or else the agent itself.
         const reviewTask: RoutingTask = { surface: "tool-engine", text: `${args.summary}\n${args.files.join("\n")}`, review: true, agentic: true };
         const authors = this.o.qualityFirst ? [...new Set([agent.model, ...agent.delegatedModels])] : agent.delegatedModels.size ? [...agent.delegatedModels] : [agent.model];
-        const reviewOptions = { avoid: authors, router: this.router, task: reviewTask, budgetMicros: this.remaining(), qualityFirst: this.o.qualityFirst, avoidFamilies: [...this.unavailableFamilies] };
+        const reviewOptions = { avoid: authors, router: this.router, task: reviewTask, budgetMicros: this.remaining(), qualityFirst: Boolean(this.o.qualityFirst), avoidFamilies: [...this.unavailableFamilies] };
         const independent = this.o.qualityFirst ? chooseModel(this.o.models, "standard", { ...reviewOptions, avoidFamilies: [...new Set([...this.unavailableFamilies, ...authors.map(upstreamFamily)])] }) : null;
         const choice = independent && independent.choice.expectedQuality >= 3.8 ? independent : chooseModel(this.o.models, "standard", reviewOptions);
         if (!choice) return "No model with tools is available for a review.";
@@ -481,7 +481,7 @@ export class ToolEngine {
             statsOf(modelUsed).failedTests += 1;
             // Not good enough yet: the router picks again with the failures counted, and must change something (more
             // reasoning on the same model, or another model). Whatever is cheapest to be good enough wins, not the dearest.
-            const escalated = chooseModel(this.o.models, "standard", { router: this.router, task: { surface: "tool-engine", text: agent.instructions, agentic: true }, retryLevel: failedTests, escalateFrom: { model: agent.model, effort: agent.reasoning }, budgetMicros: this.remaining(), qualityFirst: this.o.qualityFirst, avoidFamilies: [...this.unavailableFamilies] });
+            const escalated = chooseModel(this.o.models, "standard", { router: this.router, task: { surface: "tool-engine", text: agent.instructions, agentic: true }, retryLevel: failedTests, escalateFrom: { model: agent.model, effort: agent.reasoning }, budgetMicros: this.remaining(), qualityFirst: Boolean(this.o.qualityFirst), avoidFamilies: [...this.unavailableFamilies] });
             if (escalated && (escalated.model !== agent.model || escalated.reasoning !== agent.reasoning)) {
               const switched = escalated.model !== agent.model;
               agent.model = escalated.model;

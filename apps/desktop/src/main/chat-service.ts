@@ -347,7 +347,7 @@ export class ChatService {
     // Hybrid assessment: Auto with Orqestra AI asks its cheapest model how hard the message is, only when the rules are
     // unsure (chatAssessment's certainty). The answer waits for it, at most a few seconds.
     const paidByOrqestra = (this.statusCache?.value ?? []).find((s) => s.provider === provider)?.billing === "orqestra";
-    const rules = automaticChoice?.choice && this.advisor && paidByOrqestra ? chatAssessment(this.router, payload, attachments) : null;
+    const rules = automaticChoice?.choice && this.advisor && paidByOrqestra ? this.router.assess(answerTask) : null;
     const checkFirst = rules?.certainty === "uncertain" ? rules : null;
     if (routed || chatFallback) emit(payload.requestId, { type: "routed", provider, model, reason: [chatFallback, routed?.reason].filter(Boolean).join(" ") });
     const request = {
@@ -490,7 +490,7 @@ export class ChatService {
               });
               current.handle = reviewed;
               for await (const event of reviewed.events) {
-                if (event.type === "completed" && event.text.trim() && event.text.trim() !== PLAN_NEEDED && !detailRequest(event.text)) final = event;
+                if (event.type === "completed" && event.text.trim() && event.text.trim() !== PLAN_NEEDED && !detailRequest(event.text) && !/<orqestra-(?:plan|question|file|edit)>/i.test(event.text)) final = event;
                 if (event.type === "cancelled" || event.type === "failed") reviewAttempt.failed = true;
               }
             } catch { reviewAttempt.failed = true; }
