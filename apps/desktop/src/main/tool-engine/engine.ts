@@ -427,7 +427,8 @@ export class ToolEngine {
         this.budget.record(agent, agent.model, null);
         // Orqestra AI refused the turn for the run's own limit: the run is at its limit, it did not fail.
         if (e.code === "run_budget") return end({ status: "limit", summary: `${e.message}${lastText ? `\n\nWhere ${agent.name} was: ${lastText.slice(0, 1500)}` : ""}` });
-        if (e.code === "provider_busy" && this.o.qualityFirst) {
+        // The person's own choice of lead model is kept: a busy model is not swapped for another behind their back.
+        if (e.code === "provider_busy" && this.o.qualityFirst && !(agent.kind === "lead" && this.o.leadModel)) {
           this.unavailableFamilies.add(upstreamFamily(modelUsed));
           const task: RoutingTask = { surface: "tool-engine", text: agent.instructions, agentic: true, qualityFirst: true };
           const next = chooseModel(this.o.models, assessTask(task).need, { router: this.router, task, qualityFirst: true, avoidFamilies: [...this.unavailableFamilies], budgetMicros: this.remaining() });
@@ -482,7 +483,9 @@ export class ToolEngine {
             statsOf(modelUsed).failedTests += 1;
             // Not good enough yet: the router picks again with the failures counted, and must change something (more
             // reasoning on the same model, or another model). Whatever is cheapest to be good enough wins, not the dearest.
-            const escalated = chooseModel(this.o.models, "standard", { router: this.router, task: { surface: "tool-engine", text: agent.instructions, agentic: true }, retryLevel: failedTests, escalateFrom: { model: agent.model, effort: agent.reasoning }, budgetMicros: this.remaining(), qualityFirst: Boolean(this.o.qualityFirst), avoidFamilies: [...this.unavailableFamilies] });
+            // A lead model the person chose stays: only its reasoning may go up.
+            const own = agent.kind === "lead" && this.o.leadModel ? this.o.models.filter((m) => m.id === agent.model) : this.o.models;
+            const escalated = chooseModel(own, "standard", { router: this.router, task: { surface: "tool-engine", text: agent.instructions, agentic: true }, retryLevel: failedTests, escalateFrom: { model: agent.model, effort: agent.reasoning }, budgetMicros: this.remaining(), qualityFirst: Boolean(this.o.qualityFirst), avoidFamilies: [...this.unavailableFamilies] });
             if (escalated && (escalated.model !== agent.model || escalated.reasoning !== agent.reasoning)) {
               const switched = escalated.model !== agent.model;
               agent.model = escalated.model;

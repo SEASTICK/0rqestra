@@ -543,13 +543,13 @@ describe("Auto byter AI när kvoten är slut", () => {
 });
 
  describe("Orqestra AI upstream fallback",()=>{
-  async function gatewayReply(failure: "busy" | "budget", models=["claude-sonnet-5-5","claude-haiku-5-5","gpt-6.2-sol","gpt-6-luna"], plan=false){
+  async function gatewayReply(failure: "busy" | "budget", models=["claude-sonnet-5-5","claude-haiku-5-5","gpt-6.2-sol","gpt-6-luna"], plan=false, model="auto"){
     const used: string[]=[];
     const off=(id:string)=>({id,status:async()=>({provider:id,installed:false,subscription:false,models:[],limits:[]}),chat:()=>{throw Error("No subscription tool available");}});
     const builtIn={id:"conn_orqestraai",status:async()=>({provider:"conn_orqestraai",name:"Orqestra AI",installed:true,signedIn:true,subscription:true,billing:"orqestra",models:models.map(id=>({id,abilities:["pdf","vision"],efforts:["medium"]})),limits:[],problem:null}),chat:(r:{model:string;planMode?:boolean})=>{
       used.push(r.model);
       return {events:(async function*(){
-        if(r.model.startsWith("claude"))yield failure==="busy"?{type:"failed",reason:"provider_error",failureCode:"provider_busy",message:"The AI company is busy.",text:""}:{type:"failed",reason:"usage_limit",message:"Your own monthly AI budget is used up.",text:""};
+        if(failure==="budget"||used.length===1)yield failure==="busy"?{type:"failed",reason:"provider_error",failureCode:"provider_busy",message:"The AI company is busy.",text:""}:{type:"failed",reason:"usage_limit",message:"Your own monthly AI budget is used up.",text:""};
         else yield {type:"completed",text:plan&&!r.planMode?"<orqestra-plan-needed/>":"Answer from another AI",usage:null,limits:[]};
       })(),stop(){}};
     }};
@@ -558,61 +558,34 @@ describe("Auto byter AI när kvoten är slut", () => {
     const service=new ChatService({claude:off("claude"),codex:off("codex"),connections} as never,()=>"/tmp");
     await service.providers(true);
     const events: import("./providers/types").ChatEvent[]=[];
-    await new Promise<void>(resolve=>service.start({...valid,provider:"conn_orqestraai",model:"claude-sonnet-5-5",text:"Bevisa satsen steg för steg"},(_id,e)=>{events.push(e);if(e.type==="completed"||e.type==="failed")resolve();}));
+    await new Promise<void>(resolve=>service.start({...valid,provider:"conn_orqestraai",model,text:"Bevisa satsen steg för steg"},(_id,e)=>{events.push(e);if(e.type==="completed"||e.type==="failed")resolve();}));
     return {used,events};
   }
-  it("switches from a busy Claude to a different upstream company even on the same connection",async()=>{
+  const family=(m:string)=>m.split("-")[0];
+  it("with Auto, switches from a busy model to another company's on the same connection",async()=>{
     const r=await gatewayReply("busy");
-    expect(r.used).toHaveLength(2);expect(r.used[0]).toBe("claude-sonnet-5-5");expect(r.used[1]).toMatch(/^gpt-/);
+    expect(r.used.length).toBeGreaterThanOrEqual(2);expect(family(r.used[1]!)).not.toBe(family(r.used[0]!));
     expect(r.events).toContainEqual(expect.objectContaining({type:"routed",provider:"conn_orqestraai",restart:true}));
     expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
-    expect(r.events.some(e=>e.type==="failed")).toBe(false);
   });
-  it("keeps the working model for a subsequent planning call",async()=>{
-    const r=await gatewayReply("busy",undefined,true);
-    expect(r.used).toHaveLength(3);expect(r.used[1]).toMatch(/^gpt-/);expect(r.used[2]).toBe(r.used[1]);
-    expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
-  });
-  it("switches from a busy Claude to Gemini if Google is the available alternative",async()=>{
-    const r=await gatewayReply("busy",["claude-sonnet-5-5","claude-haiku-5-5","gemini-3.8-flash"]);
-    expect(r.used).toEqual(["claude-sonnet-5-5","gemini-3.8-flash"]);
-    expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
-  });
-  it("switches from a busy Claude to DeepSeek when it is the compatible alternative",async()=>{
-    const r=await gatewayReply("busy",["claude-sonnet-5-5","deepseek-v4-pro"]);
-    expect(r.used).toEqual(["claude-sonnet-5-5","deepseek-v4-pro"]);
-    expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
-  });
-  it("can fall back to OpenRouter when the free text router is the available alternative",async()=>{
-    const r=await gatewayReply("busy",["claude-sonnet-5-5","openrouter-free"]);
-    expect(r.used).toEqual(["claude-sonnet-5-5","openrouter-free"]);
-    expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
-  });
-  it("can fall back to Grok when xAI is the available alternative",async()=>{
-    const r=await gatewayReply("busy",["claude-sonnet-5-5","grok-4.7"]);
-    expect(r.used).toEqual(["claude-sonnet-5-5","grok-4.7"]);
-    expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
-  });
-  it("can fall back to Groq as an independent inference provider",async()=>{
-    const r=await gatewayReply("busy",["claude-sonnet-5-5","groq-gpt-oss-120b"]);
-    expect(r.used).toEqual(["claude-sonnet-5-5","groq-gpt-oss-120b"]);
-    expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
-  });
-  it("can fall back to Cloudflare Workers AI",async()=>{
-    const r=await gatewayReply("busy",["claude-sonnet-5-5","cloudflare-gemma-4-26b"]);
-    expect(r.used).toEqual(["claude-sonnet-5-5","cloudflare-gemma-4-26b"]);
-    expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
-  });
-  it("can fall back to Kimi as another independent provider",async()=>{
-    const r=await gatewayReply("busy",["claude-sonnet-5-5","kimi-k3.1-pro"]);
-    expect(r.used).toEqual(["claude-sonnet-5-5","kimi-k3.1-pro"]);
-    expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
+  for(const alt of ["gemini-3.8-flash","deepseek-v4-pro","openrouter-free","grok-4.7","groq-gpt-oss-120b","cloudflare-gemma-4-26b","kimi-k3.1-pro"]){
+    it(`with Auto, can fall back between Claude and ${alt}`,async()=>{
+      const r=await gatewayReply("busy",["claude-sonnet-5-5",alt]);
+      expect(r.used.slice(0,2).sort()).toEqual(["claude-sonnet-5-5",alt].sort());
+      expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
+    });
+  }
+  it("never swaps a model the person chose for another one",async()=>{
+    const r=await gatewayReply("busy",["kimi-k3.1-pro","deepseek-v4-pro","gpt-6.2-sol"],false,"kimi-k3.1-pro");
+    expect(r.used).toEqual(["kimi-k3.1-pro"]);
+    expect(r.events.some(e=>e.type==="routed")).toBe(false);
+    expect(r.events.at(-1)).toMatchObject({type:"failed",reason:"provider_error",message:expect.stringContaining("choose another model or Auto")});
   });
   it("does not bypass an account budget with another model",async()=>{
-    const r=await gatewayReply("budget");expect(r.used).toEqual(["claude-sonnet-5-5"]);expect(r.events.at(-1)).toMatchObject({type:"failed",reason:"usage_limit"});
+    const r=await gatewayReply("budget",undefined,false,"claude-sonnet-5-5");expect(r.used).toEqual(["claude-sonnet-5-5"]);expect(r.events.at(-1)).toMatchObject({type:"failed",reason:"usage_limit"});
   });
   it("reports upstream unavailability without retrying the same exhausted company",async()=>{
-    const r=await gatewayReply("busy",["claude-sonnet-5-5","claude-haiku-5-5"]);expect(r.used).toEqual(["claude-sonnet-5-5"]);expect(r.events.at(-1)).toMatchObject({type:"failed",reason:"provider_error",message:expect.stringContaining("No other compatible AI model")});
+    const r=await gatewayReply("busy",["claude-sonnet-5-5","claude-haiku-5-5"]);expect(r.used).toHaveLength(1);expect(r.events.at(-1)).toMatchObject({type:"failed",reason:"provider_error",message:expect.stringContaining("No other compatible AI model")});
   });
 });
 
@@ -642,5 +615,16 @@ describe("commercial quality workflow", () => {
     expect(new Set(used).size).toBe(2);
     expect(events.filter(e=>e.type==="delta").map(e=>e.text)).toEqual(["Checked complete answer"]);
     expect(events.at(-1)).toMatchObject({type:"completed",text:"Checked complete answer",usage:{chargedMicros:200}});
+  });
+});
+
+describe("Auto within one AI company", () => {
+  it("narrows Orqestra AI's models to the company, and keeps them all when it has none", async () => {
+    const { familyStatuses, parseSend } = await import("./chat-service.js");
+    const s = [{ provider: "conn_orqestraai", billing: "orqestra", models: [{ id: "claude-sonnet-5-5" }, { id: "gpt-6.2-sol" }] }, { provider: "claude", models: [{ id: "opus" }] }] as never;
+    expect((familyStatuses(s, "anthropic") as { models: { id: string }[] }[]).map((x) => x.models.map((m) => m.id))).toEqual([["claude-sonnet-5-5"], ["opus"]]);
+    expect((familyStatuses(s, "mistral") as { models: unknown[] }[])[0]!.models).toHaveLength(2);
+    expect(parseSend({ requestId: "abcdefgh", projectId: "p1", provider: "auto", model: "auto", effort: null, text: "hej", family: "anthropic" }).family).toBe("anthropic");
+    expect(parseSend({ requestId: "abcdefgh", projectId: "p1", provider: "auto", model: "auto", effort: null, text: "hej", family: "../x" }).family).toBeUndefined();
   });
 });

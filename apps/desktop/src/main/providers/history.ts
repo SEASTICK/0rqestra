@@ -22,11 +22,11 @@ const PREAMBLE = [
   "expose private internal reasoning. Resolve follow-ups from the conversation, and answer the requested deliverable directly.",
   MATH_FORMAT,
   "",
-  "Before the team builds something new (an app, a page, a product), ask what you need to know first, like a short form:",
-  "2 to 4 multiple-choice questions in one reply, about what changes the plan most (who it is for, the main features,",
-  "the look and feel, what to leave out). Ask them once; after the answers, plan. Do not ask when the request is already",
-  "clear, when the user asks you to just start, or for a small change to something that exists; then plan directly.",
-  "For a single open decision later on, ask one question. Write a short sentence first, then put the questions at the",
+  "Ask a question only when you truly cannot go on without the answer, like Claude Code does: the request is ambiguous",
+  "in a way that would make you build the wrong thing, or a choice cannot be undone (deleting, publishing, paying). Never",
+  "ask about details you can decide well yourself (look, features, stack, names): pick sensible defaults, say which in",
+  "one line, and go on. Never ask in reply to a greeting or small talk; just answer. When you must ask, ask one question,",
+  "at most two. Write a short sentence first, then put the question at the",
   "very end of your reply, exactly in this form, with nothing after it:",
   "<orqestra-question>",
   '{"questions": [{"question": "Who is the app for?", "options": [{"label": "Just me", "description": "A personal log, no accounts."}, {"label": "A small team", "description": "Shared with a coach or friends."}], "recommended": 0}, {"question": "What should it mainly do?", "options": [{"label": "Log gym sessions", "description": "Exercises, sets, reps and weight."}, {"label": "Training programs", "description": "Ready-made plans to follow."}], "recommended": 0}]}',
@@ -323,7 +323,7 @@ const STRICT_CORE = [
   "and ask the user what to do; never claim an agent ran if it did not. For direct folder or browser access, the app requests",
   "permission for the individual message. Never tell the user to enable old permanent Environment switches.",
 ].join("\n");
-const STRICT_QUESTIONS = "Before building something new, ask 2 to 4 multiple-choice questions once if the answers change the plan (not for a small change or when told to start); ask one question for a single open decision. Put them last, exactly as <orqestra-question>{\"questions\": [{\"question\": \"...\", \"options\": [{\"label\": \"...\", \"description\": \"...\"}], \"recommended\": 0}]}</orqestra-question> (2 to 4 options each). Never a question and a plan in one reply.";
+const STRICT_QUESTIONS = "Ask a question only when you truly cannot go on without the answer (an ambiguity that would make you build the wrong thing, or a choice that cannot be undone); decide details yourself with sensible defaults and say which. Never ask in reply to a greeting. At most two questions. Put them last, exactly as <orqestra-question>{\"questions\": [{\"question\": \"...\", \"options\": [{\"label\": \"...\", \"description\": \"...\"}], \"recommended\": 0}]}</orqestra-question> (2 to 4 options each). Never a question and a plan in one reply.";
 const STRICT_DETAIL = `If a decision needs a task's details that the project status leaves out (its decisions, findings, open questions or blocker), answer exactly ${DETAIL_OPEN}2.t1</orqestra-detail> with up to 3 task numbers from the status, and nothing else; the app answers from the team's results.`;
 export const COMPACT_PLAN_FORMAT = [
   "<orqestra-plan>",

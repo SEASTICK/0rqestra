@@ -20,7 +20,7 @@ export function readTarget(storage) {
   try {
     const v = JSON.parse(storage.getItem(TARGET_KEY));
     if (v && (isToolId(v.provider) || v.provider === 'auto')) {
-      return { provider: v.provider, model: typeof v.model === 'string' ? v.model : null, effort: typeof v.effort === 'string' ? v.effort : null };
+      return { provider: v.provider, model: typeof v.model === 'string' ? v.model : null, effort: typeof v.effort === 'string' ? v.effort : null, ...(typeof v.family === 'string' && /^[a-z0-9-]{1,30}$/.test(v.family) ? { family: v.family } : {}) };
     }
   } catch {
     // Unreadable: no tool chosen.
@@ -30,7 +30,7 @@ export function readTarget(storage) {
 
 export function saveTarget(storage, target) {
   try {
-    storage.setItem(TARGET_KEY, JSON.stringify({ provider: target.provider, model: target.model ?? null, effort: target.effort ?? null }));
+    storage.setItem(TARGET_KEY, JSON.stringify({ provider: target.provider, model: target.model ?? null, effort: target.effort ?? null, ...(target.family ? { family: target.family } : {}) }));
   } catch {
     // Kept for this session only.
   }
@@ -55,10 +55,52 @@ export function effectiveTarget(target, statuses) {
   if (!status) return NO_TOOL;
   const models = status.models || [];
   // "Auto" (also when nothing was chosen): the main process picks a light or strong model per message.
-  if (target.model === 'auto' || target.model === null || target.model === undefined) return { provider: status.provider, model: 'auto', effort: null, name: status.name, modelLabel: 'Auto' };
+  if (target.model === 'auto' || target.model === null || target.model === undefined) {
+    // "Claude → Auto": Auto among one company's models, while that company still has models here.
+    const family = target.family && models.some((m) => companyOf(m.id) === target.family) ? target.family : null;
+    return { provider: status.provider, model: 'auto', effort: null, name: status.name, modelLabel: 'Auto', ...(family ? { family } : {}) };
+  }
   const model = models.find((m) => m.id === target.model) || models.find((m) => m.isDefault) || models[0] || null;
   const effort = model && (model.efforts || []).includes(target.effort) ? target.effort : null;
   return { provider: status.provider, model: model ? model.id : null, effort, name: status.name, modelLabel: model ? model.label : 'Default' };
+}
+
+// The AI company a model belongs to, as main/quality-policy.ts upstreamFamily names it (the menu groups Orqestra AI's
+// models by it, and "Claude → Auto" sends it as the family). null: no known company (the model is listed on its own).
+export function companyOf(model) {
+  const name = String(model || '').toLowerCase();
+  if (/^(claude|anthropic[/:])/.test(name)) return 'anthropic';
+  if (/^(gpt-|openai[/:]|o[1-9](?:-|$))/.test(name)) return 'openai';
+  if (/^(gemini|google[/:])/.test(name)) return 'google';
+  if (/^deepseek(?:[-/:]|$)/.test(name)) return 'deepseek';
+  if (/^openrouter(?:[-/:]|$)/.test(name)) return 'openrouter';
+  if (/^(grok|xai)(?:[-/:]|$)/.test(name)) return 'xai';
+  if (/^groq(?:[-/:]|$)/.test(name)) return 'groq';
+  if (/^cloudflare(?:[-/:]|$)/.test(name)) return 'cloudflare';
+  if (/^(kimi|moonshot)(?:[-/:]|$)/.test(name)) return 'kimi';
+  if (/^(cohere|command|aya)(?:[-/:]|$)/.test(name)) return 'cohere';
+  return null;
+}
+export const COMPANY_NAMES = { anthropic: 'Claude', openai: 'ChatGPT', google: 'Gemini', deepseek: 'DeepSeek', kimi: 'Kimi', xai: 'Grok', groq: 'Groq', cloudflare: 'Cloudflare', openrouter: 'OpenRouter', cohere: 'Cohere' };
+
+// The menu's rows: Orqestra AI's models grouped per company (Claude, ChatGPT, ...); every other tool is one row of its
+// own (Claude Code, Codex, ...). Each row opens to Auto and its models.
+export function pickerGroups(ready) {
+  const groups = [];
+  for (const t of ready || []) {
+    if (t.billing !== 'orqestra' && t.provider !== 'conn_orqestraai') { groups.push({ key: t.provider, name: t.name, provider: t.provider, family: null, models: t.models || [] }); continue; }
+    const byCompany = new Map();
+    const loose = [];
+    for (const m of t.models || []) {
+      const c = companyOf(m.id);
+      if (!c) { loose.push(m); continue; }
+      if (!byCompany.has(c)) byCompany.set(c, []);
+      byCompany.get(c).push(m);
+    }
+    for (const [c, models] of byCompany) groups.push({ key: `${t.provider}:${c}`, name: COMPANY_NAMES[c] || c, provider: t.provider, family: c, models });
+    if (loose.length) groups.push({ key: `${t.provider}:other`, name: 'Other models', provider: t.provider, family: null, models: loose, noAuto: true });
+  }
+  return groups;
 }
 
 // Earlier turns sent with a new message: the user's messages and the finished real replies.

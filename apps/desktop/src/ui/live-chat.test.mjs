@@ -1223,3 +1223,25 @@ describe('quotaNotice: Orqestra AI service safeguard', () => {
     expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error: 'Free Orqestra AI is used up for this month. A paid plan still works.', providerName: 'Orqestra AI' })).toMatchObject({ title: 'Free use used up', service: false });
   });
 });
+
+describe('the model menu', async () => {
+  const { companyOf, pickerGroups, readTarget, saveTarget, effectiveTarget } = await import('./live-chat.mjs');
+  it('groups Orqestra AI models per company and keeps other tools as their own row', () => {
+    const groups = pickerGroups([
+      { provider: 'conn_orqestraai', name: 'Orqestra AI', billing: 'orqestra', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-opus-5-5' }, { id: 'gpt-6.2-sol' }, { id: 'kimi-k3' }, { id: 'mystery-1' }] },
+      { provider: 'codex', name: 'Codex', models: [{ id: 'gpt-6.2-sol' }] },
+    ]);
+    expect(groups.map((g) => [g.name, g.family, g.models.length])).toEqual([['Claude', 'anthropic', 2], ['ChatGPT', 'openai', 1], ['Kimi', 'kimi', 1], ['Other models', null, 1], ['Codex', null, 1]]);
+    expect(companyOf('deepseek-v4-pro')).toBe('deepseek');
+    expect(companyOf('mystery-1')).toBe(null);
+  });
+  it('remembers "Claude → Auto" and keeps it only while Claude has models', () => {
+    const store = new Map(); const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+    saveTarget(storage, { provider: 'conn_orqestraai', model: 'auto', effort: null, family: 'anthropic' });
+    const t = readTarget(storage);
+    expect(t.family).toBe('anthropic');
+    const status = (models) => [{ provider: 'conn_orqestraai', name: 'Orqestra AI', installed: true, signedIn: true, subscription: true, billing: 'orqestra', models: models.map((id) => ({ id, efforts: [] })) }];
+    expect(effectiveTarget(t, status(['claude-sonnet-5-5', 'gpt-6.2-sol'])).family).toBe('anthropic');
+    expect(effectiveTarget(t, status(['gpt-6.2-sol'])).family).toBeUndefined();
+  });
+});

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { upstreamFamily } from "../quality-policy";
 import type { Attachment } from "../attachments";
 import { cleanError, MODEL_ID, promptFor, usageOf, type FetchLike } from "../connections/openai-compatible";
 import { openAIClient } from "../tool-engine/clients";
@@ -420,7 +421,10 @@ export class OrqestraAI {
       const backend = this.deps.backend();
       if (!backend) return fail("not_installed", PROBLEMS.no_backend);
       if (this.state !== "ready") return fail(this.state === "signed_out" ? "not_signed_in" : "provider_error", PROBLEMS[this.state]);
-      const models = this.offered().filter((m) => m.abilities.tools);
+      const tooled = this.offered().filter((m) => m.abilities.tools);
+      // "Claude → Auto" in the menu: only that company's models, if it has any that can use tools.
+      const ofFamily = request.family ? tooled.filter((m) => upstreamFamily(m.id) === request.family) : [];
+      const models = ofFamily.length ? ofFamily : tooled;
       if (!models.length) return fail("provider_error", "None of Orqestra AI's models can use tools yet, so it cannot work directly in files.");
       const client = openAIClient({
         name: ORQESTRA_AI_NAME, url: `${gatewayUrl(backend)}/chat/completions`, fetch: this.fetchImpl, metadata: true,
