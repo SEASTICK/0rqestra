@@ -96,10 +96,13 @@ export function readFiles(root: string, paths: string[], maxChars: number): { pa
 }
 
 // The files in the project folder, as plain relative paths (links are skipped).
-export function listFiles(root: string, max = 200): string[] {
+// options.skip leaves out folders by name (the resource index skips node_modules, .git, build output);
+// options.depth is how many folder levels deep to go (6 by default).
+export function listFiles(root: string, max = 200, options: { skip?: ReadonlySet<string>; depth?: number } = {}): string[] {
   const out: string[] = [];
+  const maxDepth = options.depth ?? 6;
   const walk = (dir: string, prefix: string, depth: number) => {
-    if (depth > 6 || out.length >= max) return;
+    if (depth > maxDepth || out.length >= max) return;
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -110,7 +113,7 @@ export function listFiles(root: string, max = 200): string[] {
       // graphify-out: the code graph and its cache (graph.ts), tool output rather than project files.
       if (out.length >= max || e.isSymbolicLink() || e.name.endsWith(".orqestra-tmp") || (e.name === "graphify-out" && e.isDirectory())) continue;
       const rel = prefix ? `${prefix}/${e.name}` : e.name;
-      if (e.isDirectory()) walk(path.join(dir, e.name), rel, depth + 1);
+      if (e.isDirectory()) { if (!options.skip?.has(e.name)) walk(path.join(dir, e.name), rel, depth + 1); }
       else if (e.isFile() && safeRelativePath(rel)) out.push(rel);
     }
   };

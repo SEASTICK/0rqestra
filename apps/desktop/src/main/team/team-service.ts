@@ -3,7 +3,7 @@ import { taskKey } from "../teams/shared-tasks";
 import { assessmentOf, memoryRef } from "./orchestration-context";
 import { isVerified } from "./mission";
 import { applyPlaybook, DECISION_CATEGORIES, decisionVersion, managerProtocol, type DecisionCategory, type ManagerPlaybook } from "./orchestration-context";
-import type { IndexSource } from "../workspace/resource-index";
+import { INDEX_FILE_LIMIT, type IndexSource } from "../workspace/resource-index";
 import { workspaces } from "../workspace";
 import { VirtualResources } from "../workspace/virtual-resources";
 import { sharedLimits, usageLeftText } from "../providers/limits-store";
@@ -282,7 +282,7 @@ export class TeamService {
           const resources = new VirtualResources({
             ...location, purpose: "access", location: registered, dir: folder.path, source: "granted-folder",
           }, access, grant);
-          sources.push({ id: registered.id, resources, paths: new Set(metadataOnly ? [] : access.grantedWorkspaceFiles(projectId, folder.path, grant, 200)) });
+          sources.push({ id: registered.id, resources, paths: new Set(metadataOnly ? [] : access.grantedWorkspaceFiles(projectId, folder.path, grant, INDEX_FILE_LIMIT)) });
         }
         return sources;
       } : undefined;

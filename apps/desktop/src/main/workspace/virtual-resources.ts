@@ -12,7 +12,7 @@ export interface WorkspaceFileRef {
   readonly stamp: string;
 }
 
-type WorkspaceAccess = Pick<AccessService, "inspectWorkspaceFile" | "readWorkspaceFile">;
+type WorkspaceAccess = Pick<AccessService, "inspectWorkspaceFile" | "readWorkspaceFile"> & Partial<Pick<AccessService, "inspectWorkspaceFiles">>;
 
 export class VirtualResources {
   constructor(
@@ -33,14 +33,19 @@ export class VirtualResources {
     const { projectId, location, dir } = this.workspace;
     if (!location || !this.isAvailable()) return [];
     const resources: WorkspaceFileRef[] = [];
-    for (const relative of allowed) {
-      if (safeRelativePath(relative) !== relative) continue;
-      try {
-        const { stamp } = this.access.inspectWorkspaceFile(projectId, dir, relative, this.grant);
-        resources.push({ projectId, workspaceId: location.id, path: `${WORKSPACE_FILES}/${relative}`, stamp });
-      } catch {
-        // Missing and denied resources have the same externally visible result.
+    const safe = [...allowed].filter((relative) => safeRelativePath(relative) === relative);
+    // One access check for the whole list when the service offers it (much faster for a large project).
+    const stamps = this.access.inspectWorkspaceFiles?.(projectId, dir, safe, this.grant);
+    for (const relative of safe) {
+      let stamp = stamps?.get(relative);
+      if (!stamps) {
+        try {
+          stamp = this.access.inspectWorkspaceFile(projectId, dir, relative, this.grant).stamp;
+        } catch {
+          // Missing and denied resources have the same externally visible result.
+        }
       }
+      if (stamp) resources.push({ projectId, workspaceId: location.id, path: `${WORKSPACE_FILES}/${relative}`, stamp });
     }
     return resources;
   }

@@ -1,4 +1,6 @@
+import { SKIP } from "../access/folder-info";
 import { isTest } from "../team/graph";
+import { listFiles } from "../team/workspace";
 import path from "node:path";
 import { matchingLines } from "../access/access-service";
 import { importSpecifiers, isCode, resolveImport } from "../team/execution";
@@ -6,9 +8,22 @@ import { WORKSPACE_FILES, type VirtualResources, type WorkspaceFileRef } from ".
 
 export const RESOURCE_INDEX = "/index/";
 const MAX_RESULTS = 8;
+// The best filename matches are always opened, whatever their type (the earlier, filename-only behaviour).
 const MAX_INSPECTED = 64;
-const SCAN_CHARS = 32_000;
-const CACHE_LIMIT = 256;
+// Beyond those, every code and SQL file in scope is indexed once per version, so a symbol, dependency or test is found
+// whatever the file is called. Derived metadata only (symbols and imports), never file bodies.
+const MAX_INDEXED = 5_000;
+// A text search reads files in filename order and stops once it has enough hits or has read this many files.
+const MAX_TEXT_SCAN = 2_000;
+// The whole file is scanned: AccessService already reads it in full and refuses files over 2 MB.
+const SCAN_CHARS = 2_000_000;
+const MAX_SYMBOLS = 2_000;
+const CACHE_LIMIT = MAX_INDEXED;
+// How many files a source may offer the index. The file lists that feed it used to stop at 200 (alphabetically), so
+// most of a real project was never searchable.
+export const INDEX_FILE_LIMIT = MAX_INDEXED;
+// The app workspace's files as the index sees them: up to INDEX_FILE_LIMIT, without dependency and build folders.
+export const indexableWorkspaceFiles = (root: string): string[] => listFiles(root, INDEX_FILE_LIMIT, { skip: SKIP, depth: 12 });
 const WORDS = /[\p{L}\d]{3,}/gu;
 const GENERIC_WORDS = new Set("add build change code file find fix from into need only read source task test tests that the this update use using with and for".split(" "));
 
@@ -46,6 +61,7 @@ interface Candidate {
   score: number;
 }
 
+const indexable = (file: string) => isCode(file) || /\.sql$/i.test(file);
 const testFile = (file: string) => isTest(file) || /(?:^|\/)(?:tests?|__tests__)\//i.test(file);
 const displayRef = (source: IndexSource, relative: string) => `${RESOURCE_INDEX}${source.id}/${relative}`;
 
@@ -60,7 +76,7 @@ function symbolsOf(relative: string, text: string): SymbolRef[] {
   const results: SymbolRef[] = [];
   if (!isCode(relative) && !/\.sql$/i.test(relative)) return results;
   for (const [index, line] of text.split(/\r?\n/).entries()) {
-    if (results.length >= 120) break;
+    if (results.length >= MAX_SYMBOLS) break;
     const declaration = /^\s*(?:export\s+(?:default\s+)?)?(?:declare\s+|abstract\s+|async\s+)*(?:function\*?|class|interface|type|enum|const|let|var)\s+([\w$]+)/.exec(line);
     const sql = /^\s*create\s+(?:or\s+replace\s+)?(?:table|view|function|type)\s+(?:if\s+not\s+exists\s+)?([\w."]+)/i.exec(line);
     const exported = /^\s*export\s*\{([^}]+)\}/.exec(line);
@@ -85,8 +101,9 @@ function pathScore(relative: string, query: string, words: string[]): number {
   return words.reduce((score, word) => score + (parts.has(word) ? 12 : stem.includes(word) ? 5 : 0), 0);
 }
 
-// A small run-local view over Folder Management. Every search re-lists authorized metadata.
-// A changed stamp invalidates derived symbols and imports; full file bodies are never retained.
+// A run-local view over Folder Management. Every search re-lists authorized metadata. Code files are indexed once per
+// version, so later searches only re-read edited or new files. A changed stamp invalidates derived symbols and imports;
+// full file bodies are never retained.
 export class ResourceIndex {
   private readonly files = new Map<string, IndexedFile>();
 
@@ -112,10 +129,20 @@ export class ResourceIndex {
           kind: classify(relative, []), symbols: [], imports: [], dependencies: [], relatedTests: [],
         }));
     }
-    const inspect = (exact.length && (mode === "deps" || !mode) ? exact : candidates).slice(0, MAX_INSPECTED);
-    for (const candidate of inspect) {
-      if (mode !== "text" && !isCode(candidate.relative) && !/\.sql$/i.test(candidate.relative) && mode !== undefined) continue;
-      this.inspect(candidate, mode === "text" ? term : undefined);
+    if (mode === "text") {
+      let found = 0;
+      for (const candidate of candidates.slice(0, MAX_TEXT_SCAN)) {
+        if (found >= MAX_RESULTS) break;
+        this.inspect(candidate, term);
+        if (this.files.get(this.key(candidate))?.textMatch?.line) found++;
+      }
+    } else {
+      const top = (exact.length && (mode === "deps" || !mode) ? exact : candidates).slice(0, MAX_INSPECTED);
+      const all = candidates.filter(({ relative }) => indexable(relative)).slice(0, MAX_INDEXED);
+      for (const candidate of new Set([...top, ...all])) {
+        if (mode !== undefined && !indexable(candidate.relative)) continue;
+        this.inspect(candidate);
+      }
     }
     const current = new Map(candidates.map((candidate) => [this.key(candidate), candidate]));
     for (const [key, file] of this.files) {

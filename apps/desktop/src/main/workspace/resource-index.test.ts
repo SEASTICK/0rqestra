@@ -7,9 +7,8 @@ import { AccessStore } from "../access/access-store";
 import { EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter } from "../providers/types";
 import { parsePlan } from "../team/plan";
 import { TeamRun, type TeamAgent, type TeamEvent } from "../team/runner";
-import { listFiles } from "../team/workspace";
 import { Workspaces } from "./index";
-import { ResourceIndex, type IndexSource } from "./resource-index";
+import { indexableWorkspaceFiles, ResourceIndex, type IndexSource } from "./resource-index";
 import { VirtualResources } from "./virtual-resources";
 
 let temp: string;
@@ -43,7 +42,7 @@ afterEach(() => {
 
 function app(projectId = "one"): IndexSource {
   const scope = workspaces.resolver.resolve(projectId, "team-run");
-  return { id: "app", resources: new VirtualResources(scope, access), paths: new Set(listFiles(scope.dir)) };
+  return { id: "app", resources: new VirtualResources(scope, access), paths: new Set(indexableWorkspaceFiles(scope.dir)) };
 }
 
 describe("workspace resource index", () => {
@@ -102,6 +101,31 @@ describe("workspace resource index", () => {
     expect(index.search([app()], "symbol:replaced")).toEqual([]);
   });
 
+  it("finds symbols, text and tests in a project with hundreds of files, whatever the file names", () => {
+    for (let i = 0; i < 300; i++) put(root, `src/mod${String(i).padStart(3, "0")}.ts`, `export const value${i} = ${i};\n`);
+    put(root, "src/zz/payments.ts", "export function chargeCustomerCard() { return 1; }\n// uniqueneedle\n");
+    put(root, "test/zz/billing.test.ts", 'import { chargeCustomerCard } from "../../src/zz/payments.js";\n');
+    const index = new ResourceIndex();
+    expect(index.search([app()], "symbol:chargeCustomerCard").map((hit) => hit.ref)).toEqual(["/index/app/src/zz/payments.ts#L1-9"]);
+    expect(index.search([app()], "chargeCustomerCard")[0]?.ref).toBe("/index/app/src/zz/payments.ts#L1-9");
+    expect(index.search([app()], "text:uniqueneedle").map((hit) => hit.ref)).toEqual(["/index/app/src/zz/payments.ts#L2-10"]);
+    expect(index.search([app()], "tests:src/zz/payments.ts").map((hit) => hit.ref)).toEqual([
+      "/index/app/src/zz/payments.ts", "/index/app/test/zz/billing.test.ts",
+    ]);
+    // Indexed metadata is reused: a second symbol search opens no file again.
+    const read = vi.spyOn(access, "readWorkspaceFile");
+    expect(index.search([app()], "symbol:value299")[0]?.ref).toBe("/index/app/src/mod299.ts#L1-9");
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("indexes declarations anywhere in a long file", () => {
+    // About 90,000 characters before the declaration (the index used to stop reading at 32,000).
+    const filler = Array.from({ length: 3000 }, (_, i) => `// filler line ${i} ${"x".repeat(12)}`).join("\n");
+    put(root, "src/long.ts", `${filler}\nexport function lateSymbolHere() {}\n`);
+    const [hit] = new ResourceIndex().search([app()], "symbol:lateSymbolHere");
+    expect(hit).toMatchObject({ ref: "/index/app/src/long.ts#L3001-3009", symbols: [{ name: "lateSymbolHere", line: 3001 }] });
+  });
+
   it("isolates projects and filters dependencies and reads to current scope", () => {
     const index = new ResourceIndex();
     index.search([app()], "symbol:normalize");
@@ -136,6 +160,17 @@ describe("workspace resource index", () => {
     access.store.setAgent("one", "dev", { read: false });
     expect(index.search(locations, "symbol:external")).toEqual([]);
     expect(index.read(locations, hits[0]!.ref, 100)).toBeNull();
+  });
+
+  it("checks a batch of files exactly as it checks one file", () => {
+    const names = ["src/main.ts", "src/helper.ts", "../outside.ts", "src/../src/main.ts", "/abs.ts", "missing.ts", "src", ""];
+    const single = (relative: string) => { try { return access.inspectWorkspaceFile("one", root, relative).stamp; } catch { return undefined; } };
+    const batch = access.inspectWorkspaceFiles("one", root, names);
+    expect(Object.fromEntries(batch)).toEqual(Object.fromEntries(names.flatMap((name) => single(name) ? [[name, single(name)]] : [])));
+    expect([...batch.keys()].sort()).toEqual(["src/helper.ts", "src/main.ts"]);
+    // Another project's folder, or a folder that is not the project's workspace, gives nothing.
+    expect(access.inspectWorkspaceFiles("two", root, names).size).toBe(0);
+    expect(access.inspectWorkspaceFiles("one", path.join(root, "src"), ["main.ts"]).size).toBe(0);
   });
 
   it("answers specialist search and line needs through the existing runner without introducing a model role", async () => {

@@ -193,6 +193,27 @@ export class AccessService {
     return { file, stamp: workspaceFileStamp(st), size: Number(st.size) };
   }
 
+  // inspectWorkspaceFile for many files at once (the resource index lists a whole project on every search). Access and
+  // the live folder are checked once for the batch; each file still gets the same path, link and plain-file checks.
+  // A file that is missing or refused is left out, as inspectWorkspaceFile would refuse it.
+  inspectWorkspaceFiles(projectId: string, workspace: string, relatives: Iterable<string>, grant?: WorkspaceGrant): Map<string, string> {
+    const stamps = new Map<string, string>();
+    if (!(grant ? this.grantedWorkspace(projectId, workspace, grant) : this.workspaceFor(projectId) === workspace)) return stamps;
+    let root: string;
+    try { root = liveRoot(workspace); } catch { return stamps; }
+    for (const relative of relatives) {
+      try {
+        if (!relativeParts(relative)?.length) continue;
+        const file = inside(root, relative);
+        if (fs.realpathSync.native(file) !== file) continue;
+        stamps.set(relative, workspaceFileStamp(fs.lstatSync(file, { bigint: true })));
+      } catch {
+        // Missing and denied files look the same.
+      }
+    }
+    return stamps;
+  }
+
   readWorkspaceFile(projectId: string, workspace: string, relative: string, stamp: string, maxChars: number, version?: string, lines?: readonly [number, number], grant?: WorkspaceGrant): { content: string; version: string } {
     const current = this.inspectWorkspaceFile(projectId, workspace, relative, grant);
     if (current.stamp !== stamp) throw new AccessDenied("Workspace file changed.");

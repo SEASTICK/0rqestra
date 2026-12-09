@@ -4,7 +4,7 @@ import { applyPlaybook, assessmentOf, decisionRef, decisionVersion, decisionView
 import { catalogFor, FIXED_CHECK_SCHEMA, searchCapabilities, type CapabilityEntry, type CapabilityScope } from "../capabilities/tool-catalog";
 import { WORKSPACE_FILES } from "../workspace/virtual-resources";
 import { isAgentFolderRef, normalizeFolderRef, PROJECT_VIEW, readAgentFolder, RoleIndex } from "../workspace/agent-folders";
-import { formatIndexHits, RESOURCE_INDEX, ResourceIndex, type IndexSource } from "../workspace/resource-index";
+import { formatIndexHits, indexableWorkspaceFiles, RESOURCE_INDEX, ResourceIndex, type IndexSource } from "../workspace/resource-index";
 import type { VirtualResources } from "../workspace/virtual-resources";
 import type { ComputerGate } from "../access/access-service";
 import { adapterOf, isConnectionId, type AdapterSet, type ChatEvent, type ProviderId, type ToolId, type Usage } from "../providers/types";
@@ -1974,7 +1974,7 @@ The user answered: ${q.answer}`);
     if (!resources || task.open || !this.mayReadWorkspace(agent)) return [];
     const plan = this.o.plan;
     const paths = discoverableWorkspaceFiles(plan, task, task.discovery && !review
-      ? listFiles(this.o.workspace) : readablePaths(plan, task));
+      ? indexableWorkspaceFiles(this.o.workspace) : readablePaths(plan, task));
     return [{ id: "app", resources, paths }, ...(review || appOnly ? [] : this.o.indexSources?.(agent) ?? [])];
   }
 
