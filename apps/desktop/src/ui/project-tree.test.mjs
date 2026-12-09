@@ -416,3 +416,20 @@ describe('GitHub in the tree', () => {
     expect(layout.pos['gh:a/b'].y).toBeGreaterThan(Math.max(...work));
   });
 });
+
+describe('family rows', () => {
+  const ids = (n) => FAMILIES.slice(0, n).map((f) => f.id);
+  for (const n of [7, 8, 9, 10, 11, 12]) {
+    it(`${n} families: rows as even as can be, and the second row in the first row's gaps`, () => {
+      const p = Object.values(familyPositions(100, ids(n)));
+      const top = p.filter((x) => x.row === 0).map((x) => x.x);
+      const low = p.filter((x) => x.row === 1).map((x) => x.x);
+      expect(Math.abs(top.length - low.length)).toBeLessThanOrEqual(1);
+      expect(top.length).toBeGreaterThanOrEqual(low.length);
+      for (const x of low) expect(Math.min(...top.map((t) => Math.abs(t - x)))).toBeGreaterThanOrEqual(25);
+      // Each row is centred (up to the quarter-column stagger).
+      const centre = (xs) => (Math.min(...xs) + Math.max(...xs)) / 2;
+      expect(Math.abs(centre(top) - centre(low))).toBeLessThanOrEqual(50);
+    });
+  }
+});
