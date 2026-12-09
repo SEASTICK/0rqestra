@@ -19,7 +19,14 @@ const SITUATION = /\b(frikroppsdiagram\w*|free[- ]body|kraftdiagram\w*|krafter\w
 // An explicit visual explanation is an inline answer, not a request for a separate app or files.
 // "Skapa en roterbar 3D-yta för z = …" asks to see a surface without a word like "visualisera".
 const MAKE = /\b(skapa|gör|bygg|rita|visa|create|make|build|draw|show|generate|generera)\b/i;
-const asksToSee = (text: string) => ASK_TO_SEE.test(text) || (MAKE.test(text) && SURFACE.test(text) && /\b(3d|3-d|yta|ytan|surface|z\s*=)/i.test(text));
+// Something to drag or turn: sliders, controls, "interactive". Asked for in a reply, it is always something to see.
+const INTERACTIVE = /\b(interaktiv\w*|interactive|reglage|slider\w*|skjutreglage|kontroller för|controls? for|dra i|drag the)\b/i;
+// "Visa hur 100 000 kr växer", "show how the price changes over time": how a quantity behaves, asked to be shown.
+const SHOW_HOW = /\b(visa|show|illustrera|illustrate|demonstrera|demonstrate)\b[^.?!\n]{0,80}\b(hur|how)\b[^.?!\n]{0,80}\b(växer|ökar|minskar|sjunker|stiger|ändras|förändras|utvecklas|påverkas|påverkar|beror|fördelas|rör sig|grows|increases|decreases|falls|rises|changes|evolves|develops|depends|affects|moves|behaves)\b/i;
+const asksToSee = (text: string) => ASK_TO_SEE.test(text) || (MAKE.test(text) && INTERACTIVE.test(text)) || SHOW_HOW.test(text) ||
+  (MAKE.test(text) && SURFACE.test(text) && /\b(3d|3-d|yta|ytan|surface|z\s*=)/i.test(text));
+// A quantity over a span of time or another variable: a curve, not bars of made-up data.
+const GROWTH = /\b(ränta på ränta|compound\w*|tillväxt\w*|growth|växer|grows?|avkastning|return|ränta|interest|sparande|saving\w*|inflation|avskrivning\w*|depreciation|halveringstid|half-life|förfall\w*|decay|befolkning\w*|population|under \d+ (år|månader|dagar)|over \d+ (years|months|days)|över tid|over time)\b/i;
 // Work on the project or by the team is never an inline answer, whatever it also asks to see.
 const PROJECT_WORK = /\b(med teamet|with the team|teamet ska|agenterna|the agents|(?:uppdatera|ändra|update|change|edit|bygg|build) .{0,30}(?:projekt|project)\w*)\b/i;
 export function inlineVisualRequest(message: string): boolean {
@@ -33,9 +40,10 @@ export function presentationNeed(message: string): VisualKind[] {
   if (SURFACE.test(text) && (asks || FUNCTION.test(text))) kinds.add("plot3d");
   // A surface's own formula (z = sin(x)·cos(y)) is not also a 2D graph.
   if (!kinds.has("plot3d") && FUNCTION.test(text) && (asks || PARAMETER.test(text))) kinds.add("plot");
-  // "En interaktiv graf … med reglage": a graph with sliders is a plot of x, even when no formula is named.
-  if (!kinds.has("plot3d") && asks && PARAMETER.test(text) && /\b(graf\w*|graph\w*|plot\w*|kurva\w*|curve)\b/i.test(text)) kinds.add("plot");
-  if (DATA.test(text) || (asks && NUMBERS.test(text))) kinds.add("chart");
+  // Sliders or "interactive" make it a plot of x with parameters (only plot and plot3d have sliders), with or without
+  // a named graph or formula; so does a quantity that grows or changes over time (x is then the time).
+  if (!kinds.has("plot3d") && asks && (PARAMETER.test(text) || INTERACTIVE.test(text) || GROWTH.test(text) || SHOW_HOW.test(text))) kinds.add("plot");
+  if ((DATA.test(text) || (asks && NUMBERS.test(text))) && !(kinds.has("plot") && INTERACTIVE.test(text))) kinds.add("chart");
   if (PROCESS.test(text) && (asks || /\b(förklara|explain|beskriv|describe|hur går|how does)\b/i.test(text))) kinds.add("diagram");
   if (SITUATION.test(text) && (asks || /\b(förklara|explain|beräkna|calculate|bestäm|determine)\b/i.test(text))) kinds.add("figure");
   // Asked to see something, with nothing more specific: the model picks between a figure and a chart.
@@ -50,8 +58,10 @@ const INTRO = [
   "emit at least one matching block in this reply. Do not merely describe how to draw it, claim you cannot draw it, ask",
   "whether they want one, or delegate to a website. These blocks render directly in chat. For a proof, draw the geometry",
   "and explain how each visual element corresponds to the equations. Only plan a separate product when explicitly requested.",
+  "Sliders and interactive graphs ARE supported: when the person asks for controls, sliders or something interactive,",
+  "write a plot (or plot3d) block with one param per quantity they want to vary. Never say interactivity is unsupported.",
   "Each block holds data only in the exact form below (JSON with double quotes, no",
-  "comments). Math inside a block is plain formula text, not LaTeX.",
+  "comments). Math inside a block is plain formula text, not LaTeX. Never write plan tags or other markup around it.",
 ].join("\n");
 
 const FORMS: Record<VisualKind, string> = {
@@ -62,7 +72,10 @@ const FORMS: Record<VisualKind, string> = {
     "```",
     "expr uses x, the params' names, numbers, + - * / ^, parentheses and sin cos tan asin acos atan sinh cosh tanh exp log",
     "log10 sqrt abs floor ceil round min max sign, with the constants pi and e. \"y\" (the visible range) and \"params\" are",
-    "optional; at most 4 functions and 4 params.",
+    "optional; at most 4 functions and 4 params. x need not be an angle: for something over time, x is the time and",
+    "xLabel/yLabel name the axes, for example savings with a monthly deposit m and a yearly return r percent:",
+    '{"title": "Savings over 30 years", "x": [0, 30], "xLabel": "Years", "yLabel": "kr", "functions": [{"expr": "100000*(1+r/100)^x + m*12*((1+r/100)^x-1)/(r/100)", "label": "Total"}, {"expr": "100000 + m*12*x", "label": "Paid in"}], "params": [{"name": "r", "min": 1, "max": 15, "value": 7, "step": 0.5, "label": "Yearly return (%)"}, {"name": "m", "min": 0, "max": 10000, "value": 2000, "step": 500, "label": "Monthly saving (kr)"}]}',
+    "Check that every name in an expr is x or one of the params, and that the formula is right for the question.",
   ].join("\n"),
   plot3d: [
     "A rotatable surface z = f(x, y), with optional sliders:",
@@ -116,23 +129,83 @@ export function presentationLabel(kinds: readonly VisualKind[]): string | null {
 }
 
 
-// The service can detect a missing requested visual before completing the reply. The UI still validates
-// and sanitizes every block before drawing it; presence here is not a guarantee of renderability.
-export function hasInlineVisual(text: string, kinds: readonly VisualKind[]): boolean {
-  if (/<orqestra-plan(?:-needed|-request)?[>\s/]/i.test(text)) return false;
-  const allowed = new Set(kinds.map(kind => kind === "diagram" ? "mermaid" : kind));
+// Whether a reply holds a requested visual that the window can actually draw: the block's own form is checked the
+// way the window reads it (ui/visuals.mjs), and every name in a formula must be x (and y), a slider, a function or a
+// constant. A block that would only show "could not be drawn" does not count. Returns why not, or null when it does.
+const FN_NAMES = new Set(["sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "exp", "log", "log10", "log2", "sqrt", "cbrt", "abs", "floor", "ceil", "round", "min", "max", "sign", "pow", "mod"]);
+const PARAM_NAME = /^[a-zA-Z][a-zA-Z0-9_]{0,15}$/;
+function formulaProblem(expr: unknown, names: string[]): string | null {
+  if (typeof expr !== "string" || !expr.trim()) return "a formula is empty";
+  if (expr.length > 300) return "a formula is too long";
+  if (/[^\w\s.+\-*/^(),%]/.test(expr)) return `the formula "${expr.slice(0, 40)}" has characters that are not plain math`;
+  let depth = 0;
+  for (const ch of expr) { if (ch === "(") depth++; else if (ch === ")" && --depth < 0) break; }
+  if (depth !== 0) return `the formula "${expr.slice(0, 40)}" has unbalanced parentheses`;
+  for (const m of expr.matchAll(/[A-Za-z_][A-Za-z0-9_]*/g)) {
+    const name = m[0];
+    const call = /^\s*\(/.test(expr.slice(m.index! + name.length));
+    if (call ? !FN_NAMES.has(name) : !(names.includes(name) || name === "pi" || name === "e")) return `the formula uses "${name}", which is neither a variable nor a slider`;
+  }
+  return null;
+}
+function paramsProblem(list: unknown, reserved: string[]): { names: string[] } | { problem: string } {
+  if (list === undefined) return { names: [] };
+  if (!Array.isArray(list) || list.length > 4) return { problem: "its sliders could not be read" };
+  const names: string[] = [];
+  for (const p of list as Record<string, unknown>[]) {
+    const name = typeof p?.name === "string" ? p.name.trim() : "";
+    if (!PARAM_NAME.test(name) || reserved.includes(name) || FN_NAMES.has(name) || name === "pi" || name === "e" || names.includes(name)) return { problem: `the slider "${name.slice(0, 20)}" has a name that cannot be used` };
+    if (typeof p.min !== "number" || typeof p.max !== "number" || !(p.max > p.min)) return { problem: `the slider "${name}" has no usable range` };
+    names.push(name);
+  }
+  return { names };
+}
+function blockProblem(kind: string, body: string): string | null {
+  if (kind === "figure") return /^<svg[\s>][\s\S]*<\/svg>$/i.test(body) ? null : "the figure is not an SVG drawing";
+  if (kind === "mermaid") return /^(flowchart|graph|sequenceDiagram|stateDiagram(-v2)?|timeline|pie)\b/.test(body.split("\n").find((l) => l.trim() && !l.trim().startsWith("%%"))?.trim() ?? "") ? null : "the diagram is not a supported kind";
+  let v: Record<string, unknown>;
+  try { const data: unknown = JSON.parse(body); if (!data || typeof data !== "object" || Array.isArray(data)) return "the block is not a JSON object"; v = data as Record<string, unknown>; }
+  catch { return "the block is not valid JSON"; }
+  if (kind === "plot") {
+    const functions = Array.isArray(v.functions) ? v.functions as Record<string, unknown>[] : typeof v.expr === "string" ? [{ expr: v.expr }] : [];
+    if (!functions.length || functions.length > 4) return "the graph has no function to draw";
+    const params = paramsProblem(v.params, ["x"]);
+    if ("problem" in params) return params.problem;
+    for (const f of functions) { const p = formulaProblem(f?.expr, ["x", ...params.names]); if (p) return p; }
+    return null;
+  }
+  if (kind === "plot3d") {
+    const params = paramsProblem(v.params, ["x", "y"]);
+    if ("problem" in params) return params.problem;
+    return formulaProblem(v.z, ["x", "y", ...params.names]);
+  }
+  const x = v.x, series = Array.isArray(v.series) ? v.series as Record<string, unknown>[] : Array.isArray(v.y) ? [{ y: v.y }] : [];
+  if (!Array.isArray(x) || !x.length || !series.length) return "the chart has no data";
+  if (series.some((s) => !Array.isArray(s?.y) || (s.y as unknown[]).length !== x.length || (s.y as unknown[]).some((n) => typeof n !== "number" || !Number.isFinite(n)))) return "the chart's numbers do not match its labels";
+  return null;
+}
+export function visualProblem(text: string, kinds: readonly VisualKind[]): string | null {
+  if (/<\/?(?:orqestra-plan|escape)\b/i.test(text)) return "the reply contains a plan instead of the visual";
+  const allowed = new Set<string>(kinds.map((kind) => kind === "diagram" ? "mermaid" : kind));
+  let why = "the reply has no visual block";
   for (const match of text.matchAll(/```(plot3d|plot|chart|figure|mermaid)[ \t]*\r?\n([\s\S]*?)\r?\n```/gi)) {
     const kind = match[1]!.toLowerCase();
-    const body = match[2]!.trim();
-    if (!allowed.has(kind as "plot" | "plot3d" | "chart" | "figure" | "mermaid") || !body) continue;
-    if (kind === "figure") { if (/<svg\b[^>]*>[\s\S]+<\/svg>/i.test(body)) return true; }
-    else if (kind === "mermaid") return true;
-    else { try { const data: unknown = JSON.parse(body); if (data && typeof data === "object" && !Array.isArray(data)) return true; } catch { /* malformed block */ } }
+    if (!allowed.has(kind)) { why = `the reply has a ${kind} block where a ${[...allowed].join(" or ")} was asked for`; continue; }
+    const problem = blockProblem(kind, match[2]!.trim());
+    if (!problem) return null;
+    why = problem;
   }
-  return false;
+  return why;
+}
+export function hasInlineVisual(text: string, kinds: readonly VisualKind[]): boolean {
+  return visualProblem(text, kinds) === null;
 }
 
+// What may be shown of a reply that failed to give its visual: never a plan, internal tags, or a broken block.
 export function withoutVisualPlan(text: string): string {
   return text.replace(/<orqestra-plan(?:-needed|-request)?(?:\s[^>]*)?\/>/gi, "")
-    .replace(/<orqestra-plan(?:-request)?\b[^>]*>[\s\S]*?(?:<\/orqestra-plan(?:-request)?>|$)/gi, "").trim();
+    .replace(/<orqestra-plan(?:-request)?\b[^>]*>[\s\S]*?(?:<\/orqestra-plan(?:-request)?>|$)/gi, "")
+    .replace(/<\/?(?:escape|orqestra-[a-z-]+)\b[^>]*>/gi, "")
+    .replace(/```(plot3d|plot|chart|figure|mermaid)[ \t]*\r?\n([\s\S]*?)(?:\r?\n```|$)/gi, (block, kind: string, body: string) => blockProblem(kind.toLowerCase(), body.trim()) ? "" : block)
+    .replace(/\n{3,}/g, "\n\n").trim();
 }

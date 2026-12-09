@@ -638,3 +638,40 @@ describe("no question card for small talk", () => {
     expect(withoutQuestion("Bara text")).toBe("Bara text");
   });
 });
+
+describe("a requested visual that the first model could not draw", () => {
+  const PROMPT = "Visa hur 100 000 kr växer med ränta på ränta under 30 år. Lägg till interaktiva reglage för avkastning och månadssparande.";
+  const BAD = "Interaktiva grafer stöds inte i chatten.\n<escape><orqestra-plan>{\"goal\": \"app\", }</orqestra-plan></escape>";
+  const GOOD = "Så här växer pengarna.\n\n```plot\n{\"x\": [0, 30], \"functions\": [{\"expr\": \"100000*(1+r/100)^x + m*12*((1+r/100)^x-1)/(r/100)\"}], \"params\": [{\"name\": \"r\", \"min\": 1, \"max\": 15}, {\"name\": \"m\", \"min\": 0, \"max\": 10000}]}\n```";
+  async function run(model: string, second = GOOD) {
+    const used: string[] = []; const texts: string[] = [];
+    const off = (id: string) => ({ id, status: async () => ({ provider: id, installed: false, subscription: false, models: [], limits: [] }), chat: () => { throw Error("No subscription tool available"); } });
+    const builtIn = { id: "conn_orqestraai", status: async () => ({ provider: "conn_orqestraai", name: "Orqestra AI", installed: true, signedIn: true, subscription: true, billing: "orqestra", models: ["cloudflare-llama-3.3-70b", "gpt-6.2-sol"].map((id) => ({ id, abilities: [], efforts: [] })), limits: [], problem: null }), chat: (r: { model: string; text: string }) => {
+      used.push(r.model); texts.push(r.text);
+      const reply = used.length === 1 ? BAD : second;
+      return { events: (async function* () { yield { type: "delta", text: reply }; yield { type: "completed", text: reply, usage: null, limits: [] }; })(), stop() {} };
+    } };
+    const connections = { adapter: (id: string) => id === builtIn.id ? builtIn : null, statuses: async () => [await builtIn.status()] };
+    const { ChatService } = await import("./chat-service.js");
+    const service = new ChatService({ claude: off("claude"), codex: off("codex"), connections } as never, () => "/tmp");
+    await service.providers(true);
+    const events: import("./providers/types").ChatEvent[] = [];
+    await new Promise<void>((resolve) => service.start({ ...valid, provider: "conn_orqestraai", model, text: PROMPT }, (_id, e) => { events.push(e); if (e.type === "completed" || e.type === "failed") resolve(); }));
+    return { used, texts, events };
+  }
+  it("with Auto, asks a more capable model and shows its drawable graph", async () => {
+    const r = await run("auto");
+    expect(r.used).toHaveLength(2);
+    expect(r.used[1]).not.toBe(r.used[0]);
+    expect(r.texts[1]).toMatch(/Sliders and interactive graphs are supported/);
+    expect(r.events.at(-1)).toMatchObject({ type: "completed", text: GOOD });
+  });
+  it("with a chosen model, asks the same model again and never shows the plan block", async () => {
+    const r = await run("cloudflare-llama-3.3-70b", BAD);
+    expect(r.used).toEqual(["cloudflare-llama-3.3-70b", "cloudflare-llama-3.3-70b"]);
+    const shown = r.events.filter((e) => e.type === "delta" || e.type === "completed").map((e) => (e as { text: string }).text).join("\n");
+    expect(shown).not.toMatch(/orqestra-plan|<escape>/);
+    expect(r.events.at(-1)).toMatchObject({ type: "completed" });
+    expect((r.events.at(-1) as { text: string }).text).toMatch(/could not be completed/);
+  });
+});

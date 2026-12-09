@@ -16,7 +16,7 @@ import { modelTier } from "./team/routing";
 import { adviseAssessment, explainChoice, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
 import { needsPeerReview, upstreamFamily } from "./quality-policy";
 import { profileOf } from "./model-profiles";
-import { hasInlineVisual, inlineVisualRequest, presentationNeed, presentationLabel, withoutVisualPlan } from "./visual-format";
+import { hasInlineVisual, inlineVisualRequest, presentationNeed, presentationLabel, visualProblem, withoutVisualPlan } from "./visual-format";
 import { chooseLead, readLead, type Lead, type LeadDecision } from "./lead";
 import type { Advisor } from "./orqestra-ai/complexity-advisor";
 import { DETAIL_OPEN, detailFor, detailRequest, parseCoordination, type Coordination } from "./manager-context";
@@ -576,11 +576,18 @@ export class ChatService {
             if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); break; }
             const before = answer.usage;
             filter = strict ? new CoordinatorFilter() : null;
-            emit(payload.requestId, { type: "routed", provider: tool, model: selectedModel, reason: "Completing the requested inline visualization.", restart: true });
+            // Auto: a model that could not draw it gives way to a more capable one. A model the person chose is kept and
+            // asked once more, told what was wrong; it is never swapped behind their back.
+            const problem = visualProblem(answer.text, visualKinds) ?? "the reply has no visual block";
+            const stronger = (payload.model === AUTO || routed) && !strict
+              ? this.router.choose({ ...answerTask, retryLevel: 1, qualityFirst: true }, modelCandidates(tool, statuses()).filter((c) => c.model !== selectedModel && !unavailableFamilies.has(gatewayModelFamily(c.model))))
+              : null;
+            if (stronger) { selectedModel = stronger.model; selectedEffort = stronger.effort; }
+            emit(payload.requestId, { type: "routed", provider: tool, model: selectedModel, reason: stronger ? `Completing the requested visualization with ${selectedModel}.` : "Completing the requested inline visualization.", restart: true });
             const correction = beginModelAttempt(selectedModel, "answer");
             const again = adapterOf(this.adapters, tool).chat({
               ...request, provider: tool, model: selectedModel, effort: selectedEffort,
-              text: payload.text + "\n\nReturn the requested visualization directly in this chat using a complete supported visual block. Do not write a plan, ask the user to draw it, or create a website. Answer in the original language.",
+              text: payload.text + `\n\nReturn the requested visualization directly in this chat using a complete supported visual block (${problem} last time). Sliders and interactive graphs are supported through plot params. Do not write a plan, plan tags, ask the user to draw it, or create a website. Answer in the original language.`,
             });
             current.handle = again;
             const missing = await relayUntilPlanNeeded(again, event => relay(event.type === "completed" ? { ...event, usage: addUsage(before, event.usage) } : event, correction, event.type === "completed" ? event.usage : null), false, holdIncompleteVisual);
@@ -886,9 +893,15 @@ export async function relayUntilPlanNeeded(handle: ChatHandle, emit: (event: Cha
   let held: ChatEvent[] = [];
   let text = "";
   let open = true;
+  let hidden = false;
   for await (const event of handle.events) {
     if (event.type === "completed" && (holdAll || event.text.trim() === PLAN_NEEDED || (details && detailRequest(event.text)) || holdCompletion?.(event.text))) return event;
     if (holdAll && (event.type === "delta" || event.type === "started")) continue;
+    // A reply that must hold a visual never streams internal tags: from the first one, the rest waits for the check.
+    if (holdCompletion && event.type === "delta") {
+      if (hidden) continue;
+      if (/<(?:\/?escape|orqestra-)/i.test(text + event.text)) { hidden = true; continue; }
+    }
     if (open && event.type === "delta") {
       text += event.text;
       const start = text.trimStart();
