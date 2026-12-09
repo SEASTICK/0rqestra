@@ -165,6 +165,13 @@ describe("retry checks in the service", () => {
   const agentsRaw = [{ ...builder }, { ...reviewer }];
   const until = async (fn: () => boolean) => { for (let i = 0; i < 200 && !fn(); i += 1) await new Promise((r) => setTimeout(r, 10)); };
 
+  it("refuses a re-plan whose chain has used up its request budget, before anything starts", () => {
+    const { svc } = service(new Tool("codex", deliver), new Tool("claude", () => approve));
+    expect(() => svc.prepare({ runId: "run9", projectId: "p1", plan, agents: agentsRaw, spentCalls: 25 })).toThrow(/used up/);
+    expect(svc.prepare({ runId: "run9", projectId: "p1", plan, agents: agentsRaw, spentCalls: 7 }).spentCalls).toBe(7);
+    expect(svc.prepare({ runId: "run9", projectId: "p1", plan, agents: agentsRaw, spentCalls: "9" }).spentCalls).toBeUndefined();
+  });
+
   it("reports a signed-out tool before retrying, allows one retry at a time, and retries when ready", async () => {
     let signedIn = false;
     const codex = new Tool("codex", (p) => (signedIn ? deliver(p) : p.includes("index.html") ? { fail: "not_signed_in", message: "Codex is not signed in." } : deliver(p)));

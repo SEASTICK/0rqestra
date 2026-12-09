@@ -149,10 +149,10 @@ describe("Orqestra AI chat", () => {
   it("turns the gateway's refusals into plain words", async () => {
     const cases: [number, string, string, string][] = [
       [402, "no_credits", "usage_limit", "used up"],
-      [402, "budget", "usage_limit", "Raise it in AI & Billing"],
+      [402, "budget", "usage_limit", "not enough for this request. Raise the budget in Alerts & Billing"],
       [429, "rate_limited", "usage_limit", "Wait a moment"],
       [403, "unconfirmed", "not_signed_in", "Confirm your email"],
-      [503, "service_cap", "usage_limit", "It is not your plan"],
+      [503, "service_cap", "usage_limit", "spending safeguard"],
       [503, "free_cap", "usage_limit", "A paid plan still works"],
     ];
     for (const [status, code, reason, words] of cases) {
@@ -161,6 +161,13 @@ describe("Orqestra AI chat", () => {
       expect(e).toMatchObject({ type: "failed", reason });
       expect((e as { message: string }).message).toContain(words);
     }
+    expect(refusalFor(503, JSON.stringify({ error: { code: "provider_busy" } }))).toMatchObject({ reason: "provider_error", failureCode: "provider_busy", message: expect.stringContaining("overloaded or rate-limited") });
+    // An AI company out of credit or set up wrong is told apart from a busy one, in the gateway's own words.
+    const broke = refusalFor(503, JSON.stringify({ error: { code: "provider_no_balance", message: "Moonshot's account behind Orqestra AI is out of credit. This is not your Orqestra balance; choose another model or Auto. Nothing was charged." } }));
+    expect(broke).toMatchObject({ reason: "provider_error", failureCode: "provider_no_balance", message: expect.stringContaining("Moonshot's account") });
+    expect(broke.message).not.toMatch(/temporarily|busy/i);
+    expect(refusalFor(503, JSON.stringify({ error: { code: "provider_config" } }))).toMatchObject({ failureCode: "provider_config", message: expect.stringContaining("set up wrong") });
+    expect(refusalFor(503, JSON.stringify({ error: { code: "provider_no_balance" } })).message).toContain("out of credit");
     expect(refusalFor(401, "")).toMatchObject({ reason: "not_signed_in" });
     expect(refusalFor(500, "<html>")).toMatchObject({ reason: "provider_error", message: "Orqestra AI answered 500. Nothing was charged." });
   });
@@ -249,5 +256,79 @@ describe("Orqestra AI billing", () => {
     expect(await make({}).ai.billing()).toEqual({ ok: false, state: "not_enabled" }); // the migration is not applied: 404
     expect(await make({ "/rest/v1/rpc/my_ai_billing": () => new Error("offline") }).ai.billing()).toEqual({ ok: false, state: "unreachable" });
     expect(parseBilling({ nope: 1 })).toBeNull();
+  });
+});
+
+describe("the quick check of the hybrid assessment", () => {
+  const listed = { text: JSON.stringify({ object: "list", data: [
+    { id: "claude-sonnet-x", orqestra: { input_per_million: 3, output_per_million: 15 } },
+    { id: "claude-haiku-x", orqestra: { input_per_million: 1, output_per_million: 5 } },
+  ] }) };
+  const withLuna = { text: JSON.stringify({ object: "list", data: [
+    { id: "claude-haiku-x", orqestra: { input_per_million: 1, output_per_million: 5 } },
+    { id: "gpt-luna-x", orqestra: { reasoning: true, efforts: ["none", "low"], input_per_million: 1, output_per_million: 5 } },
+  ] }) };
+  const reply = (content: string, charged: number | null = 120, usage: Record<string, number> | null = null) => ({ text: JSON.stringify({ object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content } }], ...(charged === null ? {} : { orqestra: { charged_micros: charged } }), ...(usage ? { usage } : {}) }) });
+  // The call's own facts for the reply details: no reasoning level here, tokens as reported, a measured time.
+  const call = (over: Record<string, unknown> = {}) => ({ model: "claude-haiku-x", costMicros: 120, effort: null, inputTokens: null, outputTokens: null, elapsedMs: expect.any(Number), ...over });
+
+  it("asks the cheapest model briefly, without streaming, and returns its rating and real cost", async () => {
+    const { ai, sent } = make({ "/models": () => listed, "/chat/completions": () => reply('{"level": 4, "why": "a derivation with several steps"}', 120, { prompt_tokens: 310, completion_tokens: 14 }) });
+    await ai.refresh();
+    const advice = await ai.judgeComplexity("Härled formeln", { sharedProjectId: "proj-1" });
+    expect(advice).toEqual({ level: 4, why: "a derivation with several steps", ...call({ inputTokens: 310, outputTokens: 14 }) });
+    const body = sent.find((x) => x.url.endsWith("/chat/completions"))!.body!;
+    expect(body).toMatchObject({ model: "claude-haiku-x", stream: false, max_tokens: 200, metadata: { project_id: "proj-1" } });
+    expect(body).not.toHaveProperty("reasoning_effort");
+    const messages = body.messages as { role: string; content: string }[];
+    expect(messages[0]!.role).toBe("system");
+    expect(messages[1]!.content).toContain("Härled formeln");
+  });
+
+  it("asks an equally cheap model with reasoning off, so hidden reasoning does not use up the answer", async () => {
+    const { ai, sent } = make({ "/models": () => withLuna, "/chat/completions": () => reply('{"level": 2, "why": "routine"}') });
+    await ai.refresh();
+    expect(await ai.judgeComplexity("Hej")).toMatchObject({ level: 2, model: "gpt-luna-x" });
+    expect(sent.find((x) => x.url.endsWith("/chat/completions"))!.body).toMatchObject({ model: "gpt-luna-x", reasoning_effort: "none" });
+  });
+
+  it("gives no advice, and never throws, when the answer is unusable or the gateway fails", async () => {
+    // Charged but unusable (a cheap model ran out of tokens): no rating, but its cost.
+    for (const content of ["I think it is hard", '{"level": 9}', '{"why": "cut off']) {
+      const { ai } = make({ "/models": () => listed, "/chat/completions": () => reply(content) });
+      await ai.refresh();
+      expect(await ai.judgeComplexity("Hej")).toEqual({ level: Number.NaN, why: "", ...call() });
+    }
+    for (const route of [() => reply("I think it is hard", null), () => ({ status: 402, text: "{}" }), () => new Error("offline"), () => ({ text: "not json" })]) {
+      const { ai } = make({ "/models": () => listed, "/chat/completions": route as Route });
+      await ai.refresh();
+      expect(await ai.judgeComplexity("Hej")).toBeNull();
+    }
+    const signedOut = make({ "/models": () => listed }, { token: null });
+    await signedOut.ai.refresh();
+    expect(await signedOut.ai.judgeComplexity("Hej")).toBeNull();
+    expect(signedOut.sent.some((x) => x.url.endsWith("/chat/completions"))).toBe(false);
+  });
+
+  it("reads the rating from a reply with extra words, and an unknown cost as unknown", async () => {
+    const { ai } = make({ "/models": () => listed, "/chat/completions": () => reply('Sure: {"level": "2", "why": "  short\\n explanation "}', null) });
+    await ai.refresh();
+    expect(await ai.judgeComplexity("Vad är en vektor?")).toEqual({ level: 2, why: "short explanation", ...call({ costMicros: null }) });
+  });
+});
+
+describe("Settings → AI: models switched off", () => {
+  it("are listed but never offered, routed to or called", async () => {
+    const { ai, sent } = make({ "/models": () => MODELS, "/chat/completions": () => ({ text: sse([chunk("x"), final, "[DONE]"]) }) });
+    await ai.refresh(true);
+    expect(ai.setOff(["claude-x", 7, "bad id!"])).toEqual(["claude-x"]);
+    expect(ai.listed()).toEqual([{ id: "claude-x", allowed: false }, { id: "gpt-x", allowed: true }]);
+    expect(ai.status().models.map((m) => m.id)).toEqual(["gpt-x"]);
+    expect((await events(ai.chat(request({ model: "auto" }))))[0]).toEqual({ type: "started", model: "gpt-x" });
+    const refused = await events(ai.chat(request({ model: "claude-x" })));
+    expect(refused).toEqual([expect.objectContaining({ type: "failed", message: expect.stringContaining("switched off") })]);
+    ai.setOff(["claude-x", "gpt-x"]);
+    expect(await events(ai.chat(request({ model: "auto" })))).toEqual([expect.objectContaining({ type: "failed", message: expect.stringContaining("Every Orqestra AI model is switched off") })]);
+    expect(sent.filter((s) => s.url.endsWith("/chat/completions")).map((s) => s.body?.model)).toEqual(["gpt-x"]);
   });
 });

@@ -51,13 +51,16 @@ function setup() {
   let now = 0;
   const service = new ChatService({ claude, codex }, () => "/tmp/chat", () => now);
   const emitted: [string, ChatEvent][] = [];
-  const emit = (id: string, event: ChatEvent) => void emitted.push([id, event]);
-  return { claude, codex, service, emitted, emit, advance: (ms: number) => (now += ms) };
+  // How the model was chosen and the calls behind a reply (for its details) are kept apart, so the reply's own events
+  // read as before; they have their own tests.
+  const details: [string, ChatEvent][] = [];
+  const emit = (id: string, event: ChatEvent) => void (event.type === "route" || event.type === "working" ? details : emitted).push([id, event]);
+  return { claude, codex, service, emitted, details, emit, advance: (ms: number) => (now += ms) };
 }
 
 describe("ChatService", () => {
   it("passes a validated request to the right tool, in the chat folder, and forwards its events", async () => {
-    const { claude, codex, service, emitted, emit } = setup();
+    const { claude, codex, service, emitted, details, emit } = setup();
     service.start(valid, emit);
     expect(codex.requests).toEqual([]);
     expect(claude.requests[0]).toMatchObject({ model: "opus", text: "Hej", cwd: "/tmp/chat" });
@@ -66,6 +69,11 @@ describe("ChatService", () => {
     claude.queues[0]!.end();
     await tick();
     expect(emitted.map(([id, e]) => [id, e.type])).toEqual([["req-00001", "delta"], ["req-00001", "completed"]]);
+    // The person chose the model: the label names it, and the one call behind the reply is reported as it happened.
+    expect(details[0]?.[1]).toMatchObject({ type: "route", route: { provider: "claude", model: "opus", chosenBy: "you", complexity: null, check: null } });
+    // The status line learns who works now from a real event when the call starts.
+    expect(details[1]?.[1]).toEqual({ type: "working", activity: "answering", provider: "claude", model: "opus", effort: null });
+    expect(emitted.at(-1)?.[1]).toMatchObject({ type: "completed", calls: [{ purpose: "answer", provider: "claude", model: "opus", outcome: "completed", costMicros: null, inputTokens: null }] });
     expect(service.runningCount).toBe(0);
   });
 
@@ -138,7 +146,8 @@ describe("light chat and the plan-needed fallback (Stage 3)", () => {
     await tick(); await tick();
     const events = emitted.map(([, e]) => e);
     expect(events.some((e) => e.type === "delta" && e.text.includes("plan-needed"))).toBe(false);
-    expect(events.at(-1)).toEqual({ type: "completed", text: "Here is a plan.", usage: { inputTokens: 1000, outputTokens: 65, cachedInputTokens: 780 }, limits: [] });
+    expect(events.at(-1)).toEqual({ type: "completed", text: "Here is a plan.", usage: { inputTokens: 1000, outputTokens: 65, cachedInputTokens: 780 }, limits: [], elapsedMs: 0,
+      calls: [expect.objectContaining({ purpose: "answer", outcome: "completed", inputTokens: 100 }), expect.objectContaining({ purpose: "plan", outcome: "completed", inputTokens: 900 })] });
   });
 
   it("passes an ordinary reply straight through, even one that starts like the marker", async () => {
@@ -208,7 +217,7 @@ describe("the Manager builds with its team, not in the chat", () => {
     expect(empty).toContain("No agents yet");
     expect(empty).toContain("\"team\"");
     const general = buildPrompt([], "Vad är en loop?");
-    expect(general).toContain("This is Ask anything");
+    expect(general).toContain("This is a conversation in Chats");
     expect(general).not.toContain("No agents yet");
   });
 });
@@ -299,6 +308,10 @@ describe("Auto picks the tool", () => {
     expect(seen[0]!.workFolder).toBe(repo);
     expect(events[0]).toMatchObject({ type: "routed", provider: "claude", reason: expect.stringContaining("works directly") });
     expect(events.at(-1)!.text).toMatch(/Klart\.\n\nChanged in .+ \(not committed\):\n- fix\.txt \(new\)/);
+    // A native visual is drawn in the chat: Work directly neither needs nor gets a folder (p2 has none).
+    seen.length = 0;
+    await new Promise<void>((resolve) => service.start({ ...valid, requestId: "req-vis-0001", projectId: "p2", provider: "auto", model: "auto", text: "Skapa en roterbar 3D-yta för z = sin(x) · cos(y)", direct: true }, (_id, e) => { if (e.type === "completed" || e.type === "failed") resolve(); }));
+    expect(seen[0]?.workFolder).toBeUndefined();
     // No folder that allows changes: refused before anything runs.
     const none = new ChatService({ claude, codex: claude } as never, () => "/tmp", Date.now, () => null, () => null, () => null);
     expect(() => none.start({ ...valid, requestId: "r-none-1", text: "x", direct: true }, () => {})).toThrow(/allows changes/);
@@ -339,6 +352,69 @@ describe("Auto picks the tool", () => {
     expect(used).toEqual(["orqestra:claude-haiku-x"]);
   });
 
+  describe("hybrid assessment: a quick check for uncertain messages", () => {
+    const priced = [
+      { id: "claude-haiku-5-5", inputPrice: 1, outputPrice: 5 },
+      { id: "claude-sonnet-5-5", inputPrice: 3, outputPrice: 15, isDefault: true },
+      { id: "claude-opus-5-5", inputPrice: 5, outputPrice: 25 },
+    ];
+    async function run(text: string, advisor: ((m: string) => Promise<unknown>) | null) {
+      const used: string[] = [];
+      const asked: string[] = [];
+      const off = (id: "claude" | "codex") => ({ id, status: async () => ({ provider: id, name: id, installed: false, version: null, signedIn: false, plan: null, subscription: false, models: [], limits: [], problem: "not offered" }), chat: () => { throw new Error("must not start"); } });
+      const builtIn = { id: "conn_orqestraai", status: async () => ({ provider: "conn_orqestraai", name: "Orqestra AI", installed: true, version: null, signedIn: true, plan: null, subscription: true, billing: "orqestra", models: priced, limits: [], problem: null }), chat: (r: { model: string | null }) => {
+        used.push(r.model ?? "");
+        return { events: (async function* () { yield { type: "completed", text: "ok", usage: { inputTokens: 10, outputTokens: 20, chargedMicros: 1000 }, limits: [] }; })(), stop() {} };
+      } };
+      const connections = { adapter: (id: string) => (id === "conn_orqestraai" ? builtIn : null), statuses: async () => [await builtIn.status()] };
+      const { ChatService } = await import("./chat-service.js");
+      const { IntelligentRouter } = await import("./intelligent-routing.js");
+      let clock = 1000;
+      const wrapped = advisor ? async (m: string) => { asked.push(m); clock += 700; return advisor(m); } : null;
+      const service = new ChatService({ claude: off("claude"), codex: off("codex"), connections } as never, () => "/tmp", () => clock, undefined, undefined, undefined, new IntelligentRouter(), wrapped as never);
+      await service.providers(true);
+      const events: ChatEvent[] = [];
+      await new Promise<void>((resolve) => service.start({ ...valid, provider: "auto", model: "auto", text }, (_id, e) => { events.push(e); if (e.type === "completed" || e.type === "failed") resolve(); }));
+      return { used, asked, events, route: events.find((e) => e.type === "route") as Extract<ChatEvent, { type: "route" }> | undefined, done: events.at(-1) as Extract<ChatEvent, { type: "completed" }> };
+    }
+
+    it("asks only when the rules are unsure, follows a higher rating, and adds the check's cost to the reply", async () => {
+      const r = await run("Hur fungerar en hashtabell och vad är tidskomplexiteten för uppslag?", async () => ({ level: 4, why: "data structure internals", model: "claude-haiku-5-5", costMicros: 150 }));
+      expect(r.asked).toEqual(["Hur fungerar en hashtabell och vad är tidskomplexiteten för uppslag?"]);
+      expect(r.used).not.toEqual(["claude-haiku-5-5"]);
+      expect(r.route?.route).toMatchObject({ provider: "conn_orqestraai", model: r.used[0], check: { level: 4, why: "data structure internals", model: "claude-haiku-5-5", costMicros: 150 } });
+      expect(r.route?.route.reasons.join(" ")).toMatch(/quick check/);
+      expect(r.done.usage?.chargedMicros).toBe(1150);
+      expect(r.done.elapsedMs).toBe(700);
+    });
+
+    it("does not ask about an obviously simple message or an obviously hard one", async () => {
+      const easy = await run("Hej.", async () => { throw new Error("must not be asked"); });
+      expect(easy.asked).toEqual([]);
+      expect(easy.used).toEqual(["claude-haiku-5-5"]);
+      expect(easy.route?.route).toMatchObject({ check: null, complexity: 1 });
+      const hard = await run("Härled Eulers knäckningsformel från differentialekvationen för en balk. Förklara varje steg och samtliga variabler.", async () => { throw new Error("must not be asked"); });
+      expect(hard.asked).toEqual([]);
+      expect(hard.used).not.toEqual(["claude-haiku-5-5"]);
+      expect(hard.route?.route.complexity).toBeGreaterThanOrEqual(4);
+    });
+
+    it("answers with the rules' choice when the check fails or gives nothing", async () => {
+      const failed = await run("Hur fungerar en hashtabell och vad är tidskomplexiteten för uppslag?", async () => { throw new Error("timeout"); });
+      const none = await run("Hur fungerar en hashtabell och vad är tidskomplexiteten för uppslag?", async () => null);
+      const unusable = await run("Hur fungerar en hashtabell och vad är tidskomplexiteten för uppslag?", async () => ({ level: Number.NaN, why: "", model: "claude-haiku-5-5", costMicros: 90 }));
+      const rulesOnly = await run("Hur fungerar en hashtabell och vad är tidskomplexiteten för uppslag?", null);
+      expect(failed.used).toEqual(rulesOnly.used);
+      expect(none.used).toEqual(rulesOnly.used);
+      expect(failed.route?.route.check).toBeNull();
+      expect(failed.done.usage?.chargedMicros).toBe(1000);
+      // A charged check without a usable rating: the rules decide, and its cost is still in the reply's cost.
+      expect(unusable.used).toEqual(rulesOnly.used);
+      expect(unusable.route?.route.check).toBeNull();
+      expect(unusable.done.usage?.chargedMicros).toBe(1090);
+    });
+  });
+
   it("Work directly with Auto and no subscription tool: Orqestra AI works in the folder with the Tool Engine", async () => {
     const fs = await import("node:fs");
     const os = await import("node:os");
@@ -366,6 +442,31 @@ describe("Auto picks the tool", () => {
   });
 });
 
+
+describe("Kommandon och Chrome kräver ett ja som main håller", () => {
+  it("vägrar utan ja, kör efter ett ja och stoppar när det tas tillbaka", async () => {
+    const { DirectApprovals } = await import("./access/direct-approvals.js");
+    const claude = new FakeAdapter("claude"), codex = new FakeAdapter("codex");
+    const service = new ChatService({ claude, codex }, () => "/tmp", Date.now, () => null, () => null, () => "/tmp");
+    const approvals = new DirectApprovals();
+    service.useDirectApprovals(approvals);
+    await service.providers(true);
+    const ask = { ...valid, provider: "auto", model: "auto", direct: true, directCommands: true };
+    expect(() => service.start(ask, () => {})).toThrow(/Running commands needs your approval/);
+    expect(claude.requests.length + codex.requests.length).toBe(0);
+    // A yes given for another message cannot be used by this one.
+    approvals.allow(valid.projectId, { commands: true, browser: false }, "once", "req-another-0009");
+    expect(() => service.start(ask, () => {})).toThrow(/needs your approval/);
+    approvals.allow(valid.projectId, { commands: true, browser: false }, "once", valid.requestId);
+    service.start(ask, () => {});
+    await tick();
+    expect(claude.requests[0]).toMatchObject({ workFolder: "/tmp", workCommands: true });
+    approvals.revoke(valid.projectId);
+    expect(claude.stopped).toBe(1);
+    expect(service.stop(valid.requestId)).toBe(true);
+    await tick();
+  });
+});
 
 describe("Auto byter AI när kvoten är slut", () => {
   it("fortsätter direktarbetet på Codex i samma mapp efter Claudes kvotfel", async () => {
@@ -400,6 +501,9 @@ describe("Auto byter AI när kvoten är slut", () => {
     expect(emitted.map(([,e]) => e)).toContainEqual(expect.objectContaining({ type: "routed", provider: "codex", restart: true }));
     expect(emitted.some(([,e]) => e.type === "failed")).toBe(false);
     expect(emitted.at(-1)?.[1]).toMatchObject({ type: "completed", text: "Ett färdigt brev" });
+    // The details show both AIs: Claude stopped at its limit, Codex wrote the reply.
+    const done = emitted.find(([, e]) => e.type === "completed")?.[1];
+    expect(done).toMatchObject({ type: "completed", calls: [{ provider: "claude", outcome: "limit", switchedBecause: "Usage limit reached" }, { provider: "codex", outcome: "completed" }] });
     expect(sharedLimits.left().claude).toBe(0);
     sharedLimits.record("claude", []);
   });
@@ -418,5 +522,214 @@ describe("Auto byter AI när kvoten är slut", () => {
     expect(codex.requests[1]).toMatchObject({ provider: "codex", workCommands: true });
     expect(codex.requests[1]?.workBrowser).toBeUndefined();
     codex.queues[1]!.end(); await tick();
+  });
+});
+
+ describe("requested inline visualization",()=>{
+  it("repairs a plan-needed response with a visual reply instead of starting a plan",async()=>{
+    const {claude,service,emitted,emit}=setup();
+    service.start({...valid,team:[{name:"Bob",role:"Builder",ready:true}],text:"använd visualisering också"},emit);
+    claude.queues[0]!.push({type:"completed",text:"<orqestra-plan-needed/>",usage:null,limits:[]});
+    claude.queues[0]!.end();await tick();await tick();
+    expect(claude.requests).toHaveLength(2);
+    expect(claude.requests[1]!.planMode).not.toBe(true);
+    expect(claude.requests[1]!.text).toContain("directly in this chat");
+    const answer="```figure\n<svg viewBox=\"0 0 20 20\"><rect width=\"10\" height=\"10\"/></svg>\n```";
+    claude.queues[1]!.push({type:"completed",text:answer,usage:null,limits:[]});
+    claude.queues[1]!.end();await tick();await tick();
+    expect(emitted.map(([,e])=>e).at(-1)).toMatchObject({type:"completed",text:answer});
+    expect(claude.requests).toHaveLength(2);
+  });
+});
+
+ describe("Orqestra AI upstream fallback",()=>{
+  async function gatewayReply(failure: "busy" | "budget" | "no_balance" | "config", models=["claude-sonnet-5-5","claude-haiku-5-5","gpt-6.2-sol","gpt-6-luna"], plan=false, model="auto"){
+    const used: string[]=[];
+    const off=(id:string)=>({id,status:async()=>({provider:id,installed:false,subscription:false,models:[],limits:[]}),chat:()=>{throw Error("No subscription tool available");}});
+    const builtIn={id:"conn_orqestraai",status:async()=>({provider:"conn_orqestraai",name:"Orqestra AI",installed:true,signedIn:true,subscription:true,billing:"orqestra",models:models.map(id=>({id,abilities:["pdf","vision"],efforts:["medium"]})),limits:[],problem:null}),chat:(r:{model:string;planMode?:boolean})=>{
+      used.push(r.model);
+      return {events:(async function*(){
+        if(failure==="budget"||used.length===1)yield failure==="busy"?{type:"failed",reason:"provider_error",failureCode:"provider_busy",message:"The AI company is busy.",text:""}
+          :failure==="no_balance"?{type:"failed",reason:"provider_error",failureCode:"provider_no_balance",message:"Moonshot's account behind Orqestra AI is out of credit. This is not your Orqestra balance.",text:""}
+          :failure==="config"?{type:"failed",reason:"provider_error",failureCode:"provider_config",message:"Orqestra AI's connection to Moonshot is set up wrong (its key, model name or address).",text:""}
+          :{type:"failed",reason:"usage_limit",message:"Your own monthly AI budget is used up.",text:""};
+        else yield {type:"completed",text:plan&&!r.planMode?"<orqestra-plan-needed/>":"Answer from another AI",usage:null,limits:[]};
+      })(),stop(){}};
+    }};
+    const connections={adapter:(id:string)=>id===builtIn.id?builtIn:null,statuses:async()=>[await builtIn.status()]};
+    const {ChatService}=await import("./chat-service.js");
+    const service=new ChatService({claude:off("claude"),codex:off("codex"),connections} as never,()=>"/tmp");
+    await service.providers(true);
+    const events: import("./providers/types").ChatEvent[]=[];
+    await new Promise<void>(resolve=>service.start({...valid,provider:"conn_orqestraai",model,text:"Bevisa satsen steg för steg"},(_id,e)=>{events.push(e);if(e.type==="completed"||e.type==="failed")resolve();}));
+    return {used,events};
+  }
+  const family=(m:string)=>m.split("-")[0];
+  it("with Auto, switches from a busy model to another company's on the same connection",async()=>{
+    const r=await gatewayReply("busy");
+    expect(r.used.length).toBeGreaterThanOrEqual(2);expect(family(r.used[1]!)).not.toBe(family(r.used[0]!));
+    expect(r.events).toContainEqual(expect.objectContaining({type:"routed",provider:"conn_orqestraai",restart:true}));
+    expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
+  });
+  for(const alt of ["gemini-3.8-flash","deepseek-v4-pro","openrouter-free","grok-4.7","groq-gpt-oss-120b","cloudflare-gemma-4-26b","kimi-k3.1-pro"]){
+    it(`with Auto, can fall back between Claude and ${alt}`,async()=>{
+      const r=await gatewayReply("busy",["claude-sonnet-5-5",alt]);
+      expect(r.used.slice(0,2).sort()).toEqual(["claude-sonnet-5-5",alt].sort());
+      expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
+    });
+  }
+  it("never swaps a model the person chose for another one",async()=>{
+    const r=await gatewayReply("busy",["kimi-k3.1-pro","deepseek-v4-pro","gpt-6.2-sol"],false,"kimi-k3.1-pro");
+    expect(r.used).toEqual(["kimi-k3.1-pro"]);
+    expect(r.events.some(e=>e.type==="routed")).toBe(false);
+    expect(r.events.at(-1)).toMatchObject({type:"failed",reason:"provider_error",message:expect.stringContaining("choose another model or Auto")});
+  });
+  it("with Auto, also moves on from a company that is out of credit or set up wrong",async()=>{
+    for(const failure of ["no_balance","config"] as const){
+      const r=await gatewayReply(failure,["kimi-k3.1-pro","claude-sonnet-5-5"]);
+      expect(r.used).toHaveLength(2);expect(family(r.used[1]!)).not.toBe(family(r.used[0]!));
+      expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
+    }
+  });
+  it("tells a person who chose the model why it failed, not that it is temporarily unavailable",async()=>{
+    const broke=await gatewayReply("no_balance",["kimi-k3.1-pro","claude-sonnet-5-5"],false,"kimi-k3.1-pro");
+    expect(broke.used).toEqual(["kimi-k3.1-pro"]);
+    const last=broke.events.at(-1) as {type:string;message:string;failureCode?:string};
+    expect(last).toMatchObject({type:"failed",failureCode:"provider_no_balance",message:expect.stringContaining("out of credit")});
+    expect(last.message).not.toContain("temporarily");
+    const wrong=await gatewayReply("config",["kimi-k3.1-pro","claude-sonnet-5-5"],false,"kimi-k3.1-pro");
+    expect(wrong.events.at(-1)).toMatchObject({type:"failed",failureCode:"provider_config",message:expect.stringContaining("set up wrong")});
+  });
+  it("does not bypass an account budget with another model",async()=>{
+    const r=await gatewayReply("budget",undefined,false,"claude-sonnet-5-5");expect(r.used).toEqual(["claude-sonnet-5-5"]);expect(r.events.at(-1)).toMatchObject({type:"failed",reason:"usage_limit"});
+  });
+  it("reports upstream unavailability without retrying the same exhausted company",async()=>{
+    const r=await gatewayReply("busy",["claude-sonnet-5-5","claude-haiku-5-5"]);expect(r.used).toHaveLength(1);expect(r.events.at(-1)).toMatchObject({type:"failed",reason:"provider_error",message:expect.stringContaining("No other compatible AI model")});
+  });
+});
+
+describe("commercial quality workflow", () => {
+  it("adds the real charge of each model call", async () => {
+    const { addUsage } = await import("./chat-service.js");
+    expect(addUsage({ inputTokens: 10, outputTokens: 20, chargedMicros: 10 }, { inputTokens: 30, outputTokens: 40, chargedMicros: 20 })).toMatchObject({ inputTokens: 40, outputTokens: 60, chargedMicros: 30 });
+  });
+  it("holds the draft and returns a different upstream's checked answer only for complex Auto chat", async () => {
+    const used: string[] = [];
+    const models = [
+      {id:"gpt-6.2-sol",efforts:["low","medium","high"],abilities:[],inputPrice:2,outputPrice:10},
+      {id:"claude-sonnet-5-5",efforts:[],abilities:[],inputPrice:3,outputPrice:15},
+    ];
+    const off=(id:string)=>({id,status:async()=>({provider:id,installed:false,subscription:false,models:[],limits:[]}),chat:()=>{throw Error("No subscription tool available");}});
+    const builtIn={id:"conn_orqestraai",status:async()=>({provider:"conn_orqestraai",name:"Orqestra AI",installed:true,signedIn:true,subscription:true,billing:"orqestra",models,limits:[],problem:null}),chat:(r:{model:string;text:string})=>{
+      used.push(r.model);
+      const text=r.text.includes("Candidate answer:")?"Checked complete answer":"Initial draft";
+      return {events:(async function*(){yield {type:"delta",text};yield {type:"completed",text,usage:{inputTokens:10,outputTokens:20,chargedMicros:100},limits:[]};})(),stop(){}};
+    }};
+    const connections={adapter:(id:string)=>id===builtIn.id?builtIn:null,statuses:async()=>[await builtIn.status()]};
+    const {ChatService}=await import("./chat-service.js");
+    const service=new ChatService({claude:off("claude"),codex:off("codex"),connections} as never,()=>"/tmp");
+    await service.providers(true);
+    const events: ChatEvent[]=[];
+    await new Promise<void>(resolve=>service.start({...valid,provider:"auto",model:"auto",text:"Härled Eulers knäckningsformel från differentialekvationen och bevisa varje steg."},(_id,e)=>{events.push(e);if(e.type==="completed"||e.type==="failed")resolve();}));
+    expect(new Set(used).size).toBe(2);
+    expect(events.filter(e=>e.type==="delta").map(e=>e.text)).toEqual(["Checked complete answer"]);
+    expect(events.at(-1)).toMatchObject({type:"completed",text:"Checked complete answer",usage:{chargedMicros:200}});
+  });
+});
+
+describe("Auto within one AI company", () => {
+  it("narrows Orqestra AI's models to the company, and keeps them all when it has none", async () => {
+    const { familyStatuses, parseSend } = await import("./chat-service.js");
+    const s = [{ provider: "conn_orqestraai", billing: "orqestra", models: [{ id: "claude-sonnet-5-5" }, { id: "gpt-6.2-sol" }] }, { provider: "claude", models: [{ id: "opus" }] }] as never;
+    expect((familyStatuses(s, "anthropic") as { models: { id: string }[] }[]).map((x) => x.models.map((m) => m.id))).toEqual([["claude-sonnet-5-5"], ["opus"]]);
+    expect((familyStatuses(s, "mistral") as { models: unknown[] }[])[0]!.models).toHaveLength(2);
+    expect(parseSend({ requestId: "abcdefgh", projectId: "p1", provider: "auto", model: "auto", effort: null, text: "hej", family: "anthropic" }).family).toBe("anthropic");
+    expect(parseSend({ requestId: "abcdefgh", projectId: "p1", provider: "auto", model: "auto", effort: null, text: "hej", family: "../x" }).family).toBeUndefined();
+  });
+});
+
+describe("no question card for small talk", () => {
+  it("knows a greeting from a request, and drops the question block", async () => {
+    const { smallTalk, withoutQuestion } = await import("./chat-service.js");
+    for (const t of ["hej", "Hej!", "hejsan, hur mår du?", "tack så mycket", "ok", "hello there"]) expect(smallTalk(t)).toBe(true);
+    for (const t of ["Bygg en padelplattform med bokning", "Hej, bygg en bokningsapp för min padelhall med konton och admin", "Fixa felet i login-sidan"]) expect(smallTalk(t)).toBe(false);
+    expect(withoutQuestion('Hej! Vad kan jag hjälpa dig med?\n\n<orqestra-question>{"questions":[]}</orqestra-question>')).toBe("Hej! Vad kan jag hjälpa dig med?");
+    expect(withoutQuestion("Bara text")).toBe("Bara text");
+  });
+});
+
+describe("a requested visual that the first model could not draw", () => {
+  const PROMPT = "Visa hur 100 000 kr växer med ränta på ränta under 30 år. Lägg till interaktiva reglage för avkastning och månadssparande.";
+  const BAD = "Interaktiva grafer stöds inte i chatten.\n<escape><orqestra-plan>{\"goal\": \"app\", }</orqestra-plan></escape>";
+  const GOOD = "Så här växer pengarna.\n\n```plot\n{\"x\": [0, 30], \"functions\": [{\"expr\": \"100000*(1+r/100)^x + m*12*((1+r/100)^x-1)/(r/100)\"}], \"params\": [{\"name\": \"r\", \"min\": 1, \"max\": 15}, {\"name\": \"m\", \"min\": 0, \"max\": 10000}]}\n```";
+  async function run(model: string, second = GOOD) {
+    const used: string[] = []; const texts: string[] = [];
+    const off = (id: string) => ({ id, status: async () => ({ provider: id, installed: false, subscription: false, models: [], limits: [] }), chat: () => { throw Error("No subscription tool available"); } });
+    const builtIn = { id: "conn_orqestraai", status: async () => ({ provider: "conn_orqestraai", name: "Orqestra AI", installed: true, signedIn: true, subscription: true, billing: "orqestra", models: ["cloudflare-llama-3.3-70b", "gpt-6.2-sol"].map((id) => ({ id, abilities: [], efforts: [] })), limits: [], problem: null }), chat: (r: { model: string; text: string }) => {
+      used.push(r.model); texts.push(r.text);
+      const reply = used.length === 1 ? BAD : second;
+      return { events: (async function* () { yield { type: "delta", text: reply }; yield { type: "completed", text: reply, usage: null, limits: [] }; })(), stop() {} };
+    } };
+    const connections = { adapter: (id: string) => id === builtIn.id ? builtIn : null, statuses: async () => [await builtIn.status()] };
+    const { ChatService } = await import("./chat-service.js");
+    const service = new ChatService({ claude: off("claude"), codex: off("codex"), connections } as never, () => "/tmp");
+    await service.providers(true);
+    const events: import("./providers/types").ChatEvent[] = [];
+    await new Promise<void>((resolve) => service.start({ ...valid, provider: "conn_orqestraai", model, text: PROMPT }, (_id, e) => { events.push(e); if (e.type === "completed" || e.type === "failed") resolve(); }));
+    return { used, texts, events };
+  }
+  it("with Auto, asks a more capable model and shows its drawable graph", async () => {
+    const r = await run("auto");
+    expect(r.used).toHaveLength(2);
+    expect(r.used[1]).not.toBe(r.used[0]);
+    expect(r.texts[1]).toMatch(/Sliders and interactive graphs are supported/);
+    expect(r.events.at(-1)).toMatchObject({ type: "completed", text: GOOD });
+  });
+  it("with a chosen model, asks the same model again and never shows the plan block", async () => {
+    const r = await run("cloudflare-llama-3.3-70b", BAD);
+    expect(r.used).toEqual(["cloudflare-llama-3.3-70b", "cloudflare-llama-3.3-70b"]);
+    const shown = r.events.filter((e) => e.type === "delta" || e.type === "completed").map((e) => (e as { text: string }).text).join("\n");
+    expect(shown).not.toMatch(/orqestra-plan|<escape>/);
+    expect(r.events.at(-1)).toMatchObject({ type: "completed" });
+    expect((r.events.at(-1) as { text: string }).text).toMatch(/could not be completed/);
+  });
+});
+
+describe("central web search before the answer", () => {
+  const ENITY = "Analysera Enity Holding utifrån den senaste kvartalsrapporten.";
+  async function run(search: ((q: string, c: string) => Promise<unknown>) | null, text = ENITY) {
+    const requests: { model: string; webContext?: string }[] = [];
+    const off = (id: string) => ({ id, status: async () => ({ provider: id, installed: false, subscription: false, models: [], limits: [] }), chat: () => { throw Error("No subscription tool available"); } });
+    const builtIn = { id: "conn_orqestraai", status: async () => ({ provider: "conn_orqestraai", name: "Orqestra AI", installed: true, signedIn: true, subscription: true, billing: "orqestra", models: [{ id: "cloudflare-llama-3.3-70b", abilities: [], efforts: [] }], limits: [], problem: null }), chat: (r: { model: string; webContext?: string }) => {
+      requests.push(r);
+      return { events: (async function* () { yield { type: "completed", text: "Svar.", usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0, chargedMicros: 100 }, limits: [] }; })(), stop() {} };
+    } };
+    const connections = { adapter: (id: string) => id === builtIn.id ? builtIn : null, statuses: async () => [await builtIn.status()] };
+    const { ChatService } = await import("./chat-service.js");
+    const service = new ChatService({ claude: off("claude"), codex: off("codex"), connections } as never, () => "/tmp");
+    if (search) service.webSearch = search as never;
+    await service.providers(true);
+    const events: import("./providers/types").ChatEvent[] = [];
+    await new Promise<void>((resolve) => service.start({ ...valid, provider: "conn_orqestraai", model: "cloudflare-llama-3.3-70b", text }, (_id, e) => { events.push(e); if (e.type === "completed" || e.type === "failed") resolve(); }));
+    return { requests, events };
+  }
+  it("searches first and gives even a model without tools the real sources, and counts the search's cost", async () => {
+    const queries: string[] = [];
+    const r = await run(async (q) => { queries.push(q); return { found: true, notes: "Q3 report [1].", sources: [{ url: "https://ir.example-enity.se/q3", title: "Enity Holding Q3", age: "2026-11-05" }], queries: ["Enity Holding kvartalsrapport"], costMicros: 21000, model: "claude-haiku-5-5" }; });
+    expect(queries).toEqual([ENITY]);
+    expect(r.events).toContainEqual(expect.objectContaining({ type: "working", activity: "searching" }));
+    expect(r.requests[0]!.webContext).toContain("https://ir.example-enity.se/q3");
+    expect(r.requests[0]!.webContext).toMatch(/similar name/);
+    expect(r.events.at(-1)).toMatchObject({ type: "completed", usage: { chargedMicros: 21100 } });
+  });
+  it("without a working search, tells the model not to guess or swap the company", async () => {
+    const r = await run(async () => ({ error: "Web search is not switched on in Orqestra AI yet.", code: "search_not_enabled" }));
+    expect(r.requests[0]!.webContext).toMatch(/no web search could be made/);
+  });
+  it("does not search for a question that needs no current facts", async () => {
+    let called = false;
+    const r = await run(async () => { called = true; return null; }, "Förklara vad alternativkostnad är");
+    expect(called).toBe(false);
+    expect(r.requests[0]!.webContext).toBeUndefined();
   });
 });

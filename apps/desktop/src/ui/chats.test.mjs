@@ -58,7 +58,7 @@ describe('Ask anything', () => {
   });
 });
 
-import { addChats } from './chats.mjs';
+import { addChats, needsProject, renameChat, withAutoChatName } from './chats.mjs';
 describe('Imported chats keep their names', () => {
   it('keeps the title from the file while open and after switching away', () => {
     let p = { id: 'general', messages: [{ kind: 'user', text: 'hej' }], chats: [{ id: 'c0', title: 'Chat', updatedAt: 1 }], chatId: 'c0' };
@@ -77,5 +77,27 @@ describe('Leaving an empty chat', () => {
     p = switchChat(p, 'c1', 10);
     expect(p.chats.map((c) => c.id)).toEqual(['c1']);
     expect(p.chatId).toBe('c1');
+  });
+});
+
+ describe('standalone chat naming',()=>{
+  it('names the new workspace from the first user message and never overwrites it',()=>{
+    const empty={...base,name:'New chat',messages:[],autoTitle:true};
+    expect(withAutoChatName(empty)).toBe(empty);
+    const named=withAutoChatName({...empty,messages:[user('Pythagoras sats')]});
+    expect(named).toMatchObject({name:'Pythagoras sats',autoTitle:false});
+    expect(withAutoChatName({...named,messages:[user('Another topic')]}).name).toBe('Pythagoras sats');
+  });
+  it('preserves a renamed recent chat through switching',()=>{
+    let p=renameChat(withChats(base),'c0','Matematik');
+    p=startChat(p,'c1',10);p=switchChat(p,'c0',20);
+    expect(chatList(p)[0].title).toBe('Matematik');
+  });
+});
+
+describe('Native visuals stay in the chat', () => {
+  it('does not turn a native mathematical visual into a project', () => {
+    expect(needsProject('Skapa en interaktiv 3D-yta för z = sin(x)*cos(y)', () => true)).toBe(false);
+    expect(needsProject('Bygg en app med en 3D-graf')).toBe(true);
   });
 });

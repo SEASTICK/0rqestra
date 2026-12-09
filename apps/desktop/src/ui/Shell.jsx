@@ -2,7 +2,11 @@
 // appearance, updates, help, about), the settings and help dialogs, and the "Updated to vX" screen
 // shown once after an update has been installed. Updates themselves are run by the main process
 // (main/update/index.ts); this file only shows their state and passes on "check".
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AILogo } from './AddAI.jsx';
+import { modelChoices, toggleAI, toggleModel } from './ai-settings.mjs';
+import { FAMILIES, familyOf } from './project-tree.mjs';
+import { modelLabel } from './reply-facts.mjs';
 
 const PATHS = {
   bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></>,
@@ -17,6 +21,8 @@ const PATHS = {
   chevron: <path d="m9 6 6 6-6 6"/>,
   close: <path d="M6 6l12 12M18 6 6 18"/>,
   check: <path d="m5 12 5 5 9-10"/>,
+  spark: <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>,
+  card: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/></>,
 };
 
 export function ShellIcon({ name, size = 16 }) {
@@ -96,7 +102,7 @@ function AccountSettings({ profile = {} }) {
   </>;
 }
 
-const TABS = [['general', 'General', 'user'], ['account', 'Account', 'user'], ['ai', 'AI & Billing', 'refresh'], ['appearance', 'Appearance', 'sun'], ['notifications', 'Notifications', 'bell'], ['updates', 'Updates', 'refresh'], ['about', 'About', 'info']];
+const TABS = [['general', 'General', 'user'], ['account', 'Account', 'user'], ['ai', 'AI', 'spark'], ['billing', 'Alerts & Billing', 'card'], ['appearance', 'Appearance', 'sun'], ['notifications', 'Notifications', 'bell'], ['updates', 'Updates', 'refresh'], ['about', 'About', 'info']];
 
 function NotificationSettings() {
   const api = window.orqestra?.notifications;
@@ -123,7 +129,54 @@ function NotificationSettings() {
   </>;
 }
 
-export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, name, onName, updates, appInfo, profile, usage, onAccounts }) {
+// Settings → AI: every model the person can use, grouped by company, with a switch for each. A model switched off is
+// not used by the Manager, the team or Auto, and leaves the tree. Orqestra AI's list comes from its server (in
+// Orqestra), the tools' lists from the tools that are signed in. The last model on cannot be switched off.
+function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts }) {
+  const api = typeof window !== 'undefined' ? window.orqestra?.capabilities?.orqestraAI : null;
+  const [listed, setListed] = useState([]);
+  useEffect(() => {
+    let live = true;
+    api?.billing?.(false).then((a) => { if (live && Array.isArray(a?.listed)) setListed(a.listed); }).catch(() => {});
+    return () => { live = false; };
+  }, [api]);
+  const rows = useMemo(() => modelChoices(statuses, listed, aiSettings, familyOf), [statuses, listed, aiSettings]);
+  // Signed-in tools that choose their own model (they list none): one switch for whether the team may use the tool.
+  const tools = (Array.isArray(statuses) ? statuses : []).filter((s) => s?.signedIn && s.provider !== 'auto' && !(s.models || []).some((m) => m?.id && m.id !== 'auto' && m.id !== 'default'));
+  const onCount = rows.filter((r) => r.on).length + tools.filter((t) => !aiSettings.off.includes(t.provider)).length;
+  const groups = [...FAMILIES, { id: 'other', name: 'Other' }].map((f) => ({ ...f, rows: rows.filter((r) => (FAMILIES.some((x) => x.id === r.family) ? r.family : 'other') === f.id) })).filter((g) => g.rows.length);
+  const setModel = (id, on) => onAISettings?.(toggleModel(aiSettings, id, on));
+  const setFamily = (g, on) => onAISettings?.(g.rows.reduce((s, r) => toggleModel(s, r.id, on), aiSettings));
+  return <>
+    <h3>AI</h3>
+    <p className="settings-note settings-lead">Choose which AI models Orqestra may use. A model you switch off is not used by the Manager, the team or Auto, and it leaves your tree.</p>
+    {!groups.length && !tools.length && <div className="settings-empty"><p>No AI is connected yet. Connect one, and its models appear here.</p><button type="button" className="shell-button primary" onClick={onAccounts}>Open AI accounts</button></div>}
+    {groups.map((g) => {
+      const on = g.rows.filter((r) => r.on).length;
+      const familyLast = on === g.rows.length && on >= onCount;
+      return <section key={g.id} className="ai-model-group" aria-label={g.name}>
+        <label className="settings-row ai-model-family">
+          <span className="ai-model-name"><span className="ai-model-logo">{g.id !== 'other' && <AILogo id={g.vendor} size={18}/>}</span><span><strong>{g.name}</strong><small>{on} of {g.rows.length} on</small></span></span>
+          <input type="checkbox" role="switch" aria-label={`Use ${g.name} models`} checked={on > 0} disabled={on > 0 && familyLast} onChange={(e) => setFamily(g, e.target.checked)}/>
+        </label>
+        {g.rows.map((r) => <label key={r.id} className="settings-row ai-model-row">
+          <span><strong>{modelLabel(r.id) || r.id}</strong><small>{r.source}</small></span>
+          <input type="checkbox" role="switch" aria-label={`Use ${modelLabel(r.id) || r.id}`} checked={r.on} disabled={r.on && onCount <= 1} onChange={(e) => setModel(r.id, e.target.checked)}/>
+        </label>)}
+      </section>;
+    })}
+    {tools.length > 0 && <section className="ai-model-group" aria-label="Tools that choose their own model">
+      <div className="settings-row ai-model-family"><span><strong>Tools that choose their own model</strong><small>The team may use these. In the chat you can still pick them yourself.</small></span></div>
+      {tools.map((t) => { const on = !aiSettings.off.includes(t.provider); return <label key={t.provider} className="settings-row ai-model-row">
+        <span><strong>{t.name || t.provider}</strong><small>Signed in</small></span>
+        <input type="checkbox" role="switch" aria-label={`Let the team use ${t.name || t.provider}`} checked={on} disabled={on && onCount <= 1} onChange={(e) => onAISettings?.(toggleAI(aiSettings, t.provider, e.target.checked))}/>
+      </label>; })}
+    </section>}
+    {(groups.length > 0 || tools.length > 0) && <p className="settings-note">Only models that are connected and available to you are listed. To add more, open <button type="button" className="settings-link" onClick={onAccounts}>AI accounts</button>.</p>}
+  </>;
+}
+
+export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, name, onName, updates, appInfo, profile, usage, onAccounts, statuses = [], aiSettings = { off: [], offModels: [], mode: 'balanced' }, onAISettings }) {
   const ref = useRef(null);
   useEffect(() => {
     // Escape closes only the top window: while the update dialog is open over Settings, it closes that.
@@ -148,7 +201,8 @@ export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, name, onNa
               <div className="settings-row"><span><strong>Where your work is kept</strong></span></div>
             </>}
             {tab === 'account' && <AccountSettings profile={profile}/>}
-            {tab === 'ai' && <><h3>AI & Billing</h3><h4>Connected AI</h4><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Open AI & Billing</button><h4>Usage left</h4>{usage}</>}
+            {tab === 'ai' && <AIModelSettings statuses={statuses} aiSettings={aiSettings} onAISettings={onAISettings} onAccounts={() => { onClose(); onAccounts?.(); }}/>}
+            {tab === 'billing' && <><h3>Alerts & Billing</h3><h4>Usage left</h4>{usage}<h4>Budgets and alerts</h4><p className="settings-note">Monthly budgets, project budgets and what each AI has used are on the AI accounts page. Orqestra stops a run when a budget is reached.</p><div className="settings-actions"><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Open budgets and usage</button></div></>}
             {tab === 'appearance' && <>
               <h3>Appearance</h3>
               <div className="theme-cards" role="radiogroup" aria-label="Theme">
@@ -197,7 +251,7 @@ export function HelpDialog({ onClose }) {
           <ul>
             <li>Talk only to the <strong>Manager</strong> in the chat. It hands the work to the agents in your tree.</li>
             <li>Open the tree to shape your team. <strong>+</strong> beside an agent adds a connected agent below it.</li>
-            <li>Connect <strong>Claude Code</strong> or <strong>Codex</strong> under AI & Billing, then choose it for your Manager below the message box.</li>
+            <li>Connect <strong>Claude Code</strong> or <strong>Codex</strong> under AI accounts, then choose it for your Manager below the message box.</li>
             <li>When the Manager proposes a plan, nothing runs until you press <strong>Start</strong>. The team's progress shows in the chat.</li>
           </ul>
           <h3>Keyboard</h3>

@@ -22,7 +22,7 @@ function taskSignals(task: RoutingTaskShape, kind: CallKind, retryLevel = 0): Ro
     ...(task.deliverables ? { deliverables: task.deliverables.length } : {}),
     ...(task.dependsOn ? { dependencies: task.dependsOn.length } : {}),
     acceptanceChecks: task.handoff?.acceptance?.length ?? 0,
-    review: kind === "review" || Boolean(task.review?.length),
+    review: kind === "review",
     discovery: Boolean(task.discovery),
     panel: Boolean(task.panel),
     requiredAbilities: task.requires ?? [],
@@ -48,7 +48,7 @@ export function routeModel(need: Need, models: ToolModel[], router: IntelligentR
   if ((!task && need === "standard") || !models.length) return { model: null, effort: null };
   const choices = models.filter((m) => m.id !== "default" && m.id !== "auto" && (task ? true : modelTier(m.id) === need));
   if (!choices.length) return { model: null, effort: null };
-  const routingTask: RoutingTask = { ...(task ?? { surface: "team" as const }), explicitNeed: need };
+  const routingTask: RoutingTask = { ...(task ?? { surface: "team" as const }), explicitNeed: need, ...(provider === "conn_orqestraai" ? { qualityFirst: true } : {}), requiredAbilities: [] };
   const choice = router.choose(routingTask, choices.map((m) => ({ provider, model: m.id, efforts: m.efforts, tier: modelTier(m.id) })));
   const picked = choices.find((m) => m.id === choice?.model);
   return picked ? { model: picked.id, effort: choice?.effort ?? null } : { model: null, effort: null };

@@ -1,0 +1,6 @@
+# /etc/sudoers.d/orqestra-live (root:root 440, checked with visudo -c before it is installed).
+# Each CI deploy user may run the trusted deploy tool as root for its own environment, nothing else.
+# The tool validates the remaining argument (gh-<commit>) itself and sets its own PATH; no Defaults are
+# changed here (sudo's own env_reset and secure_path stay, and some sudo builds reject requiretty).
+orqdeploy-dev ALL=(root) NOPASSWD: /usr/local/sbin/orqestra-live-deploy deploy dev *, /usr/local/sbin/orqestra-live-deploy rollback dev, /usr/local/sbin/orqestra-live-deploy status dev
+orqdeploy-commercial ALL=(root) NOPASSWD: /usr/local/sbin/orqestra-live-deploy deploy commercial *, /usr/local/sbin/orqestra-live-deploy rollback commercial, /usr/local/sbin/orqestra-live-deploy status commercial

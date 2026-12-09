@@ -33,7 +33,7 @@ function compile(file, compilerOptions) {
 
 fs.rmSync(outdir, { recursive: true, force: true });
 fs.mkdirSync(outdir, { recursive: true });
-for (const file of ['index.html', 'app.css', 'recovery.css', 'connections.css', 'tasks.css', 'live.css', 'theme.css', 'boot.css', 'boot.js', 'shell.css', 'livechat.css', 'look.css', 'add-ai.css', 'agents.css']) {
+for (const file of ['index.html', 'app.css', 'recovery.css', 'connections.css', 'tasks.css', 'live.css', 'theme.css', 'boot.css', 'boot.js', 'shell.css', 'livechat.css', 'look.css', 'add-ai.css', 'agents.css', 'tree.css']) {
   fs.copyFileSync(path.join(src, file), path.join(outdir, file));
 }
 
@@ -67,6 +67,18 @@ modules.chats = compile('chats.mjs', plain);
 modules.chatIO = compile('chat-io.mjs', plain);
 modules.markdown = compile('markdown.mjs', plain);
 modules.tex = compile('tex.mjs', plain);
+modules.math = compile('math.mjs', plain);
+modules.replyFacts = compile('reply-facts.mjs', plain);
+modules.replyFactsUI = compile('ReplyFacts.jsx', jsx);
+modules.orchestra = compile('orchestra.mjs', plain);
+modules.orchestraUI = compile('Orchestra.jsx', jsx);
+modules.visuals = compile('visuals.mjs', plain);
+modules.visualUI = compile('Visual.jsx', jsx);
+modules.chatAura = compile('ChatAura.jsx', jsx);
+modules.projectTree = compile('project-tree.mjs', plain);
+modules.projectTreeUI = compile('ProjectTree.jsx', jsx);
+// KaTeX, vendored and pinned (vendor/katex/PROVENANCE.md): its own UMD build, used as it is.
+modules.katex = fs.readFileSync(path.join(root, 'vendor', 'katex', 'katex.min.js'), 'utf8');
 modules.shortcuts = compile('shortcuts.mjs', plain);
 modules.aiPlans = compile('ai-plans.mjs', plain);
 modules.aiLogos = compile('ai-logos.mjs', plain);
@@ -101,12 +113,17 @@ modules.githubSetupUI = compile('GithubSetup.jsx', jsx);
 modules.importChatsUI = compile('ImportChats.jsx', jsx);
 modules.githubRepos = compile('github-repos.mjs', plain);
 modules.projectRemoval = compile('project-removal.mjs', plain);
+modules.githubAutonomyUI = compile('GithubAutonomy.jsx', jsx);
+modules.githubRepoCardUI = compile('GithubRepoCard.jsx', jsx);
+modules.githubIntent = compile('github-intent.mjs', plain);
+modules.visualIntent = compile('../main/visual-format.ts', plain);
 modules.computerAccessUI = compile('ComputerAccess.jsx', jsx);
 modules.workspaceUI = compile('Workspace.jsx', jsx);
 modules.projectJoinUI = compile('ProjectJoin.jsx', jsx);
 modules.joinText = compile('join-ui.mjs', plain);
 modules.workspaceText = compile('workspace-ui.mjs', plain);
 modules.paneLayout = compile('pane-layout.mjs', plain);
+modules.heroBand = compile('hero-band.mjs', plain);
 modules.menuPlacement = compile('menu-placement.mjs', plain);
 modules.workSteps = compile('work-steps.mjs', plain);
 modules.runReviewUI = compile('RunReview.jsx', jsx);
@@ -118,6 +135,7 @@ modules.shareProjectUI = compile('ShareProject.jsx', jsx);
 modules.canvasImportUI = compile('CanvasImport.jsx', jsx);
 modules.backupAgentsUI = compile('BackupAgents.jsx', jsx);
 modules.backupHelpers = compile('backup-ui.mjs', plain);
+modules.calmRun = compile('calm-run.mjs', plain);
 modules.capabilitiesHelpers = compile('capabilities-ui.mjs', plain);
 modules.onboarding = compile('onboarding.mjs', plain);
 modules.addAIUI = compile('AddAI.jsx', jsx);
@@ -131,7 +149,7 @@ const aliases = {
   '../main/teams/multiplayer/public-member-tree.ts': 'publicMemberTree', '../../team/assignment': 'assignment',
   './ImageGallery.jsx': 'imageGallery', './Confirm.jsx': 'confirmUI', './confirm-ui.mjs': 'confirmText',
   './SearchDialog.jsx': 'searchUI', './workspace-search.mjs': 'workspaceSearch',
-  './UpdateDialog.jsx': 'updateUI', './camera.mjs': 'camera', './tree-rules.mjs': 'treeRules', './update-gate.mjs': 'updateGate', './storage-keys.mjs': 'storageKeys', './Shell.jsx': 'shell', './theme.mjs': 'theme', './launch.mjs': 'launch', './LiveChat.jsx': 'liveChatUI', './live-chat.mjs': 'liveChat', './AgentRuntime.jsx': 'agentRuntime', './TeamRun.jsx': 'teamRun', './Preview.jsx': 'previewUI', './tree-layout.mjs': 'treeLayout', './tree-ai.mjs': 'treeAI', './Activity.jsx': 'activityUI', './AgentPanel.jsx': 'agentPanelUI', './Capabilities.jsx': 'capabilitiesUI', './Markdown.jsx': 'markdownUI', './OpenAs.jsx': 'openAsUI', './Attachments.jsx': 'attachmentsUI', './Memory.jsx': 'memoryUI', './chats.mjs': 'chats', './chat-io.mjs': 'chatIO', './markdown.mjs': 'markdown', './tex.mjs': 'tex', './shortcuts.mjs': 'shortcuts', './ai-plans.mjs': 'aiPlans', './ai-logos.mjs': 'aiLogos', './flavor-ui.mjs': 'flavorUI', './ai-settings.mjs': 'aiSettings', './AccountsSetup.jsx': 'accountsUI', './account-setup.mjs': 'accountSetup', './FriendsPage.jsx': 'friendsUI', './teams-ui.mjs': 'teamsText', './TeamBridge.jsx': 'teamBridge', './AgentQuestion.jsx': 'agentQuestionUI', './LiveTest.jsx': 'liveTestUI', './LiveWork.jsx': 'liveWorkUI', './live-work-ui.mjs': 'liveWorkText', './shared-tree.mjs': 'sharedTree', './team-catchup.mjs': 'teamCatchUp', './migrate-demo.mjs': 'migrateDemo', './AccountWelcome.jsx': 'accountWelcome', './account-ui.mjs': 'accountUI', './ProjectMenu.jsx': 'projectMenuUI', './FolderSetup.jsx': 'folderSetupUI', './GithubSetup.jsx': 'githubSetupUI', './ImportChats.jsx': 'importChatsUI', './github-repos.mjs': 'githubRepos', './project-removal.mjs': 'projectRemoval', './ComputerAccess.jsx': 'computerAccessUI', './pane-layout.mjs': 'paneLayout', './menu-placement.mjs': 'menuPlacement', './work-steps.mjs': 'workSteps', 'react-dom/client': 'react-dom-client', './RunReview.jsx': 'runReviewUI', './ChecklistPanel.jsx': 'checklistUI', './ShareProject.jsx': 'shareProjectUI', './CanvasImport.jsx': 'canvasImportUI', './BackupAgents.jsx': 'backupAgentsUI', './backup-ui.mjs': 'backupHelpers', './capabilities-ui.mjs': 'capabilitiesHelpers', './onboarding.mjs': 'onboarding', './AddAI.jsx': 'addAIUI', './add-ai-ui.mjs': 'addAIHelpers', './AgentsPage.jsx': 'agentsUI', './agents-ui.mjs': 'agentsHelpers', './HelpToggle.jsx': 'helpToggleUI', './help-toggle.mjs': 'helpToggle', './ProjectHome.jsx': 'projectHomeUI', './Avatars.jsx': 'avatarsUI', './Logbook.jsx': 'logbookUI', './FolderMenu.jsx': 'folderMenuUI', './Workspace.jsx': 'workspaceUI', './ProjectJoin.jsx': 'projectJoinUI', './join-ui.mjs': 'joinText', './workspace-ui.mjs': 'workspaceText',
+  './UpdateDialog.jsx': 'updateUI', './camera.mjs': 'camera', './tree-rules.mjs': 'treeRules', './update-gate.mjs': 'updateGate', './storage-keys.mjs': 'storageKeys', './Shell.jsx': 'shell', './theme.mjs': 'theme', './launch.mjs': 'launch', './LiveChat.jsx': 'liveChatUI', './live-chat.mjs': 'liveChat', './AgentRuntime.jsx': 'agentRuntime', './TeamRun.jsx': 'teamRun', './GithubAutonomy.jsx': 'githubAutonomyUI', './GithubRepoCard.jsx': 'githubRepoCardUI', './github-intent.mjs': 'githubIntent', '../main/visual-format.ts': 'visualIntent', './calm-run.mjs': 'calmRun', './Preview.jsx': 'previewUI', './tree-layout.mjs': 'treeLayout', './tree-ai.mjs': 'treeAI', './Activity.jsx': 'activityUI', './AgentPanel.jsx': 'agentPanelUI', './Capabilities.jsx': 'capabilitiesUI', './Markdown.jsx': 'markdownUI', './OpenAs.jsx': 'openAsUI', './Attachments.jsx': 'attachmentsUI', './Memory.jsx': 'memoryUI', './chats.mjs': 'chats', './chat-io.mjs': 'chatIO', './markdown.mjs': 'markdown', './tex.mjs': 'tex', './math.mjs': 'math', './reply-facts.mjs': 'replyFacts', './ReplyFacts.jsx': 'replyFactsUI', './orchestra.mjs': 'orchestra', './Orchestra.jsx': 'orchestraUI', './visuals.mjs': 'visuals', './Visual.jsx': 'visualUI', './ChatAura.jsx': 'chatAura', './project-tree.mjs': 'projectTree', './ProjectTree.jsx': 'projectTreeUI', '../../vendor/katex/katex.min.js': 'katex', './shortcuts.mjs': 'shortcuts', './ai-plans.mjs': 'aiPlans', './ai-logos.mjs': 'aiLogos', './flavor-ui.mjs': 'flavorUI', './ai-settings.mjs': 'aiSettings', './AccountsSetup.jsx': 'accountsUI', './account-setup.mjs': 'accountSetup', './FriendsPage.jsx': 'friendsUI', './teams-ui.mjs': 'teamsText', './TeamBridge.jsx': 'teamBridge', './AgentQuestion.jsx': 'agentQuestionUI', './LiveTest.jsx': 'liveTestUI', './LiveWork.jsx': 'liveWorkUI', './live-work-ui.mjs': 'liveWorkText', './shared-tree.mjs': 'sharedTree', './team-catchup.mjs': 'teamCatchUp', './migrate-demo.mjs': 'migrateDemo', './AccountWelcome.jsx': 'accountWelcome', './account-ui.mjs': 'accountUI', './ProjectMenu.jsx': 'projectMenuUI', './FolderSetup.jsx': 'folderSetupUI', './GithubSetup.jsx': 'githubSetupUI', './ImportChats.jsx': 'importChatsUI', './github-repos.mjs': 'githubRepos', './project-removal.mjs': 'projectRemoval', './ComputerAccess.jsx': 'computerAccessUI', './pane-layout.mjs': 'paneLayout', './hero-band.mjs': 'heroBand', './menu-placement.mjs': 'menuPlacement', './work-steps.mjs': 'workSteps', 'react-dom/client': 'react-dom-client', './RunReview.jsx': 'runReviewUI', './ChecklistPanel.jsx': 'checklistUI', './ShareProject.jsx': 'shareProjectUI', './CanvasImport.jsx': 'canvasImportUI', './BackupAgents.jsx': 'backupAgentsUI', './backup-ui.mjs': 'backupHelpers', './capabilities-ui.mjs': 'capabilitiesHelpers', './onboarding.mjs': 'onboarding', './AddAI.jsx': 'addAIUI', './add-ai-ui.mjs': 'addAIHelpers', './AgentsPage.jsx': 'agentsUI', './agents-ui.mjs': 'agentsHelpers', './HelpToggle.jsx': 'helpToggleUI', './help-toggle.mjs': 'helpToggle', './ProjectHome.jsx': 'projectHomeUI', './Avatars.jsx': 'avatarsUI', './Logbook.jsx': 'logbookUI', './FolderMenu.jsx': 'folderMenuUI', './Workspace.jsx': 'workspaceUI', './ProjectJoin.jsx': 'projectJoinUI', './join-ui.mjs': 'joinText', './workspace-ui.mjs': 'workspaceText',
   'next/dist/compiled/react': 'react', 'next/dist/compiled/react-dom': 'react-dom', 'next/dist/compiled/scheduler': 'scheduler',
 };
 // Every local import must resolve inside the bundle. A missing entry above compiles fine but throws
@@ -156,6 +174,22 @@ try {
 }
 fs.writeFileSync(path.join(outdir, 'app.js'), bundle);
 fs.copyFileSync(path.join(vendor, 'THIRD-PARTY-LICENSE.txt'), path.join(outdir, 'THIRD-PARTY-LICENSE.txt'));
+// KaTeX's styles and fonts, served from the app itself (the page allows fonts only from 'self'). The main process
+// uses the same files for PDFs (main/docs/math-html.ts), from dist/katex.
+const katexDir = path.join(root, 'vendor', 'katex');
+fs.copyFileSync(path.join(katexDir, 'katex.min.css'), path.join(outdir, 'katex.min.css'));
+fs.cpSync(path.join(katexDir, 'fonts'), path.join(outdir, 'fonts'), { recursive: true });
+fs.copyFileSync(path.join(katexDir, 'LICENSE'), path.join(outdir, 'KATEX-LICENSE.txt'));
+fs.rmSync(path.join(root, 'dist', 'katex'), { recursive: true, force: true });
+fs.mkdirSync(path.join(root, 'dist', 'katex'), { recursive: true });
+for (const file of ['katex.min.js', 'katex.min.css', 'LICENSE']) fs.copyFileSync(path.join(katexDir, file), path.join(root, 'dist', 'katex', file));
+fs.cpSync(path.join(katexDir, 'fonts'), path.join(root, 'dist', 'katex', 'fonts'), { recursive: true });
+// Libraries for visual answers (vendor/*/PROVENANCE.md), loaded by ui/Visual.jsx only when a reply draws one.
+for (const [dir, file, license] of [['plotly', 'plotly-strict.min.js', 'LICENSE'], ['mathjs', 'math.min.js', 'LICENSE'], ['mermaid', 'mermaid.min.js', 'LICENSE'], ['dompurify', 'purify.min.js', 'LICENSE']]) {
+  fs.copyFileSync(path.join(root, 'vendor', dir, file), path.join(outdir, file));
+  fs.copyFileSync(path.join(root, 'vendor', dir, license), path.join(outdir, `${dir.toUpperCase()}-LICENSE.txt`));
+  if (dir === 'mathjs') fs.copyFileSync(path.join(root, 'vendor', dir, 'THIRD-PARTY-LICENSES.txt'), path.join(outdir, 'MATHJS-THIRD-PARTY-LICENSES.txt'));
+}
 // App icon for the window (dist/icon.ico on Windows, dist/icon.png elsewhere) and the page favicon.
 const iconDir = path.join(root, 'assets', 'icon');
 for (const file of ['icon.ico', 'icon.png']) fs.copyFileSync(path.join(iconDir, file), path.join(root, 'dist', file));

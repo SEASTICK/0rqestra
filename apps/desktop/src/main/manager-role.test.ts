@@ -58,7 +58,8 @@ async function send(adapters: Record<string, Fake>, payload: Record<string, unkn
   const events: ChatEvent[] = [];
   await new Promise<void>((resolve) => {
     service.start({ ...base, requestId: `req-${Math.random().toString(36).slice(2, 12)}`, ...payload }, (_id, e) => {
-      events.push(e);
+      // How the model was chosen is reported apart (reply details); not checked here.
+      if (e.type !== "route") events.push(e);
       if (e.type === "completed" || e.type === "failed" || e.type === "cancelled") resolve();
     });
   });
@@ -121,14 +122,17 @@ describe("the strict Manager prompt", () => {
     const status = buildPrompt([], "Hur går det med projektet?", TEAM, null, "auto", [], undefined, true);
     expect(status).not.toContain("<orqestra-plan>");
     expect(status).toContain(PLAN_NEEDED);
+    // The simplest sufficient step: a question or a chart is answered here, also in a large project.
+    expect(status).toContain("answer\nhere yourself, also in a large project");
+    expect(status).toContain("it is never a web project or a task for the team");
     expect(status).toMatch(/analysis or\nexplanation of code, a review, debugging or research/);
-    // Ask anything with a team elsewhere: no specialist work here either.
-    expect(buildPrompt([], "Hej", undefined, null, "auto", [], undefined, true)).toMatch(/do not write code, analyse or review code, debug or research/);
+    // Chats with a team elsewhere: a light conversation, answered directly.
+    expect(buildPrompt([], "Hej", undefined, null, "auto", [], undefined, true)).toContain("This is a conversation in Chats");
   });
 
   it("keeps solo mode as it was", () => {
     expect(buildPrompt([], "Bygg en sida", [], null, "auto", [])).toContain(BUILD_RULE);
-    expect(buildPrompt([], "Hej", undefined, null, "auto", [])).toContain("This is Ask anything: answer directly.");
+    expect(buildPrompt([], "Hej", undefined, null, "auto", [])).toContain("This is a conversation in Chats: answer directly");
     expect(buildPrompt([], "Förklara koden i auth.js", [], null, "auto", [])).not.toContain("<orqestra-plan>");
   });
 
@@ -150,6 +154,21 @@ describe("code the Manager writes anyway is never shown", () => {
     const shown = ["Så här ", "`", "``js\nconst se", "cret = 1;\n`", "``\nSlut"].map((d) => f.push(d)).join("");
     expect(shown).not.toContain("secret");
     expect(shown).toContain("Slut");
+  });
+
+  it("keeps visual blocks, which the window draws as data, also when split over deltas", () => {
+    const reply = 'Graf:\n```chart\n{"type":"line","x":[1,2],"series":[{"name":"y","y":[1,4]}]}\n```\nKod:\n```js\nconst secret = 1;\n```\n```plot3d\n{"z":"sin(x)*cos(y)"}\n```\nSlut';
+    const cleaned = withoutSpecialistOutput(reply);
+    expect(cleaned).toContain('```chart\n{"type":"line"');
+    expect(cleaned).toContain('```plot3d\n{"z":"sin(x)*cos(y)"}\n```');
+    expect(cleaned).not.toContain("secret");
+    const f = new CoordinatorFilter();
+    const deltas = ["Graf:\n``", "`ch", "art\n{\"type\":\"line\"", ",\"x\":[1,2]}\n`", "``\nKod:\n```", "js\nconst sec", "ret = 1;\n```\nSlut"];
+    const shown = deltas.map((d) => f.push(d)).join("");
+    expect(shown).toContain('```chart\n{"type":"line","x":[1,2]}\n```');
+    expect(shown).not.toContain("secret");
+    expect(shown).toContain(CODE_LEFT_OUT.trim());
+    expect(shown.endsWith("Slut")).toBe(true);
   });
 });
 
@@ -203,7 +222,9 @@ describe("ChatService with a team", () => {
   it("keeps the Manager's model for the re-ask with planning instructions (no upgrade for a harder task)", async () => {
     const claude = new Fake("claude", (r) => (r.planMode ? [{ type: "completed", text: "Plan.", usage: null, limits: [] }] : [{ type: "completed", text: PLAN_NEEDED, usage: null, limits: [] }]));
     await send({ claude, codex: new Fake("codex") }, { model: "auto", text: "Hur ser det ut?", team: TEAM });
-    expect(claude.requests.map((r) => [r.model, Boolean(r.planMode), r.coordinatorOnly])).toEqual([["haiku", false, true], ["haiku", true, true]]);
+    // A simple question goes to the cheapest model that is enough; the plan it asks for is the Lead's work (leading
+    // needs at least ordinary quality, so not the small model).
+    expect(claude.requests.map((r) => [r.model, Boolean(r.planMode), r.coordinatorOnly])).toEqual([["haiku", false, true], ["sonnet", true, true]]);
   });
 
   it("keeps the role after a usage limit moves the Manager to another tool (fallback path)", async () => {
@@ -223,15 +244,12 @@ describe("ChatService with a team", () => {
 });
 
 describe("Ask anything", () => {
-  it("with a team elsewhere: specialist work is refused before any model call; other questions are coordinator-only", async () => {
-    const claude = new Fake("claude");
-    const blocked = await send({ claude, codex: new Fake("codex") }, { text: "Granska koden i auth.js", teamConfigured: true });
-    expect(blocked.at(-1)).toMatchObject({ type: "failed", reason: "manager_role" });
-    expect(claude.requests).toHaveLength(0);
-    const textOnly = await send({ claude, codex: new Fake("codex") }, { text: "Ge mig koden för en debounce-funktion, bara som text", teamConfigured: true });
-    expect(textOnly.at(-1)).toMatchObject({ type: "failed", reason: "manager_role" });
-    await send({ claude, codex: new Fake("codex") }, { text: "Vad är huvudstaden i Norge?", teamConfigured: true });
-    expect(claude.requests[0]!.coordinatorOnly).toBe(true);
+  it("is a light conversation even with a team elsewhere: specialist work is answered, never refused", async () => {
+    const claude = new Fake("claude", () => [{ type: "completed", text: "Här är granskningen.", usage: null, limits: [] }]);
+    const events = await send({ claude, codex: new Fake("codex") }, { text: "Granska koden i auth.js", teamConfigured: true });
+    expect(events.at(-1)).toMatchObject({ type: "completed" });
+    expect(claude.requests).toHaveLength(1);
+    expect(claude.requests[0]!.coordinatorOnly).toBeUndefined();
   });
 
   it("without any team (genuine solo): answers as before, code included", async () => {

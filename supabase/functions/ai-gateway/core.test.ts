@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anthropicMessages, chargeFor, configFrom, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, responsesInput, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
+import { anthropicMessages, chargeFor, providerPieces, configFrom, deepseekRates, opusRates, geminiRates, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, responsesInput, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
 
 // A fake AI company and a fake database: no real requests, no real keys. Rates are made-up test numbers, in USD per
 // million tokens.
@@ -281,7 +281,7 @@ describe("handle, not streamed", () => {
   it("a refusal from the AI company is 'failed' and free, and says nothing about the key", async () => {
     const { db, settled, left } = fakeDb();
     const r = await handle("u1", ask, { config: config(), db, fetch: fakeAI({ status: 401, events: [{ error: { message: "invalid x-api-key test-a" } }] }).fetch });
-    expect(r.status).toBe(502);
+    expect([r.status, bodyOf(r).error.code]).toEqual([503, "provider_config"]);
     expect(JSON.stringify(bodyOf(r))).not.toContain("test-a");
     expect(settled.map((s) => [s.outcome, s.charged, s.info.status])).toEqual([["failed", 0, 401]]);
     expect(left()).toBe(1_000_000);
@@ -744,5 +744,383 @@ describe("the Responses API", () => {
     signal.abort();
     await r;
     expect(settled[0]!.usage.output).toBe(1000);
+  });
+});
+
+
+describe("native Gemini gateway", () => {
+  const model = "gemini-3.8-flash";
+  const request = { ...ask, model, reasoning_effort: "medium", stream: false };
+  const events = [
+    { candidates: [{ content: { parts: [{ text: "private", thought: true }, { text: "Hej!" }] }, index: 0 }] },
+    { candidates: [{ finishReason: "STOP", index: 0 }], usageMetadata: { promptTokenCount: 100, cachedContentTokenCount: 20, candidatesTokenCount: 20, thoughtsTokenCount: 40, totalTokenCount: 160 } },
+  ];
+  const enabled = () => {
+    const env: Record<string, string> = { ...ENV, GEMINI_API_KEY: "test-g" };
+    return configFrom(n => env[n], Date.parse("2026-12-08T00:00:00Z"));
+  };
+  it("adds Google models only with the key, without changing other rates; handles the published price change", () => {
+    expect(parseRates(geminiRates(Date.parse("2026-12-31T12:00:00Z")))[model]).toMatchObject({ provider: "google", input: 0.75, output: 3.75, tools: false });
+    expect(parseRates(geminiRates(Date.parse("2027-01-02T00:00:00Z")))[model]).toMatchObject({ input: 1.5, output: 7.5 });
+    expect(enabled().rates["gpt-x"]).toEqual(config().rates["gpt-x"]);
+    expect(config().rates[model]).toBeUndefined();
+    expect((modelList(enabled()).data as {id:string}[]).some(m=>m.id===model)).toBe(true);
+    expect(config({}, { GEMINI_API_KEY: "test-g", GATEWAY_GEMINI_ENABLED: "false" }).keys.google).toBeUndefined();
+    expect(parseRates(JSON.stringify({g:{provider:"google",input:1,output:2,tools:true}})).g?.tools).toBe(false);
+  });
+  it("sends a native authenticated request, excludes thoughts from text and bills all output including thoughts", async () => {
+    const ai = fakeAI({ events });
+    const { db, reserved, settled } = fakeDb();
+    const r = await handle("u1", request, { config: enabled(), db, fetch: ai.fetch, sleep: noSleep });
+    expect(r.status).toBe(200);
+    expect(ai.sent[0]).toMatchObject({url:"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",headers:{"x-goog-api-key":"test-g"},body:{contents:[{role:"user",parts:[{text:"Hej"}]}],systemInstruction:{parts:[{text:"Be brief."}]},generationConfig:{candidateCount:1,maxOutputTokens:1000,thinkingConfig:{thinkingLevel:"MEDIUM",includeThoughts:false}}}});
+    expect(reserved[0]).toMatchObject({ provider: "google", model });
+    expect(bodyOf(r).choices[0].message.content).toBe("Hej!");
+    expect(settled[0]).toMatchObject({outcome:"ok",usage:{input:80,cacheRead:20,cacheWrite:0,output:60},cost:287,charged:287});
+  });
+  it("relays text streaming and does not send an unsupported tool call", async () => {
+    const ai = fakeAI({events}); const {db} = fakeDb();
+    const r = await handle("u1",{...request,stream:true},{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(JSON.stringify(await chunks(r))).toContain("Hej!");
+    expect(parseRequest({...request,tools:[{type:"function",function:{name:"read_file",parameters:{type:"object"}}}]},enabled())).toEqual({error:"model_without_tools"});
+  });
+  it("keeps a Google rate refusal distinct from Orqestra budget limits",async()=>{
+    const ai=fakeAI({status:429});const {db,settled}=fakeDb();
+    const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe("provider_busy");expect(settled[0]?.charged).toBe(0);
+  });
+  it("does not settle a stopped but unmetered upstream stream as successful",async()=>{
+    const ai=fakeAI({events:[events[0],{candidates:[{finishReason:"STOP",index:0}]}]});const {db,settled}=fakeDb();
+    const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(502);expect(settled[0]?.outcome).toBe("unknown");
+  });
+});
+
+describe("DeepSeek gateway", () => {
+  const model = "deepseek-flash";
+  const request = { ...ask, model, reasoning_effort: "high" };
+  const enabled = () => config({}, { DEEPSEEK_API_KEY: "test-d", GATEWAY_DEEPSEEK_ENABLED: "true" });
+  it("uses explicit activation and preserves other providers", () => {
+    expect(config({}, {DEEPSEEK_API_KEY:"test-d"}).keys.deepseek).toBeUndefined();
+    expect(enabled().rates["gpt-x"]).toEqual(config().rates["gpt-x"]);
+    expect(parseRates(deepseekRates())[model]).toMatchObject({provider:"deepseek",input:0.3,output:1.2,tools:true,vision:true,pdf:false});
+    expect(enabled().rates["deepseek-v4-pro"]?.vision).toBe(false);
+    expect((modelList(enabled()).data as {id:string}[]).some(m=>m.id===model)).toBe(true);
+  });
+  it("streams only visible content and bills cached input plus all completion tokens", async () => {
+    const events = [
+      {choices:[{index:0,delta:{reasoning_content:"private reasoning"},finish_reason:null}]},
+      {choices:[{index:0,delta:{content:"Hej!"},finish_reason:null}]},
+      {choices:[{index:0,delta:{},finish_reason:"stop"}]},
+      {choices:[],usage:{prompt_tokens:1000,prompt_cache_hit_tokens:500,prompt_cache_miss_tokens:500,completion_tokens:100,total_tokens:1100}},
+      "[DONE]"
+    ];
+    const ai=fakeAI({events});const {db,settled,reserved}=fakeDb();
+    const r=await handle("u1",{...request,stream:true},{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(200);
+    const output=JSON.stringify(await chunks(r));
+    expect(output).toContain("Hej!");expect(output).not.toContain("private reasoning");
+    expect(ai.sent[0]).toMatchObject({url:"https://api.deepseek.com/chat/completions",headers:{authorization:"Bearer test-d"},body:{max_tokens:1000,thinking:{type:"enabled"},reasoning_effort:"high"}});
+    expect(reserved[0]).toMatchObject({provider:"deepseek",model});
+    expect(settled[0]).toMatchObject({outcome:"ok",usage:{input:500,cacheRead:500,cacheWrite:0,output:100},cost:273,charged:273});
+  });
+  it("uses non-thinking mode for tool calls and preserves the tool result", async () => {
+    const events=[
+      {choices:[{index:0,delta:{tool_calls:[{index:0,id:"call_1",type:"function",function:{name:"read_file",arguments:"{}"}}]},finish_reason:null}]},
+      {choices:[{index:0,delta:{},finish_reason:"tool_calls"}]},
+      {choices:[],usage:{prompt_tokens:100,completion_tokens:10}}, "[DONE]"
+    ];
+    const ai=fakeAI({events});const {db}=fakeDb();
+    const r=await handle("u1",{...request,tools:[{type:"function",function:{name:"read_file",parameters:{type:"object"}}}]},{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(bodyOf(r).choices[0].message.tool_calls[0]).toMatchObject({id:"call_1",function:{name:"read_file",arguments:"{}"}});
+    expect(ai.sent[0]?.body.thinking).toEqual({type:"disabled"});
+    expect(ai.sent[0]?.body.reasoning_effort).toBeUndefined();
+  });
+  it("treats a provider balance failure or rate limit as upstream unavailable, not Orqestra quota",async()=>{
+    for(const status of [402,429]){
+      const ai=fakeAI({status});const {db,settled}=fakeDb();
+      const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe(({402:"provider_no_balance",404:"provider_config"} as Record<number,string>)[status]??"provider_busy");
+      expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
+    }
+  });
+});
+
+describe("OpenRouter free-only gateway", () => {
+  const model = "openrouter-free";
+  const request = { ...ask, model };
+  const enabled = () => config({}, { OPENROUTER_API_KEY: "test-r", GATEWAY_OPENROUTER_ENABLED: "true" });
+  it("only offers the free router on explicit activation and does not change paid rates", () => {
+    expect(config({}, {OPENROUTER_API_KEY:"test-r"}).keys.openrouter).toBeUndefined();
+    expect(enabled().rates["gpt-x"]).toEqual(config().rates["gpt-x"]);
+    expect(enabled().rates[model]).toMatchObject({provider:"openrouter",input:0,output:0,tools:false,vision:false,pdf:false,reasoning:false});
+    expect(parseRates(JSON.stringify({"openrouter-paid":{provider:"openrouter",input:1,output:2}}))).toEqual({});
+    expect((modelList(enabled()).data as {id:string}[]).some(m=>m.id===model)).toBe(true);
+  });
+  it("sends a free-only request with privacy filters and settles at zero cost", async () => {
+    const ai=fakeAI({events:[
+      {choices:[{index:0,delta:{content:"Hej!"},finish_reason:null}]},
+      {choices:[{index:0,delta:{},finish_reason:"stop"}]},
+      {choices:[],usage:{prompt_tokens:100,completion_tokens:10,total_tokens:110,cost:0}}, "[DONE]"
+    ]});
+    const {db,reserved,settled}=fakeDb();
+    const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(200);
+    expect(bodyOf(r).choices[0].message.content).toBe("Hej!");
+    expect(ai.sent[0]).toMatchObject({url:"https://openrouter.ai/api/v1/chat/completions",headers:{authorization:"Bearer test-r"},body:{model:"openrouter/free",provider:{data_collection:"deny",zdr:true,max_price:{prompt:0,completion:0}}}});
+    expect(reserved[0]).toMatchObject({provider:"openrouter",model,micros:0,providerMicros:0});
+    expect(settled[0]).toMatchObject({outcome:"ok",cost:0,charged:0});
+    expect(parseRequest({...request,tools:[{type:"function",function:{name:"read_file",parameters:{type:"object"}}}]},enabled())).toEqual({error:"model_without_tools"});
+  });
+  it("treats a refused free route as upstream unavailability and never attempts a paid OpenRouter model", async () => {
+    for(const status of [402,404,429,503]){
+      const ai=fakeAI({status});const {db,settled}=fakeDb();
+      const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe(({402:"provider_no_balance",404:"provider_config"} as Record<number,string>)[status]??"provider_busy");
+      expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
+      expect(ai.sent).toHaveLength(1);
+    }
+  });
+});
+
+describe("Grok gateway", () => {
+  const model = "grok-4.7";
+  const request = { ...ask, model, reasoning_effort: "high" };
+  const enabled = () => config({}, { GROK_API_KEY: "test-xai", GATEWAY_GROK_ENABLED: "true" });
+  it("accepts the existing GROK_API_KEY and the conventional alias, only with opt-in", () => {
+    expect(config({}, {GROK_API_KEY:"test-xai"}).keys.xai).toBeUndefined();
+    expect(config({}, {XAI_API_KEY:"alias",GATEWAY_GROK_ENABLED:"true"}).keys.xai).toBe("alias");
+    expect(enabled().keys.xai).toBe("test-xai");
+    expect(enabled().rates["gpt-x"]).toEqual(config().rates["gpt-x"]);
+    expect(enabled().rates[model]).toMatchObject({provider:"xai",input:2,output:6,tools:true,vision:true,pdf:false,reasoning:true,long:{above:199999,input:4,output:12}});
+  });
+  it("sends a native Grok request and includes reasoning in cost accounting", async () => {
+    const ai=fakeAI({events:[
+      {choices:[{index:0,delta:{reasoning_content:"hidden"},finish_reason:null}]},
+      {choices:[{index:0,delta:{content:"Hej!"},finish_reason:null}]},
+      {choices:[{index:0,delta:{},finish_reason:"stop"}]},
+      {choices:[],usage:{prompt_tokens:100,prompt_tokens_details:{cached_tokens:20},completion_tokens:10,total_tokens:140}}, "[DONE]"
+    ]});
+    const {db,reserved,settled}=fakeDb();
+    const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(200);
+    expect(bodyOf(r).choices[0].message.content).toBe("Hej!");
+    expect(ai.sent[0]).toMatchObject({url:"https://api.x.ai/v1/chat/completions",headers:{authorization:"Bearer test-xai"},body:{model,max_tokens:1000,reasoning_effort:"high"}});
+    expect(reserved[0]).toMatchObject({provider:"xai",model});
+    expect(settled[0]).toMatchObject({outcome:"ok",usage:{input:80,cacheRead:20,cacheWrite:0,output:40},cost:410,charged:410});
+  });
+  it("separates upstream balance and rate limits from user budgets",async()=>{
+    for(const status of [402,429]){
+      const ai=fakeAI({status});const {db,settled}=fakeDb();
+      const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe(({402:"provider_no_balance",404:"provider_config"} as Record<number,string>)[status]??"provider_busy");
+      expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
+    }
+  });
+});
+
+describe("Groq free-plan gateway", () => {
+  const model = "groq-gpt-oss-120b";
+  const request = { ...ask, model, reasoning_effort: "medium" };
+  const enabled = () => config({}, { GROQ_API_KEY: "test-q", GATEWAY_GROQ_FREE_ENABLED: "true" });
+  it("only exposes explicitly enabled free models with verified capabilities", () => {
+    expect(config({}, {GROQ_API_KEY:"test-q"}).keys.groq).toBeUndefined();
+    expect(enabled().rates["gpt-x"]).toEqual(config().rates["gpt-x"]);
+    expect(enabled().rates[model]).toMatchObject({provider:"groq",input:0,output:0,tools:false,vision:false,pdf:false,reasoning:true});
+    expect(enabled().rates["groq-gpt-oss-20b"]).toMatchObject({provider:"groq",input:0,output:0});
+    expect(chargeFor(enabled(),0)).toBe(0);
+  });
+  it("sends a bounded text-only request and settles free usage at zero cost", async () => {
+    const ai=fakeAI({events:[
+      {choices:[{index:0,delta:{content:"Hej!"},finish_reason:null}]},
+      {choices:[{index:0,delta:{},finish_reason:"stop"}]},
+      {choices:[],usage:{prompt_tokens:100,completion_tokens:10,total_tokens:110}}, "[DONE]"
+    ]});
+    const {db,reserved,settled}=fakeDb();
+    const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(200);
+    expect(bodyOf(r).choices[0].message.content).toBe("Hej!");
+    expect(ai.sent[0]).toMatchObject({url:"https://api.groq.com/openai/v1/chat/completions",headers:{authorization:"Bearer test-q"},body:{model:"openai/gpt-oss-120b",max_completion_tokens:1000,reasoning_effort:"medium",include_reasoning:false}});
+    expect(reserved[0]).toMatchObject({provider:"groq",model,micros:0,providerMicros:0});
+    expect(settled[0]).toMatchObject({outcome:"ok",cost:0,charged:0});
+    expect(parseRequest({...request,tools:[{type:"function",function:{name:"read_file",parameters:{type:"object"}}}]},enabled())).toEqual({error:"model_without_tools"});
+  });
+  it("handles quota exhaustion without bypassing the account budget",async()=>{
+    const ai=fakeAI({status:429});const {db,settled}=fakeDb();
+    const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe("provider_busy");
+    expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
+  });
+});
+
+describe("Cloudflare Workers Free gateway", () => {
+  const account = "1234567890abcdef1234567890abcdef";
+  const model = "cloudflare-gemma-4-26b";
+  const env = { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: "test-cf", GATEWAY_CLOUDFLARE_FREE_ENABLED: "true" };
+  const enabled = () => config({}, env);
+  const request = { ...ask, model };
+  it("requires explicit free-plan confirmation, a valid account ID and token", () => {
+    expect(config({}, { ...env, GATEWAY_CLOUDFLARE_FREE_ENABLED: "false" }).keys.cloudflare).toBeUndefined();
+    expect(config({}, { ...env, CLOUDFLARE_ACCOUNT_ID: "invalid" }).keys.cloudflare).toBeUndefined();
+    expect(config({}, { ...env, CLOUDFLARE_API_TOKEN: "" }).keys.cloudflare).toBeUndefined();
+    expect(enabled().rates["gpt-x"]).toEqual(config().rates["gpt-x"]);
+    expect(enabled().rates[model]).toMatchObject({ provider: "cloudflare", input: 0, output: 0, tools: false, vision: false, pdf: false });
+    expect(enabled().rates["cloudflare-glm-4.7-flash"]?.provider).toBe("cloudflare");
+    expect(enabled().rates["cloudflare-nemotron-3-120b"]).toBeUndefined();
+    expect(enabled().rates["cloudflare-llama-3.3-70b"]).toMatchObject({ provider: "cloudflare", input: 0, output: 0, tools: false, vision: false, pdf: false });
+    expect(enabled().rates["cloudflare-mistral-small-3.1"]).toMatchObject({ provider: "cloudflare", input: 0, output: 0, tools: false, vision: false, pdf: false });
+    expect(parseRates(JSON.stringify({ "cloudflare-unapproved": { provider: "cloudflare", input: 0, output: 0 } }))).toEqual({});
+  });
+  it("routes Llama and Mistral through the existing free Cloudflare connection", async () => {
+    for (const [id, upstream] of [
+      ["cloudflare-llama-3.3-70b", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"],
+      ["cloudflare-mistral-small-3.1", "@cf/mistralai/mistral-small-3.1-24b-instruct"],
+    ]) {
+      const ai = fakeAI({ events: [
+        { choices: [{ index: 0, delta: { content: "Hej!" }, finish_reason: null }] },
+        { choices: [], usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } },
+        { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }, "[DONE]"
+      ] });
+      const { db, reserved, settled } = fakeDb();
+      const r = await handle("u1", { ...request, model: id }, { config: enabled(), db, fetch: ai.fetch, sleep: noSleep });
+      expect(r.status).toBe(200);
+      expect(ai.sent[0]).toMatchObject({ body: { model: upstream, stream: true } });
+      expect(reserved[0]).toMatchObject({ provider: "cloudflare", model: id, micros: 0 });
+      expect(settled[0]).toMatchObject({ outcome: "ok", cost: 0, charged: 0 });
+    }
+  });
+  it("maps local IDs to documented models and records zero charges", async () => {
+    const ai = fakeAI({ events: [
+      { choices: [{ index: 0, delta: { content: "Hej!" }, finish_reason: null }] },
+      { choices: [], usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } },
+      { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }, "[DONE]"
+    ] });
+    const { db, reserved, settled } = fakeDb();
+    const r = await handle("u1", request, { config: enabled(), db, fetch: ai.fetch, sleep: noSleep });
+    expect(r.status).toBe(200);
+    expect(bodyOf(r).choices[0].message.content).toBe("Hej!");
+    expect(ai.sent[0]).toMatchObject({ url: "https://api.cloudflare.com/client/v4/accounts/" + account + "/ai/v1/chat/completions", headers: { authorization: "Bearer test-cf" }, body: { model: "@cf/google/gemma-4-26b-a4b-it", max_completion_tokens: 1000, stream: true, store: false } });
+    expect(reserved[0]).toMatchObject({ provider: "cloudflare", model, micros: 0, providerMicros: 0 });
+    expect(settled[0]).toMatchObject({ outcome: "ok", cost: 0, charged: 0 });
+  });
+  it("rejects tool requests and supports fallback on provider quota exhaustion", async () => {
+    expect(parseRequest({ ...request, tools: [{ type: "function", function: { name: "read_file", parameters: { type: "object" } } }] }, enabled())).toEqual({ error: "model_without_tools" });
+    const ai = fakeAI({ status: 429 }); const { db, settled } = fakeDb();
+    const r = await handle("u1", request, { config: enabled(), db, fetch: ai.fetch, sleep: noSleep });
+    expect(r.status).toBe(503); expect(bodyOf(r).error.code).toBe("provider_busy");
+    expect(settled[0]).toMatchObject({ outcome: "failed", charged: 0 });
+  });
+});
+
+describe("Kimi gateway", () => {
+  const model = "kimi-k3.1-pro";
+  const request = { ...ask, model };
+  const enabled = () => config({}, { KIMI_API_KEY: "test-k", GATEWAY_KIMI_ENABLED: "true" });
+  it("only exposes explicitly enabled Kimi with conservative capabilities", () => {
+    expect(config({}, {KIMI_API_KEY:"test-k"}).keys.kimi).toBeUndefined();
+    expect(config({}, {MOONSHOT_API_KEY:"alias",GATEWAY_KIMI_ENABLED:"true"}).keys.kimi).toBe("alias");
+    expect(enabled().rates["gpt-x"]).toEqual(config().rates["gpt-x"]);
+    expect(enabled().rates[model]).toMatchObject({provider:"kimi",input:2,output:10,tools:false,vision:false,pdf:false,reasoning:false});
+    expect(parseRequest({...request,tools:[{type:"function",function:{name:"read_file",parameters:{type:"object"}}}]},enabled())).toEqual({error:"model_without_tools"});
+  });
+  it("streams only visible content and accounts for cached and reasoning tokens", async () => {
+    const ai=fakeAI({events:[
+      {choices:[{index:0,delta:{reasoning_content:"private"},finish_reason:null}]},
+      {choices:[{index:0,delta:{content:"Hej!"},finish_reason:null}]},
+      {choices:[{index:0,delta:{},finish_reason:"stop"}]},
+      {choices:[],usage:{prompt_tokens:100,prompt_tokens_details:{cached_tokens:20},completion_tokens:10,total_tokens:140}}, "[DONE]"
+    ]});
+    const {db,reserved,settled}=fakeDb();
+    const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(200);
+    expect(bodyOf(r).choices[0].message.content).toBe("Hej!");
+    expect(ai.sent[0]).toMatchObject({url:"https://api.moonshot.ai/v1/chat/completions",headers:{authorization:"Bearer test-k"},body:{model,max_tokens:1000,stream:true}});
+    expect(reserved[0]).toMatchObject({provider:"kimi",model});
+    expect(settled[0]).toMatchObject({outcome:"ok",usage:{input:80,cacheRead:20,cacheWrite:0,output:40},cost:564,charged:564});
+  });
+  it("handles credit and rate refusals without charging the request",async()=>{
+    for(const status of [402,429]){
+      const ai=fakeAI({status});const {db,settled}=fakeDb();
+      const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe(({402:"provider_no_balance",404:"provider_config"} as Record<number,string>)[status]??"provider_busy");
+      expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
+    }
+  });
+});
+
+describe("Cohere trial gateway", () => {
+  const user = "12345678-1234-1234-1234-123456789abc";
+  const model = "command-a-plus-05-2026";
+  const env = { COHERE_API_KEY: "test-co", GATEWAY_COHERE_TRIAL_ENABLED: "true", GATEWAY_COHERE_TEST_USERS: user };
+  const enabled = () => config({}, env);
+  // The shared ask fixture has a project ID; the trial only allows personal requests.
+  const request = { ...ask, model, project_id: null };
+  const visible = (c: GatewayConfig, id?: string) => (modelList(c, id).data as {id:string}[]).some(m => m.id === model);
+  it("fails closed for missing opt-in or test user and never lists the trial model to other accounts", () => {
+    expect(config({}, { ...env, GATEWAY_COHERE_TRIAL_ENABLED: "false" }).keys.cohere).toBeUndefined();
+    expect(config({}, { ...env, GATEWAY_COHERE_TEST_USERS: "invalid" }).keys.cohere).toBeUndefined();
+    expect(visible(enabled())).toBe(false);
+    expect(visible(enabled(), "u1")).toBe(false);
+    expect(visible(enabled(), user)).toBe(true);
+    expect(enabled().rates[model]).toMatchObject({ provider: "cohere", input: 0, output: 0, tools: false, vision: false, pdf: false, reasoning: false });
+    expect(parseRates(JSON.stringify({ [model]: { provider: "cohere", input: 1, output: 1 } }))).toEqual({});
+  });
+  it("blocks direct requests from other users and shared projects before any reservation or upstream call", async () => {
+    const {db,reserved} = fakeDb();
+    const ai = fakeAI({});
+    for (const [id,body] of [[ "u1", request ], [ user, { ...request, project_id: "p1" } ]] as const) {
+      const r = await handle(id, body, { config: enabled(), db, fetch: ai.fetch, sleep: noSleep });
+      expect(r.status).toBe(400);
+      expect(bodyOf(r).error.code).toBe("model_not_offered");
+    }
+    expect(reserved).toEqual([]);
+    expect(ai.sent).toEqual([]);
+  });
+  it("uses native streaming, hides reasoning and records zero-cost trial usage for the dedicated tester", async () => {
+    const ai = fakeAI({ events: [
+      { type: "content-delta", index: 0, delta: { message: { content: { thinking: "private" } } } },
+      { type: "content-delta", index: 1, delta: { message: { content: { text: "Hej!" } } } },
+      { type: "message-end", delta: { finish_reason: "COMPLETE", usage: { tokens: { input_tokens: 100, output_tokens: 10 } } } }
+    ] });
+    const {db,reserved,settled} = fakeDb();
+    const r = await handle(user, request, { config: enabled(), db, fetch: ai.fetch, sleep: noSleep });
+    expect(r.status).toBe(200);
+    expect(bodyOf(r).choices[0].message.content).toBe("Hej!");
+    expect(ai.sent[0]).toMatchObject({url:"https://api.cohere.com/v2/chat",headers:{authorization:"Bearer test-co"},body:{model,stream:true,max_tokens:1000,thinking:{type:"disabled"}}});
+    expect(reserved[0]).toMatchObject({provider:"cohere",model,project:null,micros:0,providerMicros:0});
+    expect(settled[0]).toMatchObject({outcome:"ok",cost:0,charged:0,usage:{input:100,output:10,cacheRead:0,cacheWrite:0}});
+  });
+  it("returns provider busy at the trial rate limit", async () => {
+    const ai = fakeAI({status:429}); const {db,settled} = fakeDb();
+    const r = await handle(user,request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(503);
+    expect(bodyOf(r).error.code).toBe("provider_busy");
+    expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
+  });
+});
+
+describe("number tokens from Cloudflare", () => {
+  it("keeps a token sent as a JSON number, with its space after a word", async () => {
+    const chunk = (content: unknown) => ({ choices: [{ delta: { content } }] });
+    const text: string[] = [];
+    for await (const p of providerPieces("cloudflare", sse([chunk("Du har"), chunk(10), chunk(" 000 kronor, 20"), chunk(26), chunk(".")]))) if (p.text) text.push(p.text);
+    expect(text.join("")).toBe("Du har 10 000 kronor, 2026.");
+  });
+});
+
+describe("Claude Opus opt-in", () => {
+  const ON = { ANTHROPIC_API_KEY: "test-a", GATEWAY_OPUS_ENABLED: "true" };
+  it("is offered only when turned on and an Anthropic key exists, at the published rates", () => {
+    expect(config().rates["claude-opus-5-5"]).toBeUndefined();
+    expect(config({}, { ANTHROPIC_API_KEY: "test-a" }).rates["claude-opus-5-5"]).toBeUndefined();
+    expect(config({}, { GATEWAY_OPUS_ENABLED: "true", ANTHROPIC_API_KEY: "" }).rates["claude-opus-5-5"]).toBeUndefined();
+    expect(config({}, ON).rates["claude-opus-5-5"]).toMatchObject({ provider: "anthropic", input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, tools: true });
+    expect((modelList(config({}, ON)).data as { id: string }[]).some((m) => m.id === "claude-opus-5-5")).toBe(true);
+  });
+  it("keeps every GATEWAY_RATES entry and never replaces an operator's own Opus price", () => {
+    expect(config({}, ON).rates["claude-x"]).toEqual(config().rates["claude-x"]);
+    const own = config({}, { ...ON, GATEWAY_RATES: JSON.stringify({ "claude-opus-5-5": { provider: "anthropic", input: 5, output: 25 } }) });
+    expect(own.rates["claude-opus-5-5"]?.input).toBe(5);
+    expect(parseRates(opusRates())["claude-opus-5-5"]?.output).toBe(20);
   });
 });

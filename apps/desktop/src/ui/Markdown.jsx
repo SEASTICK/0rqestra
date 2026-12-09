@@ -1,12 +1,31 @@
 // Draws chat Markdown (markdown.mjs) as React elements, like Claude's chat: readable text, real lists and
-// tables, and code in its own block with a Copy button. Text is only ever text here: no HTML is parsed.
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { parseBlocks, parseInline, safeLink } from './markdown.mjs';
+// tables, and code in its own block with a Copy button. Text is only ever text here: no HTML is parsed. The one
+// exception is math, which KaTeX draws (math.mjs): its HTML comes from KaTeX with trust off, never from the model.
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { parseBlocks, parseInline, safeLink, withoutOpenMath } from './markdown.mjs';
 import { GalleryImage } from './ImageGallery.jsx';
-import { texParts } from './tex.mjs';
+import { mathFallback, renderMath } from './math.mjs';
+import { isVisualLang } from './visuals.mjs';
+import { VisualBlock } from './Visual.jsx';
 
-// An equation ($…$) as readable text: \cdot → ·, x_{a} → x with a lowered a.
-const Equation = ({ src }) => texParts(src).map((p, i) => (p.s === 'sub' ? <sub key={i}>{p.t}</sub> : p.s === 'sup' ? <sup key={i}>{p.t}</sup> : <React.Fragment key={i}>{p.t}</React.Fragment>));
+// An equation as readable text, for when KaTeX cannot draw it: \cdot → ·, x_{a} → x with a lowered a.
+const Equation = ({ src }) => mathFallback(src).map((p, i) => (p.s === 'sub' ? <sub key={i}>{p.t}</sub> : p.s === 'sup' ? <sup key={i}>{p.t}</sup> : <React.Fragment key={i}>{p.t}</React.Fragment>));
+
+// One expression, drawn by KaTeX. While a display block is still being written (open), the last version that could be
+// drawn stays on screen, and before there is one a quiet placeholder shows: no half-written code.
+// block: a block of its own (a div); math inside a paragraph is always a span, also when shown as display math.
+function MathView({ src, display = false, block = false, open = false }) {
+  const html = renderMath(src, display);
+  const last = useRef(null);
+  if (html) last.current = html;
+  const Tag = block ? 'div' : 'span';
+  const className = display ? 'md-math-block' : 'md-math';
+  if (html) return <Tag className={`${className} md-katex`} dangerouslySetInnerHTML={{ __html: html }} />;
+  if (open) return last.current
+    ? <Tag className={`${className} md-katex md-math-pending`} dangerouslySetInnerHTML={{ __html: last.current }} />
+    : <Tag className={`${className} md-math-pending`} aria-label="Equation being written">…</Tag>;
+  return <Tag className={`${className} md-math-text`}><Equation src={src} /></Tag>;
+}
 
 // Where pictures in the text come from: a project's folders, relative to the document (set by whoever shows
 // a report or a reply). Without it, a picture shows as its caption.
@@ -46,7 +65,7 @@ function Inline({ parts }) {
       case 'italic': return <em key={i}><Inline parts={p.c} /></em>;
       case 'strike': return <del key={i}><Inline parts={p.c} /></del>;
       case 'code': return <code key={i} className="md-inline-code">{p.v}</code>;
-      case 'math': return <span key={i} className="md-math"><Equation src={p.v}/></span>;
+      case 'math': return <MathView key={i} src={p.v} display={Boolean(p.display)} />;
       case 'image': return <Picture key={i} alt={p.alt} src={p.src} />;
       case 'link': {
         const href = safeLink(p.href);
@@ -78,8 +97,8 @@ function Blocks({ blocks }) {
     switch (b.type) {
       case 'heading': { const Tag = `h${Math.min(b.level + 1, 6)}`; return <Tag key={i} className={`md-h md-h${b.level}`}><Inline parts={b.inline} /></Tag>; }
       case 'paragraph': return <p key={i}><Inline parts={b.inline} /></p>;
-      case 'code': return <CodeBlock key={i} {...b} />;
-      case 'math': return <div key={i} className="md-math-block"><Equation src={b.text}/></div>;
+      case 'code': return isVisualLang(b.lang) ? <VisualBlock key={i} lang={b.lang} text={b.text} closed={b.closed}/> : <CodeBlock key={i} {...b} />;
+      case 'math': return <MathView key={i} src={b.text} display block open={Boolean(b.open)} />;
       case 'rule': return <hr key={i} />;
       case 'figure': return <Picture key={i} alt={b.alt} src={b.src} figure />;
       case 'quote': return <blockquote key={i}><Blocks blocks={b.blocks} /></blockquote>;
@@ -96,6 +115,7 @@ function Blocks({ blocks }) {
   });
 }
 
-export function Markdown({ text }) {
-  return <div className="md"><Blocks blocks={parseBlocks(text)} /></div>;
+// streaming: the text is still being written, so math that is not closed yet at its end is held back.
+export function Markdown({ text, streaming = false }) {
+  return <div className="md"><Blocks blocks={parseBlocks(streaming ? withoutOpenMath(text) : text)} /></div>;
 }

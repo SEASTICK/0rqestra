@@ -184,7 +184,18 @@ await check("Orqestra's monthly cap and the free accounts' cap stop everyone, wh
   await gateway("gateway_set_plan", B, "team");
   assert((await reserve(B, 600)).ok, "a paying account still can");
   assert((await reserve(B, 600)).reason === "service_cap", "until Orqestra's cap");
+  const disabled = await gateway("gateway_set_limits", null, s.free_micros + 500);
+  assert(disabled.monthly_cap_micros === null, JSON.stringify(disabled));
+  const paid = await reserve(B, 600);
+  assert(paid.ok, "paid account can continue without a shared cap");
+  await settle(paid.hold_id, "failed", 0, 0);
+  await gateway("gateway_set_limits", 0, 0);
+  const zero = await reserve(B, 0, 0);
+  assert(zero.ok, "zero-cost reservation is allowed even above a configured cap");
+  await settle(zero.hold_id, "ok", 0, 0);
   await refuses(() => gateway("gateway_set_limits", 10, 20), "invalid_limits");
+  await refuses(() => gateway("gateway_set_limits", -1, 0), "invalid_limits");
+  await refuses(() => gateway("gateway_set_limits", null, -1), "invalid_limits");
   await psql(`update public.gateway_limits set monthly_cap_micros = 1000000000, free_cap_micros = 1000000000`);
 });
 
@@ -322,6 +333,17 @@ await check("bad numbers are refused", async () => {
   await refuses(() => settle(first, "ok", -1, 1), "invalid_amount");
   await refuses(() => settle(first, "failed", 0, 0, 0, 0, false, 42), "invalid_status");
   await refuses(() => ann("set_ai_budget", { p_micros: -5 }), "invalid_budget");
+});
+
+await check("Gemini can reserve and settle with its own provider identity", async () => {
+  // The earlier tests leave deliberately small caps; restore room for this independent check.
+  await psql("update public.gateway_limits set monthly_cap_micros = 1000000000, free_cap_micros = 1000000000");
+  await ann("set_ai_budget", { p_micros: null });
+  const held = await gateway("gateway_reserve", A, "google", "gemini-3.8-flash", null, 100, 100);
+  assert(held.ok && held.hold_id, JSON.stringify(held));
+  await settle(held.hold_id, "ok", 30, 30);
+  const row = JSON.parse(last(await psql("select row_to_json(u)::text from public.ai_usage u where provider = 'google'")));
+  assert(row.provider === "google" && row.model === "gemini-3.8-flash" && row.charged_micros === 30, JSON.stringify(row));
 });
 
 await db.drop();

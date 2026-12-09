@@ -8,7 +8,9 @@
 //   { type: "ping" }                              application heartbeat, answered with "pong"
 //
 // Server -> client
-//   { type: "ready", userId, epoch, expiresAt }
+//   { type: "ready", userId, epoch, expiresAt, features, environment }   (environment: "dev" | "commercial")
+//                                                 features: what this server accepts beyond protocol 1's first
+//                                                 form (FEATURES); a client sends optional fields only when listed
 //   { type: "joined", projectId, role, epoch, seq, replayed }
 //   { type: "state", projectId, agents, activity } after "joined": the latest agent.status per task and
 //                                                 the recent activity events, so a client that joins or
@@ -25,6 +27,7 @@
 // secrets. The server adds sender.userId and sentAt.
 //   live.test          { message }                               phase 1 test event
 //   agent.status       { runId, taskId, agentId, agentName, role, status, title, summary, attempt, rev }
+//                      + model?, provider?, family? (feature "agent.model"): what the agent runs on
 //                      the current task of one agent; a higher rev replaces a lower one
 //   activity           { action, runId, taskId?, agentName?, title }
 //                      a task started, finished, failed or was blocked, or a run finished
@@ -38,6 +41,12 @@
 // The token is sent in the first frame, never in the URL, so it cannot end up in proxy or access logs.
 
 export const PROTOCOL_VERSION = 1;
+// Additions a client may use when the server lists them in "ready". Each one is optional for both sides, so an
+// older client and an older server keep working with each other unchanged.
+export const FEATURES = ["agent.model"] as const;
+// The model families of the project view (apps/desktop/src/ui/project-tree.mjs), in their fixed order.
+export const FAMILIES = ["claude", "openai", "gemini", "deepseek", "kimi", "mistral", "grok", "qwen", "llama", "copilot", "perplexity", "cohere"] as const;
+export const MAX_MODEL_CHARS = 120;
 export const LIVE_PATH = "/v1/live";
 // Largest frame accepted; anything larger closes the connection (1009).
 export const MAX_FRAME_BYTES = 16 * 1024;
@@ -72,7 +81,7 @@ export const MAX_SUMMARY_CHARS = 300;
 export interface AgentStatusEvent {
   kind: "agent.status";
   id: string;
-  payload: { runId: string; taskId: string; agentId: string; agentName: string; role: string; status: TaskStatus; title: string; summary: string; attempt: number; rev: number };
+  payload: { runId: string; taskId: string; agentId: string; agentName: string; role: string; status: TaskStatus; title: string; summary: string; attempt: number; rev: number; model?: string; provider?: string; family?: string };
 }
 export interface ActivityEvent {
   kind: "activity";
@@ -131,6 +140,8 @@ function fail(reason: string, ref?: string): ParseResult {
 // Run, task and agent ids are the app's own short ids (letters, digits, "_" and "-").
 const SHORT_ID = /^[A-Za-z0-9_-]{1,80}$/;
 // A shared task's key (shared_tasks.key).
+// A tool id of the app (providers and connections): lower-case letters, digits and "-".
+const PROVIDER = /^[a-z][a-z0-9-]{0,39}$/;
 const TASK_KEY = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
 
 type FieldResult<T> = { value: T } | { reason: string };
@@ -177,7 +188,7 @@ function parsePayload(kind: string, id: string, p: Obj): Parsed {
       return { event: { kind, id, payload: { message } } };
     }
     case "agent.status": {
-      if (!onlyKeys(p, ["runId", "taskId", "agentId", "agentName", "role", "status", "title", "summary", "attempt", "rev"])) return { reason: "agent.status has unknown fields" };
+      if (!onlyKeys(p, ["runId", "taskId", "agentId", "agentName", "role", "status", "title", "summary", "attempt", "rev", "model", "provider", "family"])) return { reason: "agent.status has unknown fields" };
       const r = fields<AgentStatusEvent["payload"]>({
         runId: shortId(p.runId, "runId"),
         taskId: shortId(p.taskId, "taskId"),
@@ -190,7 +201,22 @@ function parsePayload(kind: string, id: string, p: Obj): Parsed {
         attempt: int(p.attempt, "attempt", 0, 100),
         rev: int(p.rev, "rev", 0, Number.MAX_SAFE_INTEGER),
       });
-      return "reason" in r ? r : { event: { kind, id, payload: r.value } };
+      if ("reason" in r) return r;
+      const payload: AgentStatusEvent["payload"] = r.value;
+      if (p.model !== undefined) {
+        const m = text(p.model, "model", MAX_MODEL_CHARS, true);
+        if ("reason" in m) return m;
+        payload.model = m.value;
+      }
+      if (p.provider !== undefined) {
+        if (typeof p.provider !== "string" || !PROVIDER.test(p.provider)) return { reason: "provider is not a valid tool id" };
+        payload.provider = p.provider;
+      }
+      if (p.family !== undefined) {
+        if (!(FAMILIES as readonly unknown[]).includes(p.family)) return { reason: "family is not a known family" };
+        payload.family = p.family as string;
+      }
+      return { event: { kind, id, payload } };
     }
     case "activity": {
       if (!onlyKeys(p, ["action", "runId", "taskId", "agentName", "title"])) return { reason: "activity has unknown fields" };

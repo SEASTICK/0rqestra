@@ -45,7 +45,7 @@ export function ProductNode({ product, host, version, selected, dragging, Icon, 
     {product.building && <span className="working-halo" />}
     <span className="node-port top-port" />
     <div className="node-heading"><span className="node-avatar product-avatar"><Icon name={isDoc ? 'edit' : 'globe'} size={18} /></span><div><span className="node-role">Product · {product.kind === 'app' ? 'App' : isDoc ? 'Document' : 'Web'}</span><strong>{product.name}</strong></div></div>
-    {isDoc ? <div className={`product-thumb product-doc-thumb ${doc?.text ? '' : 'product-thumb-empty'}`} aria-hidden="true">{doc?.text ? <div className="doc-thumb-page"><Markdown text={doc.text.slice(0, 2500)} /></div> : <span>{product.building ? 'The team is writing it' : 'Not written yet'}</span>}</div>
+    {isDoc ? <div className={`product-thumb product-doc-thumb ${doc?.text ? '' : 'product-thumb-empty'}`} aria-hidden="true">{doc?.text ? <div className="doc-thumb-page"><Markdown text={doc.text.slice(0, 2500)} streaming={doc.text.length > 2500 || Boolean(product.building)} /></div> : <span>{product.building ? 'The team is writing it' : 'Not written yet'}</span>}</div>
     : <div className={`product-thumb ${empty || (appState && !url) ? 'product-thumb-empty' : ''}`} aria-hidden="true">{empty ? <span>{product.building ? 'The team is writing the first files' : 'No files yet'}</span> : appState && !url ? <span>App · {APP_LABEL[appState]}{appState === 'stopped' ? ' — open to start' : '…'}</span> : url && <iframe src={url} title="" tabIndex={-1} sandbox={SANDBOX} referrerPolicy="no-referrer" loading="lazy" />}</div>}
     {product.progress != null && product.progress < 100 && <div className="product-progress" title="How far the team has come, from its finished and running tasks"><i style={{ width: `${product.progress}%` }} /></div>}
     <div className="node-bottom">{problems > 0 && !product.building
@@ -184,7 +184,7 @@ function DocumentPreview({ product, doc, nameOf, Icon, onTree, onClose, onOpenFo
       </div>
     </div>
     <div className="doc-stage" data-gallery-scope>{original && <p className="settings-note">Text preview · Open the original file for its layout, figures and equations.</p>}
-      {doc?.text ? <article className="doc-page"><MarkdownImages.Provider value={{ projectId: product.projectId, base: product.entry.includes('/') ? product.entry.slice(0, product.entry.lastIndexOf('/')) : '' }}><Markdown text={doc.text} /></MarkdownImages.Provider>{product.building && <span className="live-caret" aria-hidden="true" />}</article>
+      {doc?.text ? <article className="doc-page"><MarkdownImages.Provider value={{ projectId: product.projectId, base: product.entry.includes('/') ? product.entry.slice(0, product.entry.lastIndexOf('/')) : '' }}><Markdown text={doc.text} streaming={Boolean(product.building)} /></MarkdownImages.Provider>{product.building && <span className="live-caret" aria-hidden="true" />}</article>
         : <div className="preview-empty"><Icon name="edit" size={22} /><strong>{product.building ? 'The team is writing this.' : 'Nothing written yet.'}</strong></div>}
     </div>
     {saved && <div className="doc-saved" role="status">{saved}</div>}

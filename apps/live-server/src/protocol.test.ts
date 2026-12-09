@@ -62,6 +62,18 @@ describe("protocol, phase 2 events", () => {
     expect(pub("checklist.changed", { itemId: ID, version: 3 })).toMatchObject({ ok: true, message: { event: { payload: { itemId: ID, version: 3 } } } });
   });
 
+  it("accepts the optional model, tool and family of an agent, and refuses them when malformed", () => {
+    const withModel = { ...status, model: "claude-sonnet-5-5", provider: "orqestra-ai", family: "claude" };
+    expect(pub("agent.status", withModel)).toMatchObject({ ok: true, message: { event: { payload: withModel } } });
+    // Older clients send none of them, and that stays valid.
+    expect(pub("agent.status", status)).toMatchObject({ ok: true });
+    expect(pub("agent.status", { ...status, model: "x".repeat(121) })).toMatchObject({ ok: false });
+    expect(pub("agent.status", { ...status, model: "a\nb" })).toMatchObject({ ok: false });
+    expect(pub("agent.status", { ...status, model: "" })).toMatchObject({ ok: false });
+    expect(pub("agent.status", { ...status, provider: "../bin" })).toMatchObject({ ok: false });
+    expect(pub("agent.status", { ...status, family: "others" })).toMatchObject({ ok: false });
+  });
+
   it("refuses any field that could carry output, conversations or file contents", () => {
     for (const extra of ["output", "text", "prompt", "files", "diff", "token"]) {
       expect(pub("agent.status", { ...status, [extra]: "x" })).toMatchObject({ ok: false, ref: ID });

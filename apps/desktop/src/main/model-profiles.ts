@@ -39,10 +39,110 @@ export const MODEL_PROFILES: Record<string, ModelProfile> = {
     quality: { ...all(3.9), chat: 3.8, writing: 3.6, research: 3.8, analysis: 4.1, code: 4.1, test: 4.0, security: 4.0, data: 4.0, design: 3.4 },
     speed: "medium", agentic: 3.9,
   },
+  // Anthropic's most capable model at twice Sonnet's price: rated above Sonnet only where depth pays (hard analysis,
+  // code, security), so the cheapest-sufficient router takes it for strong work or after Sonnet falls short.
+  "claude-opus-5-5": {
+    name: "Claude Opus 5.5",
+    quality: { ...all(4.6), chat: 4.5, writing: 4.7, research: 4.7, analysis: 4.8, code: 4.8, test: 4.6, security: 4.8, data: 4.6, design: 4.6 },
+    speed: "slow", agentic: 4.8,
+  },
   "claude-sonnet-5-5": {
     name: "Claude Sonnet 5.5",
     quality: { ...all(4.3), chat: 4.4, writing: 4.6, research: 4.4, analysis: 4.2, code: 4.5, test: 4.3, security: 4.4, data: 4.2, design: 4.5 },
     speed: "medium", agentic: 4.5,
+  },
+  // Initial conservative estimates; verified outcomes adjust these rather than treating prices as quality.
+  "gemini-3.5-flash-lite": {
+    name: "Gemini 3.5 Flash-Lite",
+    quality: { ...all(3.0), chat: 3.3, writing: 3.2, analysis: 3.0, code: 3.1, data: 3.2 },
+    speed: "fast", agentic: 2.9,
+  },
+  "gemini-3.8-flash": {
+    name: "Gemini 3.8 Flash",
+    quality: { ...all(4.0), chat: 4.1, research: 4.0, analysis: 4.2, code: 4.3, test: 4.0, design: 4.1 },
+    speed: "fast", agentic: 4.0,
+  },
+  "gemini-3.1-pro-preview": {
+    name: "Gemini 3.1 Pro (Preview)",
+    quality: { ...all(4.2), analysis: 4.5, code: 4.3, research: 4.3, data: 4.3, design: 4.2 },
+    speed: "medium", agentic: 4.2,
+  },
+  // Provisional quality estimates until measured by Orqestra.
+  // The actual upstream model varies; do not assume frontier quality or tool support.
+  // Preliminary estimates, not measured performance.
+  // Provisional estimates; these models have not yet been benchmarked in Orqestra.
+  "cloudflare-gemma-4-26b": {
+    name: "Gemma 4 26B (Cloudflare)",
+    quality: { ...all(3.0), chat: 3.2, writing: 3.2 },
+    speed: "fast", agentic: 2.4,
+  },
+  "cloudflare-glm-4.7-flash": {
+    name: "GLM 4.7 Flash (Cloudflare)",
+    quality: { ...all(3.1), code: 3.4, analysis: 3.2 },
+    speed: "fast", agentic: 2.5,
+  },
+  // Conservative starting estimates, not measured benchmark scores.
+  "cloudflare-llama-3.3-70b": {
+    name: "Llama 3.3 70B (Cloudflare)",
+    quality: { ...all(3.2), writing: 3.5, chat: 3.5, analysis: 3.1 },
+    speed: "medium", agentic: 2.4,
+  },
+  "cloudflare-mistral-small-3.1": {
+    name: "Mistral Small 3.1 (Cloudflare)",
+    quality: { ...all(3.0), writing: 3.3, chat: 3.3, code: 3.0 },
+    speed: "fast", agentic: 2.4,
+  },
+  // Retain the retired model profile for historical replies.
+  "cloudflare-nemotron-3-120b": {
+    name: "Nemotron 3 Super 120B (Cloudflare)",
+    quality: { ...all(3.3), analysis: 3.5, code: 3.5 },
+    speed: "medium", agentic: 2.6,
+  },
+  "groq-gpt-oss-20b": {
+    name: "GPT-OSS 20B (Groq)",
+    quality: { ...all(2.6), chat: 3.0, writing: 2.8, analysis: 2.9 },
+    speed: "fast", agentic: 2.0,
+  },
+  "groq-gpt-oss-120b": {
+    name: "GPT-OSS 120B (Groq)",
+    quality: { ...all(3.4), analysis: 3.7, code: 3.5, chat: 3.5 },
+    speed: "fast", agentic: 2.5,
+  },
+  // Provisional quality estimates; update using independently checked outcomes.
+  "command-a-plus-05-2026": {
+    name: "Cohere Command A+ (Trial)",
+    quality: { ...all(3.4), writing: 3.8, analysis: 3.5, research: 3.5 },
+    speed: "medium", agentic: 2.4,
+  },
+  "kimi-k3.1-pro": {
+    name: "Kimi K3.1 Pro",
+    quality: { ...all(4.1), analysis: 4.4, code: 4.5, research: 4.3, writing: 4.2 },
+    speed: "medium", agentic: 3.8,
+  },
+  "grok-4.7": {
+    name: "Grok 4.7",
+    quality: { ...all(4.0), analysis: 4.3, code: 4.3, research: 4.1 },
+    speed: "medium", agentic: 4.0,
+  },
+  "grok-4.3": {
+    name: "Grok 4.3",
+    quality: { ...all(3.6), chat: 3.8, analysis: 3.9, code: 3.8 },
+    speed: "medium", agentic: 3.5,
+  },
+  "openrouter-free": {
+    name: "OpenRouter Free",
+    quality: { ...all(2.7), chat: 3.0, writing: 3.0 },
+    speed: "medium", agentic: 2.0,
+  },
+  "deepseek-flash": {
+    name: "DeepSeek V4.1 Flash",
+    quality: { ...all(3.5), chat: 3.6, analysis: 3.8, code: 3.9, test: 3.7 },
+    speed: "fast", agentic: 3.4,
+  },
+  "deepseek-v4-pro": {
+    name: "DeepSeek V4 Pro",
+    quality: { ...all(4.1), analysis: 4.5, code: 4.4, test: 4.3, data: 4.3 },
+    speed: "medium", agentic: 3.9,
   },
   "claude-haiku-5-5": {
     name: "Claude Haiku 5.5",

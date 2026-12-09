@@ -1,8 +1,13 @@
-// The Manager's plan, and the team working on it, as cards in the chat.
+// Compact in-chat controls for plans and runs; operational details are shown only on request.
 import React, { useEffect, useState } from 'react';
 import { ActivityLog, Working } from './Activity.jsx';
-import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, workingNow } from './live-chat.mjs';
+import { runFacts } from './reply-facts.mjs';
+import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
+// The notice under a run that did not fully finish: what is done, unverified or open, written by code (never the model's claim).
+import { githubLine, runEndMessage } from './calm-run.mjs';
+import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
+import { Markdown } from './Markdown.jsx';
 
 const STATUS_LABEL = {
   waiting: 'Waiting', queued: 'Queued (agent busy)', working: 'Working', waiting_context: 'Waiting for context', reviewing: 'In review', done: 'Done', unverified: 'Done, not reviewed',
@@ -47,7 +52,7 @@ function Coordination({ coordination, onRecheck, onReplan }) {
   );
 }
 
-export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan }) {
+export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [] }) {
   // Roles the app cannot create (only the plan's team roles are made automatically) and no agent has.
   const missing = [...new Set(assignments.filter((t) => !t.agent && !TEAM_ROLES.includes(t.role)).map((t) => t.role))];
   const [details, setDetails] = useState(false);
@@ -55,8 +60,11 @@ export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTre
   const who = (t) => (t.planned && inTeam(t.planned) ? t.planned : t.agent?.name || t.planned || (plan.team || []).find((m) => m.role === t.role)?.name || t.role);
   const coord = coordination?.result?.kind;
   return (
-    <div className="plan-card" role="group" aria-label="Plan">
-      <div className="plan-head"><span className="plan-eyebrow">{plannedBy ? `Plan by ${plannedBy}` : 'Plan'}</span><strong>{plan.goal}</strong></div>
+    <div className="plan-card chat-work-inline" role="group" aria-label="Plan">
+      {!startedRunId && <div className="plan-head"><strong>{plan.goal}</strong></div>}
+      {details && <div className="chat-work-details">
+      {plannedBy && <small className="plan-agent">Plan by {plannedBy}</small>}
+      {startedRunId && <p className="plan-agent">{plan.goal}</p>}
       <ol className="plan-tasks">
         {assignments.map((t) => (
           <li key={t.id} className="plan-task">
@@ -65,14 +73,14 @@ export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTre
           </li>
         ))}
       </ol>
-      {!startedRunId && <Coordination coordination={coordination} onRecheck={onRecheck} onReplan={onReplan}/>}
+      {kept.length > 0 && <p className="plan-kept" role="note">Kept from the earlier run, so nothing is left out: {kept.join(', ')}.</p>}
+      </div>}
+      {!startedRunId && (coord !== 'clear' && coord !== 'solo' || details) && <Coordination coordination={coordination} onRecheck={onRecheck} onReplan={onReplan}/>}
       <div className="plan-actions">
-        <button type="button" className="show-more" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? 'Less' : 'Details'}</button>
+        <button type="button" className="show-more" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? 'Hide plan' : 'Plan'}</button>
         {onAutoStart && !startedRunId && <label className="plan-auto" title="Plans in this project start as soon as they are made"><input type="checkbox" checked={autoStart} onChange={(e) => onAutoStart(e.target.checked)}/> Start automatically</label>}
-        {missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Set up {missing.join(', ')}</button>}
-        {startedRunId
-          ? <span className="plan-started">Started</span>
-          : <button type="button" className="shell-button primary" disabled={busy || missing.length > 0 || coord === 'blocked'} onClick={onStart}>{coord === 'blocked' ? 'Waiting for files' : coord === 'warn' ? 'Start anyway' : 'Start'}</button>}
+        {!startedRunId && missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Set up {missing.join(', ')}</button>}
+        {!startedRunId && <button type="button" className="shell-button primary" disabled={busy || missing.length > 0 || coord === 'blocked'} onClick={onStart}>{coord === 'blocked' ? 'Waiting for files' : coord === 'warn' ? 'Start anyway' : 'Start'}</button>}
       </div>
     </div>
   );
@@ -94,6 +102,18 @@ function UsageDetails({ run }) {
 }
 
 const TOOL_NAME = TOOL_NAMES;
+
+// The run's models under its card, like a chat reply: "Orqestra AI · 3 models · 4 agents", which opens who planned,
+// worked and reviewed, from the runner's real calls.
+function RunWho({ run }) {
+  const [open, setOpen] = React.useState(false);
+  const facts = runFacts(run);
+  if (!facts?.label || !facts.sections.length) return null;
+  return <div className="run-who">
+    <button type="button" className="message-who message-who-button" aria-expanded={open} title="Who did this work: models, roles, levels, tokens, cost and time" onClick={() => setOpen((v) => !v)}><WhoLabel label={facts.label}/></button>
+    {open && <ReplyDetails facts={facts} title="Who did this work" />}
+  </div>;
+}
 
 const CHECK_LABEL = { passed: 'Passed', failed: 'Failed', blocked: 'Blocked', not_run: 'Not run' };
 
@@ -220,19 +240,32 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
 
 // `changes` is { pending, current } for this run (main/access): files it delivered that wait to be
 // applied, and how many of them this run's review could still apply.
-export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, changes, recovery, toolOf = () => null }) {
+export function TeamRunCard({ run, nameOf, onStop, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, changes, recovery, toolOf = () => null }) {
   const running = run.status === 'running';
-  const now = workingNow(run, toolOf);
+  const attention = runNeedsAttention(run);
   return (
-    <div className={`team-card team-${run.status}`} role="status" aria-live="polite">
-      <div className="team-head">
-        {running
-          ? <Working label={run.direct ? `${run.direct.name} is working` : RUN_LABEL.running} since={run.startedAt} className="team-working" />
-          : <><span className="team-dot"/><strong>{RUN_LABEL[run.status] || run.status}</strong>{run.startedAt && run.endedAt ? <span className="team-took">in {elapsed(run.endedAt - run.startedAt)}</span> : null}</>}
-        <span className="team-goal">{run.goal}</span>
-      </div>
+    <div className={`team-card team-${run.status} chat-work-inline`} role="group" aria-label="Team work">
       {running && run.coordination && <p className="plan-coord plan-coord-warn" role="status">{run.coordination.message}</p>}
       {run.direct && <DirectReply run={run} nameOf={nameOf} />}
+      {attention && <p className="chat-work-notice" role="status">{runEndMessage(run)?.text || (run.status === 'failed' ? 'Work did not finish.' : run.status === 'stopped' ? 'Work stopped.' : 'Some work needs attention.')}</p>}
+      <GithubLine run={run} onApprove={onGithubApprove} onOpenLink={onOpenLink}/>
+      <div className="chat-work-toolbar">
+      {running && <Working label={run.paused ? 'Paused' : 'Working'} since={run.startedAt} className="team-working" />}
+      <div className="team-foot">
+        <span className="team-actions">
+          {running && onPause && <button type="button" className="shell-button" onClick={() => onPause(!run.paused)}>{run.paused ? 'Resume' : 'Pause'}</button>}
+          {running && <button type="button" className="shell-button" onClick={onStop}>Stop</button>}
+          {run.status === 'failed' && onReplan && <button type="button" className="shell-button" onClick={onReplan}>Ask the Manager to fix it</button>}
+          {onUndo && !running && !run.undone ? <button type="button" className="shell-button" title="Put the files back as they were before this run" onClick={onUndo}>Undo</button> : null}
+          {onReview && !running && changes?.pending > 0 ? <button type="button" className="shell-button" onClick={onReview}>Review changes</button> : null}
+          {onPreview ? <button type="button" className="shell-button" onClick={onPreview}>Open preview</button> : null}
+          {!onPreview && (run.files.length > 0 || run.tasks.some((t) => t.files.length)) ? <button type="button" className="shell-button" onClick={onOpenFolder}>Open folder</button> : null}
+        </span>
+      </div>
+      <details className="chat-work-disclosure">
+        <summary>Details</summary>
+        <div className="chat-work-details">
+          <div className="team-head"><strong>{RUN_LABEL[run.status] || run.status}</strong>{!running && run.startedAt && run.endedAt ? <span className="team-took">in {elapsed(run.endedAt - run.startedAt)}</span> : null}<span className="team-goal">{run.goal}</span></div>
       <ul className="team-tasks">
         {run.tasks.map((t) => (
           <li key={t.id} className={`team-task task-${t.status}`}>
@@ -261,23 +294,25 @@ export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPre
       {!running && <IntegrationLine integration={run.integration} />}
       {!running && (run.capacity || []).map((c) => <p key={c.kind} className="team-integration check-blocked" role="status"><strong>{c.kind === 'provider' ? 'Provider limit' : c.kind === 'security-review' ? 'Security review' : 'Review capacity'}:</strong> {c.message}</p>)}
       {!running && run.slowCalls > 0 && <p className="team-integration" role="status">{run.slowCalls} request{run.slowCalls === 1 ? ' was' : 's were'} slow to answer (no output for over a minute). See the detailed log for the times.</p>}
+      <RunWho run={run} />
       <div className="run-more"><More label="Activity"><ActivityLog run={run} nameOf={nameOf} /><UsageDetails run={run}/></More>{onDetails && !run.direct && <RunDetails load={onDetails} nameOf={nameOf} />}</div>
 
       {!running && changes?.current > 0 && <p className="team-pending">Changes are ready to apply to your folder.</p>}
-      {run.undone && <p className="team-undone">Changes undone.</p>}
-      <div className="team-foot">
-        <span>{running ? `${run.tasks.filter((t) => t.status === 'done' || t.status === 'unverified').length} of ${run.tasks.length} done${now.tools > 1 ? ` · ${now.tools} AIs working at the same time` : ''}` : ''}</span>
-        <span className="team-actions">
-          {running && <button type="button" className="shell-button" onClick={onStop}>Stop</button>}
-          {run.status === 'failed' && onReplan && <button type="button" className="shell-button primary" onClick={onReplan}>Ask the Manager to fix it</button>}
-          {onUndo && !running && !run.undone ? <button type="button" className="shell-button" title="Put the files back as they were before this run" onClick={onUndo}>Undo</button> : null}
-          {onReview && !running && changes?.pending > 0 ? <button type="button" className="shell-button primary" onClick={onReview}>Review changes</button> : null}
-          {onPreview ? <button type="button" className="shell-button primary" onClick={onPreview}>Open preview</button> : null}
-          {!onPreview && (run.files.length > 0 || run.tasks.some((t) => t.files.length)) ? <button type="button" className="shell-button" onClick={onOpenFolder}>Open folder</button> : null}
-        </span>
+        </div>
+      </details>
       </div>
+      {run.undone && <p className="chat-work-notice" role="status">Changes undone.</p>}
     </div>
   );
+}
+
+// Where the run's work went on GitHub (main/github/broker.ts), and the one question level 1 asks.
+function GithubLine({ run, onApprove, onOpenLink }) {
+  const github = githubLine(run);
+  if (!github) return null;
+  return <p className="run-github">{github.text}
+    {github.ask && onApprove && <button type="button" className="run-github-yes" onClick={onApprove}>Push and open pull request</button>}
+    {github.url && onOpenLink && <button type="button" className="run-line-link" onClick={() => onOpenLink(github.url)}>Open pull request</button>}</p>;
 }
 
 // A request the user gave one agent directly: who answered, and what it said (files as one line each).
@@ -285,7 +320,7 @@ function DirectReply({ run }) {
   const reply = directReply(run);
   if (!reply) return null;
   return <div className="direct-reply"><span className="direct-who">{run.direct.name}</span>
-    {textParts(reply).map((p, i) => p.type === 'text' ? <p key={i}>{p.text}</p> : p.type === 'file' ? <div key={i} className="agent-file"><code>{p.path}</code><span>{p.lines} {p.lines === 1 ? 'line' : 'lines'}</span></div> : null)}
+    {textParts(reply).map((p, i) => p.type === 'text' ? <div key={i} className="md-body"><Markdown text={p.text} /></div> : p.type === 'file' ? <div key={i} className="agent-file"><code>{p.path}</code><span>{p.lines} {p.lines === 1 ? 'line' : 'lines'}</span></div> : null)}
   </div>;
 }
 
@@ -293,19 +328,18 @@ function DirectReply({ run }) {
 export function PlannerCard({ planning, brief, onStop, onRetry }) {
   if (planning?.status === 'failed') {
     return (
-      <div className="plan-card planner-card" role="alert">
-        <div className="plan-head"><span className="plan-eyebrow">PLANNER</span><strong>No plan this time</strong><small className="plan-summary">{planning.error}</small></div>
-        <div className="plan-actions"><button type="button" className="shell-button primary" onClick={onRetry}>Ask the Planner again</button></div>
+      <div className="plan-card planner-card chat-work-inline" role="alert">
+        <p className="chat-work-notice">{planning.error || 'Could not create a plan.'}</p>
+        <div className="plan-actions"><button type="button" className="shell-button" onClick={onRetry}>Ask the Planner again</button></div>
       </div>
     );
   }
   return (
-    <div className="plan-card planner-card" role="status" aria-live="polite">
-      <div className="plan-head">
-        <Working label={planning?.plannerName ? `${planning.plannerName} is planning` : 'Waiting for the Planner'} since={planning?.startedAt} className="plan-working" />
-        <strong>{brief.length > 220 ? `${brief.slice(0, 220)}…` : brief}</strong>
+    <div className="plan-card planner-card chat-work-inline" role="group" aria-label="Planning">
+      <div className="chat-work-toolbar">
+        <Working label={planning?.plannerName ? 'Planning' : 'Waiting to plan'} since={planning?.startedAt} className="plan-working" />
+        <div className="plan-actions">{planning?.status === 'running' && <button type="button" className="shell-button" onClick={onStop}>Stop</button>}</div>
       </div>
-      <div className="plan-actions">{planning?.status === 'running' && <button type="button" className="shell-button" onClick={onStop}>Stop</button>}</div>
     </div>
   );
 }

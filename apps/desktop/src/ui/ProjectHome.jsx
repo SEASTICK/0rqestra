@@ -19,7 +19,7 @@ export function ChatsMenu({ chats, Icon, renderState, onNewChat, onOpenChat, onD
   return (
     <div className="chats-menu" ref={ref}>
       <button type="button" className={`button ${open ? 'button-active' : ''}`} aria-haspopup="menu" aria-expanded={open} title="This project's chats" onClick={() => setOpen((o) => !o)}>
-        <Icon name="chat" size={14} /> Chats{chats.length > 1 ? <span className="count-badge">{chats.length}</span> : null}
+        Chats{chats.length > 1 ? <span className="count-badge">{chats.length}</span> : null}
       </button>
       {open && <div className="chats-menu-list" role="menu">
         <button type="button" role="menuitem" className="chats-menu-new" onClick={pick(onNewChat)}><Icon name="plus" size={14} /> New chat</button>

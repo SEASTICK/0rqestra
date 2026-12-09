@@ -103,9 +103,12 @@ describe("prompt", () => {
 
   it("adds the team and the plan format only when the window sends a team", () => {
     expect(buildPrompt([], "hi")).not.toContain("<orqestra-plan>");
-    // In a project the Manager points to Work directly and Use Chrome for websites, instead of asking for logins.
-    expect(buildPrompt([], "Hämta filerna från Canvas", [])).toContain("Use Chrome");
-    expect(buildPrompt([], "hi")).not.toContain("Use Chrome");
+    // In a project, Chrome and direct work need approval for this specific message, not old persistent switches.
+    const browserPrompt = buildPrompt([], "Hämta filerna från Canvas", []);
+    expect(browserPrompt).toContain("Chrome access require an explicit Allow once approval for the individual message");
+    expect(browserPrompt).toContain("do not ask for passwords");
+    expect(browserPrompt).not.toContain("turn on those three switches");
+    expect(buildPrompt([], "hi")).not.toContain("Allow once approval");
     const prompt = buildPrompt([], "build me an app", [{ name: "Code builder", role: "Builder", ready: true }, { name: "The architect", role: "Planner", ready: false }]);
     expect(prompt).toContain("<orqestra-plan>");
     expect(prompt).toContain("- Builder: Code builder (can work)");
@@ -149,9 +152,10 @@ describe("Claude Code adapter", () => {
     const cmd = claudeArgs("s", null, true, true);
     expect(cmd[cmd.indexOf("--tools") + 1]).toBe("Read,Edit,Write,Glob,Grep,Bash");
     expect(cmd[cmd.indexOf("--allowedTools") + 1]).toBe("Bash");
-    // It may commit and push like a developer, but never force, rewrite history or publish a release.
+    // It may commit like a developer, but never push, open pull requests, rewrite history or publish a release:
+    // GitHub goes through Orqestra's broker (github/agent-guard.ts).
     for (const rule of ["Bash(git push --force:*)", "Bash(git push -f:*)", "Bash(sudo:*)", "Bash(curl:*)", "Bash(git reset --hard:*)", "Bash(npm publish:*)", "Bash(gh release:*)", "Bash(gh workflow run:*)"]) expect(cmd).toContain(rule);
-    expect(cmd).not.toContain("Bash(git push:*)");
+    for (const rule of ["Bash(git push:*)", "Bash(gh pr create:*)", "Bash(gh repo:*)", "Bash(git remote set-url:*)", "Read(~/.config/gh/**)"]) expect(cmd).toContain(rule);
     expect(cmd).not.toContain("Bash(gh:*)");
     expect(cmd.slice(cmd.indexOf("--disallowedTools"))).not.toContain("Bash");
     expect(work).not.toContain("--allowedTools");

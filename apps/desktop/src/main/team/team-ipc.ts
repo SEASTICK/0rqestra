@@ -10,6 +10,8 @@ import type { Plan } from "./plan";
 import type { IntelligentRouter } from "../intelligent-routing";
 import type { TeamEvent } from "./runner";
 import { TeamService } from "./team-service";
+import { createDockerCli } from "../sandbox/docker-cli";
+import { extraInstallArgs } from "../sandbox/plan";
 
 export type StartGate =
   | { kind: "solo" }
@@ -22,6 +24,10 @@ import { findProducts } from "../preview/products";
 import { rememberPreviewHost } from "../preview/preview-protocol";
 import { CheckpointStore } from "./checkpoint";
 import { ProjectDecisions } from "./communication";
+import { AutonomyStore, GithubBroker, realGitRun } from "../github/broker";
+import { GithubPublisher, linkedRepo } from "../github/publish";
+import { realGhRun } from "../github/github";
+import { workspaces } from "../workspace";
 
 // Electron wiring for team runs: start, stop, and open the project's folder. Requests are accepted
 // only from the app's own window.
@@ -50,6 +56,28 @@ export function registerTeamIpc(
   };
   // Team runs and direct requests write to the project's staging folder (workspace/resolver.ts, "team-run").
   const service = new TeamService(adapters, (projectId) => workspaceDir(base(), projectId, "team-run"), cwd, observe, teamNow, new CheckpointStore(path.join(base(), "team-checkpoints")), projectDecisions ?? new ProjectDecisions(path.join(base(), "team-decisions")), router, orchestration);
+  // The project's tests run in a locked container after a run's work passes its checks (test-check.ts).
+  service.useTests({ docker: createDockerCli(), extraInstall: extraInstallArgs(process.env) });
+  // GitHub (github/broker.ts): a finished run in a project linked to a repository is committed on a work branch and,
+  // by the project's level (1 by default: ask first), pushed with a pull request. Nothing is merged.
+  const autonomy = new AutonomyStore(path.join(base(), "github-autonomy.json"));
+  const broker = new GithubBroker({ git: realGitRun(), gh: realGhRun(), autonomy, worktrees: path.join(base(), "github-worktrees") });
+  const linkFor = (projectId: string) => {
+    try {
+      const config = workspaces()?.resolver.config(projectId);
+      const link = config ? linkedRepo(config) : null;
+      return link && fs.existsSync(link.path) ? link : null;
+    } catch {
+      return null;
+    }
+  };
+  const publisher = new GithubPublisher(broker, linkFor, (projectId) => workspaceDir(base(), projectId, "team-run"));
+  // The window's events for a run; a finished run is then offered to GitHub.
+  const forward = (sender: Electron.WebContents, projectId: string, goal: string) => (id: string, teamEvent: TeamEvent | import("../github/publish").GithubEvent) => {
+    const window = getWindow();
+    if (window && !window.isDestroyed() && window.webContents === sender && !sender.isDestroyed()) sender.send("team:event", { runId: id, event: teamEvent });
+    if (teamEvent.type === "run-finished") void publisher.afterRun(projectId, id, goal, teamEvent, (e) => forward(sender, projectId, goal)(id, e)).catch(() => undefined);
+  };
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
   };
@@ -81,10 +109,7 @@ export function registerTeamIpc(
     }
     if (decision.kind !== "solo" && decision.kind !== "granted") return { ok: false, reason: decision.kind, message: decision.message, ...(decision.kind === "conflict" && decision.conflicts ? { conflicts: decision.conflicts } : {}) };
     try {
-      const runId = service.launch(prepared, (id, teamEvent) => {
-        const window = getWindow();
-        if (window && !window.isDestroyed() && window.webContents === sender && !sender.isDestroyed()) sender.send("team:event", { runId: id, event: teamEvent });
-      }, decision.kind === "granted" ? decision.guard : undefined);
+      const runId = service.launch(prepared, forward(sender, prepared.projectId, prepared.plan.goal), decision.kind === "granted" ? decision.guard : undefined);
       return { ok: true, runId, plan: prepared.plan };
     } catch (error) {
       if (decision.kind === "granted") await decision.guard.release();
@@ -124,10 +149,7 @@ export function registerTeamIpc(
         const conflicts = decision.kind === "conflict" ? decision.conflicts ?? [] : [];
         return { ok: false, reason: { kind: decision.kind === "conflict" ? "reservation" : "unknown", title: decision.kind === "conflict" ? `${conflicts.map((c) => c.name).join(", ") || "A teammate"} still holds files this task writes.` : "The retry could not be coordinated with your team.", detail: decision.message, conflicts } };
       }
-      service.launchRetry(prepared, (id, teamEvent) => {
-        const window = getWindow();
-        if (window && !window.isDestroyed() && window.webContents === sender && !sender.isDestroyed()) sender.send("team:event", { runId: id, event: teamEvent });
-      }, decision.kind === "granted" ? decision.guard : undefined);
+      service.launchRetry(prepared, forward(sender, prepared.kept.projectId, prepared.kept.plan.goal), decision.kind === "granted" ? decision.guard : undefined);
       return { ok: true };
     } catch (error) {
       service.cancelRetry(prepared);
@@ -172,15 +194,34 @@ export function registerTeamIpc(
       if (notReady) { service.cancelRetry(prepared); return { status: "waiting", reason: notReady }; }
       const decision = gate ? await gate({ runId: prepared.coordId, localProjectId: prepared.kept.projectId, plan: prepared.scope }) : { kind: "solo" as const };
       if (decision.kind !== "solo" && decision.kind !== "granted") { service.cancelRetry(prepared); return { status: "waiting", reason: { kind: "reservation", title: "The answer was saved; the tasks wait until your team's files are free.", detail: decision.message } }; }
-      service.launchRetry(prepared, (id, teamEvent) => {
-        const window = getWindow();
-        if (window && !window.isDestroyed() && window.webContents === sender && !sender.isDestroyed()) sender.send("team:event", { runId: id, event: teamEvent });
-      }, decision.kind === "granted" ? decision.guard : undefined);
+      service.launchRetry(prepared, forward(sender, prepared.kept.projectId, prepared.kept.plan.goal), decision.kind === "granted" ? decision.guard : undefined);
       return { status: "resumed", ids: prepared.taskIds ?? [prepared.taskId] };
     } catch (error) {
       service.cancelRetry(prepared);
       throw error;
     }
+  });
+  // GitHub: the project's autonomy level, and the person's yes to publish a run at level 1.
+  ipcMain.handle("github:autonomy", (event, projectId: unknown) => {
+    guard(event);
+    if (typeof projectId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(projectId)) throw new Error("Invalid project id.");
+    const link = linkFor(projectId);
+    const repo = link ? `${link.owner}/${link.name}` : null;
+    return { ...autonomy.get(projectId), repo, effective: repo ? autonomy.effective(projectId, repo) : autonomy.get(projectId).level === 0 ? 0 : 1 };
+  });
+  ipcMain.handle("github:set-autonomy", (event, projectId: unknown, level: unknown, approved: unknown) => {
+    guard(event);
+    if (typeof projectId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(projectId)) throw new Error("Invalid project id.");
+    const link = linkFor(projectId);
+    if (level === 2 && !link) throw new Error("Link a GitHub repository to the project first.");
+    return autonomy.set(projectId, level, link ? `${link.owner}/${link.name}` : null, approved === true);
+  });
+  ipcMain.handle("github:approve-run", async (event, payload: unknown) => {
+    guard(event);
+    const v = (payload ?? {}) as { runId?: unknown; projectId?: unknown };
+    if (typeof v.runId !== "string" || typeof v.projectId !== "string") throw new Error("Invalid run.");
+    const sender = event.sender;
+    return publisher.approve(v.runId, (e) => forward(sender, v.projectId as string, "")(v.runId as string, e), v.projectId);
   });
   // The team as the window has it now, while a run works (phase 3): queued tasks are checked against it before they start.
   ipcMain.handle("team:agents", (event, payload: unknown) => {
@@ -198,6 +239,10 @@ export function registerTeamIpc(
   ipcMain.handle("team:plan-stop", (event, requestId: unknown) => {
     guard(event);
     return service.stopPlan(requestId);
+  });
+  ipcMain.handle("team:pause", (event, runId: unknown, paused: unknown) => {
+    guard(event);
+    return service.pause(runId, paused);
   });
   ipcMain.handle("team:stop", (event, runId: unknown) => {
     guard(event);

@@ -2,12 +2,17 @@ import { describe, expect, it } from "vitest";
 import os from "node:os";
 import { documentProblems, deliveryProblems, workerPrompt } from "./prompts";
 import { resolveHandoff } from "./handoff";
-import { PLAN_RULES } from "../providers/history";
+import { COMPACT_PLAN_RULES, PLAN_RULES } from "../providers/history";
 import type { Plan, PlanTask } from "./plan";
 
 describe("documents written by the team", () => {
-  it("asks the plan to split a document over several writers and put it together at the end", () => {
-    expect(PLAN_RULES).toMatch(/whole team, not by one agent/);
+  it("scales document collaboration to the work and integrates independent sections", () => {
+    expect(PLAN_RULES).toMatch(/substantial document with genuinely independent sections/);
+    expect(PLAN_RULES).toMatch(/dependsOn all of them, puts the parts together/);
+    expect(PLAN_RULES).toMatch(/A short document is one writer and a review when warranted/);
+    expect(PLAN_RULES).toMatch(/Only use panel for explicitly requested or exceptional high-stakes independent review/);
+    expect(COMPACT_PLAN_RULES).toMatch(/one writer for a short document, or several Developers only for truly independent sections/);
+    expect(COMPACT_PLAN_RULES).toMatch(/one task joins and checks them/);
     expect(PLAN_RULES).toMatch(/no HTML comments/);
   });
 

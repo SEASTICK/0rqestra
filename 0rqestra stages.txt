@@ -843,3 +843,14 @@ Virtual Folder Structure – fas 7.2 Hosted Multiplayer Activation
   [ ] Fas 7.3: Edwin och SEASTICK verifierar inloggad riktad leverans, återanslutning och snapshot på befintlig drift.
   [ ] Fas 7.3: mät klientlatens i båda riktningarna och räkna AI-anrop i de riktiga klienterna.
   Evidens: docs/virtual-folder-fas7-multiplayer-folder-orchestration-sync.md
+
+Releaseöverlämning – Dev-preview 0.2.0
+  [x] Integrera fas 1–7.2 med Friends, agentträdet och modellvisningen från main i mergecommit 78effd214622c04601534787e395bd53f8ed84e6.
+  [x] Kontrollera befintlig Dev-infrastruktur och behåll driftens migreringsmappning och rollback.
+  [x] Kör typecheck, lint, produktionsbygge, Electron-smoke och nio lokala PostgreSQL-tester. Windows EPERM redovisas separat.
+  Releasekanal: test. Tagg och källrevision: https://github.com/SEASTICK/0rqestra/releases/tag/test-v0.2.0
+  [ ] Fas 7.3: verkligt tvåkontotest, driftlatens och AI-anrop med Edwin och SEASTICK.
+  [ ] Fas 7.4: AI-leverantörer och automatiskt modellval.
+  [ ] Fas 9: teknisk verifiering och benchmarking.
+  [ ] Fas 8: slutlig UI/UX.
+  [ ] Slutlig demovalidering.

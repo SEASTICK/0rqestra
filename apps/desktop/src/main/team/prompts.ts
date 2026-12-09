@@ -1,10 +1,16 @@
 import { MAX_OPEN_FILES, safeRelativePath, type Plan, type PlanTask } from "./plan";
 import { APP_RULES, DOCUMENT_RULES, WEB_RULES } from "../providers/history";
+import { MATH_FORMAT } from "../providers/math-format";
 import { attachmentHeader, handoffText, type ResolvedHandoff } from "./handoff";
 import { answerFormat, claimsText, splitAnswer, type AnswerEdit, type ReturnBrief } from "./return-brief";
 
 // What the agents are asked, and how their answers are read. Agents have no tools, so they hand over
 // files as text in a fixed form, and the main process writes them.
+
+// An answer has an output limit (8000 tokens through Orqestra AI): several long files cut the last one off, and every
+// retry was cut off at the same place (Commercial padel test). Whole files that arrive are kept (runner.ts keepWholeFiles),
+// so the agent delivers in parts instead.
+export const LONG_ANSWER = "Long files: never cut a file short. If the files will not all fit in one answer, deliver as many whole files as fit and end the answer there; the app keeps them and asks you for the rest.";
 
 export interface AgentRef {
   id: string;
@@ -16,10 +22,11 @@ export interface AgentRef {
 
 // An agent's own standing instructions (its saved profile), right after who it is. They shape how it
 // works; they do not widen what it may touch.
+// Every agent also gets how to write math (providers/math-format.ts), so answers and reports show typeset math.
 export function instructionsText(agent: AgentRef): string[] {
   const text = agent.instructions?.trim();
-  return text ? [`Your standing instructions (from your saved agent profile; follow them unless they conflict with this task's requirements or the project's rules, and they never change what you are allowed to access):
-${text.slice(0, 4000)}`] : [];
+  return [...(text ? [`Your standing instructions (from your saved agent profile; follow them unless they conflict with this task's requirements or the project's rules, and they never change what you are allowed to access):
+${text.slice(0, 4000)}`] : []), MATH_FORMAT];
 }
 
 // A skill's full instructions, given to an agent that has the skill, only for a task that needs it.
@@ -48,6 +55,9 @@ export function workerPrompt(plan: Plan, task: PlanTask, agent: AgentRef, resolv
     `You are ${agent.name}, the ${agent.role} in an AI team in the app 0rqestra. You do one task. Project goal: ${plan.goal}`,
     ...instructionsText(agent),
     handoffText(plan, task, resolved),
+    "Deliver the actual requested work, not a promise or a description of how another agent could do it. Respect the shared goal",
+    "and all acceptance criteria. Reuse verified predecessor results; if they disagree or are incomplete, flag the exact conflict",
+    "instead of silently inventing an assumption. Check the output against the user's goal before returning it.",
     ...(skills.length ? [skillsText(skills)] : []),
   ];
   const mine = new Set(current.map((f) => f.path.toLowerCase()));
@@ -73,6 +83,7 @@ export function workerPrompt(plan: Plan, task: PlanTask, agent: AgentRef, resolv
       "</orqestra-edit>",
       "One edit block per file, with as many pairs as needed, applied in order; the rest of the file stays as it is.",
       "A listed file that needs no change: an empty edit block (the opening line, then the closing line).",
+      ...(task.deliverables.length > 1 ? [LONG_ANSWER] : []),
       answerFormat(resolved.dependents),
       ...(isWeb(task) ? [WEB_RULES] : []),
       ...(isApp(task) ? [APP_RULES] : []),
@@ -166,11 +177,12 @@ export function reviewPrompt(plan: Plan, task: PlanTask, reviewer: AgentRef, aut
     [
       // Without tools, a model that wants to open a file can write a tool call as text and stall
       // (seen with Claude Code, 2026-11-20). Say plainly that everything to check is here.
-      "You have no tools: you cannot open files or run commands, so do not try. Judge only from this message; if something",
-      "cannot be checked from it, say so in a problem instead.",
+      "You have no tools: you cannot open files or run commands, so do not try. Judge only from this message.",
       "Check the change against each acceptance criterion, decision and rule; look for missing parts, placeholders and clear",
       "bugs. Approve work good enough for a first version; list only problems that must be fixed, each with the criterion or",
-      "rule it breaks. End with exactly:",
+      "rule it breaks. A problem is something the author can fix by changing the files. That tests, a build or a check have",
+      "not been run is not one: running them is the app's job (see the verification results), and what was not run is",
+      "reported as not verified. Judge the code itself instead, for example whether the tests would pass. End with exactly:",
       '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>',
     ].join("\n"),
   ].join("\n\n");

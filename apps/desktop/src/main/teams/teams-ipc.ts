@@ -16,7 +16,7 @@ import { SharedTaskCoordinator } from "./shared-tasks";
 import { gitRunner } from "./git-checkout";
 import { PresenceHub, type PresenceTarget, type SocketLike } from "./presence";
 import { LinkStore, SessionStore } from "./local-store";
-import { loadLiveUrl } from "./live-config";
+import { dropStaleLiveUrl, resolveLiveUrl } from "./live-config";
 import { LiveSyncClient, type LiveSocket } from "./live-sync";
 import { LiveWorkPublisher, LiveWorkStore } from "./live-work";
 import { WorkLogPublisher } from "./work-log";
@@ -74,7 +74,7 @@ export function setCheckoutGrant(fn: (localProjectId: string, folder: string) =>
 }
 
 // refuseHosts: Supabase projects this app must never use (the customer app refuses Orqestra Dev's).
-export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, opts: { refuseHosts?: readonly string[] } = {}): TeamsWiring {
+export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, opts: { refuseHosts?: readonly string[]; flavor?: "dev" | "commercial" } = {}): TeamsWiring {
   const dir = () => path.join(app.getPath("userData"), "teams");
   const config = () =>
     loadTeamsConfig({
@@ -153,12 +153,21 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   const activity = new ActivityMonitor({ idleSeconds: () => powerMonitor.getSystemIdleTime(), onChange: (active) => hub?.setActive(active) });
   // Live Sync phase 1: the Live Event Server connection, only when a server is configured. It follows
   // the same shared projects as presence; without it (or when the server is down) nothing else changes.
-  const liveUrl = loadLiveUrl({
-    env: process.env,
-    readFile,
-    userFile: path.join(app.getPath("userData"), "teams-config.json"),
-    bundledFile: path.join(app.getAppPath(), "teams-config.json"),
-  });
+  const liveUserFile = path.join(app.getPath("userData"), "teams-config.json");
+  const liveConfig = resolveLiveUrl({ env: process.env, readFile, userFile: liveUserFile, bundledFile: path.join(app.getAppPath(), "teams-config.json"), packaged: app.isPackaged });
+  // An installed app uses only the address its release ships: an older address left in the user's own settings
+  // (from an earlier version or by hand) is removed, so an update never keeps it.
+  if (liveConfig.staleUserUrl) {
+    const cleaned = dropStaleLiveUrl(readFile(liveUserFile));
+    if (cleaned !== null) {
+      try {
+        fs.writeFileSync(liveUserFile, cleaned);
+      } catch {
+        /* ignored anyway: the installed app never reads it */
+      }
+    }
+  }
+  const liveUrl = liveConfig.url;
   const sendToWindow = (channel: string, message: unknown) => {
     const window = getWindow();
     if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(channel, message);
@@ -208,6 +217,8 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   const live: LiveSyncClient | null = liveUrl
     ? new LiveSyncClient({
         url: liveUrl,
+        expectEnvironment: opts.flavor === "commercial" ? "commercial" : "dev",
+        onRefused: (reason) => console.warn(`Live Sync is off: ${reason}`),
         createSocket: (u) => new WebSocket(u) as unknown as LiveSocket,
         getToken: () => service.accessToken(),
         onEvent: (event) => {
@@ -265,6 +276,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     linkFor: (localProjectId) => (live ? service.linkFor(localProjectId) : null),
     isLive: (projectId) => live?.isLive(projectId) ?? false,
     publish: (projectId, kind, payload, id) => (live ? live.publish(projectId, kind, payload, id) : Promise.reject(new Error("not_configured"))),
+    sendsModel: () => live?.supports("agent.model") ?? false,
     onLocal: (_projectId, event) => workStore.apply(event),
   });
   // Universal Workspace phase 4: the same work, durably and in order, for teammates who were offline
@@ -674,25 +686,8 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return service.registerProject(payload);
   });
-  // The loggbok line for work done with the Manager in a shared project (a short title, and when it
-  // ends a short outcome). Best effort: a failure never disturbs the chat.
-  ipcMain.handle("teams:log-activity", async (event, localProjectId: unknown, runId: unknown, seq: unknown, status: unknown, title: unknown, outcome: unknown) => {
-    guard(event);
-    if (typeof localProjectId !== "string" || typeof runId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(runId)) return false;
-    if (typeof seq !== "number" || !Number.isInteger(seq) || seq < 1 || seq > 100) return false;
-    if (typeof status !== "string" || !["in_progress", "completed", "stopped", "failed"].includes(status)) return false;
-    const cleanTitle = typeof title === "string" ? title.replace(/\s+/g, " ").trim().slice(0, 140) : "";
-    if (!cleanTitle) return false;
-    const cleanOutcome = typeof outcome === "string" ? outcome.replace(/\s+/g, " ").trim().slice(0, 300) || null : null;
-    const link = service.sharedLinkFor(localProjectId);
-    if (!link) return false;
-    try {
-      await service.publishBrief({ projectId: link.sharedProjectId, runId, seq, status, title: cleanTitle, branch: null, paths: [], outcome: cleanOutcome });
-      return true;
-    } catch {
-      return false;
-    }
-  });
+  // A member's own Manager chat in a shared project is private: nothing about it (its messages, its
+  // answers, whether it failed) is published to the team. Only approved team runs publish a brief.
   ipcMain.handle("teams:set-avatar", (event, avatar: unknown) => {
     guard(event);
     return service.setMyAvatar(avatar);

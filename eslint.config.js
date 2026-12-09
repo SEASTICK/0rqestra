@@ -11,4 +11,9 @@ export default tseslint.config(
       globals: { ...globals.node },
     },
   },
+  {
+    // The end-to-end harness (tools/e2e) is plain CommonJS run by Node and Playwright.
+    files: ["tools/e2e/**/*.cjs"],
+    rules: { "@typescript-eslint/no-require-imports": "off" },
+  },
 );

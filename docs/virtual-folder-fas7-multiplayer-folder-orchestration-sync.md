@@ -167,3 +167,13 @@ Fas 7.2 använder `acde333` med fas 7:s lokala klientändringar. `main` jämför
 
 **Status.** Fas 7.2 är aktiverad i befintlig Dev-miljö. Fas 7.3 är förberedd. Edwin och SEASTICKs verkliga tvåkontotest, driftens klient-till-klient-latens och räknade AI-anrop i den körningen återstår.
 
+## Integrerad Dev-preview 0.2.0
+
+Universal Folder Management och fas 7.2 integrerades från utvecklingscommit `d44ddb9d156f77466f8b73f890e7e548c9984511` i mergecommit `78effd214622c04601534787e395bd53f8ed84e6`, med GitHubs dåvarande `main` `ff3105796d7ffdc3fd0a0bf1e43c2fa3956e24a3` som första förälder. Integreringen behåller Friends, nyare agentträd, lila projektgränssnitt och det valfria Live Sync-tillägget för modellvisning. Fas 7-funktionerna och Manager-kontexten ligger kvar. Releasebyggets källrevision anges av taggen [test-v0.2.0](https://github.com/SEASTICK/0rqestra/releases/tag/test-v0.2.0).
+
+- Typecheck, lint, produktionsbygge och Electron-smoke passerade på Windows. Nio lokala PostgreSQL-tester passerade, inklusive Friends-medlemskap, uppgiftskonflikter, privata trädfält och rollback.
+- Hela lokala Vitest-körningen gav 1 714 godkända och 51 överhoppade fall. 11 länkprov blockerades av Windows `EPERM` när fixturerna försökte skapa symboliska länkar. Ett tidigare providerprov nådde städningen men fick `EPERM` vid borttagning av sin testmapp. Det nya testet för migrationsmiljöer anpassades till den uttryckligen Dev-specifika fas 7-migrationen och passerade vid omkörning. Blockerade fall räknas inte som verifierade.
+- Den befintliga driftens hälsokontroll och Supabase-katalog bekräftade image `fas7-acde333`, protokoll 1 och samma tillämpade migration (`20261206171811` i Git och `20261206182342` i drifthistoriken). Den integrerade Dev-klientens kompatibilitetsprov täcker protokoll 1-servrar som saknar miljö- och modellannons. Varken databasmigration eller serverdistribution kördes på nytt.
+- Den befintliga GitHub-pipelinen används med `channel=test` och `version=0.2.0`. Windows x64-installationsfilen och den universella macOS-builden (Intel och Apple Silicon) tillhör testappen **0rqestra Updater Test**. Testappen installeras separat och använder Dev-backend. Verifieringsresultaten för båda paketen framgår av Actions-körningen som hör till releasen.
+
+Nästa ordning är fas 7.3 (Edwin och SEASTICKs tvåkontotest), fas 7.4 (AI-leverantörer och modellval), fas 9 (teknisk verifiering och benchmark), fas 8 (slutlig UI/UX) och slutlig demovalidering. Tvåkontosynk i drift, klientlatens, faktisk AI-räkning och bred modellbenchmark återstår.

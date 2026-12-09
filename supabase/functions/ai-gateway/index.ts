@@ -2,6 +2,7 @@
 // an OpenAI-compatible server at <project>/functions/v1/ai-gateway:
 //   GET  …/ai-gateway/models            the models offered
 //   POST …/ai-gateway/chat/completions  one request, streamed ("stream": true) or not
+//   POST …/ai-gateway/search            a web search for any model (search.ts; GATEWAY_SEARCH_ENABLED=true)
 // Not deployed until Philip says so; then (typed in a terminal, never in git or chat):
 //   supabase secrets set GATEWAY_RATES='{"<model>":{"provider":"anthropic","input":<USD per 1M>,"output":<USD per 1M>}}'
 //   supabase secrets set ANTHROPIC_API_KEY=… OPENAI_API_KEY=…
@@ -12,6 +13,7 @@
 // See docs/orqestra-ai.md.
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 import { configFrom, handle, modelList, type Database, type Fetch } from "./core.ts";
+import { handleSearch, searchConfig } from "./search.ts";
 
 declare const Deno: { env: { get(name: string): string | undefined }; serve(handler: (req: Request) => Promise<Response>): void };
 
@@ -23,7 +25,8 @@ Deno.serve(async (req) => {
   const path = new URL(req.url).pathname.replace(/\/+$/, "");
   const models = req.method === "GET" && path.endsWith("/models");
   const chat = req.method === "POST" && path.endsWith("/chat/completions");
-  if (!models && !chat) return refuse(404, "not_found", "Unknown path.");
+  const search = req.method === "POST" && path.endsWith("/search");
+  if (!models && !chat && !search) return refuse(404, "not_found", "Unknown path.");
   const url = env("SUPABASE_URL");
   const anon = env("SUPABASE_ANON_KEY");
   const service = env("SUPABASE_SERVICE_ROLE_KEY");
@@ -33,7 +36,7 @@ Deno.serve(async (req) => {
   const { data, error } = await createClient(url, anon).auth.getUser(token);
   if (error || !data.user) return refuse(401, "not_signed_in", "Sign in to Orqestra first.");
   const config = configFrom(env);
-  if (models) return json(200, modelList(config));
+  if (models) return json(200, modelList(config, data.user.id));
 
   const admin = createClient(url, service, { auth: { persistSession: false } });
   const rpc = async <T>(fn: string, args: Record<string, unknown>): Promise<T> => {
@@ -54,6 +57,10 @@ Deno.serve(async (req) => {
     return refuse(400, "invalid_json", "The request could not be read.");
   }
   try {
+    if (search) {
+      const found = await handleSearch(data.user.id, body, { config, db, fetch: fetch as unknown as Fetch, signal: req.signal, search: searchConfig(env, config) });
+      return json(found.status, "body" in found ? found.body : {});
+    }
     const reply = await handle(data.user.id, body, { config, db, fetch: fetch as unknown as Fetch, signal: req.signal });
     if ("stream" in reply) return new Response(reply.stream, { status: reply.status, headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
     return json(reply.status, reply.body);

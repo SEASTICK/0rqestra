@@ -1,11 +1,16 @@
 import fs from "node:fs";
+import { upstreamFamily } from "../quality-policy";
 import type { Attachment } from "../attachments";
 import { cleanError, MODEL_ID, promptFor, usageOf, type FetchLike } from "../connections/openai-compatible";
 import { openAIClient } from "../tool-engine/clients";
 import { directWork } from "../tool-engine/direct";
 import { approve } from "../tool-engine/approvals";
 import { customerPlanId } from "./customer-plans";
-import { EventQueue, type ChatEvent, type ChatHandle, type ChatRequest, type ConnectionAdapters, type ConnectionId, type FailureReason, type ProviderAdapter, type ProviderStatus, type Usage } from "../providers/types";
+import { ADVISOR_MAX_TOKENS, ADVISOR_TIMEOUT_MS, advisorMessages, advisorModel, parseAdvice } from "./complexity-advisor";
+import type { ComplexityAdvice } from "../intelligent-routing";
+import { EventQueue, isUpstreamFailure, type UpstreamFailure, type ChatEvent, type ChatHandle, type ChatRequest, type ConnectionAdapters, type ConnectionId, type FailureReason, type ProviderAdapter, type ProviderStatus, type Usage } from "../providers/types";
+import { systemFetch } from "../net/system-fetch";
+import type { WebResearch } from "../web-research";
 
 // Orqestra AI in the customer app: AI paid from the person's Orqestra credits, through Orqestra's gateway (the Edge
 // Function supabase/functions/ai-gateway, docs/orqestra-ai.md). The gateway speaks the OpenAI format; the key is the
@@ -46,13 +51,15 @@ const PROBLEMS: Record<AIState, string> = {
 // What the person sees when the gateway refuses, by its error code (supabase/functions/ai-gateway/core.ts).
 const REFUSALS: Record<string, { reason: FailureReason; message: string }> = {
   no_credits: { reason: "usage_limit", message: "Your Orqestra AI for this month is used up. It fills up again next month." },
-  budget: { reason: "usage_limit", message: "Your own monthly AI budget is reached. Raise it in AI & Billing." },
+  // The gateway holds the most a request could cost before it starts: what is left of the budget may be enough for a
+  // short question but not for a long one.
+  budget: { reason: "usage_limit", message: "What is left of your own monthly AI budget is not enough for this request. Raise the budget in Alerts & Billing, or ask something shorter." },
   project_budget: { reason: "usage_limit", message: "This project's shared AI budget is used up for this month. The team owner can raise it." },
   rate_limited: { reason: "usage_limit", message: "Too many requests in a minute. Wait a moment and try again." },
   too_many_open: { reason: "usage_limit", message: "Too many requests at the same time for your plan. Wait for one to finish." },
   unconfirmed: { reason: "not_signed_in", message: "Confirm your email address to use Orqestra AI." },
   not_signed_in: { reason: "not_signed_in", message: "Sign in to Orqestra again to use Orqestra AI." },
-  service_cap: { reason: "usage_limit", message: "Orqestra AI has reached its limit for this month. It is not your plan; try again later." },
+  service_cap: { reason: "usage_limit", message: "Orqestra AI is temporarily unavailable because a service spending safeguard is active. Contact support." },
   free_cap: { reason: "usage_limit", message: "Free Orqestra AI is used up for this month. A paid plan still works." },
   not_enabled: { reason: "provider_error", message: PROBLEMS.not_enabled },
   model_not_offered: { reason: "provider_error", message: "Orqestra AI does not offer this model. Choose another in the agent's settings." },
@@ -62,10 +69,12 @@ const REFUSALS: Record<string, { reason: FailureReason; message: string }> = {
   model_without_tools: { reason: "provider_error", message: "This model cannot use tools. Choose another Orqestra AI model." },
   too_many_files: { reason: "provider_error", message: "Too many pictures or files in one message for Orqestra AI." },
   file_too_large: { reason: "provider_error", message: "A picture or file is too large for Orqestra AI." },
-  provider_busy: { reason: "usage_limit", message: "The AI company is busy. Try again in a moment. Nothing was charged." },
+  provider_busy: { reason: "provider_error", message: "The AI company is overloaded or rate-limited. Try again in a moment. Nothing was charged." },
+  provider_no_balance: { reason: "provider_error", message: "The AI company's account behind Orqestra AI is out of credit. This is not your Orqestra balance; choose another model or Auto. Nothing was charged." },
+  provider_config: { reason: "provider_error", message: "Orqestra AI's connection to this AI company is set up wrong. This is not your balance; choose another model or Auto. Nothing was charged." },
 };
 
-export function refusalFor(status: number, body: string): { reason: FailureReason; message: string } {
+export function refusalFor(status: number, body: string): { reason: FailureReason; message: string; failureCode?: UpstreamFailure } {
   let code = "";
   let message = "";
   try {
@@ -76,6 +85,8 @@ export function refusalFor(status: number, body: string): { reason: FailureReaso
     // Not the gateway's format (a proxy or Supabase itself).
   }
   const known = REFUSALS[code];
+  // The gateway names the company and the kind of failure; its own words are kept when it sent them.
+  if (isUpstreamFailure(code)) return { reason: "provider_error", message: message || REFUSALS[code]!.message, failureCode: code };
   if (known) return known;
   if (status === 401) return REFUSALS.not_signed_in!;
   return { reason: "provider_error", message: message || `Orqestra AI answered ${status}. Nothing was charged.` };
@@ -206,6 +217,8 @@ export function messageContent(prompt: string, attachments: Attachment[], read: 
 
 export class OrqestraAI {
   private models: string[] = [];
+  // Models the person switched off under Settings → AI: never offered, routed to or called.
+  private off = new Set<string>();
   private abilities = new Map<string, ModelAbilities>();
   private prices = new Map<string, number>();
   private inputPrices = new Map<string, number>();
@@ -216,7 +229,7 @@ export class OrqestraAI {
   private readonly now: () => number;
 
   constructor(private readonly deps: OrqestraAIDeps) {
-    this.fetchImpl = deps.fetch ?? (fetch as unknown as FetchLike);
+    this.fetchImpl = deps.fetch ?? systemFetch;
     this.now = deps.now ?? Date.now;
   }
 
@@ -288,9 +301,100 @@ export class OrqestraAI {
     return this.abilities.get(model) ?? TEXT_ONLY;
   }
 
-  // The models offered with what each can do, for the router.
+  // The person's choice under Settings → AI: the models switched off (ids the gateway may not list yet are kept, so a
+  // model that comes back stays off).
+  setOff(ids: unknown): string[] {
+    const list = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string" && MODEL_ID.test(id)).slice(0, 200) : [];
+    this.off = new Set(list);
+    return [...this.off];
+  }
+
+  // Every model the gateway lists, switched on or off (Settings → AI shows them all).
+  listed(): { id: string; allowed: boolean }[] {
+    return this.models.map((id) => ({ id, allowed: !this.off.has(id) }));
+  }
+
+  private allowedModels(): string[] {
+    return this.models.filter((id) => !this.off.has(id));
+  }
+
+  // The models offered with what each can do, for the router: only the ones the person allows.
   offered(): { id: string; abilities: ModelAbilities; outputPrice: number | null; inputPrice: number | null }[] {
-    return this.models.map((id) => ({ id, abilities: this.abilitiesFor(id), outputPrice: this.prices.get(id) ?? null, inputPrice: this.inputPrices.get(id) ?? null }));
+    return this.allowedModels().map((id) => ({ id, abilities: this.abilitiesFor(id), outputPrice: this.prices.get(id) ?? null, inputPrice: this.inputPrices.get(id) ?? null }));
+  }
+
+  // The quick check of the hybrid assessment (complexity-advisor.ts): the cheapest model rates how hard a message is.
+  // Paid from the person's credits like any call; null when Orqestra AI is not ready, on any error, or after the time
+  // limit, and then the rules decide alone.
+  async judgeComplexity(message: string, opts: { sharedProjectId?: string } = {}): Promise<ComplexityAdvice | null> {
+    if (this.state !== "ready") return null;
+    const backend = this.deps.backend();
+    const token = await this.deps.token().catch(() => null);
+    const pick = advisorModel(this.offered().map((m) => ({ ...m, efforts: effortsFor(m.abilities) })));
+    if (!backend || !token || !pick) return null;
+    const model = pick.id;
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), ADVISOR_TIMEOUT_MS);
+    const startedAt = this.now();
+    try {
+      const res = await this.fetchImpl(`${gatewayUrl(backend)}/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}`, apikey: backend.publishableKey },
+        body: JSON.stringify({ model, stream: false, max_tokens: ADVISOR_MAX_TOKENS, ...(pick.effort ? { reasoning_effort: pick.effort } : {}), messages: advisorMessages(message), ...(opts.sharedProjectId ? { metadata: { project_id: opts.sharedProjectId } } : {}) }),
+        signal: abort.signal,
+      });
+      if (!res.ok) return null;
+      const json = JSON.parse(await res.text()) as { choices?: { message?: { content?: unknown } }[]; orqestra?: { charged_micros?: unknown }; usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } };
+      const content = json.choices?.[0]?.message?.content;
+      const advice = typeof content === "string" ? parseAdvice(content) : null;
+      const charged = json.orqestra?.charged_micros;
+      const costMicros = typeof charged === "number" && Number.isFinite(charged) && charged >= 0 ? charged : null;
+      const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+      const call = { model, costMicros, effort: pick.effort, inputTokens: count(json.usage?.prompt_tokens), outputTokens: count(json.usage?.completion_tokens), elapsedMs: Math.max(0, this.now() - startedAt) };
+      // Charged but unusable: no rating, but the cost is still reported.
+      if (!advice) return costMicros ? { level: Number.NaN, why: "", ...call } : null;
+      return { ...advice, ...call };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Orqestra's central web search (gateway /search, web-research.ts), paid from the person's credits. An error says
+  // why (search off, no credits), so the reply can say no search was made instead of guessing.
+  async webSearch(query: string, context: string, opts: { projectId?: string; signal?: AbortSignal } = {}): Promise<WebResearch | { error: string; code: string }> {
+    if (this.state !== "ready") return { error: "Orqestra AI is not ready.", code: "not_ready" };
+    const backend = this.deps.backend();
+    const token = await this.deps.token().catch(() => null);
+    if (!backend || !token) return { error: "Sign in to Orqestra first.", code: "not_signed_in" };
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 90_000);
+    opts.signal?.addEventListener("abort", () => abort.abort(), { once: true });
+    try {
+      const res = await this.fetchImpl(`${gatewayUrl(backend)}/search`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}`, apikey: backend.publishableKey },
+        body: JSON.stringify({ query, context, ...(opts.projectId ? { project_id: opts.projectId } : {}) }),
+        signal: abort.signal,
+      });
+      const json = JSON.parse(await res.text()) as Record<string, unknown>;
+      if (!res.ok) { const e = (json.error ?? {}) as Record<string, unknown>; return { error: typeof e.message === "string" ? e.message : `Search failed (${res.status}).`, code: typeof e.code === "string" ? e.code : "search_failed" }; }
+      const sources = (Array.isArray(json.sources) ? json.sources : []).flatMap((x) => {
+        const r = x as Record<string, unknown>;
+        return typeof r.url === "string" && /^https?:\/\//i.test(r.url) ? [{ url: r.url, title: typeof r.title === "string" ? r.title : r.url, age: typeof r.age === "string" ? r.age : null }] : [];
+      }).slice(0, 20);
+      const charged = json.charged_micros;
+      return {
+        found: json.found === true && sources.length > 0, notes: typeof json.notes === "string" ? json.notes.slice(0, 6000) : "", sources,
+        queries: (Array.isArray(json.queries) ? json.queries : []).filter((q): q is string => typeof q === "string").slice(0, 6),
+        costMicros: typeof charged === "number" && Number.isFinite(charged) && charged >= 0 ? charged : null, model: typeof json.model === "string" ? json.model : null,
+      };
+    } catch {
+      return { error: "The web search could not be reached.", code: "search_failed" };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   status(): ProviderStatus {
@@ -357,7 +461,10 @@ export class OrqestraAI {
       const backend = this.deps.backend();
       if (!backend) return fail("not_installed", PROBLEMS.no_backend);
       if (this.state !== "ready") return fail(this.state === "signed_out" ? "not_signed_in" : "provider_error", PROBLEMS[this.state]);
-      const models = this.offered().filter((m) => m.abilities.tools);
+      const tooled = this.offered().filter((m) => m.abilities.tools);
+      // "Claude → Auto" in the menu: only that company's models, if it has any that can use tools.
+      const ofFamily = request.family ? tooled.filter((m) => upstreamFamily(m.id) === request.family) : [];
+      const models = ofFamily.length ? ofFamily : tooled;
       if (!models.length) return fail("provider_error", "None of Orqestra AI's models can use tools yet, so it cannot work directly in files.");
       const client = openAIClient({
         name: ORQESTRA_AI_NAME, url: `${gatewayUrl(backend)}/chat/completions`, fetch: this.fetchImpl, metadata: true,
@@ -367,7 +474,7 @@ export class OrqestraAI {
         },
       });
       if (stopped) { queue.push({ type: "cancelled", text: "" }); queue.end(); return; }
-      inner = directWork(request, { client, models, approve, projectId: request.sharedProjectId ?? null });
+      inner = directWork(request, { client, models, approve, projectId: request.sharedProjectId ?? null, qualityFirst: true, engine: { webSearch: (q, c, o) => this.webSearch(q, c, o) } });
       for await (const event of inner.events) queue.push(event);
       queue.end();
     })();
@@ -384,7 +491,7 @@ export class OrqestraAI {
       queue.push(event);
       queue.end();
     };
-    const fail = (reason: FailureReason, message: string) => finish({ type: "failed", reason, message, text });
+    const fail = (reason: FailureReason, message: string, failureCode?: UpstreamFailure) => finish({ type: "failed", reason, message, text, ...(failureCode ? { failureCode } : {}) });
     let timedOut = false;
     const timeout = setTimeout(() => { timedOut = true; abort.abort(); }, 10 * 60_000);
 
@@ -397,7 +504,10 @@ export class OrqestraAI {
     // The chat routes "auto" before it gets here (chat-service.autoModelChoice); a caller that did not gets the first
     // listed model that can take the attached files.
     const needs = (a: ModelAbilities) => (!(request.attachments ?? []).some((f) => f.kind === "image") || a.vision) && (!(request.attachments ?? []).some((f) => f.kind === "pdf") || a.pdf);
-    const model = request.model && request.model !== "auto" && request.model !== "default" ? request.model : (this.models.find((id) => needs(this.abilitiesFor(id))) ?? this.models[0]!);
+    const allowed = this.allowedModels();
+    if (!allowed.length) return fail("provider_error", "Every Orqestra AI model is switched off. Switch one on under Settings → AI.");
+    const model = request.model && request.model !== "auto" && request.model !== "default" ? request.model : (allowed.find((id) => needs(this.abilitiesFor(id))) ?? allowed[0]!);
+    if (this.off.has(model)) return fail("provider_error", `${model} is switched off under Settings → AI.`);
     if (!this.models.includes(model)) return fail("provider_error", REFUSALS.model_not_offered!.message);
     const files = request.attachments ?? [];
     const can = this.abilitiesFor(model);
@@ -422,7 +532,7 @@ export class OrqestraAI {
       if (!res.ok) {
         const f = refusalFor(res.status, await res.text());
         if (f.reason === "not_signed_in" || res.status === 503) this.invalidate();
-        return fail(f.reason, f.message);
+        return fail(f.reason, f.message, f.failureCode);
       }
       if (!res.body) return fail("provider_error", "Orqestra AI sent an empty answer. Nothing was charged.");
       queue.push({ type: "started", model });

@@ -53,7 +53,11 @@ jobs:
             $name = $pair[0]; $tag = $pair[1]
             if ($tag -like "run:*") {
               $run = $tag.Substring(4)
-              gh run download $run -R "${{ github.repository }}" -n desktop-windows-x64 -D "artifact-$name"
+              # A release run builds each app as its own artifact (desktop-windows-x64-stable or -commercial); runs
+              # before both apps were built together have one, without the suffix.
+              $variant = if ($name -like "com_*") { "commercial" } else { "stable" }
+              gh run download $run -R "${{ github.repository }}" -n "desktop-windows-x64-$variant" -D "artifact-$name"
+              if ($LASTEXITCODE -ne 0) { gh run download $run -R "${{ github.repository }}" -n desktop-windows-x64 -D "artifact-$name" }
               if ($LASTEXITCODE -ne 0) { throw "No Windows artifact in run $run" }
               $exe = Get-ChildItem "artifact-$name" -Recurse -Filter *-setup.exe | Select-Object -First 1
               if (-not $exe) { throw "No installer in run $run" }

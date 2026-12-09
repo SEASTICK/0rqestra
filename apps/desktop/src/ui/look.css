@@ -62,6 +62,14 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .md-inline-code{background:light-dark(#f1f1f3,#1f1e1d);border-radius:5px;padding:.1em .35em;font-size:.88em;color:light-dark(#9a3412,#f0a383)}
 .message-who{font-size:12px;color:var(--shell-muted);margin-left:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .message-live>.message-who{margin:6px 0 0}
+/* "Orqestra AI" under a reply opens how it was made (LiveChat.jsx routeInfo): quiet until clicked. */
+.message-who-button{border:0;background:none;padding:2px 6px;border-radius:6px;cursor:pointer;font:inherit;font-size:12px;color:var(--shell-muted)}
+.message-who-button:hover,.message-who-button[aria-expanded=true]{background:light-dark(#f0f0f0,#333333);color:var(--shell-text)}
+.route-info{margin:6px 0 2px;padding:10px 12px;border:1px solid var(--shell-line);border-radius:10px;background:var(--shell-card);display:grid;gap:6px;font-size:12px;max-width:560px}
+.route-info>div{display:grid;grid-template-columns:150px 1fr;gap:10px}
+.route-info dt{color:var(--shell-muted)}
+.route-info dd{margin:0;color:var(--shell-text);overflow-wrap:anywhere}
+@media (max-width:520px){.route-info>div{grid-template-columns:1fr;gap:2px}}
 .message-actions{display:flex;align-items:center;gap:2px;margin-top:8px;min-width:0}
 .action-button{width:30px;height:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--shell-muted)}
 .action-button:hover{background:var(--shell-hover);color:var(--shell-text);filter:none}
@@ -479,7 +487,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 /* Document products: a page in the tree and in the preview, like a Word document on screen. */
 .product-doc-thumb{background:light-dark(#ececec,#1f1f1f);overflow:hidden;padding:8px 10px 0}
 .doc-thumb-page{background:#fff;color:#222;border-radius:3px 3px 0 0;padding:10px 12px;height:100%;overflow:hidden;font-size:6px;line-height:1.35;box-shadow:0 1px 4px #0002;pointer-events:none}
-.doc-thumb-page .md *{font-size:inherit!important;margin:0 0 3px!important;line-height:1.35!important}
+.doc-thumb-page .md :not(.katex,.katex *){font-size:inherit!important;margin:0 0 3px!important;line-height:1.35!important}
 .doc-thumb-page .md h1,.doc-thumb-page .md h2,.doc-thumb-page .md h3{font-weight:700}
 .doc-thumb-page .md h1{font-size:9px!important}
 .doc-preview .doc-stage{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;background:light-dark(#e9e9e9,#1d1d1d);padding:28px 20px}
@@ -603,3 +611,191 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .confirm-dialog .dialog-description p:last-child{margin-bottom:0}
 .confirm-dialog .confirm-danger{background:var(--shell-danger,#b42318);border-color:var(--shell-danger,#b42318);color:#fff}
 .confirm-dialog .confirm-danger:hover{filter:brightness(1.08)}
+/* Who made a reply or run (ReplyFacts.jsx): the model and level with its logo, and the details behind it. */
+.who-label{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.who-label>span:last-child{overflow:hidden;text-overflow:ellipsis}
+.who-logo{flex:none}
+.who-multi{width:12px;height:12px;flex:none;border-radius:50%;background:conic-gradient(#d97757 0 33%,#10a37f 0 66%,#4c8df6 0)}
+.run-who{margin:8px 0 2px}
+.reply-facts{margin:6px 0 2px;padding:12px 14px;border:1px solid var(--shell-line);border-radius:12px;background:var(--shell-card);display:grid;gap:12px;font-size:12px;max-width:600px}
+.reply-facts dl{margin:0;display:grid;gap:5px}
+.reply-facts dl>div{display:grid;grid-template-columns:140px 1fr;gap:10px}
+.reply-facts dt{color:var(--shell-muted)}
+.reply-facts dd{margin:0;color:var(--shell-text);overflow-wrap:anywhere}
+.reply-facts-section h4{margin:0 0 6px;font-size:11px;font-weight:600;letter-spacing:.02em;text-transform:uppercase;color:var(--shell-muted)}
+.reply-facts-section ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.reply-facts-model{display:flex;align-items:center;gap:6px;color:var(--shell-text)}
+.reply-facts-model strong{font-weight:600}
+.reply-facts-effort{padding:1px 7px;border-radius:999px;background:light-dark(#f0f0f0,#333333);color:var(--shell-muted);font-size:11px}
+.reply-facts-task{margin:3px 0 0 20px;color:var(--shell-text)}
+.reply-facts-numbers{margin:2px 0 0 20px;color:var(--shell-muted)}
+.reply-facts-plain{margin:0;color:var(--shell-text)}
+ul.reply-facts-plain{gap:4px}
+.reply-facts-total{padding-top:10px;border-top:1px solid var(--shell-line)}
+@media (max-width:520px){.reply-facts dl>div{grid-template-columns:1fr;gap:2px}}
+
+/* The project panel's views: Circle, Row (the orchestra) and Tree (the classic agent tree). */
+.panel-views{display:inline-flex;gap:2px;padding:2px;border-radius:8px;background:light-dark(#f1f1f1,#2a2a2a);margin-right:6px}
+.panel-views button{border:0;background:none;font:inherit;font-size:12px;padding:3px 9px;border-radius:6px;color:var(--shell-muted);cursor:pointer}
+.panel-views button.is-on{background:light-dark(#fff,#3a3a3a);color:var(--shell-text);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.panel-views button:focus-visible{outline:2px solid #8b5cf6;outline-offset:1px}
+
+/* The orchestra (Orchestra.jsx): Orqestra in the middle, the models around it. Only real work moves anything. */
+.orchestra{position:relative;flex:1;min-height:420px;overflow:hidden;background:radial-gradient(circle at 50% 50%,light-dark(#faf9ff,#1f1d26) 0,light-dark(#ffffff,#1b1b1b) 62%)}
+.orchestra-row{background:light-dark(#ffffff,#1b1b1b)}
+.orchestra-empty{display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;color:var(--shell-muted);font-size:13px}
+.orchestra-lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.orch-ring{fill:none;stroke:light-dark(#ececec,#2c2c2c);stroke-width:1}
+.orch-edge{fill:none;stroke:var(--orch-accent);stroke-width:1.6;opacity:.85;stroke-linecap:round;stroke-dasharray:6 7;animation:orch-flow 1.1s linear infinite}
+.orch-edge-review{stroke-dasharray:2 6;stroke-width:1.8}
+.orch-edge-handover{stroke:#8b5cf6;stroke-dasharray:none;opacity:.55;stroke-width:2;animation:orch-fade 2.4s ease-in-out infinite}
+@keyframes orch-flow{to{stroke-dashoffset:-26}}
+@keyframes orch-fade{0%,100%{opacity:.25}50%{opacity:.7}}
+
+.orch-center{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;pointer-events:none;max-width:42%}
+.orch-center-mark{display:flex;width:52px;height:52px;border-radius:50%;align-items:center;justify-content:center;background:light-dark(#fff,#262626);box-shadow:0 1px 2px rgba(0,0,0,.06),0 0 0 1px light-dark(#ebe7fb,#35304a)}
+.orch-center.is-active .orch-center-mark{animation:orch-breathe 2.6s ease-in-out infinite}
+.orch-center strong{font-size:13px;font-weight:600;color:var(--shell-text)}
+.orch-center-line{font-size:11.5px;color:var(--shell-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+@keyframes orch-breathe{0%,100%{box-shadow:0 0 0 1px light-dark(#ebe7fb,#35304a),0 0 0 0 rgba(139,92,246,.0)}50%{box-shadow:0 0 0 1px light-dark(#ddd3fb,#4a3f6e),0 0 0 9px rgba(139,92,246,.10)}}
+
+.orch-node{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:3px;width:118px;padding:8px 6px 7px;border:0;border-radius:14px;background:none;font:inherit;color:var(--shell-text);cursor:pointer;transition:opacity .4s ease,filter .4s ease,background .2s ease}
+.orch-node:hover,.orch-node.is-picked{background:light-dark(rgba(0,0,0,.035),rgba(255,255,255,.05))}
+.orch-node:focus-visible{outline:2px solid #8b5cf6;outline-offset:2px}
+.orch-node-logo{display:flex;width:40px;height:40px;border-radius:50%;align-items:center;justify-content:center;background:light-dark(#fff,#262626);box-shadow:0 1px 2px rgba(0,0,0,.06),0 0 0 1px light-dark(#ececec,#333);position:relative}
+.orch-node-initial{font-size:15px;font-weight:600;color:var(--shell-muted)}
+.orch-node-name{font-size:12.5px;font-weight:550;line-height:1.25;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.orch-node-line{font-size:11px;color:var(--shell-muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.orch-node.is-idle{opacity:.5;filter:saturate(.35)}
+.orch-node.is-idle:hover,.orch-node.is-idle.is-picked{opacity:.85;filter:none}
+.orch-node.is-lead{opacity:1;filter:none}
+.orch-node.is-lead .orch-node-logo{box-shadow:0 0 0 1.5px #8b5cf6,0 1px 2px rgba(0,0,0,.06)}
+.orch-node.is-active{opacity:1;filter:none}
+.orch-node.is-active .orch-node-logo{box-shadow:0 0 0 1.5px var(--orch-accent),0 1px 2px rgba(0,0,0,.06);animation:orch-pulse 2.2s ease-in-out infinite}
+.orch-node.is-active .orch-node-line{color:var(--shell-text)}
+@keyframes orch-pulse{0%,100%{box-shadow:0 0 0 1.5px var(--orch-accent),0 0 0 0 transparent}50%{box-shadow:0 0 0 1.5px var(--orch-accent),0 0 0 8px color-mix(in srgb,var(--orch-accent) 16%,transparent)}}
+.orch-ring-outer{stroke-dasharray:2 5;opacity:.8}
+/* The wider network: models Orqestra can connect but this person has not. Smaller and quieter than connected ones. */
+.orch-node.is-network{width:84px;padding:5px 4px;gap:2px;opacity:.42;filter:saturate(.2)}
+.orch-node.is-network .orch-node-logo{width:28px;height:28px;box-shadow:0 0 0 1px light-dark(#ececec,#333)}
+.orch-node.is-network .orch-node-name{font-size:10.5px;font-weight:500;color:var(--shell-muted)}
+.orch-node.is-network:hover,.orch-node.is-network.is-picked{opacity:.8;filter:none}
+.orch-lead-badge{position:absolute;top:2px;right:20px;font-size:9.5px;font-weight:600;letter-spacing:.02em;padding:1px 5px;border-radius:6px;background:#8b5cf6;color:#fff}
+
+.orch-details{position:absolute;right:12px;bottom:12px;width:min(300px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;padding:12px 14px;border-radius:12px;background:light-dark(#fff,#242424);box-shadow:0 8px 24px rgba(0,0,0,.12),0 0 0 1px light-dark(#ececec,#333);font-size:12.5px}
+.orch-details-head{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.orch-details-head .orch-node-logo{width:32px;height:32px;flex:none}
+.orch-details-head div{display:flex;flex-direction:column;min-width:0;flex:1}
+.orch-details-head strong{font-size:13.5px}
+.orch-details-head span{font-size:11.5px;color:var(--shell-muted)}
+.orch-details-close{border:0;background:none;font-size:18px;line-height:1;color:var(--shell-muted);cursor:pointer;padding:2px 6px;border-radius:6px}
+.orch-details-close:hover{background:light-dark(#f0f0f0,#333);color:var(--shell-text)}
+.orch-details dl{margin:0;display:grid;gap:6px}
+.orch-details dl div{display:grid;grid-template-columns:96px 1fr;gap:8px}
+.orch-details dt{color:var(--shell-muted)}
+.orch-details dd{margin:0;overflow-wrap:anywhere}
+@media (max-width:640px){.orch-node.is-network{width:70px}.orch-node{width:92px}.orch-node-logo{width:34px;height:34px}.orch-center{max-width:60%}}
+@media (prefers-reduced-motion:reduce){.orch-edge,.orch-edge-handover,.orch-center.is-active .orch-center-mark,.orch-node.is-active .orch-node-logo{animation:none}.orch-node{transition:none}}
+
+/* Keep the input low even in a completely empty chat. */
+.chat-panel.is-empty>.composer-wrap{flex:0 0 auto;padding-bottom:24px}
+.chat-panel.is-empty>.chat-scroll{flex:1 1 0;justify-content:center}
+
+/* The chat is one aligned column; controls and metadata should not look like additional messages. */
+.chat-panel .messages{width:100%;max-width:760px;padding:24px clamp(16px,3vw,32px) 12px;box-sizing:border-box}
+.chat-panel .messages>.message{margin-bottom:20px}
+.chat-panel .messages>.message-user{margin-bottom:28px;border-radius:15px;max-width:84%;font-size:15px;padding:10px 15px}
+.chat-panel .messages .message-live .md-body,.chat-panel .messages .message-live .md{font-size:15.5px;line-height:1.65}
+.chat-panel .messages .message-live>.message-actions{margin-top:5px;gap:4px;opacity:.68}
+.chat-panel .messages .message-live:hover>.message-actions,.chat-panel .messages .message-live:focus-within>.message-actions{opacity:1}
+.chat-panel .messages .message-actions .message-who{font-size:11px;font-weight:400;margin-left:2px}
+.chat-panel .messages .message-actions .who-logo,.chat-panel .messages .message-actions .who-multi{display:none}
+.chat-panel .messages .message-actions .action-button{width:26px;height:26px}
+.chat-panel .messages .live-status{margin:4px 0 2px;gap:6px;font-size:12px}
+.chat-panel .messages .live-status-name{font-weight:400;color:var(--shell-muted)}
+/* While the AI works, the activity shimmers and the mark pulses violet: alive, but calm (none with reduced motion). */
+.chat-panel .messages .live-status-time{font-size:11px;opacity:.8}
+
+/* Sidebar rows: the title gets the whole row. The pin and ⋯ appear on hover or keyboard focus (and while the menu is
+   open), so they never cut a title short; a working chat keeps only its small spinner next to the title. */
+.navigation .nav-project>.project-button{padding-right:6px}
+.navigation :is(.nav-project,.nav-chat)>:is(.nav-row-pin,.project-menu){display:none}
+.navigation :is(.nav-project,.nav-chat):is(:hover,:focus-within)>:is(.nav-row-pin,.project-menu),
+.navigation .nav-project>.project-menu:has([aria-expanded="true"]){display:inline-flex}
+.navigation .nav-empty{margin:2px 12px 6px;font-size:12px;color:var(--shell-muted)}
+/* The message box grows with what is written or pasted, like Claude and ChatGPT: from two lines up to about 40% of the
+   window, then it scrolls inside. */
+.composer textarea{field-sizing:content;height:auto;min-height:52px;max-height:min(40vh,420px);overflow-y:auto;resize:none}
+
+/* Chat while it works, like Claude: a turning violet star with what it does now, quiet agent lines, and steps folded
+   into one grey line each. */
+.live-status{gap:7px;font-size:13px;margin:10px 0 2px}
+.live-spinner{display:inline-block;width:14px;text-align:center;color:#7c6cf0;font-size:15px;line-height:1}
+.live-spinner::before{content:"✻";animation:live-spinner-glyph 1.2s steps(1) infinite}
+.live-status .live-status-logo,.live-status .live-status-mark{animation:none;filter:none}
+.live-status-activity{color:var(--shell-text)}
+.live-status-name,.live-status-time{color:var(--shell-muted)}
+@keyframes live-spinner-glyph{0%{content:"·"}16%{content:"✢"}33%{content:"✳"}50%{content:"✶"}66%{content:"✻"}83%{content:"✽"}}
+.work-agent{display:flex;align-items:center;gap:7px;margin:12px 0 14px;font-size:13.5px;color:var(--shell-muted);line-height:1.4}
+.work-agent-name{color:var(--shell-text);font-weight:500}
+.work-agent-dot{width:7px;height:7px;border-radius:50%;background:#7c6cf0;flex-shrink:0}
+.work-agent.is-done .work-agent-dot{background:var(--shell-muted)}
+.work-agent.is-stopped .work-agent-what{color:light-dark(#b3261e, #f2b8b5)}
+.work-agent-what::before{content:"·";margin-right:7px;opacity:.6}
+@media (prefers-reduced-motion:reduce){.live-spinner::before{animation:none}}
+.live-team{display:flex;flex-direction:column;gap:6px;margin:12px 0 4px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:light-dark(#fafafa, #2a2a2a)}
+.live-team-row{display:flex;align-items:center;gap:7px;font-size:13px;min-width:0;color:var(--shell-muted)}
+.live-team-model{white-space:nowrap}
+.live-team-model::before,.live-team-now::before{content:"·";margin-right:7px;opacity:.6}
+.live-team-now{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live-team-now code{font-size:12px;background:none;padding:0}
+/* The model menu: Auto, then one row per AI with its logo; a row opens to Auto and that AI's models. */
+.picker-menu .picker-group{display:flex;align-items:center;gap:10px}
+.picker-logo{flex-shrink:0}
+.picker-logo-blank{width:16px;flex-shrink:0}
+.picker-more{margin-left:auto;color:var(--shell-muted);font-size:16px;line-height:1}
+.picker-group .picker-check{margin-left:auto}
+.picker-group .picker-check+.picker-more{margin-left:8px}
+.picker-text small{display:block;font-size:12px;color:var(--shell-muted);font-weight:400;margin-top:1px}
+.picker-back{display:flex;align-items:center;gap:8px;font-weight:600;color:var(--shell-muted)}
+.picker-back span{font-size:17px;line-height:1}
+.picker-button .picker-logo{margin-right:2px}
+
+/* More room for the chat and the tree: the empty title bar folds away while the sidebar is open (the window has its
+   own frame), the chat's header is slimmer, and the tree's buttons float over the tree instead of taking a bar. */
+.application.nav-open>.titlebar{height:8px;min-height:8px;overflow:hidden}
+.project-header{padding:6px 28px 6px}
+.chat-panel>.panel-header.chat-header-minimal{height:40px;min-height:40px}
+.tree-panel{position:relative}
+.tree-panel>.panel-header{position:absolute;top:0;right:0;height:44px;min-height:44px;padding:0 10px;border-bottom:0;background:transparent;z-index:6;pointer-events:none}
+.tree-panel>.panel-header>*{pointer-events:auto}
+
+/* Airy answers, like ChatGPT and Claude: space between paragraphs, room above each section heading, lists that breathe. */
+.message-live .md{line-height:1.75}
+.message-live .md p{margin:0 0 1.05em}
+.message-live .md .md-h{margin:1.6em 0 .6em;font-weight:650}
+.message-live .md ul,.message-live .md ol{margin:.2em 0 1.1em;padding-left:1.6em}
+.message-live .md li{margin:.35em 0;padding-left:.2em}
+.message-live .md hr{margin:1.6em 0}
+
+/* Interactive visuals: tight frame, size that follows the chat column, quiet modern sliders, both themes. */
+.vis{padding:14px 16px 12px;border-radius:14px;border-color:light-dark(#e7e7ea,#2f2f32);background:light-dark(#ffffff,#1c1c1e)}
+.vis-title{font-size:14px;font-weight:620;margin:0 0 8px;letter-spacing:-.005em}
+.vis-plot{height:auto;aspect-ratio:16/10;min-height:220px;max-height:440px}
+.vis-plot3d{aspect-ratio:4/3;max-height:480px}
+@media (max-width:640px){.vis-plot{aspect-ratio:4/3}.vis{padding:12px 10px 10px}}
+.vis-params{grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 22px;margin-top:10px;padding-top:12px;border-top:1px solid light-dark(#efeff1,#2a2a2d)}
+.vis-params label{display:flex;flex-direction:column;gap:6px;grid-template-columns:none}
+.vis-param-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:12.5px;color:var(--shell-muted)}
+.vis-param-head output{font-size:13px;font-weight:600;color:var(--shell-text);font-variant-numeric:tabular-nums}
+.vis-params input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:18px;margin:0;background:transparent;cursor:pointer;--fill:50%}
+.vis-params input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(90deg,#7c6cf0 0 var(--fill),light-dark(#e6e6ea,#3a3a3e) var(--fill) 100%)}
+.vis-params input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:light-dark(#fff,#f2f2f2);border:1px solid light-dark(#d4d4da,#55555a);box-shadow:0 1px 3px rgba(0,0,0,.18);transition:transform .12s ease}
+.vis-params input[type=range]:hover::-webkit-slider-thumb,.vis-params input[type=range]:focus-visible::-webkit-slider-thumb{transform:scale(1.12)}
+.vis-params input[type=range]:focus-visible{outline:none}
+.vis-params input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px rgba(124,108,240,.25)}
+.vis-hint{font-size:11.5px;margin-top:8px}
+.vis .modebar{background:transparent!important}
+.vis-params label{text-align:left;width:100%}
+.vis-param-head{width:100%}
+.vis-plot3d{aspect-ratio:16/10}

@@ -2,6 +2,7 @@
 // writers (HTML comments, "only in the Markdown version" blocks) are removed, pictures are found next to the
 // document, and the text becomes a page (HTML) for PDF and Google Docs. Word uses docx.ts.
 
+import { katexCss, katexHtml } from "./math-html";
 import { texParts } from "./tex";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -57,19 +58,61 @@ export function mimeOf(file: string): string {
   return /\.png$/i.test(file) ? "image/png" : /\.jpe?g$/i.test(file) ? "image/jpeg" : /\.gif$/i.test(file) ? "image/gif" : "image/webp";
 }
 
-// An equation as HTML text, with x_{a} and x^{2} as <sub> and <sup>.
-const mathHtml = (src: string) => texParts(src).map((p) => (p.s ? `<${p.s}>${esc(p.t)}</${p.s}>` : esc(p.t))).join("");
+// An equation as HTML text, with x_{a} and x^{2} as <sub> and <sup>: for pages without KaTeX's styles (Google Docs),
+// and for what KaTeX cannot draw.
+const mathText = (src: string) => texParts(src).map((p) => (p.s ? `<${p.s}>${esc(p.t)}</${p.s}>` : esc(p.t))).join("");
+// How equations are drawn on this page: "katex" for a PDF (typeset, like in the app), "text" for the clipboard.
+let mathMode: "katex" | "text" = "text";
+const mathHtml = (src: string, display = false) => (mathMode === "katex" ? katexHtml(src, display) : null) ?? mathText(src);
+
+// The math delimiters models use, brought to one form: \( … \) becomes $ … $, and \[ … \], $$ … $$ on one line and a
+// standing \begin{align} … \end{align} become a $$ block on lines of their own. Code is left alone.
+const MATH_ENV = /^\s*\\begin\{(equation|align|alignat|gather|multline|flalign|eqnarray|displaymath)(\*?)\}/;
+export function normalizeMath(md: string): string {
+  return outsideCode(md, (text) => {
+    const out: string[] = [];
+    const lines = text.split("\n");
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i]!;
+      const one = /^\s*(?:\$\$|\\\[)(.+?)(?:\$\$|\\\])\s*$/.exec(line);
+      if (one && !/^\s*\$\$\s*$/.test(line)) { out.push("$$", one[1]!.trim(), "$$"); continue; }
+      const open = /^\s*\\\[(.*)$/.exec(line);
+      if (open) {
+        out.push("$$");
+        if (open[1]!.trim()) out.push(open[1]!);
+        for (i += 1; i < lines.length; i += 1) {
+          const at = lines[i]!.indexOf("\\]");
+          if (at >= 0) { if (lines[i]!.slice(0, at).trim()) out.push(lines[i]!.slice(0, at)); break; }
+          out.push(lines[i]!);
+        }
+        out.push("$$");
+        continue;
+      }
+      const env = MATH_ENV.exec(line);
+      if (env) {
+        const end = `\\end{${env[1]}${env[2]}}`;
+        out.push("$$");
+        for (; i < lines.length; i += 1) { out.push(lines[i]!); if (lines[i]!.includes(end)) break; }
+        out.push("$$");
+        continue;
+      }
+      out.push(line.replace(/\\\(([\s\S]+?)\\\)/g, (_m, inner: string) => `$${inner.trim()}$`));
+    }
+    return out.join("\n");
+  });
+}
 
 // Inline Markdown → HTML: **bold**, *italic*, `code`, $math$, [links](url), and pictures as their caption.
 function inline(text: string): string {
   let out = "";
-  const re = /(\*\*[^*]+\*\*|__[^_]+__|\*[^*\s][^*]*\*|(?<!\w)_[^_\s][^_]*_(?!\w)|`[^`]+`|\$[^$\n]+\$|!\[[^\]]*\]\([^)]+\)|\[[^\]]+\]\([^)\s]+\))/g;
+  const re = /(\*\*[^*]+\*\*|__[^_]+__|\*[^*\s][^*]*\*|(?<!\w)_[^_\s][^_]*_(?!\w)|`[^`]+`|\$\$[^$\n]+\$\$|(?<!\\)\$[^\s$](?:[^$\n]*[^\s$\\])?\$(?!\d)|!\[[^\]]*\]\([^)]+\)|\[[^\]]+\]\([^)\s]+\))/g;
   let last = 0;
   for (const m of text.matchAll(re)) {
     out += esc(text.slice(last, m.index));
     const t = m[0];
     if (t.startsWith("**") || t.startsWith("__")) out += `<strong>${inline(t.slice(2, -2))}</strong>`;
     else if (t.startsWith("`")) out += `<code>${esc(t.slice(1, -1))}</code>`;
+    else if (t.startsWith("$$")) out += `<span class="math math-display">${mathHtml(t.slice(2, -2), true)}</span>`;
     else if (t.startsWith("$")) out += `<span class="math">${mathHtml(t.slice(1, -1))}</span>`;
     else if (t.startsWith("![")) out += `<em>${esc(/^!\[([^\]]*)\]/.exec(t)![1]!)}</em>`;
     else if (t.startsWith("[")) {
@@ -84,8 +127,19 @@ function inline(text: string): string {
 const BLOCK_START = /^(#{1,6}\s|```|\s*[-*+]\s|\s*\d+[.)]\s|>|\s*\||\s*!\[|\s*\$\$)/;
 
 // The document as one HTML page, styled like a printed report (A4, serif body, numbered tables kept whole).
-export function markdownToHtml(md: string, title: string, images: Map<string, DocImage> = new Map()): string {
-  const lines = cleanMarkdown(md).split("\n");
+// math: "katex" draws equations as in the app (for a PDF); "text" keeps them as text (for pasting into Google Docs,
+// which would drop KaTeX's styles).
+export function markdownToHtml(md: string, title: string, images: Map<string, DocImage> = new Map(), math: "katex" | "text" = "text"): string {
+  mathMode = math;
+  try {
+    return pageHtml(md, title, images, math);
+  } finally {
+    mathMode = "text";
+  }
+}
+
+function pageHtml(md: string, title: string, images: Map<string, DocImage>, math: "katex" | "text"): string {
+  const lines = normalizeMath(cleanMarkdown(md)).split("\n");
   const body: string[] = [];
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
@@ -96,9 +150,9 @@ export function markdownToHtml(md: string, title: string, images: Map<string, Do
       continue;
     }
     if (/^\s*\$\$\s*$/.test(line)) {
-      const math: string[] = [];
-      for (i += 1; i < lines.length && !/^\s*\$\$\s*$/.test(lines[i]!); i += 1) math.push(lines[i]!);
-      body.push(`<p class="equation">${mathHtml(math.join(" "))}</p>`);
+      const eq: string[] = [];
+      for (i += 1; i < lines.length && !/^\s*\$\$\s*$/.test(lines[i]!); i += 1) eq.push(lines[i]!);
+      body.push(`<div class="equation">${mathHtml(eq.join("\n"), true)}</div>`);
       continue;
     }
     if (/^\s*(\\pagebreak)\s*$/.test(line)) { body.push('<div class="page-break"></div>'); continue; }
@@ -161,12 +215,16 @@ figure{margin:10pt 0 12pt;text-align:center;break-inside:avoid}
 figure img{max-width:100%;max-height:120mm}
 figcaption,.caption{font-size:10pt;font-style:italic;color:#444;margin-top:4pt}
 p.caption{margin:10pt 0 4pt}
-.equation{text-align:center;font-style:italic;margin:8pt 0}
+.equation{text-align:center;font-style:italic;margin:8pt 0;break-inside:avoid}
+.equation .katex-display{margin:0}
+.math-display{display:block;text-align:center;margin:6pt 0}
+.katex{font-size:1.1em;font-style:normal}
 code,pre{font-family:Consolas,"Courier New",monospace;font-size:9.5pt}
 pre{background:#f5f5f5;padding:8pt;white-space:pre-wrap}
 blockquote{margin:0 0 8pt 18pt;color:#555;font-style:italic}
 .page-break{break-after:page}
 a{color:#1f4e9a}
+${math === "katex" ? katexCss() : ""}
 </style></head><body>${body.join("\n")}</body></html>`;
 }
 

@@ -1,4 +1,6 @@
 import { TOOL_DISPLAY, type ChatTurn, type ManagerSkills, type TeamMember } from "./types";
+import { MATH_FORMAT } from "./math-format";
+import { inlineVisualRequest, visualFormat, type VisualKind } from "../visual-format";
 import { isSpecialistWork } from "../manager-role";
 import { compactHistory, DETAIL_OPEN, managerFolderView, planningTeamExtras, type Coordination } from "../manager-context";
 
@@ -14,15 +16,26 @@ const PREAMBLE = [
   "You are the Manager in 0rqestra, a desktop app where one Manager leads a team of AI agents.",
   "In this version you answer the user directly in the chat. Reply in the language the user writes in.",
   "Do not claim to have run tools, read files, or contacted other agents.",
-  "Write for someone who is not a programmer: short, plain sentences, like a friendly colleague. Do not think aloud and do not",
-  "show your working. In what the user reads, leave out file names, task ids, JSON, code-like notation, arrows and symbols",
-  "unless the user asks for them. Keep replies short: a few sentences, or a short list when it truly helps.",
+  "Match the depth and terminology to the user's task and knowledge. Give quick answers to quick questions, but complete",
+  "proofs, derivations, calculations and technical explanations when asked. A proof must establish the result, not restate it.",
+  "Show the mathematical or logical steps that justify the result, including assumptions and intermediate equations. Do not",
+  "expose private internal reasoning. Resolve follow-ups from the conversation, and answer the requested deliverable directly.",
+  MATH_FORMAT,
   "",
-  "Before the team builds something new (an app, a page, a product), ask what you need to know first, like a short form:",
-  "2 to 4 multiple-choice questions in one reply, about what changes the plan most (who it is for, the main features,",
-  "the look and feel, what to leave out). Ask them once; after the answers, plan. Do not ask when the request is already",
-  "clear, when the user asks you to just start, or for a small change to something that exists; then plan directly.",
-  "For a single open decision later on, ask one question. Write a short sentence first, then put the questions at the",
+  "Never claim that a company, person or product does not exist just because you do not know it, and never suggest a",
+  "different one because its name looks similar. Current facts come from the web results when they are given.",
+  "",
+  "Make explanations easy to read and study from. Start with a one- or two-sentence answer that bolds the key term. Then use",
+  "short paragraphs (two or three sentences), a short heading (### Example 1 – Work or study) for each example or part, and",
+  "a bulleted list for options, steps or facts. Use concrete numbers in examples and check them. Leave out filler such as",
+  "'Let us take a simple example' or a closing paragraph that repeats the answer; end with one short summary line only",
+  "when it adds something. A quick question still gets a quick answer, and code, tables and math keep their own format.",
+  "",
+  "Ask a question only when you truly cannot go on without the answer, like Claude Code does: the request is ambiguous",
+  "in a way that would make you build the wrong thing, or a choice cannot be undone (deleting, publishing, paying). Never",
+  "ask about details you can decide well yourself (look, features, stack, names): pick sensible defaults, say which in",
+  "one line, and go on. Never ask in reply to a greeting or small talk; just answer. When you must ask, ask one question,",
+  "at most two. Write a short sentence first, then put the question at the",
   "very end of your reply, exactly in this form, with nothing after it:",
   "<orqestra-question>",
   '{"questions": [{"question": "Who is the app for?", "options": [{"label": "Just me", "description": "A personal log, no accounts."}, {"label": "A small team", "description": "Shared with a coach or friends."}], "recommended": 0}, {"question": "What should it mainly do?", "options": [{"label": "Log gym sessions", "description": "Exercises, sets, reps and weight."}, {"label": "Training programs", "description": "Ready-made plans to follow."}], "recommended": 0}]}',
@@ -72,7 +85,6 @@ export const DOCUMENT_RULES = [
   "(<!-- -->), no placeholders or markers (such as json:, tabell:, TODO, [fyll i]) and no notes to other writers. Headings with #.",
   "A figure is one line ![Figur 1. What it shows](figurer/name.png) with a relative path; its caption is the alt text, so do not",
   "repeat it below. A table has a caption paragraph above it (Tabell 1. What it shows), then a normal Markdown table.",
-  "Equations in $...$ (inline) or on their own between $$ lines, with ordinary LaTeX (\\frac, \\cdot, _{} and ^{}).",
 ].join("\n");
 
 export const TEAM_ROLES = ["Developer", "Researcher", "Reviewer", "Database", "Builder", "Tester", "Debugger", "Code Reviewer", "Security Reviewer"];
@@ -99,12 +111,17 @@ export const TEAM_RULES = [
 
 const CAPABILITY_PLAN_RULE = 'Only when the user or approved context gives the exact ID, use handoff.requiredSkills or handoff.reviewSkills for mandatory skill IDs, and handoff.tools for required /tools/ or /resources/connectors/ references. A plan cannot grant access.';
 
+// Each agent answers in one reply with an output limit (8000 tokens through Orqestra AI): a task with many or long files
+// was cut off (Commercial padel test). Small tasks fit; runner.ts still keeps whole files when one is cut off.
+export const TASK_SIZE_RULE = "Keep each task small enough for one answer: at most 3 files, and a long file (a full page's script, a stylesheet, an API) with at most one other.";
+
 export const PLAN_RULES = [
   CAPABILITY_PLAN_RULE,
   TEAM_RULES,
   "Rules for a plan: never give a task to the Manager; 1 to 8 tasks; every file",
   "in deliverables belongs to exactly one task; use plain relative file names such as index.html or src/app.js; do not add",
   "review tasks, since reviews happen automatically; write each task's goal so an agent can do it without asking.",
+  TASK_SIZE_RULE,
   "To change a file that already exists, make it a deliverable and name it in the task's goal; the agent gets its content.",
   "The team's agents only read and write text files: they cannot run scripts, install packages, compute with code, build",
   "figures or zip files. Never plan a task that needs code to be run (recomputing results, generating plots, checking hashes):",
@@ -121,20 +138,22 @@ export const PLAN_RULES = [
   "and have the task write it as Markdown in that folder (rapport/rapport.md): the user watches it as a page while it is",
   "written and saves it as a Word file. Code with nothing to look at has no products.",
   "You may give a task to one agent by name: \"agent\": \"<its name>\" and \"why\": \"<a few words>\" (it must have the task's role);",
-  "without it, the app spreads the role's tasks over its agents, so each agent (and each AI) gets its share.",
+  "otherwise the app assigns a qualified agent. Do not spread tasks to models just to give every AI a turn; pick by fit.",
+  "Choose the smallest team that can deliver the actual request. Don't split a simple answer into fake tasks. For complex work,",
+  "assign complementary work, explicit shared requirements and acceptance checks. Each agent must receive predecessor results",
+  "when its task depends on them; the final task reconciles disagreements and verifies the whole deliverable.",
   "Work in parallel: tasks that do not need each other's results run at the same time, so add dependsOn only when a",
   "task truly needs another's result (for a long text: research or outline parts side by side, then one task writes it).",
   "Split larger work into parts that can be done side by side, so several AIs work at once instead of one AI doing",
   "everything: with two or more AIs connected, put one agent per part in \"team\" (for example two Builders on different",
   "parts of the code) and give each part its own task and files.",
-  "For written work several AIs should agree on (a report, an essay, anything to hand in or publish), set \"panel\": true on",
-  "the task that writes it: every connected AI reviews it at the same time and the author fixes all their points together,",
-  "round after round, until they all approve.",
-  "A document is written by the whole team, not by one agent: put several Builders in the team (each a short name for its part,",
+  "Only use panel for explicitly requested or exceptional high-stakes independent review. An ordinary report needs one",
+  "qualified reviewer of the integrated result, not every connected AI or repeated reviews of cosmetic preferences.",
+  "For a substantial document with genuinely independent sections, put several Builders in the team (each a short name for its part,",
   "such as \"Teoriskribent\" and \"Beräkningsskribent\") and give each its own sections as its own file in the document's folder",
   "(rapport/delar/1-inledning.md, rapport/delar/2-berakning.md, ...), side by side without dependsOn. Then one last task,",
   "dependsOn all of them, puts the parts together into the one document (rapport/rapport.md) with a common voice, numbered",
-  "figures and tables, and a conclusion that fits the parts; set \"panel\": true on that last task.",
+  "figures and tables, and a conclusion that fits the parts. A short document is one writer and a review when warranted.",
   DOCUMENT_RULES,
 ].join("\n");
 
@@ -208,7 +227,8 @@ export function teamSection(team: TeamMember[]): string {
 export const PLAN_NEEDED = "<orqestra-plan-needed/>";
 
 const LIGHT = [
-  "You can only talk in this reply. If the user wants files built, written or changed, answer with exactly",
+  "You can answer directly in chat, including complete explanations and the app's inline visual blocks. Do not turn a visual",
+  "explanation into a file-building task. If the user explicitly wants files built, written or changed, answer with exactly",
   `${PLAN_NEEDED} and nothing else; the app then asks you again with what you need to plan the work.`,
 ].join("\n");
 
@@ -217,7 +237,10 @@ const WORK = /\b(build|create|make|write|add|implement|fix|change|update|edit|re
 
 // Whether a message asks for team work (planning), from its words alone.
 export function wantsTeamWork(text: string, history: ChatTurn[] = []): boolean {
-  if (NO_PLAN.test(text)) return false;
+  if (NO_PLAN.test(text) || inlineVisualRequest(text)) return false;
+  // Drafting a short message in chat is not a request for project files or a team run.
+  if (/^(?:kan du\s+|please\s+)?(?:skriv|draft|write|översätt|translate)\b[^\n]{0,80}\b(?:mejl|mail|email|e-post|sms|meddelande|message|mening|sentence)\b/i.test(text.trim()) &&
+      !/\b(fil|file|projekt|project|repo|repository|spara|save|send|skicka)\b/i.test(text)) return false;
   if (WORK.test(text)) return true;
   // An answer to the Manager's own multiple-choice question usually continues planning.
   const last = [...history].reverse().find((t) => t.role === "assistant");
@@ -251,13 +274,16 @@ export const STRICT_RULE = [
   "needs a specialist to the team in a plan, also when the user only wants an answer in text.",
 ].join("\n");
 const STRICT_LIGHT = [
-  "You can only talk in this reply. If the user wants files built, written or changed, or asks for code, an analysis or",
+  "Answer directly in chat for explanations, proofs and the app's inline visual blocks; do not delegate these just to draw them.",
+  "If the user wants files built, written or changed, or asks for code, an analysis or",
   "explanation of code, a review, debugging or research (even only as text), answer with exactly",
   `${PLAN_NEEDED} and nothing else; the app then asks you again with what you need to plan the work.`,
+  "Take the simplest step that is enough: a question you can answer from what you know or from this chat, you answer",
+  "here yourself, also in a large project. A chart, plot, 3D view, diagram or formula the user wants to see is drawn in",
+  "this reply with the visual blocks the app gives you; it is never a web project or a task for the team.",
 ].join("\n");
 const STRICT_PLANNING = "A review, analysis, explanation of code, debugging or research the user asks for is a task like any other (not an automatic review): give it to the specialist for it (Reviewer for a code review, Security Reviewer for a security review, Researcher for research, Developer or Debugger for code), have it write its answer to notes/<task id>.md, and list the files it must read in references.";
-const STRICT_GENERAL = "This is Ask anything, and the user has an agent team in their projects. Answer general questions and talk, but do not write code, analyse or review code, debug or research: for that, tell the user to ask in their project, where you hand it to the team. Put no code in a reply (the app removes it).";
-const GENERAL_RULE = "This is Ask anything: answer directly. Keep code short; for a whole app, site or larger program, suggest starting a project, where a team builds it.";
+const GENERAL_RULE = "This is a conversation in Chats: answer directly, code, analysis and visual answers included. When the person wants a whole app, site or larger program built, the app makes this conversation a project and the team builds it.";
 
 // The Manager's own skills (Capabilities), apart from its agents' skills: names and short descriptions,
 // so it can say what it has. Full instructions only for a skill the user invoked by name (/id).
@@ -286,12 +312,9 @@ ${manager.instructions.trim().slice(0, 4000)}`);
 // When the person asks for something that needs their signed-in websites (Canvas, a school portal) or their own
 // folder, the app can do it in "Work directly" mode; the Manager itself cannot browse.
 export const DIRECT_HELP = [
-  "You cannot open websites yourself, and your team cannot either. But this app can: on the project's Environment row the",
-  "user turns on \"Work directly\" (Claude Code works in the project's folder), \"Run commands\" and \"Use Chrome\" (it uses the",
-  "user's own Chrome through the Claude in Chrome extension, where they are already signed in, for example to Canvas).",
-  "When the user asks you to fetch something from a website, a portal or Canvas, do not ask for logins or addresses: tell",
-  "them in one or two sentences to turn on those three switches (the project needs a folder that allows changes:",
-  "New project → Work in a folder, or Environment → Add repository…) and send the same message again.",
+  "Direct file, command and Chrome access require an explicit Allow once approval for the individual message. If needed,",
+  "ask the user to request the relevant capability explicitly; do not ask for passwords or claim to have accessed anything.",
+  "For a folder, the user can manage grants in Environment → Computer access.",
 ].join("\n");
 
 // ---- Lightweight Manager context (phase 4, manager-context.ts) --------------------------------------------
@@ -300,14 +323,16 @@ export const DIRECT_HELP = [
 // turns (plans and run reports taken out), the project's status now, any task details it asked for, the message.
 // Specialist rules (web, app and document formats, handoff details) are left to the specialists' own prompts.
 const STRICT_CORE = [
-  "You are the Manager in 0rqestra and lead an agent team. Reply in the user's language, in short plain sentences for a",
-  "non-programmer; leave out file names, task ids, JSON and code unless asked, and do not think aloud.",
+  "You are the Manager in 0rqestra and lead an agent team. Reply in the user's language. Match depth to the task: short",
+  "for easy questions, thorough and technically precise for proofs, derivations, calculations and expert explanations.",
+  "Prove what the user asks to prove, show relevant mathematical steps, and render requested inline visual blocks directly.",
+  MATH_FORMAT,
   STRICT_RULE,
   "When work is blocked (no qualified agent, a missing permission, or a decision only the user can make), say what blocks it",
-  "and ask the user what to do; never do the work yourself. Websites, portals and the user's own folder: tell the user to turn",
-  "on Work directly (with Run commands and Use Chrome) on the project's Environment row; a Developer in the team then works there.",
+  "and ask the user what to do; never claim an agent ran if it did not. For direct folder or browser access, the app requests",
+  "permission for the individual message. Never tell the user to enable old permanent Environment switches.",
 ].join("\n");
-const STRICT_QUESTIONS = "Before building something new, ask 2 to 4 multiple-choice questions once if the answers change the plan (not for a small change or when told to start); ask one question for a single open decision. Put them last, exactly as <orqestra-question>{\"questions\": [{\"question\": \"...\", \"options\": [{\"label\": \"...\", \"description\": \"...\"}], \"recommended\": 0}]}</orqestra-question> (2 to 4 options each). Never a question and a plan in one reply.";
+const STRICT_QUESTIONS = "Ask a question only when you truly cannot go on without the answer (an ambiguity that would make you build the wrong thing, or a choice that cannot be undone); decide details yourself with sensible defaults and say which. Never ask in reply to a greeting. At most two questions. Put them last, exactly as <orqestra-question>{\"questions\": [{\"question\": \"...\", \"options\": [{\"label\": \"...\", \"description\": \"...\"}], \"recommended\": 0}]}</orqestra-question> (2 to 4 options each). Never a question and a plan in one reply.";
 const STRICT_DETAIL = `If a decision needs a task's details that the project status leaves out (its decisions, findings, open questions or blocker), answer exactly ${DETAIL_OPEN}2.t1</orqestra-detail> with up to 3 task numbers from the status, and nothing else; the app answers from the team's results.`;
 export const COMPACT_PLAN_FORMAT = [
   "<orqestra-plan>",
@@ -322,6 +347,7 @@ export const COMPACT_PLAN_RULES = [
   "needs another task's result, and handoff.acceptance; add handoff references ({\"file\": ...} or {\"task\": \"t1\"}), decisions or",
   "findings only for what the agent cannot know. Do not repeat the user's message, the plan's \"rules\" or general working rules",
   "in tasks: the agents get them. To change an existing file, make it a deliverable.",
+  TASK_SIZE_RULE,
   "Team (\"team\", 2 to 8 agents {role, name, why}): roles Developer, Researcher, Reviewer, Security Reviewer, Database, Tester,",
   "Debugger; always a Reviewer; one Developer per part that can be done side by side; keep agents that did well. The app gives",
   "each task to a qualified free agent by the team's priority; name one with \"agent\" only when it matters.",
@@ -330,9 +356,11 @@ export const COMPACT_PLAN_RULES = [
   "that must run is written by a task, and the user runs it with Work directly.",
   "Products the user will see go in \"products\" ({id, name, folder}): a web page is a plain index.html without internet or build",
   "step; a server or npm packages need a Node app (package.json with a dev script); a document is {\"kind\": \"document\"}, written",
-  "as Markdown by several Developers (one file per part, then one task joins them with \"panel\": true).",
+  "as Markdown by one writer for a short document, or several Developers only for truly independent sections; one task joins and checks them.",
   "A task's \"model\" may only be one its agent's tool offers (strong for hard work, light for simple).",
-  "Size the plan to the work: a small change is one task with a short goal and its acceptance. Name only files you know exist",
+  "Size the plan to the work: a small change is one task with a short goal and its acceptance. Use complementary agents",
+  "for genuinely independent parts, explicit dependencies for shared results, and a final integration check for complex work.",
+  "Name only files you know exist",
   "(from the conversation or the project status); never invent paths; keep every requirement, acceptance criterion and review.",
 ].join("\n");
 const STRICT_PLAN = [
@@ -344,16 +372,17 @@ const STRICT_PLAN = [
   "The user reads the plan and starts it; nothing runs before that.",
 ].join("\n");
 
-export interface ManagerExtra { coordination?: Coordination; detail?: string; projectProtocol?: string }
+export interface ManagerExtra { coordination?: Coordination; detail?: string; visual?: VisualKind[]; projectProtocol?: string; webContext?: string }
 export interface PromptPart { name: "system" | "agents" | "skills" | "memory" | "history" | "status" | "results" | "user"; text: string }
 
 // The strict Manager's prompt as named parts (also used to measure each part, phase 4).
 export function managerPromptParts(history: ChatTurn[], text: string, team: TeamMember[], teamNow: string | null | undefined, mode: "auto" | "plan", memory: string[], manager: ManagerSkills | undefined, extra: ManagerExtra = {}): PromptPart[] {
   const folders = managerFolderView(team, extra.coordination);
   const status = folders["/tasks"];
-  const plan = mode === "plan" || wantsTeamWork(text, history) || isSpecialistWork(text);
+  const plan = !inlineVisualRequest(text) && (mode === "plan" || wantsTeamWork(text, history) || isSpecialistWork(text));
   const planner = hasWorkingPlanner(team);
-  const system = [STRICT_CORE, STRICT_QUESTIONS, plan ? (planner ? HANDOFF : STRICT_PLAN) : STRICT_LIGHT, ...(!plan && status && !extra.detail ? [STRICT_DETAIL] : [])].join("\n\n");
+  const visual = extra.visual?.length ? visualFormat(extra.visual) : "";
+  const system = [STRICT_CORE, ...(visual ? [visual] : []), ...(extra.webContext ? [extra.webContext] : []), STRICT_QUESTIONS, plan ? (planner ? HANDOFF : STRICT_PLAN) : STRICT_LIGHT, ...(!plan && status && !extra.detail ? [STRICT_DETAIL] : [])].join("\n\n");
   const extras = plan ? planningTeamExtras(team) : null;
   const ownSkills = manager && (manager.skills.length || manager.instructions || manager.invoked?.length || manager.name) ? managerSkillsSection({ ...manager, invoked: [], skills: manager.skills.slice(0, 6).map((skill) => ({ ...skill, description: "" })) }, true) : null;
   const { recent, earlier } = compactHistory(history, Boolean(status));
@@ -385,20 +414,23 @@ export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember
     used += line.length;
   }
   const parts = [PREAMBLE];
+  // Visual blocks only when the person asked to see something (visual-format.ts).
+  if (extra.visual?.length) parts.push(visualFormat(extra.visual));
   // The Manager knows how the app reaches websites and the person's folder, so it points there instead of refusing.
   if (team) parts.push(strict ? DIRECT_HELP.replace("(Claude Code works in the project's folder)", "(a Builder in your team works in the project's folder)") : DIRECT_HELP);
   // A project (team given, even an empty one) builds with its team; Ask anything (no team) only answers.
   // With an agent team (strict), the Manager's role is held to coordination (manager-role.ts).
-  parts.push(team ? (strict ? STRICT_RULE : BUILD_RULE) : strict ? STRICT_GENERAL : GENERAL_RULE);
+  parts.push(team ? (strict ? STRICT_RULE : BUILD_RULE) : GENERAL_RULE);
   if (team) {
     // An empty team is fine: the plan names the team and the app creates it. With a team, specialist work (code, a
     // review, an analysis, research) is planned for the team too, decided from the words in code (no model call).
-    const plan = mode === "plan" || wantsTeamWork(text, history) || (strict && isSpecialistWork(text));
+    const plan = !inlineVisualRequest(text) && (mode === "plan" || wantsTeamWork(text, history) || (strict && isSpecialistWork(text)));
     parts.push(plan ? (hasWorkingPlanner(team) ? HANDOFF : PLANNING) : strict ? STRICT_LIGHT : LIGHT, teamSection(team));
     if (plan && strict && !hasWorkingPlanner(team)) parts.push(STRICT_PLANNING);
   }
   if (team) parts.push(managerSkillsSection(manager));
   if (teamNow) parts.push(teamNow);
+  if (extra.webContext) parts.push(extra.webContext);
   parts.push(memorySection(memory));
   if (kept.length) parts.push(`Conversation so far:\n${kept.join("\n\n")}`);
   parts.push(`User: ${text.trim()}`);

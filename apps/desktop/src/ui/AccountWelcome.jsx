@@ -239,7 +239,7 @@ function WelcomeCard({ api, view, onView, onContinueLocal, onDismissEnded }) {
         )}
         {onContinueLocal ? <>
           <button className="account-local" type="button" onClick={() => { if (view?.sessionEnded) onDismissEnded(); onContinueLocal(); }}>Continue without an account</button>
-          <p className="account-footnote">Local projects work without an account. Friends and shared projects need one. Claude Code and Codex keep their own sign-in in AI & Billing.</p>
+          <p className="account-footnote">Local projects work without an account. Friends and shared projects need one. Claude Code and Codex keep their own sign-in in AI accounts.</p>
         </> : <p className="account-footnote">Orqestra needs an account. Your projects and files stay on this computer; the account is for your plan, your friends and shared projects.</p>}
       </div>
     </div>

@@ -1,6 +1,7 @@
 import type { SharedContext } from "./teams/multiplayer/shared-orchestration";
 import type { ProjectDecisions } from "./team/communication";
 import crypto from "node:crypto";
+import type { Advisor } from "./orqestra-ai/complexity-advisor";
 import fs from "node:fs";
 import path from "node:path";
 import { app, clipboard, dialog, ipcMain, nativeImage, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
@@ -17,6 +18,7 @@ import { GeminiAdapter } from "./providers/gemini";
 import { COPILOT, KIMI, kimiSignInMarker, TextCliAdapter } from "./providers/text-cli";
 import type { AdapterSet } from "./providers/types";
 import { toolEnvironment } from "./providers/tool-env";
+import { DirectApprovals } from "./access/direct-approvals";
 import { sharedLimits, recordLimits } from "./providers/limits-store";
 
 // The usage windows the tools last reported (shown in the sidebar).
@@ -39,13 +41,16 @@ export function createAdapters(): AdapterSet & { claude: ClaudeCodeAdapter; code
   };
 }
 
+// Commands and Chrome for working directly, as the person allowed them (kept only in memory: a restart asks again).
+const directApprovals = new DirectApprovals();
+
 // Work directly: which folder of a project allows changes (main/access), set in main.ts once access is wired.
 let workFolder: (projectId: string) => string | null = () => null;
 export function setWorkFolder(fn: (projectId: string) => string | null): void {
   workFolder = fn;
 }
 
-export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, adapters: AdapterSet = createAdapters(), teamNow: (projectId: string) => string | null = () => null, notifications?: ReplyNotifications, router?: IntelligentRouter, projectDecisions?: ProjectDecisions, loadOrchestration?: (projectId: string) => Promise<SharedContext | null>): ChatService {
+export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, adapters: AdapterSet = createAdapters(), teamNow: (projectId: string) => string | null = () => null, notifications?: ReplyNotifications, router?: IntelligentRouter, advisor?: Advisor | null, projectDecisions?: ProjectDecisions, loadOrchestration?: (projectId: string) => Promise<SharedContext | null>): ChatService {
   // An empty folder that is the working directory of every chat. The tools get no tools in a
   // chat, but if one ever looked around, there is nothing here to find.
   const cwd = () => {
@@ -55,7 +60,8 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
   };
   const store = new AttachmentStore(path.join(app.getPath("userData"), "attachments"));
   store.prune();
-  service = new ChatService(adapters, cwd, Date.now, teamNow, (id) => store.get(id), (id) => workFolder(id), router, projectDecisions, loadOrchestration);
+  service = new ChatService(adapters, cwd, Date.now, teamNow, (id) => store.get(id), (id) => workFolder(id), router, advisor ?? null, projectDecisions, loadOrchestration);
+  service.useDirectApprovals(directApprovals);
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
   };
@@ -250,6 +256,22 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
     const url = safeWebUrl(raw);
     if (!url) return false;
     await shell.openExternal(url);
+    return true;
+  });
+  // Allow / Deny for commands and Chrome (direct-approvals.ts): the window asks, main keeps and checks the answer.
+  const readNeeds = (v: unknown) => ({ commands: (v as { commands?: unknown } | null)?.commands === true, browser: (v as { browser?: unknown } | null)?.browser === true });
+  const projectOk = (id: unknown): id is string => typeof id === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(id);
+  ipcMain.handle("chat:allow-direct", (event, projectId: unknown, needs: unknown, scope: unknown, requestId: unknown) => {
+    guard(event);
+    if (!projectOk(projectId)) return false;
+    if (scope !== "standing" && (typeof requestId !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(requestId))) return false;
+    directApprovals.allow(projectId, readNeeds(needs), scope === "standing" ? "standing" : "once", typeof requestId === "string" ? requestId : undefined);
+    return true;
+  });
+  ipcMain.handle("chat:revoke-direct", (event, projectId: unknown, what: unknown) => {
+    guard(event);
+    if (!projectOk(projectId)) return false;
+    directApprovals.revoke(projectId, readNeeds(what));
     return true;
   });
   ipcMain.handle("chat:stop", (event, requestId: unknown) => {

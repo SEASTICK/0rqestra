@@ -1,0 +1,8 @@
+# Who is asked to look at changes to the deploy and release paths. This only requests a review; it does
+# not block a merge, because the main ruleset (.github/rulesets/main-protection.json) does not require
+# code owner reviews. See docs/repo-protection.md.
+/apps/live-server/deploy/           @SEASTICK
+/.github/workflows/                 @SEASTICK
+/.github/rulesets/                  @SEASTICK
+/.github/CODEOWNERS                 @SEASTICK
+/tools/releasing/                   @SEASTICK

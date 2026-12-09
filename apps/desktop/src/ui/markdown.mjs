@@ -52,13 +52,11 @@ export function parseBlocks(text, nested = false) {
       blocks.push({ type: 'code', lang: fence[3] || '', text: body.join('\n'), closed });
       continue;
     }
-    if (/^\s*\$\$\s*$/.test(line)) {
+    const math = mathBlockAt(lines, i);
+    if (math) {
       flush();
-      const body = [];
-      i += 1;
-      while (i < lines.length && !/^\s*\$\$\s*$/.test(lines[i])) body.push(lines[i++]);
-      if (i < lines.length) i += 1;
-      blocks.push({ type: 'math', text: body.join('\n') });
+      blocks.push(math.block);
+      i = math.next;
       continue;
     }
     if (!line.trim()) { flush(); i += 1; continue; }
@@ -120,7 +118,74 @@ export function parseBlocks(text, nested = false) {
   return out;
 }
 
-// Inline parts: text, **bold**, *italic*, ~~struck~~, `code`, $math$ and [links](url).
+// Display math, the way models write it: $$ … $$ or \[ … \] (on their own lines, or with the math on the same
+// lines as the markers), and \begin{align} … \end{align} and its relatives standing alone. A block that is not
+// closed yet (a reply still being written) runs to the end and is marked open.
+const MATH_ENVS = 'equation|align|alignat|gather|multline|flalign|eqnarray|displaymath|math';
+const ENV_START = new RegExp(`^\\s*\\\\begin\\{(${MATH_ENVS})(\\*?)\\}`);
+function mathBlockAt(lines, i) {
+  const line = lines[i];
+  const open = /^\s*(\$\$|\\\[)(.*)$/.exec(line);
+  if (open) {
+    const close = open[1] === '$$' ? '$$' : '\\]';
+    const rest = open[2];
+    // Only $$ … $$ on one line counts as a block when nothing follows the closing marker.
+    const same = rest.indexOf(close);
+    if (same >= 0) {
+      if (rest.slice(same + close.length).trim()) return null;
+      return { block: { type: 'math', text: rest.slice(0, same).trim() }, next: i + 1 };
+    }
+    const body = rest.trim() ? [rest] : [];
+    let j = i + 1;
+    for (; j < lines.length; j += 1) {
+      const at = lines[j].indexOf(close);
+      if (at >= 0) {
+        if (lines[j].slice(at + close.length).trim()) break;
+        body.push(lines[j].slice(0, at));
+        return { block: { type: 'math', text: body.join('\n').trim() }, next: j + 1 };
+      }
+      body.push(lines[j]);
+    }
+    if (j < lines.length) return null;
+    return { block: { type: 'math', text: body.join('\n').trim(), open: true }, next: lines.length };
+  }
+  const env = ENV_START.exec(line);
+  if (env) {
+    const end = `\\end{${env[1]}${env[2]}}`;
+    const body = [];
+    for (let j = i; j < lines.length; j += 1) {
+      body.push(lines[j]);
+      if (lines[j].includes(end)) return { block: { type: 'math', text: body.join('\n').trim() }, next: j + 1 };
+    }
+    return { block: { type: 'math', text: body.join('\n').trim(), open: true }, next: lines.length };
+  }
+  return null;
+}
+
+// While a reply is being written, the end of the text can be math that is not closed yet ("… ger \(\frac{a").
+// That tail is left out until its closing marker arrives, so raw code never flashes by. Finished text is unchanged.
+export function withoutOpenMath(text) {
+  const s = String(text ?? '');
+  const lastOpen = s.lastIndexOf('\\(');
+  if (lastOpen >= 0 && s.indexOf('\\)', lastOpen) < 0) return s.slice(0, lastOpen);
+  // Single $ on the last line: an odd count means one is open. $$ pairs and escaped \$ do not count.
+  const start = s.lastIndexOf('\n') + 1;
+  const line = s.slice(start);
+  if (/^\s*(\$\$|\\\[)/.test(line)) return s; // a display block: parseBlocks marks it open
+  const marks = [...line.matchAll(/(?<!\\)\$\$|(?<![\\$])\$(?!\$)/g)];
+  const doubles = marks.filter((m) => m[0] === '$$');
+  if (doubles.length % 2) return s.slice(0, start + doubles.at(-1).index);
+  const singles = marks.filter((m) => m[0] === '$');
+  if (singles.length % 2) {
+    const at = singles.at(-1).index;
+    const after = line.slice(at + 1);
+    // A $ that is the very last character waits for the next word. "$5" or "$12.50" is a price, not math being written.
+    if (!after || (/^\S/.test(after) && !/^\d[\d.,]*(?:\s|$)/.test(after))) return s.slice(0, start + at);
+  }
+  return s;
+}
+
+// Inline parts: text, **bold**, *italic*, ~~struck~~, `code`, math ($…$, \(…\), $$…$$) and [links](url).
 export function parseInline(text) {
   const out = [];
   const s = String(text ?? '');
@@ -130,6 +195,10 @@ export function parseInline(text) {
   while (i < s.length) {
     const rest = s.slice(i);
     let m;
+    // Math first: \( and \[ would otherwise read as escaped brackets.
+    if ((m = /^\\\(([\s\S]+?)\\\)/.exec(rest))) { push({ t: 'math', v: m[1].trim() }); i += m[0].length; continue; }
+    if ((m = /^\\\[([\s\S]+?)\\\]/.exec(rest))) { push({ t: 'math', v: m[1].trim(), display: true }); i += m[0].length; continue; }
+    if ((m = /^\$\$([\s\S]+?)\$\$/.exec(rest))) { push({ t: 'math', v: m[1].trim(), display: true }); i += m[0].length; continue; }
     if (s[i] === '\\' && i + 1 < s.length && /[\\`*_{}[\]()#+\-.!|~$>]/.test(s[i + 1])) { buf += s[i + 1]; i += 2; continue; }
     if ((m = /^(`+)([\s\S]*?[^`])\1(?!`)/.exec(rest))) { push({ t: 'code', v: m[2].replace(/^ (.*) $/, '$1') }); i += m[0].length; continue; }
     if ((m = /^\$([^\s$](?:[^$\n]*[^\s$])?)\$(?!\d)/.exec(rest))) { push({ t: 'math', v: m[1] }); i += m[0].length; continue; }

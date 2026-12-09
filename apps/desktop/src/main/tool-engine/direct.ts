@@ -18,6 +18,7 @@ export interface DirectOptions {
   approve: Approver;
   // Orqestra AI: the project id the gateway records (shared budgets). Absent for a connection.
   projectId?: string | null;
+  qualityFirst?: boolean;
   limits?: EngineOptions["limits"];
   // For tests.
   engine?: Partial<EngineOptions>;
@@ -74,7 +75,10 @@ export function directWork(request: ChatRequest, o: DirectOptions): ChatHandle {
     } else if (e.type === "step") {
       push(`${atLineStart ? "" : "\n"}${e.text}${e.name === "Lead" ? "" : ` · ${e.name}`}\n`);
       atLineStart = true;
-    } else if (e.type === "agent" && e.name !== "Lead") {
+    } else if (e.type === "agent") {
+      queue.push({ type: "agent", agent: { id: e.agentId, parentId: e.parentId, depth: e.depth, name: e.name, role: e.role, kind: e.kind, model: e.model, task: e.task, status: e.status } });
+    }
+    if (e.type === "agent" && e.name !== "Lead") {
       const line = e.status === "working" ? `**${e.name}** starts on ${e.model}.` : `**${e.name}** ${e.status === "done" ? "is done" : `stopped (${e.status})`}.`;
       push(`${atLineStart ? "" : "\n"}\n${line}\n\n`);
       atLineStart = true;
@@ -92,7 +96,7 @@ export function directWork(request: ChatRequest, o: DirectOptions): ChatHandle {
       const box = request.workCommands ? commandSandbox() : { sandbox: null, policy: "preferred" as const };
       engine = new ToolEngine({
         sandbox: box.sandbox, sandboxPolicy: box.policy,
-        folder, goal, client: o.client, models: o.models, leadModel: request.model && request.model !== "auto" && request.model !== "default" ? request.model : null,
+        folder, goal, ...(o.qualityFirst ? { currentRequest: request.text, qualityFirst: true } : {}), client: o.client, models: o.models, leadModel: request.model && request.model !== "auto" && request.model !== "default" ? request.model : null,
         commands: Boolean(request.workCommands), browse: Boolean(request.workBrowser), approve: o.approve, projectId: o.projectId ?? null, ...(o.limits ? { limits: o.limits } : {}),
         ...(request.memory?.length ? { memory: request.memory } : {}), ...(request.router ? { router: request.router } : {}), onEvent, ...o.engine,
       });

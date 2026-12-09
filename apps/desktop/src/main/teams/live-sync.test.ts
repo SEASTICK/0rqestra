@@ -1,18 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { checkLiveUrl, loadLiveUrl } from "./live-config";
+import { checkLiveUrl, dropStaleLiveUrl, loadLiveUrl, resolveLiveUrl } from "./live-config";
 import { LiveSyncClient, type LiveSocket, type LiveSyncState, type ReceivedEvent } from "./live-sync";
 
 const P1 = "11111111-1111-4111-8111-111111111111";
 const P2 = "22222222-2222-4222-8222-222222222222";
 
 // Controlled timers and sockets that record what is sent.
-function harness(opts: { token?: () => string | null } = {}) {
+function harness(opts: { token?: () => string | null; expect?: "dev" | "commercial" } = {}) {
   let timers: { id: number; ms: number; fn: () => void }[] = [];
   let nextId = 1;
   const sockets: FakeSocket[] = [];
   const events: ReceivedEvent[] = [];
   const states: LiveSyncState[] = [];
   const resyncs: string[] = [];
+  const refused: string[] = [];
   class FakeSocket implements LiveSocket {
     sent: Record<string, unknown>[] = [];
     closed = false;
@@ -39,6 +40,7 @@ function harness(opts: { token?: () => string | null } = {}) {
       return s;
     },
     getToken: async () => (opts.token ? opts.token() : "a.b.c"),
+    ...(opts.expect ? { expectEnvironment: opts.expect, onRefused: (r: string) => refused.push(r) } : {}),
     onEvent: (e) => events.push(e),
     onState: (s) => states.push(s),
     onResync: (p) => resyncs.push(p),
@@ -61,14 +63,14 @@ function harness(opts: { token?: () => string | null } = {}) {
     await flush();
     return t?.ms;
   };
-  const connectReady = async () => {
+  const connectReady = async (extra: Record<string, unknown> = {}) => {
     await flush();
     const s = sockets.at(-1)!;
     s.onopen?.();
-    s.server({ type: "ready", userId: "u", epoch: "e1", expiresAt: 0 });
+    s.server({ type: "ready", userId: "u", epoch: "e1", expiresAt: 0, ...extra });
     return s;
   };
-  return { client, sockets, events, states, resyncs, timers: () => timers, fire, flush, connectReady };
+  return { client, sockets, events, states, resyncs, refused, timers: () => timers, fire, flush, connectReady };
 }
 
 describe("LiveSyncClient", () => {
@@ -194,6 +196,22 @@ describe("live server address", () => {
     expect(checkLiveUrl("")).toBeNull();
   });
 
+  it("an installed app uses only the address its release ships, and flags an older one in the user's settings", () => {
+    const files: Record<string, string> = { user: JSON.stringify({ liveUrl: "wss://old.example.com", other: 1 }), bundled: JSON.stringify({ liveUrl: "wss://live.example.com" }) };
+    const base = { env: {}, readFile: (f: string) => files[f] ?? null, userFile: "user", bundledFile: "bundled" };
+    expect(resolveLiveUrl({ ...base, packaged: true })).toEqual({ url: "wss://live.example.com/v1/live", source: "bundled", staleUserUrl: true });
+    // The customer app's release ships no address yet: an old one in the user's settings still does not count.
+    files.bundled = JSON.stringify({ supabaseUrl: "https://x.supabase.co" });
+    expect(resolveLiveUrl({ ...base, packaged: true })).toEqual({ url: null, source: null, staleUserUrl: true });
+    // In development the user's file still works.
+    expect(resolveLiveUrl({ ...base, packaged: false })).toMatchObject({ url: "wss://old.example.com/v1/live", source: "user", staleUserUrl: false });
+    // Removing it keeps everything else in the file.
+    expect(JSON.parse(dropStaleLiveUrl(files.user!)!)).toEqual({ other: 1 });
+    expect(dropStaleLiveUrl(JSON.stringify({ other: 1 }))).toBeNull();
+    expect(dropStaleLiveUrl("not json")).toBeNull();
+    expect(dropStaleLiveUrl(null)).toBeNull();
+  });
+
   it("is off unless configured (environment first, then the config files)", () => {
     const files: Record<string, string> = { user: "{}", bundled: JSON.stringify({ supabaseUrl: "https://x.supabase.co", publishableKey: "sb_publishable_x" }) };
     const base = { readFile: (f: string) => files[f] ?? null, userFile: "user", bundledFile: "bundled" };
@@ -201,5 +219,36 @@ describe("live server address", () => {
     files.bundled = JSON.stringify({ liveUrl: "wss://live.example.com" });
     expect(loadLiveUrl({ env: {}, ...base })).toBe("wss://live.example.com/v1/live");
     expect(loadLiveUrl({ env: { ORQESTRA_LIVE_URL: "ws://localhost:9000" }, ...base })).toBe("ws://localhost:9000/v1/live");
+  });
+});
+
+describe("LiveSyncClient: the server's environment", () => {
+  it("uses a server of its own environment", async () => {
+    const h = harness({ expect: "commercial" });
+    h.client.setProjects([P1]);
+    const s = await h.connectReady({ environment: "commercial" });
+    expect(s.sent.some((m) => m.type === "join")).toBe(true);
+    expect(h.refused).toEqual([]);
+  });
+
+  it("leaves the other environment's server at once and does not try it again", async () => {
+    const h = harness({ expect: "commercial" });
+    h.client.setProjects([P1]);
+    const s = await h.connectReady({ environment: "dev" });
+    expect(s.closed).toBe(true);
+    expect(s.sent.some((m) => m.type === "join")).toBe(false);
+    expect(h.refused).toEqual(["The Live Sync server is for dev, not commercial."]);
+    expect(h.states.at(-1)?.connection).toBe("off");
+    expect(h.timers()).toEqual([]);
+  });
+
+  it("lets Orqestra Dev keep its existing server (which names no environment), but not the customer app", async () => {
+    const dev = harness({ expect: "dev" });
+    dev.client.setProjects([P1]);
+    expect((await dev.connectReady()).sent.some((m) => m.type === "join")).toBe(true);
+    const com = harness({ expect: "commercial" });
+    com.client.setProjects([P1]);
+    expect((await com.connectReady()).closed).toBe(true);
+    expect(com.refused).toHaveLength(1);
   });
 });

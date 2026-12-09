@@ -36,7 +36,11 @@ const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"'
 export function titleOf(html: string): string | null {
   const match = /<title[^>]*>([\s\S]{1,300}?)<\/title>/i.exec(html.slice(0, 20_000));
   if (!match) return null;
-  const text = match[1]!.replace(/&(amp|lt|gt|quot|apos|#39);/g, (_, e: string) => ENTITIES[e] ?? "").replace(/\s+/g, " ").trim();
+  // A template's title ({% block title %}Padel{% endblock %}, {{ title }}, <%= title %>, ${title}) keeps only its plain
+  // text; one that is nothing but template code gives no name, and the folder names the product instead.
+  const text = match[1]!.replace(/\{%[\s\S]*?%\}|\{\{[\s\S]*?\}\}|<%[\s\S]*?%>|\$\{[^}]*\}/g, " ")
+    .replace(/&(amp|lt|gt|quot|apos|#39);/g, (_, e: string) => ENTITIES[e] ?? "").replace(/\s+/g, " ").trim()
+    .replace(/^[\s·|•–—:-]+|[\s·|•–—:-]+$/g, "");
   return text ? text.slice(0, 60) : null;
 }
 

@@ -122,7 +122,7 @@ export function parseModels(text: string): ModelOption[] {
 export function classifyFailure(message: string, code: number | null): { reason: Extract<ChatEvent, { type: "failed" }>["reason"]; message: string } {
   if (QUOTA.test(message)) return { reason: "usage_limit", message: message.trim().slice(0, 300) || "Your Gemini usage limit is reached." };
   if (code === 2 && /api key|usage|quota/i.test(message)) return { reason: "not_subscription", message: "Antigravity CLI is not signed in with a Google account (it runs on an API key), so nothing was sent." };
-  if (NOT_SIGNED_IN.test(message)) return { reason: "not_signed_in", message: "Antigravity CLI is not signed in. Open AI & Billing and choose Sign in." };
+  if (NOT_SIGNED_IN.test(message)) return { reason: "not_signed_in", message: "Antigravity CLI is not signed in. Open AI accounts and choose Sign in." };
   return { reason: "provider_error", message: message.trim().slice(0, 400) || "Antigravity CLI could not answer." };
 }
 
@@ -234,7 +234,7 @@ export class GeminiAdapter implements ProviderAdapter {
     if ((request.attachments ?? []).some((a) => a.kind === "image")) return fail("provider_error", "Gemini cannot take pictures here yet. Choose Claude Code or Codex for those.");
     // Proven before anything is sent: a Google account sign-in, and the plan's limits (also shown in Usage left).
     const account = await this.account(bin, false);
-    if (!account.ok) return fail(/API key/i.test(account.problem ?? "") ? "not_subscription" : "not_signed_in", account.problem ?? "Antigravity CLI is not signed in. Open AI & Billing and choose Sign in.");
+    if (!account.ok) return fail(/API key/i.test(account.problem ?? "") ? "not_subscription" : "not_signed_in", account.problem ?? "Antigravity CLI is not signed in. Open AI accounts and choose Sign in.");
     if (control.stopped) {
       queue.push({ type: "cancelled", text });
       queue.end();

@@ -27,6 +27,8 @@ export interface ChatTurn {
 export interface ChatRequest {
   provider: ToolId;
   model: string | null;
+  // Auto within one AI company (chat-service SendPayload.family): the Tool Engine picks among its models only.
+  family?: string;
   effort: string | null;
   history: ChatTurn[];
   text: string;
@@ -63,8 +65,12 @@ export interface ChatRequest {
   // Phase 4 (manager-context.ts): the team runs' structured results, for the Manager's compact project status, and
   // the task details it asked for (from the same results, no model call).
   coordination?: import("../manager-context").Coordination;
+  // What the person asked to see (visual-format.ts): the prompt then explains just those block types.
+  visual?: import("../visual-format").VisualKind[];
   projectProtocol?: string;
   detail?: string;
+  // Web search results (or the rule for answering without them) for a question about current facts (web-research.ts).
+  webContext?: string;
   // Shared router injected by the trusted main process; never accepted from renderer IPC.
   router?: import("../intelligent-routing").IntelligentRouter;
 }
@@ -134,10 +140,84 @@ export type ChatEvent =
   // "Auto" chose the tool and model for this message (sent once, before the reply).
   | { type: "routed"; provider: ToolId; model: string | null; reason: string; restart?: boolean }
   | { type: "delta"; text: string }
-  | { type: "completed"; text: string; usage: Usage | null; limits: RateLimit[] }
-  | { type: "cancelled"; text: string }
+  // A model call starts (or the quick check): who works now and on what, for the status line while the reply is
+  // written. model is null while Orqestra assesses the task (the check's model is known only from its answer).
+  | { type: "working"; activity: "assessing" | "searching" | "answering" | "planning" | "details"; provider: ToolId; model: string | null; effort: string | null }
+  // How the model was chosen, for the label under the reply (sent once the choice is final, before the reply).
+  | { type: "route"; route: RouteDetails }
+  // Working directly: one of the Tool Engine's agents started, changed status or ended (the project tree shows each
+  // as its own box, under the agent that started it).
+  | { type: "agent"; agent: ChatAgent }
+  // elapsedMs: from the message being sent to the finished reply, the quick check included.
+  // calls: every model call the reply made, as reported (chat replies only): who wrote it, and any switch on the way.
+  | { type: "completed"; text: string; usage: Usage | null; limits: RateLimit[]; elapsedMs?: number; calls?: ReplyCall[] }
+  | { type: "cancelled"; text: string; calls?: ReplyCall[] }
   // resetsAt: when a usage limit resets (seconds since the epoch), only when the provider reported it.
-  | { type: "failed"; reason: FailureReason; message: string; text: string; resetsAt?: number | null };
+  | { type: "failed"; reason: FailureReason; message: string; text: string; resetsAt?: number | null; calls?: ReplyCall[]; failureCode?: UpstreamFailure };
+
+// An AI company behind Orqestra AI refused a call (supabase/functions/ai-gateway/core.ts): out of credit, set up
+// wrong, or busy. None of these is the person's own limit, so Auto may try another company's model.
+export type UpstreamFailure = "provider_busy" | "provider_no_balance" | "provider_config";
+export const UPSTREAM_FAILURES: readonly string[] = ["provider_busy", "provider_no_balance", "provider_config"];
+export function isUpstreamFailure(code: unknown): code is UpstreamFailure {
+  return typeof code === "string" && UPSTREAM_FAILURES.includes(code);
+}
+
+export interface ChatAgent {
+  id: string;
+  parentId: string | null;
+  depth: number;
+  name: string;
+  role: string;
+  kind: "lead" | "worker" | "reviewer";
+  model: string;
+  task: string | null;
+  status: "working" | "done" | "blocked" | "failed" | "stopped";
+}
+
+// How a reply's model was chosen (chat-service.ts routeDetails): shown behind a click under the reply.
+export interface RouteDetails {
+  provider: ToolId;
+  model: string;
+  modelName: string;
+  effort: string | null;
+  // 1 (trivial) to 5 (very hard); null when the person chose the model (nothing was assessed).
+  complexity: number | null;
+  // "you": the person chose the model; "auto": Orqestra chose it.
+  chosenBy?: "auto" | "you";
+  taskType: string;
+  reasons: string[];
+  // One sentence: why this model and level.
+  why: string;
+  // How the answer is presented, when more than text: "text + interactive graph".
+  presentation?: string | null;
+  estimatedCostMicros: number | null;
+  // The quick check, when the rules were unsure and a cheap model judged the task.
+  check: { level: number; why: string; model: string | null; costMicros: number | null; effort?: string | null; inputTokens?: number | null; outputTokens?: number | null; elapsedMs?: number | null } | null;
+  // In a team project with an Auto Manager: which model leads now, and whether it took over from another.
+  lead?: { change: "chosen" | "kept" | "handover"; lead: { provider: string; model: string; effort: string | null; taskType: string; since: number }; from: { provider: string; model: string; modelName: string } | null; why: string; answeredBy?: "lead" | "other" };
+}
+
+// One model call behind a reply, as it really happened. purpose: "answer" wrote the reply, "detail" answered again with
+// a task's details, "plan" wrote the plan. Values a tool did not report are null, never estimated.
+export interface ReplyCall {
+  purpose: "answer" | "detail" | "plan";
+  provider: ToolId;
+  model: string | null;
+  modelName: string | null;
+  effort: string | null;
+  // Whether the model offers reasoning levels at all (null: not known). With levels and no effort sent, the
+  // provider's default level was used.
+  levels: boolean | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cachedInputTokens: number | null;
+  costMicros: number | null;
+  elapsedMs: number | null;
+  outcome: "completed" | "failed" | "cancelled" | "limit";
+  // Why the next call went to another AI (a usage limit), when it did.
+  switchedBecause?: string;
+}
 
 export interface ModelOption {
   id: string;

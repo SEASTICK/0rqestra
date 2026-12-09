@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 // Sandboxed preloads cannot require local modules, so channel names and the flag are repeated here.
+const liveListeners = new Set<(message: unknown) => void>();
+let liveHooked = false;
+
 contextBridge.exposeInMainWorld("orqestra", {
   getAppInfo: () => ipcRenderer.invoke("app:get-info"),
   notifications: {
@@ -25,6 +28,8 @@ contextBridge.exposeInMainWorld("orqestra", {
     providers: (refresh?: boolean) => ipcRenderer.invoke("chat:providers", refresh === true),
     send: (payload: unknown) => ipcRenderer.invoke("chat:send", payload),
     stop: (requestId: string) => ipcRenderer.invoke("chat:stop", String(requestId)),
+    allowDirect: (projectId: string, needs: { commands?: boolean; browser?: boolean }, scope: "once" | "standing", requestId?: string) => ipcRenderer.invoke("chat:allow-direct", String(projectId), { commands: needs?.commands === true, browser: needs?.browser === true }, scope === "standing" ? "standing" : "once", requestId === undefined ? undefined : String(requestId)),
+    revokeDirect: (projectId: string, what?: { commands?: boolean; browser?: boolean }) => ipcRenderer.invoke("chat:revoke-direct", String(projectId), { commands: what ? what.commands === true : true, browser: what ? what.browser === true : true }),
     copy: (text: string) => ipcRenderer.invoke("chat:copy", String(text)),
     projectFiles: (projectId: string) => ipcRenderer.invoke("chat:project-files", String(projectId)),
     paste: () => ipcRenderer.invoke("chat:paste"),
@@ -88,6 +93,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     plan: (payload: unknown) => ipcRenderer.invoke("team:plan", payload),
     stopPlan: (requestId: string) => ipcRenderer.invoke("team:plan-stop", String(requestId)),
     stop: (runId: string) => ipcRenderer.invoke("team:stop", String(runId)),
+    pause: (runId: string, paused: boolean) => ipcRenderer.invoke("team:pause", String(runId), paused === true),
     stopProject: (projectId: string) => ipcRenderer.invoke("team:stop-project", String(projectId)),
     openFolder: (projectId: string) => ipcRenderer.invoke("team:open-folder", String(projectId)),
     openDocument: (projectId: string, path: string) => ipcRenderer.invoke("team:open-document", String(projectId), String(path)),
@@ -215,7 +221,6 @@ contextBridge.exposeInMainWorld("orqestra", {
     chooseRemote: (selectionId: string, remote: string) => ipcRenderer.invoke("teams:choose-remote", String(selectionId), String(remote)),
     registerProject: (payload: unknown) => ipcRenderer.invoke("teams:register-project", payload),
     linkCheckout: (payload: unknown) => ipcRenderer.invoke("teams:link-checkout", payload),
-    logActivity: (localProjectId: string, runId: string, seq: number, status: string, title: string, outcome: string | null) => ipcRenderer.invoke("teams:log-activity", String(localProjectId), String(runId), Number(seq), String(status), String(title), outcome === null ? null : String(outcome)),
     setAvatar: (avatar: string | null) => ipcRenderer.invoke("teams:set-avatar", avatar === null ? null : String(avatar)),
     linkWithoutCheckout: (sharedProjectId: string, localProjectId: string) => ipcRenderer.invoke("teams:link-without-checkout", String(sharedProjectId), String(localProjectId)),
     unlink: (sharedProjectId: string) => ipcRenderer.invoke("teams:unlink", String(sharedProjectId)),
@@ -244,9 +249,18 @@ contextBridge.exposeInMainWorld("orqestra", {
     liveState: () => ipcRenderer.invoke("teams:live-state"),
     // Live Sync phase 2: teammates' agents and the activity feed of a shared project.
     liveWork: (sharedProjectId: string) => ipcRenderer.invoke("teams:live-work", String(sharedProjectId)),
+    // Several parts of the window listen (the connection line and teammates' agents), so every
+    // listener gets each message; one channel handler is registered for all of them.
     onLive: (listener: (message: unknown) => void) => {
-      ipcRenderer.removeAllListeners("teams:live");
-      ipcRenderer.on("teams:live", (_event, message: unknown) => listener(message));
+      liveListeners.add(listener);
+      if (!liveHooked) {
+        liveHooked = true;
+        ipcRenderer.removeAllListeners("teams:live");
+        ipcRenderer.on("teams:live", (_event, message: unknown) => {
+          for (const fn of liveListeners) fn(message);
+        });
+      }
+      return () => void liveListeners.delete(listener);
     },
   },
   // An agent's Capabilities tab (main/capabilities): skills on this computer and which agent has them,
@@ -291,8 +305,13 @@ contextBridge.exposeInMainWorld("orqestra", {
       repos: (refresh?: boolean) => ipcRenderer.invoke("github:repos", refresh === true),
       openTerminal: (kind: "install" | "signIn") => ipcRenderer.invoke("github:open-terminal", kind === "install" ? "install" : "signIn"),
       clone: (projectId: string, fullName: string) => ipcRenderer.invoke("github:clone", String(projectId), String(fullName)),
+      createRepo: (projectId: string, name: string, description: string) => ipcRenderer.invoke("github:create-repo", String(projectId), String(name), String(description ?? "")),
       folder: () => ipcRenderer.invoke("github:folder"),
       chooseFolder: (choiceId: string) => ipcRenderer.invoke("github:choose-folder", String(choiceId)),
+      // The broker (github/broker.ts): the project's autonomy level, and the person's yes to publish a run at level 1.
+      autonomy: (projectId: string) => ipcRenderer.invoke("github:autonomy", String(projectId)),
+      setAutonomy: (projectId: string, level: number, approved?: boolean) => ipcRenderer.invoke("github:set-autonomy", String(projectId), level === 0 || level === 2 ? level : 1, approved === true),
+      approveRun: (projectId: string, runId: string) => ipcRenderer.invoke("github:approve-run", { projectId: String(projectId), runId: String(runId) }),
     },
     openProjectFolder: (projectId: string) => ipcRenderer.invoke("access:open-project-folder", String(projectId)),
     setFolderWrite: (projectId: string, folderId: string, write: boolean) => ipcRenderer.invoke("access:set-folder-write", String(projectId), String(folderId), write === true),
@@ -359,6 +378,7 @@ contextBridge.exposeInMainWorld("orqestra", {
       setBudget: (micros: number | null) => ipcRenderer.invoke("orqestra-ai:set-budget", micros === null ? null : Number(micros)),
       projectUsage: (project: string) => ipcRenderer.invoke("orqestra-ai:project-usage", String(project)),
       setProjectBudget: (project: string, micros: number | null) => ipcRenderer.invoke("orqestra-ai:set-project-budget", String(project), micros === null ? null : Number(micros)),
+      setOffModels: (ids: string[]) => ipcRenderer.invoke("orqestra-ai:set-off-models", Array.isArray(ids) ? ids.map(String).slice(0, 200) : []),
     },
   },
 });

@@ -14,6 +14,10 @@ export interface UsageEntry {
   role: string;
   tool: string;
   model: string | null;
+  // The reasoning level the call was made with (null: the tool's default), and what Orqestra AI charged for it in
+  // micro-dollars (null: not reported, as for subscription tools).
+  effort?: string | null;
+  costMicros?: number | null;
   kind: CallKind;
   attempt: number;
   outcome: "completed" | "failed" | "cancelled";
@@ -73,7 +77,7 @@ export class UsageLedger {
 
   record(seq: number, meta: Omit<UsageEntry, "seq" | "inputTokens" | "cachedInputTokens" | "outputTokens">, usage: Usage | null): UsageEntry | null {
     if (this.entries.has(seq)) return null;
-    const entry: UsageEntry = { seq, ...meta, inputTokens: usage?.inputTokens ?? null, cachedInputTokens: usage?.cachedInputTokens ?? null, outputTokens: usage?.outputTokens ?? null };
+    const entry: UsageEntry = { seq, ...meta, inputTokens: usage?.inputTokens ?? null, cachedInputTokens: usage?.cachedInputTokens ?? null, outputTokens: usage?.outputTokens ?? null, costMicros: usage?.chargedMicros ?? null };
     this.entries.set(seq, entry);
     return entry;
   }

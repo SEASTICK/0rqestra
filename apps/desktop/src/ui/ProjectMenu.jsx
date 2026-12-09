@@ -49,6 +49,8 @@ export function ProjectMenu({ project, link, Icon, onAction }) {
           <button type="button" role="menuitem" onClick={pick('memory')}><Icon name="spark" size={14}/> Memory{project.memory?.length ? ` (${project.memory.length})` : ''}</button>
           <button type="button" role="menuitem" onClick={pick('share')}><Icon name="user" size={14}/> Access…</button>
           <div className="project-menu-line" role="separator"/>
+          <button type="button" role="menuitemcheckbox" aria-checked={project.autoStart === false} onClick={pick('confirm-plans')}><span className="menu-check" aria-hidden="true">{project.autoStart === false ? '✓' : ''}</span> Confirm plans before they start</button>
+          <div className="project-menu-line" role="separator"/>
           {link && <button type="button" role="menuitem" onClick={pick('unlink')}>Disconnect from the shared project</button>}
           {link?.team.isOwner && <button type="button" role="menuitem" className="danger-button" onClick={pick('remove-team')}>Stop sharing…</button>}
           <button type="button" role="menuitem" className="danger-button" onClick={pick('remove')}>Remove from 0rqestra…</button>
@@ -114,14 +116,14 @@ export function ProjectActionDialog({ kind, project, link, running, Icon, onStop
   );
 }
 
-export function RenameProjectForm({ project, Icon, onSave, onClose }) {
+export function RenameProjectForm({ project, Icon, onSave, onClose, entity = 'project' }) {
   const [name, setName] = useState(project.name);
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) onSave(name.trim()); }}>
       <div className="dialog-heading"><span className="dialog-icon"><Icon name="settings" size={21}/></span><button className="icon-button" type="button" aria-label="Close" onClick={onClose}><Icon name="close"/></button></div>
-      <h2 id="dialog-title">Rename project</h2>
+      <h2 id="dialog-title">Rename {entity}</h2>
       
-      <div className="form-fields"><label>Project name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={50} required/></label></div>
+      <div className="form-fields"><label>{entity==='chat'?'Chat name':'Project name'}<input value={name} onChange={(e) => setName(e.target.value)} maxLength={50} required/></label></div>
       <div className="dialog-footer"><button className="button" type="button" onClick={onClose}>Cancel</button><button className="button primary-button" type="submit" disabled={!name.trim() || name.trim() === project.name}>Rename</button></div>
     </form>
   );

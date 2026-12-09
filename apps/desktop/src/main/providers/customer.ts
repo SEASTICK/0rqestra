@@ -7,7 +7,7 @@ import { EventQueue, type AdapterSet, type ChatEvent, type ChatHandle, type Prov
 export const SUBSCRIPTION_TOOLS = ["claude", "codex", "gemini", "copilot", "kimi"] as const satisfies readonly ProviderId[];
 // Tools whose AI company approved signing in with a subscription in a commercial app. Add one only with that approval.
 export const APPROVED_SUBSCRIPTIONS: readonly ProviderId[] = [];
-export const NOT_OFFERED = "Signing in with a subscription is not part of Orqestra yet. Use Orqestra AI or your own API key in AI & Billing.";
+export const NOT_OFFERED = "Signing in with a subscription is not part of Orqestra yet. Use Orqestra AI or your own API key in AI accounts.";
 
 export function notOffered(id: ProviderId, name: string): ProviderAdapter {
   return {

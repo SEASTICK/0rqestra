@@ -1,0 +1,6 @@
+# Installed next to the trusted Dockerfile as Dockerfile.dockerignore.
+**/node_modules
+**/dist
+**/release
+apps/desktop
+.git

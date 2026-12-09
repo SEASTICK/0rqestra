@@ -14,7 +14,7 @@ function Status({ view, userId }) {
   return <span className={`fr-status fr-status-${s.state}`}><i aria-hidden="true"/>{s.text}</span>;
 }
 
-export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
+export function ShareProjectDialog({ project, view, onView, notify, onClose, onFriends, backLabel = null }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.teams : null;
   const options = shareOptions(view, project.id);
   const [friendId, setFriendId] = useState('');
@@ -36,15 +36,16 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
 
   if (!api || !options) {
     return <div className="share-dialog">
-      <h2 id="dialog-title">Access to “{project.name}”</h2>
-      
-      <div className="share-actions"><button type="button" className="fr-secondary" onClick={onClose}>Close</button></div>
+      <h2 id="dialog-title">Access</h2>
+      <p className="fr-muted">{!api?'Sharing is available in the installed app.':view?.status==='signed_in'?'Sharing information is unavailable. Try reopening Access.':'Sign in to Orqestra in Friends to invite someone to this workspace.'}</p>
+      <div className="share-actions">{api&&onFriends&&<button type="button" className="fr-primary" onClick={onFriends}>Open Friends</button>}<button type="button" className="fr-secondary" onClick={onClose}>{backLabel?'Back to '+backLabel:'Close'}</button></div>
     </div>;
   }
   const { linked, friends } = options;
   const friend = friends.find((f) => f.userId === friendId) || null;
   const repoReady = Boolean(selection?.id && selection.repo);
   const sendInvite = () => run(async () => {
+    if (!friend || friend.reason) return;
     const v = linked
       ? await api.startProjectTogether({ friendUserId: friend.userId, sharedProjectId: linked.project.id })
       : repoReady
@@ -96,7 +97,8 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
 
     {(
       <section className="share-body" role="tabpanel" aria-label="Invite a friend">
-        {friends.length === 0 ? <p className="fr-muted">No friends yet.</p> : (
+        <h3 className="share-invite-heading">Invite a friend</h3>
+        {friends.length === 0 ? <div><p className="fr-muted">Add your friend in Friends first. Once they accept your friend request, you can invite them here.</p>{onFriends&&<button type="button" className="fr-secondary" onClick={onFriends}>Open Friends</button>}</div> : (
           <ul className="share-choices" role="radiogroup" aria-label="Friends">
             {friends.map((f) => (
               <li key={f.userId}>
@@ -118,8 +120,8 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
         {friend && <p className="share-summary">Invite <strong>{friendLabel(friend).name}</strong> to <strong>{linked ? linked.project.name : (name.trim() || project.name)}</strong>{(linked ? linked.project.repo : repoReady ? selection.repo : null) ? ` · github.com/${repoName(linked ? linked.project.repo : selection.repo)}` : ''}. They can accept the next time they open 0rqestra; they do not need to be online now.</p>}
         
         <div className="share-actions">
-          <button type="button" className="fr-primary" disabled={pending || !friend} onClick={sendInvite}>Send invitation</button>
-          <button type="button" className="fr-secondary" onClick={onClose}>Close</button>
+          <button type="button" className="fr-primary" disabled={pending || !friend || Boolean(friend.reason)} onClick={sendInvite}>Send invitation</button>
+          <button type="button" className="fr-secondary" onClick={onClose}>{backLabel?'Back to '+backLabel:'Close'}</button>
         </div>
       </section>
     )}

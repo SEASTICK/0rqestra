@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { GITHUB_REFUSAL } from "../github/agent-guard";
 import path from "node:path";
 import { hashOf, type WorkAreas } from "./areas";
 import { GuardError, isSecretPath, SKIP_DIRS, type WorkspaceGuard } from "./guard";
@@ -10,6 +11,7 @@ import { parseArguments, type ToolSpec } from "./standard";
 // Nothing here throws to the loop: a refusal is an answer the model can act on.
 
 export const READ_LIMIT = 200_000;
+const NOTE_LIMIT = 600;
 export const WRITE_LIMIT = 1_000_000;
 const LIST_LIMIT = 400;
 const SEARCH_FILES = 5000;
@@ -44,6 +46,12 @@ export interface ToolContext {
   commandSeconds: number;
   // Why commands are off when the reason is not the person's switch (no sandbox in the customer app).
   commandsOff?: string;
+  // What this agent has read and still has in view (path and lines → file hash): an unchanged file is not sent again.
+  seen?: Map<string, string>;
+  // Shares a short note with the other agents in this run.
+  share?: (text: string) => void;
+  // Orqestra's web search: numbered sources and what they say.
+  search?: (query: string) => Promise<string>;
 }
 
 export interface ToolOutcome {
@@ -61,7 +69,7 @@ interface Tool {
 const str = (v: unknown, max = 10_000) => (typeof v === "string" ? v.slice(0, max) : "");
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
 const S = (description: string) => ({ type: "string", description });
-const code = (s: string) => `\`${s.replace(/`/g, "'").slice(0, 120)}\``;
+const code = (s: string) => `\`${s.replace(/`/g, "'").replace(/\s+/g, " ").trim().slice(0, 120)}\``;
 const isBinary = (b: Buffer) => b.subarray(0, 4096).includes(0);
 
 function readText(full: string): { text: string; hash: string } | { problem: string } {
@@ -136,6 +144,7 @@ async function commandProblem(ctx: ToolContext, command: string, install: boolea
   if (!ctx.permissions.commands) return ctx.commandsOff ?? "Running commands is off for this project. Ask the person to turn on Run commands, or do without.";
   const kind = classifyCommand(command);
   if (kind === "never") return "This command is never run by agents (it could harm the computer or reveal secrets).";
+  if (kind === "github") return GITHUB_REFUSAL;
   if (install && kind !== "install" && kind !== "plain") return "install_dependencies is for installing packages only.";
   if (kind === "plain" && !install) return null;
   const why = install || kind === "install" ? { kind: "install" as const, title: `${ctx.agentName} wants to install packages` }
@@ -208,6 +217,12 @@ export const TOOLS: Tool[] = [
       const lines = r.text.split("\n");
       const from = Math.max(1, typeof args.start_line === "number" ? Math.floor(args.start_line) : 1);
       const to = Math.min(lines.length, typeof args.end_line === "number" ? Math.floor(args.end_line) : from + 1999);
+      const key = `${rel}:${from}-${to}`;
+      if (ctx.seen?.get(key) === r.hash) {
+        ctx.step(`› Read ${code(rel)}`);
+        return { content: `${rel} lines ${from}-${to} are unchanged since you last read them; use that earlier output.` };
+      }
+      ctx.seen?.set(key, r.hash);
       let out = "";
       for (let i = from; i <= to && out.length < READ_LIMIT; i++) out += `${String(i).padStart(5)}  ${lines[i - 1]}\n`;
       ctx.step(`› Read ${code(rel)}`);
@@ -338,11 +353,11 @@ export const TOOLS: Tool[] = [
     },
   },
   {
-    spec: { name: "git", description: "Use git in the project folder: status, diff, log, init, add, commit, create_branch, push. Pushing asks the person first.", parameters: obj({ action: { type: "string", enum: ["status", "diff", "log", "init", "add", "commit", "create_branch", "push"] }, paths: { type: "array", items: { type: "string" }, description: "For add and diff." }, message: S("For commit."), branch: S("For create_branch.") }, ["action"]) },
+    spec: { name: "git", description: "Use git in the project folder: status, diff, log, init, add, commit, create_branch. You never push: when the run is done, Orqestra publishes the work through its GitHub step.", parameters: obj({ action: { type: "string", enum: ["status", "diff", "log", "init", "add", "commit", "create_branch"] }, paths: { type: "array", items: { type: "string" }, description: "For add and diff." }, message: S("For commit."), branch: S("For create_branch.") }, ["action"]) },
     async run(args, ctx) {
       const action = str(args.action, 20);
       const paths = (Array.isArray(args.paths) ? args.paths : []).slice(0, 100).map((p) => ctx.guard.forRead(p).rel).filter(Boolean);
-      const writes = ["init", "add", "commit", "create_branch", "push"].includes(action);
+      const writes = ["init", "add", "commit", "create_branch"].includes(action);
       if (writes && !ctx.permissions.write) return { content: "You may only read here." };
       let argv: string[];
       if (action === "status") argv = ["status", "--short", "--branch"];
@@ -363,17 +378,15 @@ export const TOOLS: Tool[] = [
         if (!BRANCH.test(branch) || branch.startsWith("-") || branch.includes("..")) return { content: "That is not a valid branch name." };
         if (ctx.areas.areasOf(ctx.agentId)[0] !== "") return { content: "Only the lead agent may switch branches (it changes every file for everyone)." };
         argv = ["switch", "-c", branch];
-      } else if (action === "push") {
-        if (!(await ctx.approve({ kind: "push", agent: ctx.agentName, title: `${ctx.agentName} wants to push to the remote repository`, detail: "git push -u origin HEAD" }))) return { content: "The person did not approve pushing." };
-        argv = ["push", "-u", "origin", "HEAD"];
-      } else return { content: "Unknown git action." };
+      } else if (action === "push") return { content: GITHUB_REFUSAL };
+      else return { content: "Unknown git action." };
       ctx.step(`› Ran ${code(`git ${argv.join(" ")}`)}`);
       const r = await ctx.run("git", { args: argv, cwd: ctx.guard.root, timeoutMs: 120_000, signal: ctx.signal });
       return { content: runResult(`git ${argv.join(" ")}`, r).slice(0, 30_000) };
     },
   },
   {
-    spec: { name: "github", description: "Use GitHub through the gh tool the person signed in with: view a pull request, its checks or an issue, or create a pull request (asks the person first).", parameters: obj({ action: { type: "string", enum: ["pr_view", "pr_checks", "issue_view", "pr_create"] }, number: { type: "integer" }, title: S("For pr_create."), body: S("For pr_create.") }, ["action"]) },
+    spec: { name: "github", description: "Read GitHub through the gh tool the person signed in with: a pull request, its checks or an issue. Pull requests are opened by Orqestra's GitHub step after the run, never by agents.", parameters: obj({ action: { type: "string", enum: ["pr_view", "pr_checks", "issue_view"] }, number: { type: "integer" } }, ["action"]) },
     needs: "commands",
     async run(args, ctx) {
       const action = str(args.action, 20);
@@ -382,12 +395,8 @@ export const TOOLS: Tool[] = [
       if (action === "pr_view" || action === "pr_checks" || action === "issue_view") {
         if (!n) return { content: "Give the number." };
         argv = action === "pr_view" ? ["pr", "view", n] : action === "pr_checks" ? ["pr", "checks", n] : ["issue", "view", n];
-      } else if (action === "pr_create") {
-        const title = str(args.title, 200).trim();
-        if (!title) return { content: "Give a title." };
-        if (!(await ctx.approve({ kind: "github", agent: ctx.agentName, title: `${ctx.agentName} wants to open a pull request on GitHub`, detail: title }))) return { content: "The person did not approve it." };
-        argv = ["pr", "create", "--title", title, "--body", str(args.body, 20_000) || title];
-      } else return { content: "Unknown GitHub action." };
+      } else if (action === "pr_create") return { content: GITHUB_REFUSAL };
+      else return { content: "Unknown GitHub action." };
       ctx.step(`› Ran ${code(`gh ${argv.slice(0, 3).join(" ")}`)}`);
       const r = await ctx.run("gh", { args: argv, cwd: ctx.guard.root, timeoutMs: 120_000, signal: ctx.signal });
       return { content: runResult(`gh ${argv.slice(0, 3).join(" ")}`, r).slice(0, 30_000) };
@@ -454,6 +463,27 @@ export const TOOLS: Tool[] = [
       if (!ctx.team) return { content: "No reviewer is available here." };
       const files = (Array.isArray(args.files) ? args.files : []).slice(0, 50).map((f) => ctx.guard.relative(f)).filter(Boolean);
       return { content: await ctx.team.review({ summary: str(args.summary, 10_000), files }) };
+    },
+  },
+  {
+    spec: { name: "web_search", description: "Search the web through Orqestra for current or specific facts (a company's latest report, news, prices, versions, people in roles). Returns numbered sources with what they say. Use the exact name; cite sources; never swap the subject for a similarly named one.", parameters: obj({ query: S("What to find, with the exact name.") }, ["query"]) },
+    async run(args, ctx) {
+      const query = str(args.query, 300).trim();
+      if (!query) return { content: "Give a search." };
+      if (!ctx.search) return { content: "Web search is not available in this run. Say that current facts could not be checked." };
+      ctx.step(`› Searched the web for ${code(query)}`);
+      return { content: await ctx.search(query) };
+    },
+  },
+  {
+    spec: { name: "share_note", description: "Tell the other agents in this run something they need now: an interface or file layout you decided, a decision, or a pitfall you found. Short and concrete; not a progress report.", parameters: obj({ note: S("The note, at most a few sentences.") }, ["note"]) },
+    async run(args, ctx) {
+      const note = str(args.note, NOTE_LIMIT).trim();
+      if (!note) return { content: "Write the note." };
+      if (!ctx.share) return { content: "There is no one else in this run to share with." };
+      ctx.share(note);
+      ctx.step(`› Shared a note with the team`);
+      return { content: "Shared. The other agents see it at their next step." };
     },
   },
   {

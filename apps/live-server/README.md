@@ -42,7 +42,12 @@ sync, Live Preview and GitHub publishing come in later phases (see the roadmap a
   - `agent.status`: run, task and agent ids, the agent's name and role, the engine's own task status
     (`waiting`, `working`, `waiting_context`, `reviewing`, `done`, `unverified`, `failed`,
     `blocked`, `stopped`), the task's title (160 characters) and a short description from the plan
-    (300), the attempt, and `rev`, an ordering number.
+    (300), the attempt, and `rev`, an ordering number. Optional (feature `agent.model`, project
+    view phase 3): `model` (the model the agent really runs on, 120 characters), `provider` (a named
+    tool such as `claude` or `codex`; local connection ids never travel) and `family` (one of the
+    project view's twelve families). The server lists `features` in its `ready` frame and in
+    `/healthz`; an app sends the optional fields only to a server that lists `agent.model`, so a new
+    app and an older server, or an older app and a new server, keep working unchanged.
   - `activity`: a task started, finished, failed, was blocked or stopped, or a run started or
     finished, with the run, the task and agent names and the title.
   - `checklist.changed`: a checklist item's id and new version only. Receivers re-read the checklist
@@ -123,39 +128,31 @@ Point an app at it with `ORQESTRA_LIVE_URL=ws://localhost:8080` (or `"liveUrl": 
 The app's main process exposes `teams:live-test` / `teams:live-state` and pushes `teams:live`
 messages to the window (preload: `orqestra.teams.liveTest`, `liveState`, `onLive`).
 
-Environment: `PORT` (8080), `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and optionally
-`LIVE_ACCESS_TTL_MS` (reuse membership answers for up to this long; default 0 = check every event).
+Environment: `PORT` (8080), `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `LIVE_ENVIRONMENT` (`dev`, the
+default, or `commercial`), and optionally `LIVE_ACCESS_TTL_MS` (reuse membership answers for up to this
+long; default 0 = check every event). The server refuses to start when `SUPABASE_URL` is not the project of
+its environment (`src/config.ts`), names its environment in `ready` and `/healthz`, and refuses sessions
+issued by another Supabase project, so a Dev account cannot sign in to the commercial server or back.
 
 ## Deploy (DigitalOcean droplet)
 
-The service runs on the 0rqestra droplet (tag "Orqestra", FRA1) as one Docker container started by
-systemd (`deploy/orqestra-live.service`), listening on 127.0.0.1:8787 only. Caddy terminates TLS on
-443 with an automatic Let's Encrypt certificate and proxies to it (`deploy/Caddyfile`); ufw allows
-only 22, 80 and 443. No secrets are involved: the container gets the public Supabase URL and
-publishable key from `/etc/orqestra-live/env`.
+The droplet (tag "Orqestra", FRA1) runs two separate servers from the same code: **dev** for
+Orqestra Dev (`orqestra-live`, 127.0.0.1:8787, `wss://201-79-3-175.sslip.io/v1/live`) and
+**commercial** for the customer app (`orqestra-live-commercial`, 127.0.0.1:8789,
+`wss://commercial.201-79-3-175.sslip.io/v1/live`), each a Docker container started by systemd with its own
+env file, Supabase project, image repository and Caddy site. Caddy terminates TLS with automatic Let's
+Encrypt certificates; ufw allows only 22, 80 and 443. No secrets are involved: the containers get only
+public Supabase values.
 
-```sh
-# on this computer, from the repository root
-sh apps/live-server/deploy/bundle.sh > live-server-src.tar.gz
-scp live-server-src.tar.gz root@<droplet>:/opt/orqestra-live/
-# on the droplet, in /opt/orqestra-live after unpacking
-LIVE_HOST=<host> sh apps/live-server/deploy/setup-server.sh   # once
-sh apps/live-server/deploy/deploy.sh <tag>                    # build, start-test on :8788, switch
-```
+A push to main that changes the server deploys dev; commercial is deployed, rolled back or checked by
+hand from the workflow (`.github/workflows/live-server-deploy.yml`, inputs target and action). CI's deploy
+keys belong to unprivileged users that can only ask a trusted root tool to deploy, roll back or report
+on their own environment; nothing from the upload runs on the host. Setup, the security model, what a
+key can still do, and how to restore each environment are in [deploy/README.md](deploy/README.md).
 
-**Deploy on push to main:** `.github/workflows/live-server-deploy.yml` runs the server's tests and
-then deploys when a push to main changes `apps/live-server/**`. It streams the bundle over SSH with
-a deploy key that may only run `deploy/ci-deploy.sh` (installed as `/usr/local/bin/orqestra-live-deploy`
-and set as a forced command with `restrict` in root's `authorized_keys`), which unpacks it and runs
-`deploy.sh gh-<commit>`. It needs the repository secrets `LIVE_DEPLOY_SSH_KEY` (the deploy key's
-private half) and `LIVE_DEPLOY_KNOWN_HOSTS` (the droplet's host key line); until they exist the
-deploy step is skipped.
-
-**Restore:** `sh apps/live-server/deploy/deploy.sh --rollback` switches back to the previous image
-tag (kept in `/etc/orqestra-live/image.previous`) and restarts. `systemctl stop orqestra-live` takes
-the service down; the apps then stay in "Reconnecting…" and everything else keeps working. The
-droplet has weekly DigitalOcean backups, and the setup can be redone from these files on a fresh
-Ubuntu 24.04.
+The first setup of a fresh droplet (Docker, Caddy, ufw, the dev unit) is `deploy/setup-server.sh`; the
+second environment and the restricted deploy path are added with `deploy/setup-environments.sh`. The
+droplet has weekly DigitalOcean backups.
 
 ## Tests
 
@@ -163,7 +160,9 @@ Ubuntu 24.04.
 Supabase over HTTP), `src/live-sync.e2e.test.mjs` (the desktop client against this server, with a
 TCP proxy that simulates a network outage), `src/live-work.e2e.test.mjs` (phase 2: two desktop apps'
 publisher and store, wired as in the app, exchanging agent status, activity and checklist changes,
-with an outage, an outsider and a removed member) and `src/protocol.test.ts`.
+with an outage, an outsider and a removed member), `src/protocol.test.ts`, `src/environments.test.ts`
+(dev and commercial servers side by side: configuration checks, and accounts of one refused by the other)
+and `src/deploy-tools.test.ts` (the droplet's deploy tool in a sandbox, Linux only).
 
 ## Roadmap and status
 

@@ -314,12 +314,15 @@ export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onChe
 
 // An informational Teams message in the Manager chat (catch-up or teammate status). It is not sent
 // to the model as conversation and has no actions: it never starts any work.
-export function TeamInfoMessage({ m, Icon }) {
+export function TeamInfoMessage({ m }) {
+  // Routine team composition is already visible in the workspace and the plan.
+  // Keep the original event in saved history, but do not insert an extra message for it.
+  if (m.infoType === 'team') return null;
   return (
-    <div className="message message-manager team-info-message" role="note">
-      <div className="message-author"><span className="mini-avatar green"><Icon name="tree" size={14}/></span>Manager<span>{m.infoType === 'catch-up' ? 'Team catch-up' : m.infoType === 'team' ? 'Team for this work' : 'Team status'}</span></div>
-      <div className="message-body team-info-body">{m.text}</div>
-    </div>
+    <details className="team-info-message chat-team-note">
+      <summary>{m.infoType === 'catch-up' ? 'Team catch-up' : 'Team status'}</summary>
+      <div className="team-info-body">{m.text}</div>
+    </details>
   );
 }
 
