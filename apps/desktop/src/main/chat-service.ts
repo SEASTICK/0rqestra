@@ -98,6 +98,19 @@ export function parseSend(value: unknown): SendPayload {
   return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}), ...(team && parseCoordination(v.coordination) ? { coordination: parseCoordination(v.coordination)! } : {}), ...(team && readLead(v.lead) ? { lead: readLead(v.lead)! } : {}), ...(typeof v.family === "string" && /^[a-z0-9-]{1,30}$/.test(v.family) ? { family: v.family } : {}) };
 }
 
+// Small talk: a greeting, thanks or a word or two that asks for nothing. Questions are for real decisions only.
+const GREETING = /^(hej|hejsan|hallå|halla|tja|tjena|tjabba|hi|hello|hey|yo|god (morgon|dag|kväll|natt)|good (morning|evening|afternoon)|tack|tack så mycket|thanks|thank you|ok|okej|okay|bra|nice|kul|vad gör du|hur mår du|how are you)\b/i;
+export function smallTalk(text: string): boolean {
+  const t = text.trim().replace(/[!?.,:;)( ]+$/g, "");
+  const words = t.split(/\s+/).filter(Boolean).length;
+  return words <= 2 || (words <= 6 && GREETING.test(t));
+}
+// The reply without its <orqestra-question> block (the text before it stays).
+export function withoutQuestion(text: string): string {
+  const at = text.indexOf("<orqestra-question>");
+  return at < 0 ? text : text.slice(0, at).trimEnd();
+}
+
 // The statuses with Orqestra AI's models narrowed to one company (SendPayload.family); a company with no model left
 // keeps the full list, so a stale choice never leaves the person without an answer.
 export function familyStatuses(statuses: ProviderStatus[], family: string | undefined): ProviderStatus[] {
@@ -301,8 +314,10 @@ export class ChatService {
 
   // Starts a reply. Throws (so the window gets the message) when the request is invalid, the same
   // project already has a reply running, or too many replies are running at once.
-  start(raw: unknown, emit: Emit): string {
+  start(raw: unknown, emitRaw: Emit): string {
     const parsed = parseSend(raw);
+    // A greeting or small talk never gets a question card, whatever the model wrote (a weak model may ask anyway).
+    const emit: Emit = smallTalk(parsed.text) ? (id, e) => emitRaw(id, e.type === "completed" ? { ...e, text: withoutQuestion(e.text) } : e) : emitRaw;
     // A native visual is an answer drawn in the chat: it needs no files, commands or browser, even with Work directly on.
     const payload = inlineVisualRequest(parsed.text) ? { ...parsed, direct: false, directCommands: false, directBrowser: false } : parsed;
     if (this.running.has(payload.requestId)) throw new Error("This request is already running.");

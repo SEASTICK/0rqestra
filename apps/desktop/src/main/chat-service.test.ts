@@ -628,3 +628,13 @@ describe("Auto within one AI company", () => {
     expect(parseSend({ requestId: "abcdefgh", projectId: "p1", provider: "auto", model: "auto", effort: null, text: "hej", family: "../x" }).family).toBeUndefined();
   });
 });
+
+describe("no question card for small talk", () => {
+  it("knows a greeting from a request, and drops the question block", async () => {
+    const { smallTalk, withoutQuestion } = await import("./chat-service.js");
+    for (const t of ["hej", "Hej!", "hejsan, hur mår du?", "tack så mycket", "ok", "hello there"]) expect(smallTalk(t)).toBe(true);
+    for (const t of ["Bygg en padelplattform med bokning", "Hej, bygg en bokningsapp för min padelhall med konton och admin", "Fixa felet i login-sidan"]) expect(smallTalk(t)).toBe(false);
+    expect(withoutQuestion('Hej! Vad kan jag hjälpa dig med?\n\n<orqestra-question>{"questions":[]}</orqestra-question>')).toBe("Hej! Vad kan jag hjälpa dig med?");
+    expect(withoutQuestion("Bara text")).toBe("Bara text");
+  });
+});
