@@ -7,6 +7,9 @@ const STEP = new RegExp(`^› (${VERBS.join('|')})(?: (.*))?$`);
 // Older replies put several steps on one line: "› Ran a › Read b".
 const INLINE = new RegExp(`\\s*› (?=(?:${VERBS.join('|')})\\b)`, 'g');
 
+// "**Tester 1** starts on claude-sonnet-5-5." / "**Tester 1** is done." / "**Tester 1** stopped (failed).": an agent of
+// several (the Tool Engine) starting or ending. Shown as a quiet line, not as bold prose.
+const AGENT = /^\*\*(.+?)\*\* (?:starts on (.+?)|(is done)|stopped \((.+?)\))\.$/;
 const CHANGED = /^Changed in (.+?) \(not committed\):$/;
 const CHANGED_FILE = /^- (.+) \((new|changed|removed)\)$/;
 const IMAGE = /(?:^|[\s`'"(=])((?:[\w.@~-]+\/)*[\w.@~-]+\.(?:png|jpe?g|gif|webp))(?=$|[\s`'",)])/gi;
@@ -19,7 +22,21 @@ export function splitSteps(text) {
   const flushProse = () => { const t = prose.join('\n').trim(); if (t) segments.push({ kind: 'text', text: t }); prose = []; };
   const flushSteps = () => { if (steps.length) segments.push({ kind: 'steps', steps }); steps = []; };
   let changes = null;
+  // A command step whose code ran over several lines (an older reply, before steps were kept on one line): the
+  // rest of the command belongs to the step, not to the prose.
+  let open = null;
   for (const line of src.split('\n')) {
+    if (open) {
+      open.detail = `${open.detail} ${line.trim()}`.trim();
+      if ((line.match(/`/g) || []).length % 2) { open.detail = open.detail.replace(/`(?=( · .+)?$)/, '').replace(/` · /g, ' · '); open = null; }
+      continue;
+    }
+    const agent = AGENT.exec(line.trim());
+    if (agent) {
+      flushSteps(); flushProse();
+      segments.push({ kind: 'agent', name: agent[1], model: agent[2] || null, state: agent[2] ? 'started' : agent[3] ? 'done' : agent[4] });
+      continue;
+    }
     // The list of changed files the app adds at the end ("Changed in app (not committed):").
     const head = CHANGED.exec(line.trim());
     if (head) { flushSteps(); flushProse(); changes = { kind: 'changes', folder: head[1], files: [], more: 0 }; segments.push(changes); continue; }
@@ -35,7 +52,10 @@ export function splitSteps(text) {
     if (m) {
       flushProse();
       // "› Wrote `a.ts` · Builder 1": a step by one agent of several (the Tool Engine).
-      steps.push({ verb: m[1], detail: (m[2] || '').replace(/^`|`$/g, '').replace(/`, `/g, ', ').replace(/` · /g, ' · ') });
+      const raw = m[2] || '';
+      const step = { verb: m[1], detail: raw.replace(/^`|`$/g, '').replace(/`, `/g, ', ').replace(/` · /g, ' · ') };
+      steps.push(step);
+      if ((raw.match(/`/g) || []).length % 2) { step.detail = raw.replace(/^`/, ''); open = step; }
     } else if (!line.trim() && steps.length) {
       // a blank line between steps keeps them in one group
     } else {
@@ -86,4 +106,22 @@ export function stepImages(steps) {
 export function changesLabel(changes) {
   const n = changes.files.length + (changes.more || 0);
   return `Changed ${n} ${n === 1 ? 'file' : 'files'}`;
+}
+
+// Who works right now and what each does, for the live view under a reply that is being written (several AIs at
+// the same time). agents: the reply's agents (applyChatEvent 'agent'); the latest step of each comes from the text
+// ("› Ran `npm test` · Tester 1"; a step without a name is the lead's). Pure, so it is unit-tested.
+export function liveTeam(agents, segments) {
+  const latest = new Map();
+  for (const s of segments || []) {
+    if (s.kind !== 'steps') continue;
+    for (const step of s.steps) {
+      const m = / · ([^·`]+)$/.exec(step.detail || '');
+      const who = m ? m[1].trim() : 'Lead';
+      latest.set(who, { verb: step.verb, detail: m ? step.detail.slice(0, m.index) : step.detail });
+    }
+  }
+  const working = (agents || []).filter((a) => a.status === 'working');
+  if (!working.some((a) => !a.lead)) return [];
+  return working.map((a) => ({ id: a.id, name: a.lead ? 'Lead' : a.name, model: a.model || null, lead: Boolean(a.lead), now: latest.get(a.lead ? 'Lead' : a.name) || null }));
 }

@@ -62,7 +62,7 @@ interface Tool {
 const str = (v: unknown, max = 10_000) => (typeof v === "string" ? v.slice(0, max) : "");
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
 const S = (description: string) => ({ type: "string", description });
-const code = (s: string) => `\`${s.replace(/`/g, "'").slice(0, 120)}\``;
+const code = (s: string) => `\`${s.replace(/`/g, "'").replace(/\s+/g, " ").trim().slice(0, 120)}\``;
 const isBinary = (b: Buffer) => b.subarray(0, 4096).includes(0);
 
 function readText(full: string): { text: string; hash: string } | { problem: string } {

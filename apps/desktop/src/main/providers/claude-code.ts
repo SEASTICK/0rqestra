@@ -125,7 +125,7 @@ export function claudeArgs(settingsFile: string, model: string | null, work = fa
 }
 
 // Inline code in the chat's Markdown, so a command or path is shown as written (no italics from * or _).
-export const code = (text: string): string => `\`${text.replace(/`/g, "'")}\``;
+export const code = (text: string): string => `\`${text.replace(/`/g, "'").replace(/\s+/g, " ").trim()}\``;
 
 // One step's line, on its own paragraph so the chat shows each step on its own row.
 export const stepPiece = (sofar: string, line: string): string => `${sofar && !sofar.endsWith("\n\n") ? (sofar.endsWith("\n") ? "\n" : "\n\n") : ""}${line}\n\n`;

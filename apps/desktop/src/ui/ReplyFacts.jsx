@@ -10,10 +10,12 @@ import { elapsed } from './live-chat.mjs';
 export function LiveStatus({ status, since }) {
   const now = useNow(true);
   if (!status) return null;
+  // Like Claude: a turning star and what it does now ("Writing…"), then who does it and the time so far.
+  const activity = /…$|\.\.\.$/.test(status.activity) ? status.activity : `${status.activity}…`;
   return <span className="live-status" role="status" aria-live="polite">
-    {status.orqestra ? <span className="who-multi live-status-mark" aria-hidden="true"/> : status.vendor ? <AILogo id={status.vendor} size={13} className="live-status-logo"/> : <span className="live-status-dot" aria-hidden="true"/>}
-    {status.name && <><span className="live-status-name">{status.name}</span><span className="live-status-sep">·</span></>}
-    <span className="live-status-activity">{status.activity}</span>
+    <span className="live-spinner" aria-hidden="true"/>
+    <span className="live-status-activity">{activity}</span>
+    {status.name && <><span className="live-status-sep">·</span>{status.orqestra ? <span className="who-multi live-status-mark" aria-hidden="true"/> : status.vendor ? <AILogo id={status.vendor} size={12} className="live-status-logo"/> : null}<span className="live-status-name">{status.name}</span></>}
     {since ? <><span className="live-status-sep">·</span><span className="live-status-time">{elapsed(Math.max(0, now - since))}</span></> : null}
   </span>;
 }

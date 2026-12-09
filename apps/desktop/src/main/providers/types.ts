@@ -27,6 +27,8 @@ export interface ChatTurn {
 export interface ChatRequest {
   provider: ToolId;
   model: string | null;
+  // Auto within one AI company (chat-service SendPayload.family): the Tool Engine picks among its models only.
+  family?: string;
   effort: string | null;
   history: ChatTurn[];
   text: string;

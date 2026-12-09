@@ -5,10 +5,12 @@ import { GalleryImage } from './ImageGallery.jsx';
 import { Markdown, MarkdownImages } from './Markdown.jsx';
 import { OpenAs, looksLikeDocument } from './OpenAs.jsx';
 import { stripNotes } from './markdown.mjs';
-import { changesLabel, liveLabel, splitSteps, stepImages, stepsLabel } from './work-steps.mjs';
+import { changesLabel, liveLabel, liveTeam, splitSteps, stepImages, stepsLabel } from './work-steps.mjs';
 import { failureView, parseRemember, quotaNotice, withoutQuotaError } from './live-chat.mjs';
-import { chatFacts, liveStatus } from './reply-facts.mjs';
+import { chatFacts, liveStatus, modelLabel, vendorOf } from './reply-facts.mjs';
 import { LiveStatus, ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
+import { AILogo } from './AddAI.jsx';
+import { pickerGroups } from './live-chat.mjs';
 import { answersFor, parsePlan, parsePlanRequest, parseQuestion, readyProviders, usageLine, visibleText } from './live-chat.mjs';
 
 // Who answers, as a menu like the model menus of Claude and ChatGPT: Auto or one tool, then the level
@@ -26,49 +28,63 @@ const modelInfo = (m) => MODEL_INFO[m.id] || (/mini|nano|lite|fast/i.test(m.id) 
 
 export function ChatTargetPicker({ target, statuses, onChange, onAccounts }) {
   const ready = readyProviders(statuses);
+  const groups = pickerGroups(ready);
   const current = ready.find((s) => s.provider === target.provider);
   const model = current?.models.find((m) => m.id === target.model);
+  // The row the choice belongs to: the model's company, or the family of "Claude → Auto", or the tool itself.
+  const chosenGroup = target.provider === 'auto' ? null
+    : groups.find((g) => g.provider === target.provider && (model ? g.models.some((m) => m.id === model.id) : g.family ? g.family === target.family : !groups.some((x) => x.provider === g.provider && x.family)));
   const [open, setOpen] = useState(false);
+  const [view, setView] = useState(null);
   const box = useRef(null);
   useEffect(() => {
     if (!open) return undefined;
     const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
-    const key = (e) => { if (e.key === 'Escape') setOpen(false); };
+    const key = (e) => { if (e.key === 'Escape') { if (view) setView(null); else setOpen(false); } };
     window.addEventListener('mousedown', away);
     window.addEventListener('keydown', key);
     return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', key); };
-  }, [open]);
-  const set = (patch) => onChange({ provider: target.provider, model: target.model, effort: target.effort, ...patch });
-  if (ready.length === 0) return <span className="chat-target"><button type="button" className="chat-connect" onClick={onAccounts}>Connect Claude Code, Codex, Gemini, Copilot or Kimi</button></span>;
+  }, [open, view]);
+  const choose = (next, close = true) => { onChange(next); if (close) { setOpen(false); setView(null); } };
+  if (ready.length === 0) return <span className="chat-target"><button type="button" className="chat-connect" onClick={onAccounts}>Connect an AI</button></span>;
   const auto = target.provider === 'auto';
-  const label = auto ? 'Auto' : [current?.name || 'Choose', model && target.model !== 'auto' ? model.label : 'Auto level', target.effort].filter(Boolean).join(' · ');
+  // The button says what answers: "Auto", "Claude · Auto" or the model's own name ("Claude Sonnet 5.5").
+  // Orqestra AI on Auto without a company is plain Auto: the person never has to think about "Orqestra AI".
+  const plainAuto = auto || (!chosenGroup && target.model === 'auto' && groups.some((g) => g.provider === target.provider && g.family));
+  const label = auto || (!chosenGroup && target.model === 'auto' && groups.some((g) => g.provider === target.provider && g.family)) ? 'Auto' : model && target.model !== 'auto' ? [modelLabel(model.id) || model.label, target.effort].filter(Boolean).join(' · ') : `${chosenGroup?.name || current?.name || 'Choose'} · Auto`;
+  const logoOf = (g) => vendorOf(g.models[0]?.id || null, g.family ? null : g.provider);
   const Check = ({ on }) => <span className="picker-check" aria-hidden="true">{on ? '✓' : ''}</span>;
+  const inGroup = view ? groups.find((g) => g.key === view) : null;
+  const short = (g, m) => { const full = modelLabel(m.id) || m.label; return full.startsWith(`${g.name} `) ? full.slice(g.name.length + 1) : full; };
   return (
     <span className="chat-target" ref={box}>
-      <button type="button" className={`picker-button ${open ? 'is-open' : ''}`} aria-label="Who answers" aria-haspopup="menu" aria-expanded={open} title={auto ? TOOL_INFO.auto : undefined} onClick={() => setOpen(!open)}>
+      <button type="button" className={`picker-button ${open ? 'is-open' : ''}`} aria-label="Who answers" aria-haspopup="menu" aria-expanded={open} title={auto ? TOOL_INFO.auto : undefined} onClick={() => { setOpen(!open); setView(null); }}>
+        {!auto && chosenGroup && logoOf(chosenGroup) && <AILogo id={logoOf(chosenGroup)} size={14} className="picker-logo"/>}
         <span>{label}</span><span className="picker-chevron" aria-hidden="true">⌄</span>
       </button>
-      {open && <div className="picker-menu" role="menu" aria-label="Who answers">
-        <button type="button" role="menuitemradio" aria-checked={auto} onClick={() => { set({ provider: 'auto', model: 'auto', effort: null }); setOpen(false); }}>
-          <span className="picker-text" title={TOOL_INFO.auto}><strong>Auto</strong></span><Check on={auto} />
+      {open && !inGroup && <div className="picker-menu" role="menu" aria-label="Who answers">
+        <button type="button" role="menuitemradio" aria-checked={plainAuto} onClick={() => choose({ provider: 'auto', model: 'auto', effort: null })}>
+          <span className="picker-text" title={TOOL_INFO.auto}><strong>Auto</strong><small>Picks the best AI for each message</small></span><Check on={plainAuto} />
         </button>
-        {ready.map((t) => <button type="button" role="menuitemradio" key={t.provider} aria-checked={target.provider === t.provider} onClick={() => set({ provider: t.provider, model: 'auto', effort: null })}>
-          <span className="picker-text" title={TOOL_INFO[t.provider] || ''}><strong>{t.name}</strong></span><Check on={target.provider === t.provider} />
+        <div className="picker-line" />
+        {groups.map((g) => <button type="button" role="menuitem" key={g.key} className="picker-group" onClick={() => setView(g.key)}>
+          {logoOf(g) ? <AILogo id={logoOf(g)} size={16} className="picker-logo"/> : <span className="picker-logo-blank"/>}
+          <span className="picker-text" title={TOOL_INFO[g.provider] || ''}><strong>{g.name}</strong></span>
+          {chosenGroup?.key === g.key && <Check on />}<span className="picker-more" aria-hidden="true">›</span>
         </button>)}
-        {current && current.models.length > 0 && <>
-          <div className="picker-line" />
-          <div className="picker-head">{current.name} level</div>
-          <button type="button" role="menuitemradio" aria-checked={target.model === 'auto'} onClick={() => { set({ model: 'auto', effort: null }); setOpen(false); }}>
-            <span className="picker-text"><strong>Auto</strong></span><Check on={target.model === 'auto'} />
-          </button>
-          {current.models.map((m) => <button type="button" role="menuitemradio" key={m.id} aria-checked={target.model === m.id} onClick={() => { set({ model: m.id, effort: null }); if (!m.efforts.length) setOpen(false); }}>
-            <span className="picker-text" title={modelInfo(m) || undefined}><strong>{m.label}</strong></span><Check on={target.model === m.id} />
-          </button>)}
-        </>}
-        {model && model.efforts.length > 0 && <div className="picker-effort" role="group" aria-label="Effort">
+      </div>}
+      {open && inGroup && <div className="picker-menu" role="menu" aria-label={inGroup.name}>
+        <button type="button" className="picker-back" onClick={() => setView(null)}><span aria-hidden="true">‹</span>{inGroup.name}</button>
+        {!inGroup.noAuto && <button type="button" role="menuitemradio" aria-checked={chosenGroup?.key === inGroup.key && target.model === 'auto'} onClick={() => choose({ provider: inGroup.provider, model: 'auto', effort: null, ...(inGroup.family ? { family: inGroup.family } : {}) })}>
+          <span className="picker-text"><strong>Auto</strong><small>The best {inGroup.name} model for each message</small></span><Check on={chosenGroup?.key === inGroup.key && target.model === 'auto'} />
+        </button>}
+        {inGroup.models.map((m) => <button type="button" role="menuitemradio" key={m.id} aria-checked={target.provider === inGroup.provider && target.model === m.id} onClick={() => choose({ provider: inGroup.provider, model: m.id, effort: null }, !m.efforts.length)}>
+          <span className="picker-text" title={modelInfo(m) || undefined}><strong>{short(inGroup, m)}</strong></span><Check on={target.provider === inGroup.provider && target.model === m.id} />
+        </button>)}
+        {model && inGroup.models.includes(model) && model.efforts.length > 0 && <div className="picker-effort" role="group" aria-label="Effort">
           <span>Effort</span>
-          <button type="button" className={!target.effort ? 'is-on' : ''} onClick={() => set({ effort: null })}>Default</button>
-          {model.efforts.map((e) => <button type="button" key={e} className={target.effort === e ? 'is-on' : ''} onClick={() => set({ effort: e })}>{e}</button>)}
+          <button type="button" className={!target.effort ? 'is-on' : ''} onClick={() => onChange({ ...target, effort: null })}>Default</button>
+          {model.efforts.map((e) => <button type="button" key={e} className={target.effort === e ? 'is-on' : ''} onClick={() => onChange({ ...target, effort: e })}>{e}</button>)}
         </div>}
       </div>}
     </span>
@@ -101,6 +117,41 @@ function WorkSteps({ steps, projectId }) {
         <ul>{steps.map((s, i) => <li key={i}><span className="work-step-verb">{s.verb}</span> {s.detail && <code>{s.detail}</code>}</li>)}</ul>
       </details>
       <Thumbs projectId={projectId} paths={stepImages(steps)} />
+    </div>
+  );
+}
+
+// An agent of several starting or ending: a quiet line with its model, like a sub-agent in Claude Code.
+function AgentLine({ agent }) {
+  const vendor = agent.model ? vendorOf(agent.model, null) : null;
+  const what = agent.state === 'started' ? (modelLabel(agent.model) || agent.model) : agent.state === 'done' ? 'finished' : `stopped (${agent.state})`;
+  return (
+    <div className={`work-agent is-${agent.state === 'started' || agent.state === 'done' ? agent.state : 'stopped'}`}>
+      {vendor ? <AILogo id={vendor} size={13} className="work-agent-logo"/> : <span className="work-agent-dot" aria-hidden="true"/>}
+      <span className="work-agent-name">{agent.name}</span>
+      <span className="work-agent-what">{what}</span>
+    </div>
+  );
+}
+
+// Several AIs at work at the same time: one live row each, with its model and what it does right now.
+function LiveTeam({ team }) {
+  if (!team.length) return null;
+  const doing = { Ran: 'Running', Read: 'Reading', Edited: 'Editing', Wrote: 'Writing', Deleted: 'Deleting', 'Looked for': 'Looking for', 'Searched for': 'Searching for', Opened: 'Opening', Browsed: 'Browsing' };
+  return (
+    <div className="live-team" aria-label="Working now">
+      {team.map((a) => {
+        const vendor = a.model ? vendorOf(a.model, null) : null;
+        return (
+          <div key={a.id} className="live-team-row">
+            <span className="live-spinner" aria-hidden="true"/>
+            {vendor && <AILogo id={vendor} size={13} className="work-agent-logo"/>}
+            <span className="work-agent-name">{a.name}</span>
+            {a.model && <span className="live-team-model">{modelLabel(a.model) || a.model}</span>}
+            <span className="live-team-now">{a.now ? <>{doing[a.now.verb] || a.now.verb} {a.now.detail && <code>{a.now.detail}</code>}</> : 'Thinking…'}</span>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -189,9 +240,10 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
           // Work directly: steps fold into one line each, like Claude Code ("Ran 3 commands ›").
           const segments = splitSteps(body);
           if (!segments.some((s) => s.kind !== 'text')) return <Markdown text={body} streaming={m.status === 'streaming'} />;
-          return segments.map((s, i) => (s.kind === 'text' ? <Markdown key={i} text={s.text} streaming={m.status === 'streaming' && i === segments.length - 1} /> : s.kind === 'changes' ? <WorkChanges key={i} changes={s} projectId={projectId} /> : <WorkSteps key={i} steps={s.steps} projectId={projectId} />));
+          return segments.map((s, i) => (s.kind === 'text' ? <Markdown key={i} text={s.text} streaming={m.status === 'streaming' && i === segments.length - 1} /> : s.kind === 'changes' ? <WorkChanges key={i} changes={s} projectId={projectId} /> : s.kind === 'agent' ? <AgentLine key={i} agent={s} /> : <WorkSteps key={i} steps={s.steps} projectId={projectId} />));
         })()}
       </div>
+      {m.status === 'streaming' && <LiveTeam team={liveTeam(m.agents, splitSteps(body))} />}
       {m.status === 'streaming' && <LiveStatus status={liveStatus(m, (() => { const last = splitSteps(body).at(-1); return last?.kind === 'steps' ? liveLabel(last.steps.at(-1)) : null; })())} since={m.startedAt} />}
       {m.status === 'stopped' && <div className="live-note">Stopped.</div>}
       {quota && <QuotaCard notice={quota} Icon={Icon} onRetry={onRetry} onUsage={onUsage || onAccounts} busy={busy}/>}

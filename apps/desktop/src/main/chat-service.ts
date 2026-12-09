@@ -61,6 +61,9 @@ export interface SendPayload {
   coordination?: Coordination;
   // The project's current Lead (lead.ts), kept by the window as part of the project's state.
   lead?: Lead;
+  // Auto within one AI company (the menu's "Claude → Auto"): Orqestra AI picks among that company's models only
+  // (upstreamFamily: anthropic, openai, google, deepseek, kimi, ...).
+  family?: string;
 }
 
 export function parseSend(value: unknown): SendPayload {
@@ -92,7 +95,18 @@ export function parseSend(value: unknown): SendPayload {
   if (!Array.isArray(attachments) || attachments.length > MAX_PER_MESSAGE || !attachments.every((a) => typeof a === "string")) throw new Error("Invalid attachments.");
   const memory = v.memory ?? [];
   if (!Array.isArray(memory) || memory.length > MAX_MEMORY || !memory.every((m) => typeof m === "string" && m.trim() && m.length <= 300)) throw new Error("Invalid project memory.");
-  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}), ...(team && parseCoordination(v.coordination) ? { coordination: parseCoordination(v.coordination)! } : {}), ...(team && readLead(v.lead) ? { lead: readLead(v.lead)! } : {}) };
+  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}), ...(team && parseCoordination(v.coordination) ? { coordination: parseCoordination(v.coordination)! } : {}), ...(team && readLead(v.lead) ? { lead: readLead(v.lead)! } : {}), ...(typeof v.family === "string" && /^[a-z0-9-]{1,30}$/.test(v.family) ? { family: v.family } : {}) };
+}
+
+// The statuses with Orqestra AI's models narrowed to one company (SendPayload.family); a company with no model left
+// keeps the full list, so a stale choice never leaves the person without an answer.
+export function familyStatuses(statuses: ProviderStatus[], family: string | undefined): ProviderStatus[] {
+  if (!family) return statuses;
+  return statuses.map((s) => {
+    if (s.billing !== "orqestra") return s;
+    const models = s.models.filter((m) => upstreamFamily(m.id) === family);
+    return models.length ? { ...s, models } : s;
+  });
 }
 
 // What the Manager may use, read from the skill store now (so a skill added, turned off or removed
@@ -295,6 +309,7 @@ export class ChatService {
     if ([...this.running.values()].some((r) => r.projectId === payload.projectId)) throw new Error("A reply is already being written in this project. Stop it or wait.");
     if (this.running.size >= MAX_RUNNING) throw new Error("Too many replies are running. Wait for one to finish.");
     const needs = directNeeds(payload);
+    const statuses = (): ProviderStatus[] => familyStatuses(this.statusCache?.value ?? [], payload.family);
     if ((needs.commands || needs.browser) && this.directApprovals) {
       if (!this.directApprovals.take(payload.projectId, needs, payload.requestId)) throw new Error(`${needs.commands && needs.browser ? "Running commands and using Chrome" : needs.commands ? "Running commands" : "Using Chrome"} needs your approval. Send the message again and choose Allow, or turn it on under Environment.`);
       this.approvedRuns.set(payload.requestId, { projectId: payload.projectId, needs });
@@ -311,17 +326,17 @@ export class ChatService {
     // Strict Manager role (manager-role.ts): with an agent team the Manager only plans, delegates, coordinates and
     // talks, whatever tool and model the person chose for it. Busy or unavailable agents do not change that.
     const strict = isTeamConfigured(payload.team, payload.teamConfigured === true);
-    const ready = (this.statusCache?.value ?? []).filter((s) => s.installed && s.subscription).map((s) => s.provider).filter(isProviderId).filter((p) => !strict || canCoordinateOnly(p));
+    const ready = statuses().filter((s) => s.installed && s.subscription).map((s) => s.provider).filter(isProviderId).filter((p) => !strict || canCoordinateOnly(p));
     if (strict) {
       // Working directly with a team: a Builder does it, with its own tool and model, never the Manager's target.
       if (payload.direct) return this.startDelegatedDirect(payload, attachments, emit);
       if (!payload.team && !inlineVisualRequest(payload.text) && isSpecialistWork(payload.text)) return this.block(payload, emit, ASK_ANYTHING_BLOCKER);
       if (payload.provider !== AUTO && !canCoordinateOnly(payload.provider)) return this.block(payload, emit, KIMI_BLOCKER);
     }
-    const builtIn = (this.statusCache?.value ?? []).find((s) => s.billing === "orqestra" && s.installed && s.subscription)?.provider ?? null;
+    const builtIn = statuses().find((s) => s.billing === "orqestra" && s.installed && s.subscription)?.provider ?? null;
     let chatFallback: string | null = null;
     if (payload.direct) {
-      const left = { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) };
+      const left = { ...sharedLimits.left(this.now()), ...usageLeft(statuses(), this.now()), ...sharedLimits.blockedLeft(this.now()) };
       const directChoice = payload.provider === AUTO
         ? directTool(ready, Boolean(this.statusCache), left, Boolean(payload.directCommands) && !payload.directBrowser)
         : payload.provider === "claude" ? { provider: "claude" } : payload.provider === "codex" && payload.directCommands ? { provider: "codex" } : null;
@@ -338,7 +353,7 @@ export class ChatService {
     // answers work at its own level and plans; a simpler message goes to the cheapest model that is enough, and the
     // Lead stays.
     const leadTools: ToolId[] = payload.provider === AUTO ? [...ready, ...(builtIn && !ready.includes(builtIn as ProviderId) ? [builtIn] : [])] : [payload.provider];
-    const leadCandidates = strict && (payload.provider === AUTO || payload.model === AUTO) ? leadTools.flatMap((tool) => modelCandidates(tool, this.statusCache?.value ?? [])) : [];
+    const leadCandidates = strict && (payload.provider === AUTO || payload.model === AUTO) ? leadTools.flatMap((tool) => modelCandidates(tool, statuses())) : [];
     // The phase is the work this message asks for, not the earlier conversation's (continuity keeps a Lead that suits).
     const leadTask: RoutingTask = { ...chatTask(payload.text, attachments, []), discovery: true, ...(builtIn ? { qualityFirst: true } : {}) };
     const decideLead = (assessed?: RouteAssessment): LeadDecision | null => (leadCandidates.length ? chooseLead(this.router, leadTask, leadCandidates, payload.lead ?? null, this.now(), assessed) : null);
@@ -357,9 +372,9 @@ export class ChatService {
     };
     let answering = answerFor(leadDecision);
     const routed: { provider: ToolId; reason: string } | null = leadDecision && answering && payload.provider === AUTO ? { provider: answering.choice.provider as ToolId, reason: answering.byLead ? leadDecision.why : `${explainChoice(answering.choice)} ${leadDecision.why}` }
-      : payload.provider === AUTO && !ready.length && builtIn ? { provider: builtIn, reason: "Orqestra AI answers." } : payload.provider === AUTO ? pickTool(payload.text, attachments, ready, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }, this.router, this.statusCache?.value ?? []) : null;
+      : payload.provider === AUTO && !ready.length && builtIn ? { provider: builtIn, reason: "Orqestra AI answers." } : payload.provider === AUTO ? pickTool(payload.text, attachments, ready, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(statuses(), this.now()), ...sharedLimits.blockedLeft(this.now()) }, this.router, statuses()) : null;
     const provider: ToolId = routed ? routed.provider : (payload.provider as ToolId);
-    const automaticChoice = answering ? { model: answering.choice.model, effort: answering.choice.effort, choice: answering.choice } : payload.model === AUTO || routed ? autoModelChoice(provider, payload, attachments, this.statusCache?.value ?? [], this.router) : null;
+    const automaticChoice = answering ? { model: answering.choice.model, effort: answering.choice.effort, choice: answering.choice } : payload.model === AUTO || routed ? autoModelChoice(provider, payload, attachments, statuses(), this.router) : null;
     const model = automaticChoice ? automaticChoice.model : payload.model;
     let selectedEffort = automaticChoice ? automaticChoice.effort : payload.effort;
     const sentAt = this.now();
@@ -368,7 +383,7 @@ export class ChatService {
     const holdIncompleteVisual = needsInlineVisual ? (text: string) => !hasInlineVisual(text, visualKinds) : undefined;
     // Hybrid assessment: Auto with Orqestra AI asks its cheapest model how hard the message is, only when the rules are
     // unsure (chatAssessment's certainty). The answer waits for it, at most a few seconds.
-    const paidByOrqestra = (this.statusCache?.value ?? []).find((s) => s.provider === provider)?.billing === "orqestra";
+    const paidByOrqestra = statuses().find((s) => s.provider === provider)?.billing === "orqestra";
     const rules = automaticChoice?.choice && this.advisor && paidByOrqestra ? this.router.assess(answerTask) : null;
     const checkFirst = rules?.certainty === "uncertain" ? rules : null;
     if (routed || chatFallback) emit(payload.requestId, { type: "routed", provider, model, reason: [chatFallback, routed?.reason].filter(Boolean).join(" ") });
@@ -413,7 +428,7 @@ export class ChatService {
       const allAttempts: { provider: ToolId; model: string | null; effort: string | null; purpose: ReplyCall["purpose"]; startedAt: number; finishedAt: number | null; usage: Usage | null; completed: boolean; failed: boolean; cancelled: boolean; limit: boolean }[] = [];
       // Sent with the reply's last event (completed, failed or stopped): the window stops listening after it.
       const levelsOf = (p: ToolId, m: string | null): boolean | null => {
-        const listed = (this.statusCache?.value ?? []).find((s) => s.provider === p)?.models.find((x) => x.id === m);
+        const listed = statuses().find((s) => s.provider === p)?.models.find((x) => x.id === m);
         return listed && Array.isArray(listed.efforts) ? listed.efforts.length > 0 : null;
       };
       const callsSoFar = (): ReplyCall[] => allAttempts.map((a) => ({
@@ -442,7 +457,7 @@ export class ChatService {
           if (nextLead && nextLead.lead.provider === provider) leadDecision = nextLead;
           const nextAnswer = answerFor(leadDecision, advised, provider);
           if (nextAnswer) answering = nextAnswer;
-          const again = answering ? { model: answering.choice.model, effort: answering.choice.effort, choice: answering.choice } : autoModelChoice(provider, payload, attachments, this.statusCache?.value ?? [], this.router, "reply", advised);
+          const again = answering ? { model: answering.choice.model, effort: answering.choice.effort, choice: answering.choice } : autoModelChoice(provider, payload, attachments, statuses(), this.router, "reply", advised);
           if (again.model && again.choice) { selectedModel = again.model; selectedEffort = again.effort; routeChoice = again.choice; }
         }
         const presentation = presentationLabel(visualKinds);
@@ -490,7 +505,7 @@ export class ChatService {
           const peer = tool === builtIn && !strict && (payload.model === AUTO || Boolean(routed)) && routeChoice &&
             needsPeerReview(routeChoice.score, routeChoice.requiredQuality) && !visualKinds.length && !wantsTeamWork(payload.text, payload.history)
             ? this.router.choose({ ...answerTask, review: true, qualityFirst: true },
-              modelCandidates(tool, this.statusCache?.value ?? []).filter(c =>
+              modelCandidates(tool, statuses()).filter(c =>
                 upstreamFamily(c.model) !== upstreamFamily(selectedModel) && !unavailableFamilies.has(upstreamFamily(c.model)) &&
                 !["openrouter", "groq", "cloudflare"].includes(upstreamFamily(c.model))))
             : null;
@@ -565,7 +580,7 @@ export class ChatService {
             // With a team, planning is the Lead's job: a plan asked of a cheaper model that answered goes to the Lead (on
             // the same tool). A harder task is the specialists' work, so the plan is never moved to a stronger model.
             const leadPlans = strict && leadDecision && answering && !answering.byLead && leadDecision.lead.provider === tool;
-            const planChoice = leadPlans ? { model: leadDecision!.choice.model, effort: leadDecision!.choice.effort } : strict || (tool === builtIn && unavailableFamilies.size > 0) || !(payload.model === AUTO || routed) ? { model: selectedModel, effort: selectedEffort } : autoModelChoice(tool, { text: payload.text, history: payload.history }, attachments, this.statusCache?.value ?? [], this.router, "planning");
+            const planChoice = leadPlans ? { model: leadDecision!.choice.model, effort: leadDecision!.choice.effort } : strict || (tool === builtIn && unavailableFamilies.size > 0) || !(payload.model === AUTO || routed) ? { model: selectedModel, effort: selectedEffort } : autoModelChoice(tool, { text: payload.text, history: payload.history }, attachments, statuses(), this.router, "planning");
             const planModel = planChoice.model ?? selectedModel;
             const planAttempt = beginModelAttempt(planModel, "plan", planChoice.effort ?? null);
             const second = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: planModel, effort: planChoice.effort, planMode: true });
@@ -588,9 +603,15 @@ export class ChatService {
               emit(payload.requestId, { ...failure, calls: callsSoFar() });
               break;
             }
+            // A model the person chose themselves is never swapped for another: they are told, and choose.
+            if (payload.model !== AUTO && !routed && !automaticChoice) {
+              const name = profileOf(busyModel ?? selectedModel ?? "")?.name ?? busyModel ?? selectedModel ?? "The selected model";
+              emit(payload.requestId, { ...failure, message: `${name} is temporarily unavailable. Try again in a moment, or choose another model or Auto. This is not a limit on your Orqestra AI balance.`, calls: callsSoFar() });
+              break;
+            }
             const failedFamily = gatewayModelFamily(busyModel ?? selectedModel);
             if (failedFamily) unavailableFamilies.add(failedFamily);
-            const candidates = modelCandidates(tool, this.statusCache?.value ?? []).filter(c =>
+            const candidates = modelCandidates(tool, statuses()).filter(c =>
               !attemptedGatewayModels.has(c.model) && !unavailableFamilies.has(gatewayModelFamily(c.model)));
             const required = [...new Set(attachments.flatMap(a => a.kind === "pdf" ? ["pdf"] : a.kind === "image" ? ["vision"] : []))];
             const next = this.router.choose({ ...answerTask, requiredAbilities: required }, candidates, routeChoice ? { assessment: routeChoice } : {});
@@ -613,10 +634,10 @@ export class ChatService {
           if (isProviderId(tool)) sharedLimits.exhausted(tool, failure.resetsAt);
           const remaining = ready.filter(p => !tried.has(p));
           let next: ReturnType<typeof pickTool>;
-          try { next = pickTool(payload.text, attachments, remaining, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }, this.router, this.statusCache?.value ?? []); }
+          try { next = pickTool(payload.text, attachments, remaining, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(statuses(), this.now()), ...sharedLimits.blockedLeft(this.now()) }, this.router, statuses()); }
           catch { emit(payload.requestId, failure); break; }
           tool = next.provider;
-          const nextChoice = autoModelChoice(tool, payload, attachments, this.statusCache?.value ?? [], this.router);
+          const nextChoice = autoModelChoice(tool, payload, attachments, statuses(), this.router);
           selectedModel = nextChoice.model;
           selectedEffort = nextChoice.effort;
           emit(payload.requestId, { type: "routed", provider: tool, model: selectedModel, reason: "The previous AI reached its usage limit; switching to an available AI.", restart: true });
@@ -649,7 +670,7 @@ export class ChatService {
       provider: tool, model, effort: null, history: payload.history, text: payload.text, cwd: this.cwd(), workFolder: folder,
       ...(payload.directCommands ? { workCommands: true } : {}), ...(payload.directBrowser ? { workBrowser: true } : {}),
       ...(attachments.length ? { attachments } : {}), ...(payload.memory?.length ? { memory: payload.memory } : {}),
-      ...(payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}),
+      ...(payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}), ...(payload.family ? { family: payload.family } : {}),
       router: this.router,
     });
     this.running.set(payload.requestId, { projectId: payload.projectId, handle });
