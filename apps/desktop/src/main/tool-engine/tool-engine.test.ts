@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { WorkAreas, hashOf } from "./areas";
 import { RunBudget, DEFAULT_LIMITS } from "./budget";
 import { anthropicClient, errorFor, openAIClient } from "./clients";
-import { compact, ToolEngine, type EngineEvent } from "./engine";
+import { compact, spreadChoice, ToolEngine, type EngineEvent } from "./engine";
 import { WorkspaceGuard, isSecretPath } from "./guard";
 import { classifyCommand, commandEnv, type ApprovalRequest, type CommandRunner } from "./permissions";
 import { chooseModel, type OfferedModel } from "./router";
@@ -579,5 +579,18 @@ describe("a run", () => {
     expect(b.stopReason()).toBeNull();
     now = 1000;
     expect(b.stopReason()).toMatch(/time limit/);
+  });
+});
+
+describe("spreadChoice: a team of several AIs", () => {
+  const c = (model: string, q: number, cost: number | null, sufficient = true) => ({ model, choice: { expectedQuality: q, sufficient, estimatedCostMicros: cost } });
+  it("gives a parallel subtask to another family when it is as able and not much dearer", () => {
+    expect(spreadChoice(c("gpt-6.2-sol", 4, 100), ["gpt-6.2-sol"], () => c("claude-sonnet-5-5", 3.9, 140))?.model).toBe("claude-sonnet-5-5");
+  });
+  it("keeps the first choice when the other is weaker, much dearer, not sufficient, or the family is free", () => {
+    expect(spreadChoice(c("gpt-6.2-sol", 4, 100), ["gpt-6.2-sol"], () => c("kimi-k3", 3.5, 50))?.model).toBe("gpt-6.2-sol");
+    expect(spreadChoice(c("gpt-6.2-sol", 4, 100), ["gpt-6.2-sol"], () => c("claude-opus-5-5", 4.5, 400))?.model).toBe("gpt-6.2-sol");
+    expect(spreadChoice(c("gpt-6.2-sol", 4, 100), ["gpt-6.2-sol"], () => c("kimi-k3", 4, 50, false))?.model).toBe("gpt-6.2-sol");
+    expect(spreadChoice(c("gpt-6.2-sol", 4, 100), ["claude-sonnet-5-5"], () => { throw new Error("not asked"); })?.model).toBe("gpt-6.2-sol");
   });
 });

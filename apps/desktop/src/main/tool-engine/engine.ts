@@ -255,7 +255,8 @@ export class ToolEngine {
         if (this.agents >= this.cap() - 1) return `No more agents: this task is sized for ${this.cap()} agents, and the last place is kept for a review. Do the rest yourself.`;
         const delegatedTask: RoutingTask = { surface: "tool-engine", text: `${args.title}\n${args.instructions}`, agentic: true };
         // The task's own size decides, but never below the need the lead asked for.
-        const choice = chooseModel(this.o.models, args.need as Need, { router: this.router, task: delegatedTask, budgetMicros: this.remaining(), qualityFirst: Boolean(this.o.qualityFirst), avoidFamilies: [...this.unavailableFamilies] });
+        const pick = (avoid: string[]) => chooseModel(this.o.models, args.need as Need, { router: this.router, task: delegatedTask, budgetMicros: this.remaining(), qualityFirst: Boolean(this.o.qualityFirst), avoidFamilies: [...new Set([...this.unavailableFamilies, ...avoid])] });
+        const choice = spreadChoice(pick([]), [agent.model, ...agent.delegatedModels], pick);
         if (!choice) return "No model with tools is available for a subtask.";
         agent.started = (agent.started ?? 0) + 1;
         const n = agent.started;
@@ -511,4 +512,21 @@ export function compact(messages: EngineMessage[], limit = CONTEXT_CHARS): void 
     if (m.role === "tool" && m.content.length > 200) messages[i] = { ...m, content: "[older output removed to save space; run the tool again if you need it]" };
     else if (m.role === "assistant") messages[i] = { ...m, toolCalls: m.toolCalls.map((c) => (c.arguments.length > 2000 ? { ...c, arguments: JSON.stringify({ note: "large arguments removed to save space" }) } : c)) };
   }
+}
+
+// A team of several AIs: a subtask goes to a model family that is not already at work in this part of the run when
+// one is just as able (sufficient, at most a quarter point lower expected quality) and costs at most half as much
+// again. The work is then spread over the connected models, and their mistakes differ; the run budget still holds.
+export function spreadChoice<T extends { model: string; choice: { expectedQuality: number; sufficient: boolean; estimatedCostMicros: number | null } }>(
+  base: T | null, busyModels: string[], pick: (avoidFamilies: string[]) => T | null,
+): T | null {
+  if (!base) return null;
+  const busy = [...new Set(busyModels.map(upstreamFamily))];
+  if (!busy.includes(upstreamFamily(base.model))) return base;
+  const other = pick(busy);
+  if (!other || !other.choice.sufficient) return base;
+  if (other.choice.expectedQuality < base.choice.expectedQuality - 0.25) return base;
+  const a = base.choice.estimatedCostMicros, b = other.choice.estimatedCostMicros;
+  if (a !== null && b !== null && b > a * 1.5) return base;
+  return other;
 }

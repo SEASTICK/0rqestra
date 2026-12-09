@@ -5,10 +5,11 @@ import { GalleryImage } from './ImageGallery.jsx';
 import { Markdown, MarkdownImages } from './Markdown.jsx';
 import { OpenAs, looksLikeDocument } from './OpenAs.jsx';
 import { stripNotes } from './markdown.mjs';
-import { changesLabel, liveLabel, splitSteps, stepImages, stepsLabel } from './work-steps.mjs';
+import { changesLabel, liveLabel, liveTeam, splitSteps, stepImages, stepsLabel } from './work-steps.mjs';
 import { failureView, parseRemember, quotaNotice, withoutQuotaError } from './live-chat.mjs';
-import { chatFacts, liveStatus } from './reply-facts.mjs';
+import { chatFacts, liveStatus, modelLabel, vendorOf } from './reply-facts.mjs';
 import { LiveStatus, ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
+import { AILogo } from './AddAI.jsx';
 import { answersFor, parsePlan, parsePlanRequest, parseQuestion, readyProviders, usageLine, visibleText } from './live-chat.mjs';
 
 // Who answers, as a menu like the model menus of Claude and ChatGPT: Auto or one tool, then the level
@@ -105,6 +106,41 @@ function WorkSteps({ steps, projectId }) {
   );
 }
 
+// An agent of several starting or ending: a quiet line with its model, like a sub-agent in Claude Code.
+function AgentLine({ agent }) {
+  const vendor = agent.model ? vendorOf(agent.model, null) : null;
+  const what = agent.state === 'started' ? (modelLabel(agent.model) || agent.model) : agent.state === 'done' ? 'finished' : `stopped (${agent.state})`;
+  return (
+    <div className={`work-agent is-${agent.state === 'started' || agent.state === 'done' ? agent.state : 'stopped'}`}>
+      {vendor ? <AILogo id={vendor} size={13} className="work-agent-logo"/> : <span className="work-agent-dot" aria-hidden="true"/>}
+      <span className="work-agent-name">{agent.name}</span>
+      <span className="work-agent-what">{what}</span>
+    </div>
+  );
+}
+
+// Several AIs at work at the same time: one live row each, with its model and what it does right now.
+function LiveTeam({ team }) {
+  if (!team.length) return null;
+  const doing = { Ran: 'Running', Read: 'Reading', Edited: 'Editing', Wrote: 'Writing', Deleted: 'Deleting', 'Looked for': 'Looking for', 'Searched for': 'Searching for', Opened: 'Opening', Browsed: 'Browsing' };
+  return (
+    <div className="live-team" aria-label="Working now">
+      {team.map((a) => {
+        const vendor = a.model ? vendorOf(a.model, null) : null;
+        return (
+          <div key={a.id} className="live-team-row">
+            <span className="live-spinner" aria-hidden="true"/>
+            {vendor && <AILogo id={vendor} size={13} className="work-agent-logo"/>}
+            <span className="work-agent-name">{a.name}</span>
+            {a.model && <span className="live-team-model">{modelLabel(a.model) || a.model}</span>}
+            <span className="live-team-now">{a.now ? <>{doing[a.now.verb] || a.now.verb} {a.now.detail && <code>{a.now.detail}</code>}</> : 'Thinking…'}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // The files that changed, folded like the steps: "Changed 3 files ›".
 function WorkChanges({ changes, projectId }) {
   const word = { new: 'New', changed: 'Changed', removed: 'Removed' };
@@ -189,9 +225,10 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
           // Work directly: steps fold into one line each, like Claude Code ("Ran 3 commands ›").
           const segments = splitSteps(body);
           if (!segments.some((s) => s.kind !== 'text')) return <Markdown text={body} streaming={m.status === 'streaming'} />;
-          return segments.map((s, i) => (s.kind === 'text' ? <Markdown key={i} text={s.text} streaming={m.status === 'streaming' && i === segments.length - 1} /> : s.kind === 'changes' ? <WorkChanges key={i} changes={s} projectId={projectId} /> : <WorkSteps key={i} steps={s.steps} projectId={projectId} />));
+          return segments.map((s, i) => (s.kind === 'text' ? <Markdown key={i} text={s.text} streaming={m.status === 'streaming' && i === segments.length - 1} /> : s.kind === 'changes' ? <WorkChanges key={i} changes={s} projectId={projectId} /> : s.kind === 'agent' ? <AgentLine key={i} agent={s} /> : <WorkSteps key={i} steps={s.steps} projectId={projectId} />));
         })()}
       </div>
+      {m.status === 'streaming' && <LiveTeam team={liveTeam(m.agents, splitSteps(body))} />}
       {m.status === 'streaming' && <LiveStatus status={liveStatus(m, (() => { const last = splitSteps(body).at(-1); return last?.kind === 'steps' ? liveLabel(last.steps.at(-1)) : null; })())} since={m.startedAt} />}
       {m.status === 'stopped' && <div className="live-note">Stopped.</div>}
       {quota && <QuotaCard notice={quota} Icon={Icon} onRetry={onRetry} onUsage={onUsage || onAccounts} busy={busy}/>}
