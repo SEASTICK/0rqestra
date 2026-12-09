@@ -53,6 +53,9 @@ describe('the orchestra: every available model around Orqestra, from real record
     const assessing = orchestraModel({ tools, messages: [{ kind: 'assistant', status: 'streaming', text: '', working: { activity: 'assessing', provider: 'conn_orqestraai', model: null } }] });
     expect(assessing.working).toEqual([]);
     expect(workingSummary(assessing)).toBe('Orqestra · Assessing the task');
+    const searching = orchestraModel({ tools, messages: [{ kind: 'assistant', status: 'streaming', text: '', working: { activity: 'searching', provider: 'conn_orqestraai', model: null } }] });
+    expect(searching.working).toEqual([]);
+    expect(workingSummary(searching)).toBe('Orqestra · Searching the web');
     const writing = orchestraModel({ tools, messages: [{ kind: 'assistant', status: 'streaming', text: 'Hej', startedAt: 5, working: { activity: 'answering', provider: 'conn_orqestraai', model: 'gpt-6-luna' } }] });
     expect(workingSummary(writing)).toBe('GPT-6 Luna · Writing');
     expect(writing.edges).toEqual([expect.objectContaining({ from: 'orqestra', to: byName(writing, 'GPT-6 Luna').id, kind: 'assign' })]);

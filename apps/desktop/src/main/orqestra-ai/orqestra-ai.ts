@@ -8,8 +8,9 @@ import { approve } from "../tool-engine/approvals";
 import { customerPlanId } from "./customer-plans";
 import { ADVISOR_MAX_TOKENS, ADVISOR_TIMEOUT_MS, advisorMessages, advisorModel, parseAdvice } from "./complexity-advisor";
 import type { ComplexityAdvice } from "../intelligent-routing";
-import { EventQueue, type ChatEvent, type ChatHandle, type ChatRequest, type ConnectionAdapters, type ConnectionId, type FailureReason, type ProviderAdapter, type ProviderStatus, type Usage } from "../providers/types";
+import { EventQueue, isUpstreamFailure, type UpstreamFailure, type ChatEvent, type ChatHandle, type ChatRequest, type ConnectionAdapters, type ConnectionId, type FailureReason, type ProviderAdapter, type ProviderStatus, type Usage } from "../providers/types";
 import { systemFetch } from "../net/system-fetch";
+import type { WebResearch } from "../web-research";
 
 // Orqestra AI in the customer app: AI paid from the person's Orqestra credits, through Orqestra's gateway (the Edge
 // Function supabase/functions/ai-gateway, docs/orqestra-ai.md). The gateway speaks the OpenAI format; the key is the
@@ -68,10 +69,12 @@ const REFUSALS: Record<string, { reason: FailureReason; message: string }> = {
   model_without_tools: { reason: "provider_error", message: "This model cannot use tools. Choose another Orqestra AI model." },
   too_many_files: { reason: "provider_error", message: "Too many pictures or files in one message for Orqestra AI." },
   file_too_large: { reason: "provider_error", message: "A picture or file is too large for Orqestra AI." },
-  provider_busy: { reason: "provider_error", message: "The AI company is busy. Try again in a moment. Nothing was charged." },
+  provider_busy: { reason: "provider_error", message: "The AI company is overloaded or rate-limited. Try again in a moment. Nothing was charged." },
+  provider_no_balance: { reason: "provider_error", message: "The AI company's account behind Orqestra AI is out of credit. This is not your Orqestra balance; choose another model or Auto. Nothing was charged." },
+  provider_config: { reason: "provider_error", message: "Orqestra AI's connection to this AI company is set up wrong. This is not your balance; choose another model or Auto. Nothing was charged." },
 };
 
-export function refusalFor(status: number, body: string): { reason: FailureReason; message: string; failureCode?: "provider_busy" } {
+export function refusalFor(status: number, body: string): { reason: FailureReason; message: string; failureCode?: UpstreamFailure } {
   let code = "";
   let message = "";
   try {
@@ -82,7 +85,8 @@ export function refusalFor(status: number, body: string): { reason: FailureReaso
     // Not the gateway's format (a proxy or Supabase itself).
   }
   const known = REFUSALS[code];
-  if (code === "provider_busy") return { ...REFUSALS.provider_busy!, failureCode: "provider_busy" };
+  // The gateway names the company and the kind of failure; its own words are kept when it sent them.
+  if (isUpstreamFailure(code)) return { reason: "provider_error", message: message || REFUSALS[code]!.message, failureCode: code };
   if (known) return known;
   if (status === 401) return REFUSALS.not_signed_in!;
   return { reason: "provider_error", message: message || `Orqestra AI answered ${status}. Nothing was charged.` };
@@ -357,6 +361,42 @@ export class OrqestraAI {
     }
   }
 
+  // Orqestra's central web search (gateway /search, web-research.ts), paid from the person's credits. An error says
+  // why (search off, no credits), so the reply can say no search was made instead of guessing.
+  async webSearch(query: string, context: string, opts: { projectId?: string; signal?: AbortSignal } = {}): Promise<WebResearch | { error: string; code: string }> {
+    if (this.state !== "ready") return { error: "Orqestra AI is not ready.", code: "not_ready" };
+    const backend = this.deps.backend();
+    const token = await this.deps.token().catch(() => null);
+    if (!backend || !token) return { error: "Sign in to Orqestra first.", code: "not_signed_in" };
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 90_000);
+    opts.signal?.addEventListener("abort", () => abort.abort(), { once: true });
+    try {
+      const res = await this.fetchImpl(`${gatewayUrl(backend)}/search`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}`, apikey: backend.publishableKey },
+        body: JSON.stringify({ query, context, ...(opts.projectId ? { project_id: opts.projectId } : {}) }),
+        signal: abort.signal,
+      });
+      const json = JSON.parse(await res.text()) as Record<string, unknown>;
+      if (!res.ok) { const e = (json.error ?? {}) as Record<string, unknown>; return { error: typeof e.message === "string" ? e.message : `Search failed (${res.status}).`, code: typeof e.code === "string" ? e.code : "search_failed" }; }
+      const sources = (Array.isArray(json.sources) ? json.sources : []).flatMap((x) => {
+        const r = x as Record<string, unknown>;
+        return typeof r.url === "string" && /^https?:\/\//i.test(r.url) ? [{ url: r.url, title: typeof r.title === "string" ? r.title : r.url, age: typeof r.age === "string" ? r.age : null }] : [];
+      }).slice(0, 20);
+      const charged = json.charged_micros;
+      return {
+        found: json.found === true && sources.length > 0, notes: typeof json.notes === "string" ? json.notes.slice(0, 6000) : "", sources,
+        queries: (Array.isArray(json.queries) ? json.queries : []).filter((q): q is string => typeof q === "string").slice(0, 6),
+        costMicros: typeof charged === "number" && Number.isFinite(charged) && charged >= 0 ? charged : null, model: typeof json.model === "string" ? json.model : null,
+      };
+    } catch {
+      return { error: "The web search could not be reached.", code: "search_failed" };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   status(): ProviderStatus {
     const ready = this.state === "ready";
     return {
@@ -434,7 +474,7 @@ export class OrqestraAI {
         },
       });
       if (stopped) { queue.push({ type: "cancelled", text: "" }); queue.end(); return; }
-      inner = directWork(request, { client, models, approve, projectId: request.sharedProjectId ?? null, qualityFirst: true });
+      inner = directWork(request, { client, models, approve, projectId: request.sharedProjectId ?? null, qualityFirst: true, engine: { webSearch: (q, c, o) => this.webSearch(q, c, o) } });
       for await (const event of inner.events) queue.push(event);
       queue.end();
     })();
@@ -451,7 +491,7 @@ export class OrqestraAI {
       queue.push(event);
       queue.end();
     };
-    const fail = (reason: FailureReason, message: string, failureCode?: "provider_busy") => finish({ type: "failed", reason, message, text, ...(failureCode ? { failureCode } : {}) });
+    const fail = (reason: FailureReason, message: string, failureCode?: UpstreamFailure) => finish({ type: "failed", reason, message, text, ...(failureCode ? { failureCode } : {}) });
     let timedOut = false;
     const timeout = setTimeout(() => { timedOut = true; abort.abort(); }, 10 * 60_000);
 

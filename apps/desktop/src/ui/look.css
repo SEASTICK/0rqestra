@@ -769,3 +769,33 @@ ul.reply-facts-plain{gap:4px}
 .tree-panel{position:relative}
 .tree-panel>.panel-header{position:absolute;top:0;right:0;height:44px;min-height:44px;padding:0 10px;border-bottom:0;background:transparent;z-index:6;pointer-events:none}
 .tree-panel>.panel-header>*{pointer-events:auto}
+
+/* Airy answers, like ChatGPT and Claude: space between paragraphs, room above each section heading, lists that breathe. */
+.message-live .md{line-height:1.75}
+.message-live .md p{margin:0 0 1.05em}
+.message-live .md .md-h{margin:1.6em 0 .6em;font-weight:650}
+.message-live .md ul,.message-live .md ol{margin:.2em 0 1.1em;padding-left:1.6em}
+.message-live .md li{margin:.35em 0;padding-left:.2em}
+.message-live .md hr{margin:1.6em 0}
+
+/* Interactive visuals: tight frame, size that follows the chat column, quiet modern sliders, both themes. */
+.vis{padding:14px 16px 12px;border-radius:14px;border-color:light-dark(#e7e7ea,#2f2f32);background:light-dark(#ffffff,#1c1c1e)}
+.vis-title{font-size:14px;font-weight:620;margin:0 0 8px;letter-spacing:-.005em}
+.vis-plot{height:auto;aspect-ratio:16/10;min-height:220px;max-height:440px}
+.vis-plot3d{aspect-ratio:4/3;max-height:480px}
+@media (max-width:640px){.vis-plot{aspect-ratio:4/3}.vis{padding:12px 10px 10px}}
+.vis-params{grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 22px;margin-top:10px;padding-top:12px;border-top:1px solid light-dark(#efeff1,#2a2a2d)}
+.vis-params label{display:flex;flex-direction:column;gap:6px;grid-template-columns:none}
+.vis-param-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:12.5px;color:var(--shell-muted)}
+.vis-param-head output{font-size:13px;font-weight:600;color:var(--shell-text);font-variant-numeric:tabular-nums}
+.vis-params input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:18px;margin:0;background:transparent;cursor:pointer;--fill:50%}
+.vis-params input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(90deg,#7c6cf0 0 var(--fill),light-dark(#e6e6ea,#3a3a3e) var(--fill) 100%)}
+.vis-params input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:light-dark(#fff,#f2f2f2);border:1px solid light-dark(#d4d4da,#55555a);box-shadow:0 1px 3px rgba(0,0,0,.18);transition:transform .12s ease}
+.vis-params input[type=range]:hover::-webkit-slider-thumb,.vis-params input[type=range]:focus-visible::-webkit-slider-thumb{transform:scale(1.12)}
+.vis-params input[type=range]:focus-visible{outline:none}
+.vis-params input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px rgba(124,108,240,.25)}
+.vis-hint{font-size:11.5px;margin-top:8px}
+.vis .modebar{background:transparent!important}
+.vis-params label{text-align:left;width:100%}
+.vis-param-head{width:100%}
+.vis-plot3d{aspect-ratio:16/10}

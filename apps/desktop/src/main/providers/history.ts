@@ -22,6 +22,15 @@ const PREAMBLE = [
   "expose private internal reasoning. Resolve follow-ups from the conversation, and answer the requested deliverable directly.",
   MATH_FORMAT,
   "",
+  "Never claim that a company, person or product does not exist just because you do not know it, and never suggest a",
+  "different one because its name looks similar. Current facts come from the web results when they are given.",
+  "",
+  "Make explanations easy to read and study from. Start with a one- or two-sentence answer that bolds the key term. Then use",
+  "short paragraphs (two or three sentences), a short heading (### Example 1 – Work or study) for each example or part, and",
+  "a bulleted list for options, steps or facts. Use concrete numbers in examples and check them. Leave out filler such as",
+  "'Let us take a simple example' or a closing paragraph that repeats the answer; end with one short summary line only",
+  "when it adds something. A quick question still gets a quick answer, and code, tables and math keep their own format.",
+  "",
   "Ask a question only when you truly cannot go on without the answer, like Claude Code does: the request is ambiguous",
   "in a way that would make you build the wrong thing, or a choice cannot be undone (deleting, publishing, paying). Never",
   "ask about details you can decide well yourself (look, features, stack, names): pick sensible defaults, say which in",
@@ -363,7 +372,7 @@ const STRICT_PLAN = [
   "The user reads the plan and starts it; nothing runs before that.",
 ].join("\n");
 
-export interface ManagerExtra { coordination?: Coordination; detail?: string; visual?: VisualKind[]; projectProtocol?: string }
+export interface ManagerExtra { coordination?: Coordination; detail?: string; visual?: VisualKind[]; projectProtocol?: string; webContext?: string }
 export interface PromptPart { name: "system" | "agents" | "skills" | "memory" | "history" | "status" | "results" | "user"; text: string }
 
 // The strict Manager's prompt as named parts (also used to measure each part, phase 4).
@@ -373,7 +382,7 @@ export function managerPromptParts(history: ChatTurn[], text: string, team: Team
   const plan = !inlineVisualRequest(text) && (mode === "plan" || wantsTeamWork(text, history) || isSpecialistWork(text));
   const planner = hasWorkingPlanner(team);
   const visual = extra.visual?.length ? visualFormat(extra.visual) : "";
-  const system = [STRICT_CORE, ...(visual ? [visual] : []), STRICT_QUESTIONS, plan ? (planner ? HANDOFF : STRICT_PLAN) : STRICT_LIGHT, ...(!plan && status && !extra.detail ? [STRICT_DETAIL] : [])].join("\n\n");
+  const system = [STRICT_CORE, ...(visual ? [visual] : []), ...(extra.webContext ? [extra.webContext] : []), STRICT_QUESTIONS, plan ? (planner ? HANDOFF : STRICT_PLAN) : STRICT_LIGHT, ...(!plan && status && !extra.detail ? [STRICT_DETAIL] : [])].join("\n\n");
   const extras = plan ? planningTeamExtras(team) : null;
   const ownSkills = manager && (manager.skills.length || manager.instructions || manager.invoked?.length || manager.name) ? managerSkillsSection({ ...manager, invoked: [], skills: manager.skills.slice(0, 6).map((skill) => ({ ...skill, description: "" })) }, true) : null;
   const { recent, earlier } = compactHistory(history, Boolean(status));
@@ -421,6 +430,7 @@ export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember
   }
   if (team) parts.push(managerSkillsSection(manager));
   if (teamNow) parts.push(teamNow);
+  if (extra.webContext) parts.push(extra.webContext);
   parts.push(memorySection(memory));
   if (kept.length) parts.push(`Conversation so far:\n${kept.join("\n\n")}`);
   parts.push(`User: ${text.trim()}`);

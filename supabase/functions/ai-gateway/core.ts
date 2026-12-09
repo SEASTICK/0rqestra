@@ -253,6 +253,12 @@ export function deepseekRates(): string {
   });
 }
 
+// Claude Opus 5.5 at Anthropic's published standard rates (USD per million tokens; cache write is the 5-minute price).
+// Separate opt-in (GATEWAY_OPUS_ENABLED) on the existing ANTHROPIC_API_KEY and Messages API; never replaces GATEWAY_RATES.
+export function opusRates(): string {
+  return JSON.stringify({ "claude-opus-5-5": { provider: "anthropic", input: 4, output: 20, cache_read: 0.20, cache_write: 5, tools: true, vision: true, pdf: true, reasoning: false } });
+}
+
 // Global standard token rates, including long-context pricing; no paid server-side tools or priority tier.
 export function grokRates(): string {
   return JSON.stringify({
@@ -284,6 +290,12 @@ export function configFrom(env: (name: string) => string | undefined, now = Date
   if (deepseek) {
     for (const [id, rate] of Object.entries(parseRates(env("GATEWAY_DEEPSEEK_RATES") ?? deepseekRates()))) {
       if (rate.provider === "deepseek" && !Object.hasOwn(rates, id)) rates[id] = rate;
+    }
+  }
+  // Claude Opus costs twice Sonnet: offered only when the operator turns it on, and only with an Anthropic key.
+  if (env("GATEWAY_OPUS_ENABLED") === "true" && env("ANTHROPIC_API_KEY")) {
+    for (const [id, rate] of Object.entries(parseRates(opusRates()))) {
+      if (rate.provider === "anthropic" && !Object.hasOwn(rates, id)) rates[id] = rate;
     }
   }
   // Opt in after reviewing customer data handling. No paid OpenRouter models are offered.
@@ -642,6 +654,8 @@ export const wireOf = (rate: Rate): Wire => (rate.provider === "openai" && rate.
 export async function* providerPieces(wire: Wire, body: ReadableStream<Uint8Array>): AsyncGenerator<Piece> {
   // Responses: function calls by output index, and whether the answer called any.
   let called = false;
+  // The end of the text so far, to put back the space a number token loses (see below).
+  let tail = "";
   for await (const data of lines(body)) {
     if (!data || data === "[DONE]") continue;
     const json = JSON.parse(data) as Record<string, unknown>;
@@ -730,7 +744,11 @@ export async function* providerPieces(wire: Wire, body: ReadableStream<Uint8Arra
     } else {
       const choice = (Array.isArray(json.choices) ? json.choices[0] : null) as Record<string, unknown> | null;
       const delta = (choice?.delta ?? {}) as Record<string, unknown>;
-      if (typeof delta.content === "string" && delta.content) yield { text: delta.content };
+      // Cloudflare Workers AI can send a token that is only a number (" 10") as a JSON number, without its space.
+      // Dropping it lost digits ("10 000 kronor" became "000 kronor"), so it is kept, with the space after a word.
+      const piece = typeof delta.content === "string" ? delta.content
+        : typeof delta.content === "number" && Number.isFinite(delta.content) ? `${/[\p{L}.,:;!?)]$/u.test(tail) ? " " : ""}${delta.content}` : "";
+      if (piece) { tail = piece.slice(-1); yield { text: piece }; }
       for (const c of (Array.isArray(delta.tool_calls) ? delta.tool_calls : []) as Record<string, unknown>[]) {
         const f = (c.function ?? {}) as Record<string, unknown>;
         const key = num(c.index);
@@ -1000,6 +1018,47 @@ const error = (status: number, code: string, message: string): Reply => ({ statu
 // it is settled as unknown, counted at most, and listed for follow-up.
 const REJECTED = new Set([400, 401, 403, 404, 413, 422, 429]);
 
+// ---- Why an AI company refused ---------------------------------------------------------------------------------
+
+export type UpstreamFailure = "provider_no_balance" | "provider_config" | "provider_busy" | "provider_rejected" | "provider_error";
+const COMPANY: Partial<Record<Provider, string>> = { anthropic: "Anthropic", openai: "OpenAI", google: "Google", deepseek: "DeepSeek", openrouter: "OpenRouter", xai: "xAI", groq: "Groq", cloudflare: "Cloudflare", kimi: "Moonshot (Kimi)", cohere: "Cohere" };
+const UPSTREAM: Record<UpstreamFailure, { status: number; message: (company: string) => string }> = {
+  provider_no_balance: { status: 503, message: (c) => `${c}'s account behind Orqestra AI is out of credit. This is not your Orqestra balance; choose another model or Auto. Nothing was charged.` },
+  provider_config: { status: 503, message: (c) => `Orqestra AI's connection to ${c} is set up wrong (its key, model name or address). This is not your balance; choose another model or Auto. Nothing was charged.` },
+  provider_busy: { status: 503, message: (c) => `${c} is overloaded or rate-limited right now. Try again in a moment, or choose another model or Auto. Nothing was charged.` },
+  provider_rejected: { status: 502, message: (c) => `${c} refused this request as sent. Nothing was charged.` },
+  provider_error: { status: 502, message: (c) => `${c} could not answer. Nothing was charged.` },
+};
+
+// The AI company's error type and code from a refused request's body (at most 4 KB read; only short codes are kept).
+export async function readUpstreamError(body: ReadableStream<Uint8Array>): Promise<{ code?: string; type?: string }> {
+  try {
+    const reader = body.getReader();
+    let text = "";
+    while (text.length < 4096) { const { done, value } = await reader.read(); if (done) break; text += new TextDecoder().decode(value); }
+    reader.cancel().catch(() => {});
+    const json = JSON.parse(text.slice(0, 4096)) as Record<string, unknown>;
+    const e = (Array.isArray(json) ? json[0] : json.error ?? json) as Record<string, unknown>;
+    const word = (v: unknown) => (typeof v === "string" && v ? v.replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 60) : typeof v === "number" ? String(v) : undefined);
+    const code = word(e?.code) ?? word(e?.type) ?? word(e?.status);
+    const type = word(e?.type) ?? word(e?.status);
+    return { ...(code ? { code } : {}), ...(type ? { type } : {}) };
+  } catch {
+    return {};
+  }
+}
+
+// Status alone is not enough: Moonshot answers 429 both when its account is out of credit
+// (exceeded_current_quota_error) and when it is overloaded (engine_overloaded_error, rate_limit_reached_error).
+export function upstreamFailure(status: number, e: { code?: string; type?: string }): UpstreamFailure {
+  const words = `${e.code ?? ""} ${e.type ?? ""}`.toLowerCase();
+  if (/insufficient|quota|balance|credit|billing|payment|suspended|exceeded_current/.test(words) || status === 402) return "provider_no_balance";
+  if (/auth|api_key|apikey|permission|forbidden|not_found|model_not|invalid_model|no_such_model|unknown_model|resource_not_found/.test(words) || [401, 403, 404, 410].includes(status)) return "provider_config";
+  if (/overload|rate_limit|ratelimit|too_many|capacity|unavailable|timeout/.test(words) || [429, 503, 529].includes(status)) return "provider_busy";
+  if (status === 400 || status === 413 || status === 422) return "provider_rejected";
+  return "provider_error";
+}
+
 export interface Deps {
   config: GatewayConfig;
   db: Database;
@@ -1074,7 +1133,12 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
       || ((rate.provider === "openrouter" || rate.provider === "groq" || rate.provider === "cloudflare" || rate.provider === "cohere") && [402, 404, 410, 429, 503].includes(res.status));
     const rejected = !res.ok && (REJECTED.has(res.status) || upstreamUnavailable);
     await settle(rejected ? "failed" : "unknown", none, 0, { estimated: false, status: res.ok ? null : res.status });
-    return upstreamUnavailable || res.status === 429 || res.status === 529 ? error(503, "provider_busy", "The AI company is busy. Try again in a moment. Nothing was charged.") : error(502, "provider_error", "The AI company could not answer. Nothing was charged.");
+    // Why the AI company refused, from its own error code (never the content), so "out of credit", "busy" and "set up
+    // wrong" are told apart instead of all being called busy. Logged for the operator without the request.
+    const upstream = res.body ? await readUpstreamError(res.body) : {};
+    const kind = upstreamFailure(res.status, upstream);
+    console.warn(JSON.stringify({ gateway: "upstream_refused", provider: rate.provider, model: req.model, status: res.status, code: upstream.code ?? null, kind }));
+    return error(UPSTREAM[kind].status, kind, UPSTREAM[kind].message(COMPANY[rate.provider] ?? "The AI company"));
   }
 
   // Reads the answer; `on` gets each piece of text and each tool call as it comes. Returns how it ended.

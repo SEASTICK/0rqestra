@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anthropicMessages, chargeFor, configFrom, deepseekRates, geminiRates, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, responsesInput, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
+import { anthropicMessages, chargeFor, providerPieces, configFrom, deepseekRates, opusRates, geminiRates, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, responsesInput, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
 
 // A fake AI company and a fake database: no real requests, no real keys. Rates are made-up test numbers, in USD per
 // million tokens.
@@ -281,7 +281,7 @@ describe("handle, not streamed", () => {
   it("a refusal from the AI company is 'failed' and free, and says nothing about the key", async () => {
     const { db, settled, left } = fakeDb();
     const r = await handle("u1", ask, { config: config(), db, fetch: fakeAI({ status: 401, events: [{ error: { message: "invalid x-api-key test-a" } }] }).fetch });
-    expect(r.status).toBe(502);
+    expect([r.status, bodyOf(r).error.code]).toEqual([503, "provider_config"]);
     expect(JSON.stringify(bodyOf(r))).not.toContain("test-a");
     expect(settled.map((s) => [s.outcome, s.charged, s.info.status])).toEqual([["failed", 0, 401]]);
     expect(left()).toBe(1_000_000);
@@ -840,7 +840,7 @@ describe("DeepSeek gateway", () => {
     for(const status of [402,429]){
       const ai=fakeAI({status});const {db,settled}=fakeDb();
       const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
-      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe("provider_busy");
+      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe(({402:"provider_no_balance",404:"provider_config"} as Record<number,string>)[status]??"provider_busy");
       expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
     }
   });
@@ -876,7 +876,7 @@ describe("OpenRouter free-only gateway", () => {
     for(const status of [402,404,429,503]){
       const ai=fakeAI({status});const {db,settled}=fakeDb();
       const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
-      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe("provider_busy");
+      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe(({402:"provider_no_balance",404:"provider_config"} as Record<number,string>)[status]??"provider_busy");
       expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
       expect(ai.sent).toHaveLength(1);
     }
@@ -913,7 +913,7 @@ describe("Grok gateway", () => {
     for(const status of [402,429]){
       const ai=fakeAI({status});const {db,settled}=fakeDb();
       const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
-      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe("provider_busy");
+      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe(({402:"provider_no_balance",404:"provider_config"} as Record<number,string>)[status]??"provider_busy");
       expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
     }
   });
@@ -1042,7 +1042,7 @@ describe("Kimi gateway", () => {
     for(const status of [402,429]){
       const ai=fakeAI({status});const {db,settled}=fakeDb();
       const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
-      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe("provider_busy");
+      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe(({402:"provider_no_balance",404:"provider_config"} as Record<number,string>)[status]??"provider_busy");
       expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
     }
   });
@@ -1096,5 +1096,31 @@ describe("Cohere trial gateway", () => {
     expect(r.status).toBe(503);
     expect(bodyOf(r).error.code).toBe("provider_busy");
     expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
+  });
+});
+
+describe("number tokens from Cloudflare", () => {
+  it("keeps a token sent as a JSON number, with its space after a word", async () => {
+    const chunk = (content: unknown) => ({ choices: [{ delta: { content } }] });
+    const text: string[] = [];
+    for await (const p of providerPieces("cloudflare", sse([chunk("Du har"), chunk(10), chunk(" 000 kronor, 20"), chunk(26), chunk(".")]))) if (p.text) text.push(p.text);
+    expect(text.join("")).toBe("Du har 10 000 kronor, 2026.");
+  });
+});
+
+describe("Claude Opus opt-in", () => {
+  const ON = { ANTHROPIC_API_KEY: "test-a", GATEWAY_OPUS_ENABLED: "true" };
+  it("is offered only when turned on and an Anthropic key exists, at the published rates", () => {
+    expect(config().rates["claude-opus-5-5"]).toBeUndefined();
+    expect(config({}, { ANTHROPIC_API_KEY: "test-a" }).rates["claude-opus-5-5"]).toBeUndefined();
+    expect(config({}, { GATEWAY_OPUS_ENABLED: "true", ANTHROPIC_API_KEY: "" }).rates["claude-opus-5-5"]).toBeUndefined();
+    expect(config({}, ON).rates["claude-opus-5-5"]).toMatchObject({ provider: "anthropic", input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, tools: true });
+    expect((modelList(config({}, ON)).data as { id: string }[]).some((m) => m.id === "claude-opus-5-5")).toBe(true);
+  });
+  it("keeps every GATEWAY_RATES entry and never replaces an operator's own Opus price", () => {
+    expect(config({}, ON).rates["claude-x"]).toEqual(config().rates["claude-x"]);
+    const own = config({}, { ...ON, GATEWAY_RATES: JSON.stringify({ "claude-opus-5-5": { provider: "anthropic", input: 5, output: 25 } }) });
+    expect(own.rates["claude-opus-5-5"]?.input).toBe(5);
+    expect(parseRates(opusRates())["claude-opus-5-5"]?.output).toBe(20);
   });
 });

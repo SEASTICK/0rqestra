@@ -11,6 +11,7 @@ import { parseArguments, type ToolSpec } from "./standard";
 // Nothing here throws to the loop: a refusal is an answer the model can act on.
 
 export const READ_LIMIT = 200_000;
+const NOTE_LIMIT = 600;
 export const WRITE_LIMIT = 1_000_000;
 const LIST_LIMIT = 400;
 const SEARCH_FILES = 5000;
@@ -45,6 +46,12 @@ export interface ToolContext {
   commandSeconds: number;
   // Why commands are off when the reason is not the person's switch (no sandbox in the customer app).
   commandsOff?: string;
+  // What this agent has read and still has in view (path and lines → file hash): an unchanged file is not sent again.
+  seen?: Map<string, string>;
+  // Shares a short note with the other agents in this run.
+  share?: (text: string) => void;
+  // Orqestra's web search: numbered sources and what they say.
+  search?: (query: string) => Promise<string>;
 }
 
 export interface ToolOutcome {
@@ -210,6 +217,12 @@ export const TOOLS: Tool[] = [
       const lines = r.text.split("\n");
       const from = Math.max(1, typeof args.start_line === "number" ? Math.floor(args.start_line) : 1);
       const to = Math.min(lines.length, typeof args.end_line === "number" ? Math.floor(args.end_line) : from + 1999);
+      const key = `${rel}:${from}-${to}`;
+      if (ctx.seen?.get(key) === r.hash) {
+        ctx.step(`› Read ${code(rel)}`);
+        return { content: `${rel} lines ${from}-${to} are unchanged since you last read them; use that earlier output.` };
+      }
+      ctx.seen?.set(key, r.hash);
       let out = "";
       for (let i = from; i <= to && out.length < READ_LIMIT; i++) out += `${String(i).padStart(5)}  ${lines[i - 1]}\n`;
       ctx.step(`› Read ${code(rel)}`);
@@ -450,6 +463,27 @@ export const TOOLS: Tool[] = [
       if (!ctx.team) return { content: "No reviewer is available here." };
       const files = (Array.isArray(args.files) ? args.files : []).slice(0, 50).map((f) => ctx.guard.relative(f)).filter(Boolean);
       return { content: await ctx.team.review({ summary: str(args.summary, 10_000), files }) };
+    },
+  },
+  {
+    spec: { name: "web_search", description: "Search the web through Orqestra for current or specific facts (a company's latest report, news, prices, versions, people in roles). Returns numbered sources with what they say. Use the exact name; cite sources; never swap the subject for a similarly named one.", parameters: obj({ query: S("What to find, with the exact name.") }, ["query"]) },
+    async run(args, ctx) {
+      const query = str(args.query, 300).trim();
+      if (!query) return { content: "Give a search." };
+      if (!ctx.search) return { content: "Web search is not available in this run. Say that current facts could not be checked." };
+      ctx.step(`› Searched the web for ${code(query)}`);
+      return { content: await ctx.search(query) };
+    },
+  },
+  {
+    spec: { name: "share_note", description: "Tell the other agents in this run something they need now: an interface or file layout you decided, a decision, or a pitfall you found. Short and concrete; not a progress report.", parameters: obj({ note: S("The note, at most a few sentences.") }, ["note"]) },
+    async run(args, ctx) {
+      const note = str(args.note, NOTE_LIMIT).trim();
+      if (!note) return { content: "Write the note." };
+      if (!ctx.share) return { content: "There is no one else in this run to share with." };
+      ctx.share(note);
+      ctx.step(`› Shared a note with the team`);
+      return { content: "Shared. The other agents see it at their next step." };
     },
   },
   {

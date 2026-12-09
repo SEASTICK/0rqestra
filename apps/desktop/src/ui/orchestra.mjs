@@ -120,6 +120,7 @@ export function orchestraModel({ tools = [], messages = [], lead = null, leadLog
   if (replying) {
     const w = replying.working;
     if (w && w.activity === 'assessing' && !replying.text) center = { state: 'working', activity: 'Assessing the task' };
+    else if (w && w.activity === 'searching' && !replying.text) center = { state: 'working', activity: 'Searching the web' };
     else {
       const node = ensure(w?.provider || replying.route?.provider || replying.provider, w?.model || replying.route?.model || replying.model);
       if (node) {

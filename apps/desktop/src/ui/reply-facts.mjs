@@ -251,6 +251,7 @@ export function runFacts(run) {
 export function liveStatus(m, step = null) {
   const w = m && m.working ? m.working : null;
   if (w && w.activity === 'assessing' && !m.text) return { name: 'Orqestra', vendor: null, activity: 'Assessing the task', orqestra: true };
+  if (w && w.activity === 'searching' && !m.text) return { name: 'Orqestra', vendor: null, activity: 'Searching the web', orqestra: true };
   const routeModel = m?.route?.model || null;
   const model = (w && w.model) || routeModel || (m?.model && m.model !== 'auto' && m.model !== 'default' ? m.model : null);
   const provider = (w && w.provider) || m?.route?.provider || m?.provider || null;

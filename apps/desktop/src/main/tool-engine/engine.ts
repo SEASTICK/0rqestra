@@ -7,7 +7,9 @@ import { commandsAllowed, type Sandbox, type SandboxPolicy } from "./isolation";
 import { denyAll, runCommand, sandboxedRunner, type Approver, type CommandRunner, type Permissions } from "./permissions";
 import { chooseModel, type Need, type OfferedModel, type Reasoning } from "./router";
 import { assessTask, IntelligentRouter, type RoutingTask } from "../intelligent-routing";
+import { webContext, type WebSearch } from "../web-research";
 import { upstreamFamily } from "../quality-policy";
+import { isUpstreamFailure } from "../providers/types";
 import { ModelError, type EngineMessage, type ModelClient, type ModelErrorKind, type ModelTurn } from "./standard";
 import { runTool, toolsFor, type BrowseFetch, type TeamHooks, type ToolContext } from "./tools";
 
@@ -22,6 +24,8 @@ import { runTool, toolsFor, type BrowseFetch, type TeamHooks, type ToolContext }
 
 export interface EngineOptions {
   folder: string;
+  // Orqestra's central web search (web-research.ts), for every agent's web_search tool.
+  webSearch?: WebSearch;
   // What the person asked, with the conversation so far.
   goal: string;
   // Assess the current request, not the entire prior conversation; production quality policy is opt-in.
@@ -75,7 +79,12 @@ export interface EngineResult {
 export const DEFAULT_HOSTS = ["developer.mozilla.org", "nodejs.org", "docs.python.org", "pypi.org", "www.npmjs.com", "registry.npmjs.org", "react.dev", "vitejs.dev", "vite.dev", "docs.github.com", "learn.microsoft.com", "en.wikipedia.org", "stackoverflow.com", "github.com", "raw.githubusercontent.com"];
 
 const TOOL_OUTPUT = 20_000;
-const CONTEXT_CHARS = 400_000;
+// Old tool output is dropped above this size, down to 60 % of it in one go: the start of the conversation then stays
+// the same for many turns, so the AI company's prompt cache keeps working (a cached read costs a tenth or less).
+const CONTEXT_CHARS = 200_000;
+const COMPACT_TO = 0.6;
+// Notes the agents share with each other: a cap on how many and how much reaches each agent.
+const TEAM_NOTES = 40;
 const AGENT_TURNS = 80;
 const MAX_TOKENS = 8000;
 
@@ -124,6 +133,7 @@ function systemPrompt(agent: Agent, opts: EngineOptions, commandsOff: string | n
     ? opts.sandbox ? "run commands and tests (in a sandbox: they see only the project folder, and have no network unless the person approves the command)" : "run commands and tests"
     : commandsOff ? `not run commands (${commandsOff})` : "not run commands (Run commands is off)";
   const can = [agent.permissions.write ? "read and change files" : "read files", commands, agent.permissions.browse ? "read web pages" : null].filter(Boolean).join(", ");
+  const team = "\nOther agents may work at the same time. When you decide something they need (an interface, a file layout, a pitfall), tell them with share_note; their notes reach you under [Notes from your team]. A file you read again unchanged is not sent twice: use your earlier read.";
   const memory = opts.memory?.length ? `\n\nThe project's saved facts and decisions:\n${opts.memory.map((m) => `- ${m}`).join("\n")}` : "";
   if (agent.kind === "lead") {
     return `You are ${agent.name}, the lead engineer of Orqestra, working directly in the person's project folder. You can ${can}.
@@ -133,16 +143,17 @@ Plan the work, then do it until it is done:
 3. Put the parts together, run the tests (run_tests) and fix what fails.
 4. For high-impact or multi-part work, request one independent review of the integrated result with request_review. Fix concrete findings; do not loop for cosmetic differences. If a necessary check cannot run, report that limitation rather than claiming success.
 5. End with finish.${Number.isFinite(agentCap) ? `\nThis task is sized for at most ${agentCap} agent${agentCap === 1 ? "" : "s"} in all, you and reviewers included${agentCap <= 2 ? ": do the work yourself" : ""}.` : ""}
+${team}
 ${RULES}${memory}`;
   }
   if (agent.kind === "reviewer") {
-    return `You are ${agent.name}, a reviewer in Orqestra. You can ${can}; you do not change files. Read the work, run the tests if you can, and look for real problems: wrong behaviour, missing parts, failing tests, security holes, secrets in files. End with finish: approved true or false, and the problems that must be fixed (concrete: file, what is wrong, what to do).
+    return `You are ${agent.name}, a reviewer in Orqestra. You can ${can}; you do not change files. Read the work, run the tests if you can, and look for real problems: wrong behaviour, missing parts, failing tests, security holes, secrets in files. End with finish: approved true or false, and the problems that must be fixed (concrete: file, what is wrong, what to do).${team}
 ${RULES}`;
   }
   const own = agent.permissions.delegate
     ? `\nIf your subtask clearly splits into parts that can be done at the same time, you may give a part to an agent of your own with delegate (inside your own area), then wait_for_agents. Start no more agents than the subtask really needs; a small subtask is yours alone. Agents you start cannot start agents themselves.`
     : "";
-  return `You are ${agent.name}, a ${agent.role} in an Orqestra team, given one subtask by ${agent.parent?.name ?? "the lead"}. You can ${can}. You may change only your own area: ${agent.permissions.write ? "see the task" : "none"}. Other agents work at the same time in other areas; do not touch theirs. Do the subtask completely, check it, then end with finish.${own}
+  return `You are ${agent.name}, a ${agent.role} in an Orqestra team, given one subtask by ${agent.parent?.name ?? "the lead"}. You can ${can}. You may change only your own area: ${agent.permissions.write ? "see the task" : "none"}. Other agents work at the same time in other areas; do not touch theirs. Do the subtask completely, check it, then end with finish.${own}${team}
 ${RULES}`;
 }
 
@@ -179,6 +190,7 @@ export class ToolEngine {
   private readonly router: IntelligentRouter;
   private agentCap = Infinity;
   private readonly unavailableFamilies = new Set<string>();
+  private readonly notes: { agentId: string; name: string; text: string }[] = [];
 
   constructor(private readonly o: EngineOptions) {
     this.router = o.router ?? new IntelligentRouter();
@@ -357,7 +369,9 @@ export class ToolEngine {
         const e = error instanceof ModelError ? error : new ModelError(error instanceof Error ? error.message : String(error), "broken");
         if (this.abort.signal.aborted) throw new ModelError("Stopped.", "cancelled");
         // A broken answer or a busy provider is tried again, twice, after a pause.
-        if (e.code === "provider_busy" && this.o.qualityFirst) throw e; // Re-reserve on another upstream in the outer loop.
+        if (isUpstreamFailure(e.code) && this.o.qualityFirst) throw e; // Re-reserve on another upstream in the outer loop.
+        // An AI company out of credit or set up wrong does not recover in a few seconds: it is not tried again.
+        if (e.code === "provider_no_balance" || e.code === "provider_config") throw e;
         if ((e.kind === "broken" || e.kind === "unreachable" || (e.kind === "limit" && e.status === 503)) && tries < 2) {
           tries += 1;
           await (this.o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(1000 * 3 ** tries);
@@ -368,11 +382,24 @@ export class ToolEngine {
     }
   }
 
+  // An agent's web search: the sources by number with what they say, and the cost counted in the run.
+  private searchFor(agent: Agent): (query: string) => Promise<string> {
+    return async (query) => {
+      const r = await this.o.webSearch!(query, agent.instructions.slice(0, 1500), { ...(this.o.projectId ? { projectId: this.o.projectId } : {}), signal: this.abort.signal }).catch(() => null);
+      if (!r || "error" in r) return `The web search could not be made${r && "error" in r ? `: ${r.error}` : ""}. Do not guess current facts; say they could not be checked.`;
+      if (r.costMicros) this.budget.record(agent, "web-search", { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, chargedMicros: r.costMicros, estimated: false });
+      return webContext(r);
+    };
+  }
+
   private async loop(agent: Agent): Promise<AgentEnd> {
     const tools = toolsFor(agent.permissions);
     const system = systemPrompt(agent, this.o, this.commandsOff, this.cap());
     const messages: EngineMessage[] = [{ role: "user", content: agent.instructions }];
     const created = new Set<string>();
+    const seen = new Map<string, string>();
+    // Notes from the other agents this agent has not seen yet start from here.
+    let notesSeen = 0;
     // Files this agent changed since its last test run: a failure before it changed anything is the problem it was
     // given (a bug to fix), not a sign that its work falls short.
     let changedSinceTests = false;
@@ -382,6 +409,9 @@ export class ToolEngine {
       step: (text) => this.emit({ type: "step", agentId: agent.id, name: agent.name, text }),
       changed: (rel, kind) => { this.files.set(rel, { kind, agent: agent.name }); changedSinceTests = true; },
       team: agent.permissions.delegate ? this.hooks(agent) : null,
+      seen,
+      ...(this.o.webSearch ? { search: this.searchFor(agent) } : {}),
+      share: (text) => { if (this.notes.length < TEAM_NOTES) this.notes.push({ agentId: agent.id, name: agent.name, text }); },
     };
     this.emit(this.agentEvent(agent, "working"));
     // Per model this agent used: time, cost, and its last test result (null: it ran none).
@@ -411,6 +441,7 @@ export class ToolEngine {
       if (this.abort.signal.aborted) return end({ status: "stopped", summary: "Stopped." });
       const limit = this.budget.stopReason() ?? (step >= AGENT_TURNS ? `${agent.name} reached its limit of ${AGENT_TURNS} turns.` : null);
       if (limit) return end({ status: "limit", summary: `${limit}${lastText ? `\n\nWhere ${agent.name} was: ${lastText.slice(0, 1500)}` : ""}` });
+      notesSeen = deliverNotes(messages, this.notes, notesSeen, agent.id);
       const price = this.o.models.find((m) => m.id === agent.model);
       const held = this.budget.reserve({ inputTokens: this.inputEstimate(system, messages, tools), maxOutput: MAX_TOKENS, inputPrice: price?.inputPrice ?? null, outputPrice: price?.outputPrice ?? null });
       if ("refused" in held) return end({ status: "limit", summary: `${held.refused}${lastText ? `\n\nWhere ${agent.name} was: ${lastText.slice(0, 1500)}` : ""}` });
@@ -428,7 +459,7 @@ export class ToolEngine {
         // Orqestra AI refused the turn for the run's own limit: the run is at its limit, it did not fail.
         if (e.code === "run_budget") return end({ status: "limit", summary: `${e.message}${lastText ? `\n\nWhere ${agent.name} was: ${lastText.slice(0, 1500)}` : ""}` });
         // The person's own choice of lead model is kept: a busy model is not swapped for another behind their back.
-        if (e.code === "provider_busy" && this.o.qualityFirst && !(agent.kind === "lead" && this.o.leadModel)) {
+        if (isUpstreamFailure(e.code) && this.o.qualityFirst && !(agent.kind === "lead" && this.o.leadModel)) {
           this.unavailableFamilies.add(upstreamFamily(modelUsed));
           const task: RoutingTask = { surface: "tool-engine", text: agent.instructions, agentic: true, qualityFirst: true };
           const next = chooseModel(this.o.models, assessTask(task).need, { router: this.router, task, qualityFirst: true, avoidFamilies: [...this.unavailableFamilies], budgetMicros: this.remaining() });
@@ -502,19 +533,40 @@ export class ToolEngine {
         if (agent.children.size) await this.waiting(() => Promise.allSettled(agent.children.values()));
         return end(finished);
       }
-      compact(messages);
+      // Output that was dropped is no longer in view: a file read again is then sent in full.
+      if (compact(messages)) seen.clear();
     }
   }
 }
 
-// Keeps the conversation within reach of the model: old tool output is the first to go.
-export function compact(messages: EngineMessage[], limit = CONTEXT_CHARS): void {
-  const size = () => messages.reduce((n, m) => n + m.content.length + (m.role === "assistant" ? m.toolCalls.reduce((t, c) => t + c.arguments.length, 0) : 0), 0);
-  for (let i = 1; i < messages.length - 8 && size() > limit; i++) {
+// Keeps the conversation within reach of the model: old tool output is the first to go. Once over the limit it goes down
+// to `to` of it, so this happens seldom and the earlier messages stay unchanged in between (prompt cache). True when
+// something was removed.
+export function compact(messages: EngineMessage[], limit = CONTEXT_CHARS, to = COMPACT_TO): boolean {
+  const sizeOf = (m: EngineMessage) => m.content.length + (m.role === "assistant" ? m.toolCalls.reduce((t, c) => t + c.arguments.length, 0) : 0);
+  let size = messages.reduce((n, m) => n + sizeOf(m), 0);
+  if (size <= limit) return false;
+  const target = limit * to;
+  let removed = false;
+  for (let i = 1; i < messages.length - 8 && size > target; i++) {
     const m = messages[i]!;
+    const before = sizeOf(m);
     if (m.role === "tool" && m.content.length > 200) messages[i] = { ...m, content: "[older output removed to save space; run the tool again if you need it]" };
     else if (m.role === "assistant") messages[i] = { ...m, toolCalls: m.toolCalls.map((c) => (c.arguments.length > 2000 ? { ...c, arguments: JSON.stringify({ note: "large arguments removed to save space" }) } : c)) };
+    const after = sizeOf(messages[i]!);
+    if (after < before) { removed = true; size -= before - after; }
   }
+  return removed;
+}
+
+// Puts the notes other agents shared since `from` at the end of this agent's latest message (a tool result or its
+// instructions), so they arrive with its next turn without a new message. Returns where the next delivery starts.
+export function deliverNotes(messages: EngineMessage[], notes: { agentId: string; name: string; text: string }[], from: number, agentId: string): number {
+  const fresh = notes.slice(from).filter((n) => n.agentId !== agentId);
+  const last = messages[messages.length - 1];
+  if (!fresh.length || !last || last.role === "assistant") return fresh.length && last?.role === "assistant" ? from : notes.length;
+  messages[messages.length - 1] = { ...last, content: `${last.content}\n\n[Notes from your team]\n${fresh.map((n) => `- ${n.name}: ${n.text}`).join("\n")}` };
+  return notes.length;
 }
 
 // A team of several AIs: a subtask goes to a model family that is not already at work in this part of the run when
