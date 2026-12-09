@@ -50,6 +50,8 @@ export interface ToolContext {
   seen?: Map<string, string>;
   // Shares a short note with the other agents in this run.
   share?: (text: string) => void;
+  // Orqestra's web search: numbered sources and what they say.
+  search?: (query: string) => Promise<string>;
 }
 
 export interface ToolOutcome {
@@ -461,6 +463,16 @@ export const TOOLS: Tool[] = [
       if (!ctx.team) return { content: "No reviewer is available here." };
       const files = (Array.isArray(args.files) ? args.files : []).slice(0, 50).map((f) => ctx.guard.relative(f)).filter(Boolean);
       return { content: await ctx.team.review({ summary: str(args.summary, 10_000), files }) };
+    },
+  },
+  {
+    spec: { name: "web_search", description: "Search the web through Orqestra for current or specific facts (a company's latest report, news, prices, versions, people in roles). Returns numbered sources with what they say. Use the exact name; cite sources; never swap the subject for a similarly named one.", parameters: obj({ query: S("What to find, with the exact name.") }, ["query"]) },
+    async run(args, ctx) {
+      const query = str(args.query, 300).trim();
+      if (!query) return { content: "Give a search." };
+      if (!ctx.search) return { content: "Web search is not available in this run. Say that current facts could not be checked." };
+      ctx.step(`› Searched the web for ${code(query)}`);
+      return { content: await ctx.search(query) };
     },
   },
   {

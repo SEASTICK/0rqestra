@@ -137,7 +137,7 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
     }
     if (streaming) {
       const w = m.working;
-      if (w?.activity === 'assessing' && !m.text) continue;
+      if ((w?.activity === 'assessing' || w?.activity === 'searching') && !m.text) continue;
       const model = w?.model || m.route?.model || m.model;
       const provider = w?.provider || m.route?.provider || m.provider;
       const planningNow = w?.activity === 'planning';

@@ -1018,6 +1018,47 @@ const error = (status: number, code: string, message: string): Reply => ({ statu
 // it is settled as unknown, counted at most, and listed for follow-up.
 const REJECTED = new Set([400, 401, 403, 404, 413, 422, 429]);
 
+// ---- Why an AI company refused ---------------------------------------------------------------------------------
+
+export type UpstreamFailure = "provider_no_balance" | "provider_config" | "provider_busy" | "provider_rejected" | "provider_error";
+const COMPANY: Partial<Record<Provider, string>> = { anthropic: "Anthropic", openai: "OpenAI", google: "Google", deepseek: "DeepSeek", openrouter: "OpenRouter", xai: "xAI", groq: "Groq", cloudflare: "Cloudflare", kimi: "Moonshot (Kimi)", cohere: "Cohere" };
+const UPSTREAM: Record<UpstreamFailure, { status: number; message: (company: string) => string }> = {
+  provider_no_balance: { status: 503, message: (c) => `${c}'s account behind Orqestra AI is out of credit. This is not your Orqestra balance; choose another model or Auto. Nothing was charged.` },
+  provider_config: { status: 503, message: (c) => `Orqestra AI's connection to ${c} is set up wrong (its key, model name or address). This is not your balance; choose another model or Auto. Nothing was charged.` },
+  provider_busy: { status: 503, message: (c) => `${c} is overloaded or rate-limited right now. Try again in a moment, or choose another model or Auto. Nothing was charged.` },
+  provider_rejected: { status: 502, message: (c) => `${c} refused this request as sent. Nothing was charged.` },
+  provider_error: { status: 502, message: (c) => `${c} could not answer. Nothing was charged.` },
+};
+
+// The AI company's error type and code from a refused request's body (at most 4 KB read; only short codes are kept).
+export async function readUpstreamError(body: ReadableStream<Uint8Array>): Promise<{ code?: string; type?: string }> {
+  try {
+    const reader = body.getReader();
+    let text = "";
+    while (text.length < 4096) { const { done, value } = await reader.read(); if (done) break; text += new TextDecoder().decode(value); }
+    reader.cancel().catch(() => {});
+    const json = JSON.parse(text.slice(0, 4096)) as Record<string, unknown>;
+    const e = (Array.isArray(json) ? json[0] : json.error ?? json) as Record<string, unknown>;
+    const word = (v: unknown) => (typeof v === "string" && v ? v.replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 60) : typeof v === "number" ? String(v) : undefined);
+    const code = word(e?.code) ?? word(e?.type) ?? word(e?.status);
+    const type = word(e?.type) ?? word(e?.status);
+    return { ...(code ? { code } : {}), ...(type ? { type } : {}) };
+  } catch {
+    return {};
+  }
+}
+
+// Status alone is not enough: Moonshot answers 429 both when its account is out of credit
+// (exceeded_current_quota_error) and when it is overloaded (engine_overloaded_error, rate_limit_reached_error).
+export function upstreamFailure(status: number, e: { code?: string; type?: string }): UpstreamFailure {
+  const words = `${e.code ?? ""} ${e.type ?? ""}`.toLowerCase();
+  if (/insufficient|quota|balance|credit|billing|payment|suspended|exceeded_current/.test(words) || status === 402) return "provider_no_balance";
+  if (/auth|api_key|apikey|permission|forbidden|not_found|model_not|invalid_model|no_such_model|unknown_model|resource_not_found/.test(words) || [401, 403, 404, 410].includes(status)) return "provider_config";
+  if (/overload|rate_limit|ratelimit|too_many|capacity|unavailable|timeout/.test(words) || [429, 503, 529].includes(status)) return "provider_busy";
+  if (status === 400 || status === 413 || status === 422) return "provider_rejected";
+  return "provider_error";
+}
+
 export interface Deps {
   config: GatewayConfig;
   db: Database;
@@ -1092,7 +1133,12 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
       || ((rate.provider === "openrouter" || rate.provider === "groq" || rate.provider === "cloudflare" || rate.provider === "cohere") && [402, 404, 410, 429, 503].includes(res.status));
     const rejected = !res.ok && (REJECTED.has(res.status) || upstreamUnavailable);
     await settle(rejected ? "failed" : "unknown", none, 0, { estimated: false, status: res.ok ? null : res.status });
-    return upstreamUnavailable || res.status === 429 || res.status === 529 ? error(503, "provider_busy", "The AI company is busy. Try again in a moment. Nothing was charged.") : error(502, "provider_error", "The AI company could not answer. Nothing was charged.");
+    // Why the AI company refused, from its own error code (never the content), so "out of credit", "busy" and "set up
+    // wrong" are told apart instead of all being called busy. Logged for the operator without the request.
+    const upstream = res.body ? await readUpstreamError(res.body) : {};
+    const kind = upstreamFailure(res.status, upstream);
+    console.warn(JSON.stringify({ gateway: "upstream_refused", provider: rate.provider, model: req.model, status: res.status, code: upstream.code ?? null, kind }));
+    return error(UPSTREAM[kind].status, kind, UPSTREAM[kind].message(COMPANY[rate.provider] ?? "The AI company"));
   }
 
   // Reads the answer; `on` gets each piece of text and each tool call as it comes. Returns how it ended.

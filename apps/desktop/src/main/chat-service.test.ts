@@ -543,13 +543,16 @@ describe("Auto byter AI när kvoten är slut", () => {
 });
 
  describe("Orqestra AI upstream fallback",()=>{
-  async function gatewayReply(failure: "busy" | "budget", models=["claude-sonnet-5-5","claude-haiku-5-5","gpt-6.2-sol","gpt-6-luna"], plan=false, model="auto"){
+  async function gatewayReply(failure: "busy" | "budget" | "no_balance" | "config", models=["claude-sonnet-5-5","claude-haiku-5-5","gpt-6.2-sol","gpt-6-luna"], plan=false, model="auto"){
     const used: string[]=[];
     const off=(id:string)=>({id,status:async()=>({provider:id,installed:false,subscription:false,models:[],limits:[]}),chat:()=>{throw Error("No subscription tool available");}});
     const builtIn={id:"conn_orqestraai",status:async()=>({provider:"conn_orqestraai",name:"Orqestra AI",installed:true,signedIn:true,subscription:true,billing:"orqestra",models:models.map(id=>({id,abilities:["pdf","vision"],efforts:["medium"]})),limits:[],problem:null}),chat:(r:{model:string;planMode?:boolean})=>{
       used.push(r.model);
       return {events:(async function*(){
-        if(failure==="budget"||used.length===1)yield failure==="busy"?{type:"failed",reason:"provider_error",failureCode:"provider_busy",message:"The AI company is busy.",text:""}:{type:"failed",reason:"usage_limit",message:"Your own monthly AI budget is used up.",text:""};
+        if(failure==="budget"||used.length===1)yield failure==="busy"?{type:"failed",reason:"provider_error",failureCode:"provider_busy",message:"The AI company is busy.",text:""}
+          :failure==="no_balance"?{type:"failed",reason:"provider_error",failureCode:"provider_no_balance",message:"Moonshot's account behind Orqestra AI is out of credit. This is not your Orqestra balance.",text:""}
+          :failure==="config"?{type:"failed",reason:"provider_error",failureCode:"provider_config",message:"Orqestra AI's connection to Moonshot is set up wrong (its key, model name or address).",text:""}
+          :{type:"failed",reason:"usage_limit",message:"Your own monthly AI budget is used up.",text:""};
         else yield {type:"completed",text:plan&&!r.planMode?"<orqestra-plan-needed/>":"Answer from another AI",usage:null,limits:[]};
       })(),stop(){}};
     }};
@@ -580,6 +583,22 @@ describe("Auto byter AI när kvoten är slut", () => {
     expect(r.used).toEqual(["kimi-k3.1-pro"]);
     expect(r.events.some(e=>e.type==="routed")).toBe(false);
     expect(r.events.at(-1)).toMatchObject({type:"failed",reason:"provider_error",message:expect.stringContaining("choose another model or Auto")});
+  });
+  it("with Auto, also moves on from a company that is out of credit or set up wrong",async()=>{
+    for(const failure of ["no_balance","config"] as const){
+      const r=await gatewayReply(failure,["kimi-k3.1-pro","claude-sonnet-5-5"]);
+      expect(r.used).toHaveLength(2);expect(family(r.used[1]!)).not.toBe(family(r.used[0]!));
+      expect(r.events.at(-1)).toMatchObject({type:"completed",text:"Answer from another AI"});
+    }
+  });
+  it("tells a person who chose the model why it failed, not that it is temporarily unavailable",async()=>{
+    const broke=await gatewayReply("no_balance",["kimi-k3.1-pro","claude-sonnet-5-5"],false,"kimi-k3.1-pro");
+    expect(broke.used).toEqual(["kimi-k3.1-pro"]);
+    const last=broke.events.at(-1) as {type:string;message:string;failureCode?:string};
+    expect(last).toMatchObject({type:"failed",failureCode:"provider_no_balance",message:expect.stringContaining("out of credit")});
+    expect(last.message).not.toContain("temporarily");
+    const wrong=await gatewayReply("config",["kimi-k3.1-pro","claude-sonnet-5-5"],false,"kimi-k3.1-pro");
+    expect(wrong.events.at(-1)).toMatchObject({type:"failed",failureCode:"provider_config",message:expect.stringContaining("set up wrong")});
   });
   it("does not bypass an account budget with another model",async()=>{
     const r=await gatewayReply("budget",undefined,false,"claude-sonnet-5-5");expect(r.used).toEqual(["claude-sonnet-5-5"]);expect(r.events.at(-1)).toMatchObject({type:"failed",reason:"usage_limit"});
@@ -673,5 +692,44 @@ describe("a requested visual that the first model could not draw", () => {
     expect(shown).not.toMatch(/orqestra-plan|<escape>/);
     expect(r.events.at(-1)).toMatchObject({ type: "completed" });
     expect((r.events.at(-1) as { text: string }).text).toMatch(/could not be completed/);
+  });
+});
+
+describe("central web search before the answer", () => {
+  const ENITY = "Analysera Enity Holding utifrån den senaste kvartalsrapporten.";
+  async function run(search: ((q: string, c: string) => Promise<unknown>) | null, text = ENITY) {
+    const requests: { model: string; webContext?: string }[] = [];
+    const off = (id: string) => ({ id, status: async () => ({ provider: id, installed: false, subscription: false, models: [], limits: [] }), chat: () => { throw Error("No subscription tool available"); } });
+    const builtIn = { id: "conn_orqestraai", status: async () => ({ provider: "conn_orqestraai", name: "Orqestra AI", installed: true, signedIn: true, subscription: true, billing: "orqestra", models: [{ id: "cloudflare-llama-3.3-70b", abilities: [], efforts: [] }], limits: [], problem: null }), chat: (r: { model: string; webContext?: string }) => {
+      requests.push(r);
+      return { events: (async function* () { yield { type: "completed", text: "Svar.", usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0, chargedMicros: 100 }, limits: [] }; })(), stop() {} };
+    } };
+    const connections = { adapter: (id: string) => id === builtIn.id ? builtIn : null, statuses: async () => [await builtIn.status()] };
+    const { ChatService } = await import("./chat-service.js");
+    const service = new ChatService({ claude: off("claude"), codex: off("codex"), connections } as never, () => "/tmp");
+    if (search) service.webSearch = search as never;
+    await service.providers(true);
+    const events: import("./providers/types").ChatEvent[] = [];
+    await new Promise<void>((resolve) => service.start({ ...valid, provider: "conn_orqestraai", model: "cloudflare-llama-3.3-70b", text }, (_id, e) => { events.push(e); if (e.type === "completed" || e.type === "failed") resolve(); }));
+    return { requests, events };
+  }
+  it("searches first and gives even a model without tools the real sources, and counts the search's cost", async () => {
+    const queries: string[] = [];
+    const r = await run(async (q) => { queries.push(q); return { found: true, notes: "Q3 report [1].", sources: [{ url: "https://ir.example-enity.se/q3", title: "Enity Holding Q3", age: "2026-11-05" }], queries: ["Enity Holding kvartalsrapport"], costMicros: 21000, model: "claude-haiku-5-5" }; });
+    expect(queries).toEqual([ENITY]);
+    expect(r.events).toContainEqual(expect.objectContaining({ type: "working", activity: "searching" }));
+    expect(r.requests[0]!.webContext).toContain("https://ir.example-enity.se/q3");
+    expect(r.requests[0]!.webContext).toMatch(/similar name/);
+    expect(r.events.at(-1)).toMatchObject({ type: "completed", usage: { chargedMicros: 21100 } });
+  });
+  it("without a working search, tells the model not to guess or swap the company", async () => {
+    const r = await run(async () => ({ error: "Web search is not switched on in Orqestra AI yet.", code: "search_not_enabled" }));
+    expect(r.requests[0]!.webContext).toMatch(/no web search could be made/);
+  });
+  it("does not search for a question that needs no current facts", async () => {
+    let called = false;
+    const r = await run(async () => { called = true; return null; }, "Förklara vad alternativkostnad är");
+    expect(called).toBe(false);
+    expect(r.requests[0]!.webContext).toBeUndefined();
   });
 });

@@ -154,7 +154,6 @@ describe("Orqestra AI chat", () => {
       [403, "unconfirmed", "not_signed_in", "Confirm your email"],
       [503, "service_cap", "usage_limit", "spending safeguard"],
       [503, "free_cap", "usage_limit", "A paid plan still works"],
-      [503, "provider_busy", "provider_error", "The AI company is busy"],
     ];
     for (const [status, code, reason, words] of cases) {
       const { ai } = make({ "/models": () => MODELS, "/chat/completions": () => ({ status, text: JSON.stringify({ error: { code, message: "x", type: "orqestra_error" } }) }) });
@@ -162,7 +161,13 @@ describe("Orqestra AI chat", () => {
       expect(e).toMatchObject({ type: "failed", reason });
       expect((e as { message: string }).message).toContain(words);
     }
-    expect(refusalFor(503, JSON.stringify({ error: { code: "provider_busy" } }))).toMatchObject({ reason: "provider_error", failureCode: "provider_busy" });
+    expect(refusalFor(503, JSON.stringify({ error: { code: "provider_busy" } }))).toMatchObject({ reason: "provider_error", failureCode: "provider_busy", message: expect.stringContaining("overloaded or rate-limited") });
+    // An AI company out of credit or set up wrong is told apart from a busy one, in the gateway's own words.
+    const broke = refusalFor(503, JSON.stringify({ error: { code: "provider_no_balance", message: "Moonshot's account behind Orqestra AI is out of credit. This is not your Orqestra balance; choose another model or Auto. Nothing was charged." } }));
+    expect(broke).toMatchObject({ reason: "provider_error", failureCode: "provider_no_balance", message: expect.stringContaining("Moonshot's account") });
+    expect(broke.message).not.toMatch(/temporarily|busy/i);
+    expect(refusalFor(503, JSON.stringify({ error: { code: "provider_config" } }))).toMatchObject({ failureCode: "provider_config", message: expect.stringContaining("set up wrong") });
+    expect(refusalFor(503, JSON.stringify({ error: { code: "provider_no_balance" } })).message).toContain("out of credit");
     expect(refusalFor(401, "")).toMatchObject({ reason: "not_signed_in" });
     expect(refusalFor(500, "<html>")).toMatchObject({ reason: "provider_error", message: "Orqestra AI answered 500. Nothing was charged." });
   });

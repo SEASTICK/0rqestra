@@ -69,6 +69,8 @@ export interface ChatRequest {
   visual?: import("../visual-format").VisualKind[];
   projectProtocol?: string;
   detail?: string;
+  // Web search results (or the rule for answering without them) for a question about current facts (web-research.ts).
+  webContext?: string;
   // Shared router injected by the trusted main process; never accepted from renderer IPC.
   router?: import("../intelligent-routing").IntelligentRouter;
 }
@@ -140,7 +142,7 @@ export type ChatEvent =
   | { type: "delta"; text: string }
   // A model call starts (or the quick check): who works now and on what, for the status line while the reply is
   // written. model is null while Orqestra assesses the task (the check's model is known only from its answer).
-  | { type: "working"; activity: "assessing" | "answering" | "planning" | "details"; provider: ToolId; model: string | null; effort: string | null }
+  | { type: "working"; activity: "assessing" | "searching" | "answering" | "planning" | "details"; provider: ToolId; model: string | null; effort: string | null }
   // How the model was chosen, for the label under the reply (sent once the choice is final, before the reply).
   | { type: "route"; route: RouteDetails }
   // Working directly: one of the Tool Engine's agents started, changed status or ended (the project tree shows each
@@ -151,7 +153,15 @@ export type ChatEvent =
   | { type: "completed"; text: string; usage: Usage | null; limits: RateLimit[]; elapsedMs?: number; calls?: ReplyCall[] }
   | { type: "cancelled"; text: string; calls?: ReplyCall[] }
   // resetsAt: when a usage limit resets (seconds since the epoch), only when the provider reported it.
-  | { type: "failed"; reason: FailureReason; message: string; text: string; resetsAt?: number | null; calls?: ReplyCall[]; failureCode?: "provider_busy" };
+  | { type: "failed"; reason: FailureReason; message: string; text: string; resetsAt?: number | null; calls?: ReplyCall[]; failureCode?: UpstreamFailure };
+
+// An AI company behind Orqestra AI refused a call (supabase/functions/ai-gateway/core.ts): out of credit, set up
+// wrong, or busy. None of these is the person's own limit, so Auto may try another company's model.
+export type UpstreamFailure = "provider_busy" | "provider_no_balance" | "provider_config";
+export const UPSTREAM_FAILURES: readonly string[] = ["provider_busy", "provider_no_balance", "provider_config"];
+export function isUpstreamFailure(code: unknown): code is UpstreamFailure {
+  return typeof code === "string" && UPSTREAM_FAILURES.includes(code);
+}
 
 export interface ChatAgent {
   id: string;

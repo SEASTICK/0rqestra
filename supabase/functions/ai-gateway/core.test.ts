@@ -281,7 +281,7 @@ describe("handle, not streamed", () => {
   it("a refusal from the AI company is 'failed' and free, and says nothing about the key", async () => {
     const { db, settled, left } = fakeDb();
     const r = await handle("u1", ask, { config: config(), db, fetch: fakeAI({ status: 401, events: [{ error: { message: "invalid x-api-key test-a" } }] }).fetch });
-    expect(r.status).toBe(502);
+    expect([r.status, bodyOf(r).error.code]).toEqual([503, "provider_config"]);
     expect(JSON.stringify(bodyOf(r))).not.toContain("test-a");
     expect(settled.map((s) => [s.outcome, s.charged, s.info.status])).toEqual([["failed", 0, 401]]);
     expect(left()).toBe(1_000_000);
@@ -840,7 +840,7 @@ describe("DeepSeek gateway", () => {
     for(const status of [402,429]){
       const ai=fakeAI({status});const {db,settled}=fakeDb();
       const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
-      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe("provider_busy");
+      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe(({402:"provider_no_balance",404:"provider_config"} as Record<number,string>)[status]??"provider_busy");
       expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
     }
   });
@@ -876,7 +876,7 @@ describe("OpenRouter free-only gateway", () => {
     for(const status of [402,404,429,503]){
       const ai=fakeAI({status});const {db,settled}=fakeDb();
       const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
-      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe("provider_busy");
+      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe(({402:"provider_no_balance",404:"provider_config"} as Record<number,string>)[status]??"provider_busy");
       expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
       expect(ai.sent).toHaveLength(1);
     }
@@ -913,7 +913,7 @@ describe("Grok gateway", () => {
     for(const status of [402,429]){
       const ai=fakeAI({status});const {db,settled}=fakeDb();
       const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
-      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe("provider_busy");
+      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe(({402:"provider_no_balance",404:"provider_config"} as Record<number,string>)[status]??"provider_busy");
       expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
     }
   });
@@ -1042,7 +1042,7 @@ describe("Kimi gateway", () => {
     for(const status of [402,429]){
       const ai=fakeAI({status});const {db,settled}=fakeDb();
       const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
-      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe("provider_busy");
+      expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe(({402:"provider_no_balance",404:"provider_config"} as Record<number,string>)[status]??"provider_busy");
       expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
     }
   });

@@ -10,12 +10,13 @@ import { MAX_PER_MESSAGE, type Attachment } from "./attachments";
 import { EFFORT_NAME, MODEL_NAME, providerEnv } from "./providers/process";
 import { parseTeamMembers } from "./team/team-service";
 import { instructionsFor, loadSkill, parseSkillRefs, profileStore, skillsFor } from "./capabilities/registry";
-import { adapterOf, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type ReplyCall, type RouteDetails, type TeamMember, type ToolId, type Usage } from "./providers/types";
+import { adapterOf, isUpstreamFailure, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type ReplyCall, type RouteDetails, type TeamMember, type ToolId, type Usage } from "./providers/types";
 import { MODEL_ID } from "./connections/openai-compatible";
 import { modelTier } from "./team/routing";
 import { adviseAssessment, explainChoice, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
 import { needsPeerReview, upstreamFamily } from "./quality-policy";
 import { profileOf } from "./model-profiles";
+import { needsWebSearch, NO_SEARCH_RULE, searchQuery, webContext, type WebSearch } from "./web-research";
 import { hasInlineVisual, inlineVisualRequest, presentationNeed, presentationLabel, visualProblem, withoutVisualPlan } from "./visual-format";
 import { chooseLead, readLead, type Lead, type LeadDecision } from "./lead";
 import type { Advisor } from "./orqestra-ai/complexity-advisor";
@@ -295,6 +296,9 @@ export class ChatService {
     private readonly loadOrchestration?: (projectId: string) => Promise<SharedContext | null>,
   ) {}
 
+  // Orqestra's central web search (the Orqestra AI gateway), set when the app has Orqestra AI.
+  webSearch: WebSearch | null = null;
+
   async providers(refresh: boolean): Promise<ProviderStatus[]> {
     if (!refresh && this.statusCache && this.now() - this.statusCache.at < 30_000) return this.statusCache.value;
     const value = await Promise.all(PROVIDER_IDS.map((id) => adapterOf(this.adapters, id).status().catch((error: unknown) => ({
@@ -460,11 +464,20 @@ export class ChatService {
       const attemptedGatewayModels = new Set<string>();
       let checkCost = 0;
       try {
+        // Questions about current or specific facts are searched by Orqestra first, for whichever model answers
+        // (web-research.ts): the model gets the real sources, or is told no search could be made.
+        if (needsWebSearch(payload.text) && !needsInlineVisual && (this.webSearch || tool === builtIn)) {
+          emit(payload.requestId, { type: "working", activity: "searching", provider, model: null, effort: null });
+          const found = this.webSearch ? await this.webSearch(searchQuery(payload.text), payload.text.slice(0, 2000), payload.sharedProjectId ? { projectId: payload.sharedProjectId } : {}).catch(() => null) : null;
+          if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); return; }
+          if (found && !("error" in found)) { Object.assign(request, { webContext: webContext(found) }); checkCost += found.costMicros ?? 0; }
+          else Object.assign(request, { webContext: NO_SEARCH_RULE });
+        }
         let routeChoice = automaticChoice?.choice ?? null;
         if (checkFirst && this.advisor) {
           emit(payload.requestId, { type: "working", activity: "assessing", provider, model: null, effort: null });
           const advice = await this.advisor(payload.text, payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}).catch(() => null);
-          checkCost = advice?.costMicros ?? 0;
+          checkCost += advice?.costMicros ?? 0;
           if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); return; }
           const advised = adviseAssessment(checkFirst, advice);
           const nextLead = leadDecision ? decideLead({ ...advised, taskType: leadDecision.choice.taskType }) : null;
@@ -502,7 +515,7 @@ export class ChatService {
             if (event.type === "failed") {
               modelAttempt.failed = true;
               modelAttempt.finishedAt = Date.now();
-              if (tool === builtIn && event.failureCode === "provider_busy") {
+              if (tool === builtIn && isUpstreamFailure(event.failureCode)) {
                 limitFailure = event;
                 busyModel = modelAttempt.model;
               } else if (event.reason === "usage_limit") { limitFailure = event; modelAttempt.limit = true; }
@@ -621,14 +634,18 @@ export class ChatService {
           if (tool === builtIn) {
             // A real account, project, service or concurrency limit is not a model failure.
             // Do not bypass these limits by trying a different model or charging a different connection.
-            if (failure.failureCode !== "provider_busy") {
+            if (!isUpstreamFailure(failure.failureCode)) {
               emit(payload.requestId, { ...failure, calls: callsSoFar() });
               break;
             }
             // A model the person chose themselves is never swapped for another: they are told, and choose.
             if (payload.model !== AUTO && !routed && !automaticChoice) {
               const name = profileOf(busyModel ?? selectedModel ?? "")?.name ?? busyModel ?? selectedModel ?? "The selected model";
-              emit(payload.requestId, { ...failure, message: `${name} is temporarily unavailable. Try again in a moment, or choose another model or Auto. This is not a limit on your Orqestra AI balance.`, calls: callsSoFar() });
+              // Only a busy company is "temporarily unavailable"; no credit or a wrong setup keeps the gateway's words.
+              const message = failure.failureCode === "provider_busy"
+                ? `${name} is temporarily unavailable. Try again in a moment, or choose another model or Auto. This is not a limit on your Orqestra AI balance.`
+                : `${name} cannot answer right now. ${failure.message}`;
+              emit(payload.requestId, { ...failure, message, calls: callsSoFar() });
               break;
             }
             const failedFamily = gatewayModelFamily(busyModel ?? selectedModel);
@@ -639,7 +656,8 @@ export class ChatService {
             const next = this.router.choose({ ...answerTask, requiredAbilities: required }, candidates, routeChoice ? { assessment: routeChoice } : {});
             if (!next) {
               const name = busyModel ?? selectedModel ?? "The selected model";
-              emit(payload.requestId, { ...failure, message: `${name} is temporarily unavailable. No other compatible AI model is available for this request. This is not a limit on your Orqestra AI balance.`, calls: callsSoFar() });
+              const why = failure.failureCode === "provider_busy" ? `${name} is temporarily unavailable.` : `${name} cannot answer right now. ${failure.message}`;
+              emit(payload.requestId, { ...failure, message: `${why} No other compatible AI model is available for this request. This is not a limit on your Orqestra AI balance.`, calls: callsSoFar() });
               break;
             }
             selectedModel = next.model;

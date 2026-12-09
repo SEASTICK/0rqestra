@@ -24,7 +24,7 @@ async function readEvents(body: ReadableStream<Uint8Array>, onData: (data: strin
 // Orqestra AI's refusal codes (supabase/functions/ai-gateway/core.ts) and common statuses, as kinds of error.
 const CODES: Record<string, ModelErrorKind> = {
   no_credits: "budget", budget: "budget", project_budget: "budget", service_cap: "limit", free_cap: "limit", rate_limited: "limit", too_many_open: "limit",
-  provider_busy: "limit", unconfirmed: "auth", not_enabled: "refused",
+  provider_busy: "limit", provider_no_balance: "limit", provider_config: "refused", unconfirmed: "auth", not_enabled: "refused",
 };
 
 export function errorFor(status: number, text: string): ModelError {

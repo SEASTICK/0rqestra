@@ -7,7 +7,9 @@ import { commandsAllowed, type Sandbox, type SandboxPolicy } from "./isolation";
 import { denyAll, runCommand, sandboxedRunner, type Approver, type CommandRunner, type Permissions } from "./permissions";
 import { chooseModel, type Need, type OfferedModel, type Reasoning } from "./router";
 import { assessTask, IntelligentRouter, type RoutingTask } from "../intelligent-routing";
+import { webContext, type WebSearch } from "../web-research";
 import { upstreamFamily } from "../quality-policy";
+import { isUpstreamFailure } from "../providers/types";
 import { ModelError, type EngineMessage, type ModelClient, type ModelErrorKind, type ModelTurn } from "./standard";
 import { runTool, toolsFor, type BrowseFetch, type TeamHooks, type ToolContext } from "./tools";
 
@@ -22,6 +24,8 @@ import { runTool, toolsFor, type BrowseFetch, type TeamHooks, type ToolContext }
 
 export interface EngineOptions {
   folder: string;
+  // Orqestra's central web search (web-research.ts), for every agent's web_search tool.
+  webSearch?: WebSearch;
   // What the person asked, with the conversation so far.
   goal: string;
   // Assess the current request, not the entire prior conversation; production quality policy is opt-in.
@@ -365,7 +369,9 @@ export class ToolEngine {
         const e = error instanceof ModelError ? error : new ModelError(error instanceof Error ? error.message : String(error), "broken");
         if (this.abort.signal.aborted) throw new ModelError("Stopped.", "cancelled");
         // A broken answer or a busy provider is tried again, twice, after a pause.
-        if (e.code === "provider_busy" && this.o.qualityFirst) throw e; // Re-reserve on another upstream in the outer loop.
+        if (isUpstreamFailure(e.code) && this.o.qualityFirst) throw e; // Re-reserve on another upstream in the outer loop.
+        // An AI company out of credit or set up wrong does not recover in a few seconds: it is not tried again.
+        if (e.code === "provider_no_balance" || e.code === "provider_config") throw e;
         if ((e.kind === "broken" || e.kind === "unreachable" || (e.kind === "limit" && e.status === 503)) && tries < 2) {
           tries += 1;
           await (this.o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(1000 * 3 ** tries);
@@ -374,6 +380,16 @@ export class ToolEngine {
         throw e;
       }
     }
+  }
+
+  // An agent's web search: the sources by number with what they say, and the cost counted in the run.
+  private searchFor(agent: Agent): (query: string) => Promise<string> {
+    return async (query) => {
+      const r = await this.o.webSearch!(query, agent.instructions.slice(0, 1500), { ...(this.o.projectId ? { projectId: this.o.projectId } : {}), signal: this.abort.signal }).catch(() => null);
+      if (!r || "error" in r) return `The web search could not be made${r && "error" in r ? `: ${r.error}` : ""}. Do not guess current facts; say they could not be checked.`;
+      if (r.costMicros) this.budget.record(agent, "web-search", { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, chargedMicros: r.costMicros, estimated: false });
+      return webContext(r);
+    };
   }
 
   private async loop(agent: Agent): Promise<AgentEnd> {
@@ -394,6 +410,7 @@ export class ToolEngine {
       changed: (rel, kind) => { this.files.set(rel, { kind, agent: agent.name }); changedSinceTests = true; },
       team: agent.permissions.delegate ? this.hooks(agent) : null,
       seen,
+      ...(this.o.webSearch ? { search: this.searchFor(agent) } : {}),
       share: (text) => { if (this.notes.length < TEAM_NOTES) this.notes.push({ agentId: agent.id, name: agent.name, text }); },
     };
     this.emit(this.agentEvent(agent, "working"));
@@ -442,7 +459,7 @@ export class ToolEngine {
         // Orqestra AI refused the turn for the run's own limit: the run is at its limit, it did not fail.
         if (e.code === "run_budget") return end({ status: "limit", summary: `${e.message}${lastText ? `\n\nWhere ${agent.name} was: ${lastText.slice(0, 1500)}` : ""}` });
         // The person's own choice of lead model is kept: a busy model is not swapped for another behind their back.
-        if (e.code === "provider_busy" && this.o.qualityFirst && !(agent.kind === "lead" && this.o.leadModel)) {
+        if (isUpstreamFailure(e.code) && this.o.qualityFirst && !(agent.kind === "lead" && this.o.leadModel)) {
           this.unavailableFamilies.add(upstreamFamily(modelUsed));
           const task: RoutingTask = { surface: "tool-engine", text: agent.instructions, agentic: true, qualityFirst: true };
           const next = chooseModel(this.o.models, assessTask(task).need, { router: this.router, task, qualityFirst: true, avoidFamilies: [...this.unavailableFamilies], budgetMicros: this.remaining() });
