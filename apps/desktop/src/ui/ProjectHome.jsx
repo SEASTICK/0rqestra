@@ -37,18 +37,14 @@ export function ChatsMenu({ chats, Icon, renderState, onNewChat, onOpenChat, onD
   );
 }
 
-export function ProjectNotices({ project, unlinked, waiting, teamsApi, notify, onTeamsView, onLink }) {
-  if (!waiting && unlinked.length === 0) return null;
+export function ProjectNotices({ project, waiting, teamsApi, notify, onTeamsView }) {
+  if (!waiting) return null;
   return (
     <div className="project-notices">
-      {waiting && <div className="project-home-shared" role="note">
+      <div className="project-home-shared" role="note">
         <strong>You joined {waiting.project.name}</strong>
         <button type="button" className="button primary-button" onClick={() => teamsApi?.linkWithoutCheckout(waiting.project.id, project.id).then(onTeamsView).catch((e) => notify?.(e?.message || 'Could not connect the project.'))}>Connect</button>
-      </div>}
-      {unlinked.length > 0 && <div className="project-home-shared" role="note">
-        <strong>{unlinked.length === 1 ? `${unlinked[0].project.name} is shared with you` : 'Projects are shared with you'}</strong>
-        <button type="button" className="button" onClick={() => onLink(unlinked[0])}>Add to my projects</button>
-      </div>}
+      </div>
     </div>
   );
 }
