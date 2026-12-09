@@ -297,17 +297,23 @@ export function familyPositions(COL = WORLD.COL, ids = FAMILIES.filter((f) => !f
       return [id, { x: row ? mid - 2.5 * COL + c * COL : mid - 3 * COL + c * COL, y: row ? ROW2 : ROW1, row }];
     }));
   }
-  // Up to six a row, each row centred; with two or more rows they sit half a column apart, so the second row's boxes
-  // sit in the first row's gaps (twelve families: the same places as always).
+  // At most six a row, the families shared evenly over the rows (nine: five and four, not six and three), each row
+  // centred. A row sits in the gaps of the row above: with one box fewer that is so by centring; with as many, the
+  // rows are moved a quarter column apart (twelve families: the same places as always). A line down to the second row
+  // then runs between the first row's boxes, never behind one, so no box seems to hang from another.
   const list = ids.map((id) => FAMILIES.find((f) => f.id === id)).filter(Boolean);
   const rows = Math.ceil(list.length / 6);
-  return Object.fromEntries(list.map((f, i) => {
-    const row = Math.floor(i / 6);
-    const c = i % 6;
-    const n = Math.min(6, list.length - row * 6);
-    const shift = rows > 1 ? (row % 2 ? 0.25 : -0.25) * COL : 0;
-    return [f.id, { x: mid + (c - (n - 1) / 2) * COL + shift, y: row % 2 ? ROW2 : ROW1 + Math.floor(row / 2) * 2 * (ROW2 - ROW1), row }];
-  }));
+  const sizes = Array.from({ length: rows }, (_, r) => Math.floor(list.length / rows) + (r < list.length % rows ? 1 : 0));
+  const out = {};
+  let i = 0;
+  sizes.forEach((n, row) => {
+    const other = sizes[row % 2 ? row - 1 : row + 1];
+    const shift = other !== undefined && (other - n) % 2 === 0 ? (row % 2 ? 0.25 : -0.25) * COL : 0;
+    for (let c = 0; c < n; c += 1, i += 1) {
+      out[list[i].id] = { x: mid + (c - (n - 1) / 2) * COL + shift, y: row % 2 ? ROW2 : ROW1 + Math.floor(row / 2) * 2 * (ROW2 - ROW1), row };
+    }
+  });
+  return out;
 }
 
 // Items with a wanted x, placed in order at least `gap` apart, then moved together so their centre stays where they
