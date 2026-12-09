@@ -594,3 +594,22 @@ describe("spreadChoice: a team of several AIs", () => {
     expect(spreadChoice(c("gpt-6.2-sol", 4, 100), ["claude-sonnet-5-5"], () => { throw new Error("not asked"); })?.model).toBe("gpt-6.2-sol");
   });
 });
+
+describe("Claude Opus 5.5 in Auto", () => {
+  const claude: OfferedModel[] = [
+    { id: "claude-sonnet-5-5", abilities: { ...ABLE, reasoning: false }, inputPrice: 2, outputPrice: 10 },
+    { id: "claude-opus-5-5", abilities: { ...ABLE, reasoning: false }, inputPrice: 4, outputPrice: 20 },
+  ];
+  it("keeps ordinary work on Sonnet and takes Opus only when the work needs it", () => {
+    expect(chooseModel(claude, "standard", { task: { surface: "tool-engine", text: "Rename a variable in utils.ts", agentic: true } })?.model).toBe("claude-sonnet-5-5");
+    // A security task of middling size: Sonnet is good enough, so Auto does not pay twice as much.
+    expect(chooseModel(claude, "strong", { qualityFirst: true, task: { surface: "tool-engine", text: "Audit the payment service for security holes and fix the race condition in settlement", agentic: true } })?.model).toBe("claude-sonnet-5-5");
+    // Large, high-impact work: Sonnet's expected quality falls short, so Auto takes Opus.
+    expect(chooseModel(claude, "strong", { qualityFirst: true, task: { surface: "tool-engine", text: "Implement OAuth sign-in with database migrations and audit logging", agentic: true, deliverables: 3, dependencies: 2, review: true } })?.model).toBe("claude-opus-5-5");
+    // Sonnet's work failed its tests twice: the next attempt moves up to Opus.
+    expect(chooseModel(claude, "standard", { retryLevel: 2, escalateFrom: { model: "claude-sonnet-5-5", effort: null }, task: { surface: "tool-engine", text: "Fix the race condition in settlement", agentic: true } })?.model).toBe("claude-opus-5-5");
+  });
+  it("can be chosen by hand", () => {
+    expect(chooseModel(claude.filter((m) => m.id === "claude-opus-5-5"), "light")?.model).toBe("claude-opus-5-5");
+  });
+});

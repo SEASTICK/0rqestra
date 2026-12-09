@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anthropicMessages, chargeFor, configFrom, deepseekRates, geminiRates, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, responsesInput, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
+import { anthropicMessages, chargeFor, providerPieces, configFrom, deepseekRates, opusRates, geminiRates, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, responsesInput, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
 
 // A fake AI company and a fake database: no real requests, no real keys. Rates are made-up test numbers, in USD per
 // million tokens.
@@ -1096,5 +1096,31 @@ describe("Cohere trial gateway", () => {
     expect(r.status).toBe(503);
     expect(bodyOf(r).error.code).toBe("provider_busy");
     expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
+  });
+});
+
+describe("number tokens from Cloudflare", () => {
+  it("keeps a token sent as a JSON number, with its space after a word", async () => {
+    const chunk = (content: unknown) => ({ choices: [{ delta: { content } }] });
+    const text: string[] = [];
+    for await (const p of providerPieces("cloudflare", sse([chunk("Du har"), chunk(10), chunk(" 000 kronor, 20"), chunk(26), chunk(".")]))) if (p.text) text.push(p.text);
+    expect(text.join("")).toBe("Du har 10 000 kronor, 2026.");
+  });
+});
+
+describe("Claude Opus opt-in", () => {
+  const ON = { ANTHROPIC_API_KEY: "test-a", GATEWAY_OPUS_ENABLED: "true" };
+  it("is offered only when turned on and an Anthropic key exists, at the published rates", () => {
+    expect(config().rates["claude-opus-5-5"]).toBeUndefined();
+    expect(config({}, { ANTHROPIC_API_KEY: "test-a" }).rates["claude-opus-5-5"]).toBeUndefined();
+    expect(config({}, { GATEWAY_OPUS_ENABLED: "true", ANTHROPIC_API_KEY: "" }).rates["claude-opus-5-5"]).toBeUndefined();
+    expect(config({}, ON).rates["claude-opus-5-5"]).toMatchObject({ provider: "anthropic", input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, tools: true });
+    expect((modelList(config({}, ON)).data as { id: string }[]).some((m) => m.id === "claude-opus-5-5")).toBe(true);
+  });
+  it("keeps every GATEWAY_RATES entry and never replaces an operator's own Opus price", () => {
+    expect(config({}, ON).rates["claude-x"]).toEqual(config().rates["claude-x"]);
+    const own = config({}, { ...ON, GATEWAY_RATES: JSON.stringify({ "claude-opus-5-5": { provider: "anthropic", input: 5, output: 25 } }) });
+    expect(own.rates["claude-opus-5-5"]?.input).toBe(5);
+    expect(parseRates(opusRates())["claude-opus-5-5"]?.output).toBe(20);
   });
 });

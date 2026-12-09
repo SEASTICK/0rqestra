@@ -253,6 +253,12 @@ export function deepseekRates(): string {
   });
 }
 
+// Claude Opus 5.5 at Anthropic's published standard rates (USD per million tokens; cache write is the 5-minute price).
+// Separate opt-in (GATEWAY_OPUS_ENABLED) on the existing ANTHROPIC_API_KEY and Messages API; never replaces GATEWAY_RATES.
+export function opusRates(): string {
+  return JSON.stringify({ "claude-opus-5-5": { provider: "anthropic", input: 4, output: 20, cache_read: 0.20, cache_write: 5, tools: true, vision: true, pdf: true, reasoning: false } });
+}
+
 // Global standard token rates, including long-context pricing; no paid server-side tools or priority tier.
 export function grokRates(): string {
   return JSON.stringify({
@@ -284,6 +290,12 @@ export function configFrom(env: (name: string) => string | undefined, now = Date
   if (deepseek) {
     for (const [id, rate] of Object.entries(parseRates(env("GATEWAY_DEEPSEEK_RATES") ?? deepseekRates()))) {
       if (rate.provider === "deepseek" && !Object.hasOwn(rates, id)) rates[id] = rate;
+    }
+  }
+  // Claude Opus costs twice Sonnet: offered only when the operator turns it on, and only with an Anthropic key.
+  if (env("GATEWAY_OPUS_ENABLED") === "true" && env("ANTHROPIC_API_KEY")) {
+    for (const [id, rate] of Object.entries(parseRates(opusRates()))) {
+      if (rate.provider === "anthropic" && !Object.hasOwn(rates, id)) rates[id] = rate;
     }
   }
   // Opt in after reviewing customer data handling. No paid OpenRouter models are offered.
@@ -642,6 +654,8 @@ export const wireOf = (rate: Rate): Wire => (rate.provider === "openai" && rate.
 export async function* providerPieces(wire: Wire, body: ReadableStream<Uint8Array>): AsyncGenerator<Piece> {
   // Responses: function calls by output index, and whether the answer called any.
   let called = false;
+  // The end of the text so far, to put back the space a number token loses (see below).
+  let tail = "";
   for await (const data of lines(body)) {
     if (!data || data === "[DONE]") continue;
     const json = JSON.parse(data) as Record<string, unknown>;
@@ -730,7 +744,11 @@ export async function* providerPieces(wire: Wire, body: ReadableStream<Uint8Arra
     } else {
       const choice = (Array.isArray(json.choices) ? json.choices[0] : null) as Record<string, unknown> | null;
       const delta = (choice?.delta ?? {}) as Record<string, unknown>;
-      if (typeof delta.content === "string" && delta.content) yield { text: delta.content };
+      // Cloudflare Workers AI can send a token that is only a number (" 10") as a JSON number, without its space.
+      // Dropping it lost digits ("10 000 kronor" became "000 kronor"), so it is kept, with the space after a word.
+      const piece = typeof delta.content === "string" ? delta.content
+        : typeof delta.content === "number" && Number.isFinite(delta.content) ? `${/[\p{L}.,:;!?)]$/u.test(tail) ? " " : ""}${delta.content}` : "";
+      if (piece) { tail = piece.slice(-1); yield { text: piece }; }
       for (const c of (Array.isArray(delta.tool_calls) ? delta.tool_calls : []) as Record<string, unknown>[]) {
         const f = (c.function ?? {}) as Record<string, unknown>;
         const key = num(c.index);

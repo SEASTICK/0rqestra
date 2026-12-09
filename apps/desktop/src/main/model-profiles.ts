@@ -39,6 +39,13 @@ export const MODEL_PROFILES: Record<string, ModelProfile> = {
     quality: { ...all(3.9), chat: 3.8, writing: 3.6, research: 3.8, analysis: 4.1, code: 4.1, test: 4.0, security: 4.0, data: 4.0, design: 3.4 },
     speed: "medium", agentic: 3.9,
   },
+  // Anthropic's most capable model at twice Sonnet's price: rated above Sonnet only where depth pays (hard analysis,
+  // code, security), so the cheapest-sufficient router takes it for strong work or after Sonnet falls short.
+  "claude-opus-5-5": {
+    name: "Claude Opus 5.5",
+    quality: { ...all(4.6), chat: 4.5, writing: 4.7, research: 4.7, analysis: 4.8, code: 4.8, test: 4.6, security: 4.8, data: 4.6, design: 4.6 },
+    speed: "slow", agentic: 4.8,
+  },
   "claude-sonnet-5-5": {
     name: "Claude Sonnet 5.5",
     quality: { ...all(4.3), chat: 4.4, writing: 4.6, research: 4.4, analysis: 4.2, code: 4.5, test: 4.3, security: 4.4, data: 4.2, design: 4.5 },
