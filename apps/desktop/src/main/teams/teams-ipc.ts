@@ -368,15 +368,31 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     watchGithubForJoins();
     return view;
   });
-  // The 0rqestra account (also used by Teams): mode "register" creates an account with a display
-  // name; "sign_in" never creates one.
-  ipcMain.handle("teams:send-code", (event, email: unknown, options: unknown) => {
+  // The 0rqestra account (also used by Teams). Passwords come straight from the account form and go
+  // only to Supabase: they are never logged, saved or sent back to the window.
+  ipcMain.handle("teams:register", (event, email: unknown, username: unknown, password: unknown, confirm: unknown) => {
     guard(event);
-    return service.sendCode(email, options);
+    return service.register(email, username, password, confirm);
   });
-  ipcMain.handle("teams:verify-code", (event, code: unknown) => {
+  ipcMain.handle("teams:sign-in", (event, email: unknown, password: unknown) => {
     guard(event);
-    return service.verifyCode(code);
+    return service.signInWithPassword(email, password);
+  });
+  ipcMain.handle("teams:reset-password", (event, email: unknown) => {
+    guard(event);
+    return service.requestPasswordReset(email);
+  });
+  ipcMain.handle("teams:set-password", (event, password: unknown, confirm: unknown) => {
+    guard(event);
+    return service.setPassword(password, confirm);
+  });
+  ipcMain.handle("teams:resend-code", (event) => {
+    guard(event);
+    return service.resendCode();
+  });
+  ipcMain.handle("teams:verify-code", (event, code: unknown, options: unknown) => {
+    guard(event);
+    return service.verifyCode(code, { keep: (options as { keep?: unknown } | null)?.keep !== false });
   });
   ipcMain.handle("teams:cancel-code", (event) => {
     guard(event);

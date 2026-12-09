@@ -396,7 +396,7 @@ describe("0rqestra account", () => {
   it("creates an account with a unique username, and signing in never creates one", async () => {
     const server = new FakeSupabase();
     const a = computer("acct", server);
-    await expect(a.service.sendCode("new@example.test")).rejects.toThrow(/There is no 0rqestra account for new@example.test. Choose Create account/);
+    await expect(a.service.sendCode("new@example.test")).rejects.toThrow(/There is no 0rqestra account for new@example.test. Choose Register/);
     expect(server.users.has("new@example.test")).toBe(false);
     expect(a.service.view()).toMatchObject({ status: "signed_out" });
     await expect(a.service.sendCode("new@example.test", { mode: "register", username: "  " })).rejects.toThrow(/3 to 24/);

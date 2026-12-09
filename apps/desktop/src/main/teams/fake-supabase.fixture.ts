@@ -10,6 +10,16 @@ export class FakeSupabase {
   tokens = new Map<string, { userId: string; expired?: boolean }>();
   refreshTokens = new Map<string, string>(); // refresh token -> user id
   codes = new Map<string, string>(); // email -> code
+  // Email + password accounts (Supabase Auth "Confirm email" on): passwords, confirmed addresses,
+  // and the sign-up and password reset codes waiting to be entered.
+  passwords = new Map<string, string>(); // email -> password
+  confirmed = new Set<string>();
+  signupCodes = new Map<string, string>();
+  recoveryCodes = new Map<string, string>();
+  // Supabase's "Minimum password length" (6 unless the project sets more).
+  minPassword = 6;
+  // Access tokens ended by /logout.
+  loggedOut: string[] = [];
   teams: { id: string; name: string; owner_id: string; created_at: number }[] = [];
   members: { team_id: string; user_id: string; email: string; role: "owner" | "member" | "viewer" }[] = [];
   invites: { id: string; team_id: string; email: string; code: string; expires_at: number; redeemed_at: string | null; revoked_at: string | null; created_at: number }[] = [];
@@ -100,20 +110,59 @@ export class FakeSupabase {
       this.codes.set(email, "123456");
       return reply(200, {});
     }
+    if (u.pathname === "/auth/v1/signup") {
+      const email = String(body.email);
+      const password = String(body.password ?? "");
+      if (password.length < this.minPassword) return reply(422, { code: 422, error_code: "weak_password", msg: `Password should be at least ${this.minPassword} characters.`, weak_password: { reasons: ["length"] } });
+      if (this.rateLimited) return reply(429, { code: 429, error_code: "over_email_send_rate_limit", msg: "For security purposes, you can only request this after 42 seconds." });
+      // As Supabase with "Confirm email" on: a confirmed address gets a made-up user and no email.
+      if (this.confirmed.has(email)) return reply(200, { id: crypto.randomUUID(), email, identities: [] });
+      if (!this.users.has(email)) this.users.set(email, crypto.randomUUID());
+      this.passwords.set(email, password);
+      const data = body.data as { display_name?: string } | undefined;
+      if (data?.display_name) this.meta.set(email, data.display_name);
+      this.signupCodes.set(email, "123456");
+      return reply(200, { id: this.users.get(email), email, identities: [{ provider: "email" }] });
+    }
+    if (u.pathname === "/auth/v1/resend") {
+      const email = String(body.email);
+      if (body.type === "signup" && this.users.has(email) && !this.confirmed.has(email)) this.signupCodes.set(email, "123456");
+      return reply(200, {});
+    }
+    if (u.pathname === "/auth/v1/recover") {
+      const email = String(body.email);
+      if (this.users.has(email)) this.recoveryCodes.set(email, "123456");
+      return reply(200, {});
+    }
     if (u.pathname === "/auth/v1/user" && init.method === "PUT") {
       const auth = this.tokens.get((init.headers.Authorization ?? "").replace(/^Bearer /, ""));
       if (!auth) return reply(401, { code: 401, msg: "invalid JWT" });
       const email = [...this.users].find(([, id]) => id === auth.userId)![0];
+      if (typeof body.password === "string") {
+        if (body.password.length < this.minPassword) return reply(422, { code: 422, error_code: "weak_password", msg: `Password should be at least ${this.minPassword} characters.` });
+        this.passwords.set(email, body.password);
+        return reply(200, { id: auth.userId, email, user_metadata: { display_name: this.meta.get(email) } });
+      }
       this.meta.set(email, String((body.data as { display_name?: string }).display_name ?? ""));
       return reply(200, { id: auth.userId, email, user_metadata: { display_name: this.meta.get(email) } });
     }
     if (u.pathname === "/auth/v1/verify") {
       const email = String(body.email);
-      if (body.type !== "email" || this.codes.get(email) !== body.token) return reply(403, { code: 403, error_code: "otp_expired", msg: "Token has expired or is invalid" });
-      this.codes.delete(email);
+      // As Supabase: type "email" checks a sign-in code and a sign-up confirmation code.
+      const codes = body.type === "email" ? (this.codes.has(email) ? this.codes : this.signupCodes) : body.type === "signup" ? this.signupCodes : body.type === "recovery" ? this.recoveryCodes : null;
+      if (!codes || codes.get(email) !== body.token) return reply(403, { code: 403, error_code: "otp_expired", msg: "Token has expired or is invalid" });
+      codes.delete(email);
+      this.confirmed.add(email);
+      return reply(200, this.issue(this.users.get(email)!, email));
+    }
+    if (u.pathname === "/auth/v1/token" && u.searchParams.get("grant_type") === "password") {
+      const email = String(body.email);
+      if (!this.users.has(email) || this.passwords.get(email) !== body.password) return reply(400, { code: 400, error_code: "invalid_credentials", msg: "Invalid login credentials" });
+      if (!this.confirmed.has(email)) return reply(400, { code: 400, error_code: "email_not_confirmed", msg: "Email not confirmed" });
       return reply(200, this.issue(this.users.get(email)!, email));
     }
     if (u.pathname === "/auth/v1/token") {
+      if (this.rateLimited) return reply(429, { code: 429, error_code: "over_request_rate_limit", msg: "Request rate limit reached" });
       const userId = this.refreshTokens.get(String(body.refresh_token));
       if (!userId) return reply(400, { code: 400, error_code: "refresh_token_not_found", msg: "Invalid Refresh Token" });
       this.refreshTokens.delete(String(body.refresh_token));
@@ -182,7 +231,14 @@ export class FakeSupabase {
       }
       return reply(400, { error: "not supported by the stand-in" });
     }
-    if (u.pathname === "/auth/v1/logout") return reply(204, undefined);
+    if (u.pathname === "/auth/v1/logout") {
+      // An expired or unknown token ends nothing, as on Supabase.
+      const token = (init.headers.Authorization ?? "").replace(/^Bearer /, "");
+      if (!auth || auth.expired) return reply(401, { code: 401, error_code: "bad_jwt", msg: "invalid JWT" });
+      this.tokens.delete(token);
+      this.loggedOut.push(token);
+      return reply(204, undefined);
+    }
     // Row deletes under the migration's row-level security: an owner removes members, a member
     // leaves (their own member row), an owner deletes the team or a shared project. A row the
     // policy does not allow is simply not deleted (an empty result), as in PostgREST.

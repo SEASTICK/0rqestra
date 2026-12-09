@@ -35,9 +35,29 @@ const REFRESH_MARGIN_MS = 60_000;
 const SELECTION_TTL_MS = 30 * 60_000;
 
 export type TeamsStatus = "unconfigured" | "signed_out" | "code_sent" | "signed_in";
-// The 0rqestra account flow: create an account, or sign in to an existing one (never creates one).
-export type CodeMode = "register" | "sign_in";
+// The email code being waited for: confirming a new account ("register"), the second step of a
+// sign-in ("sign_in", after the password, or alone), or a password reset ("recovery").
+export type CodeMode = "register" | "sign_in" | "recovery";
 export const RESEND_COOLDOWN_MS = 60_000;
+// Supabase stores passwords with bcrypt, which reads at most 72 bytes.
+export const MIN_PASSWORD = 8;
+const MAX_PASSWORD_BYTES = 72;
+
+// Why a new password cannot be used, or null. The window checks the same rule (account-ui.mjs);
+// Supabase may ask for more (its own minimum length or character rules), and then says so.
+export function passwordProblem(password: unknown, confirm: unknown): string | null {
+  if (typeof password !== "string" || password.length < MIN_PASSWORD) return `Use at least ${MIN_PASSWORD} characters.`;
+  if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) return `Use at most ${MAX_PASSWORD_BYTES} characters.`;
+  if (!password.trim()) return "A password cannot be only spaces.";
+  if (password !== confirm) return "The passwords do not match.";
+  return null;
+}
+
+// A refused refresh: Supabase no longer knows the refresh token or its session. Other answers
+// (rate limits, timeouts, server errors) leave the session as it is.
+const ENDED_CODES = new Set(["refresh_token_not_found", "refresh_token_already_used", "session_not_found", "session_expired", "user_not_found", "user_banned", "bad_jwt"]);
+const sessionRefused = (error: unknown) =>
+  error instanceof SupabaseError && (ENDED_CODES.has(error.code) || ((error.status === 400 || error.status === 401 || error.status === 403) && error.code !== "over_request_rate_limit"));
 
 // Teammates are shown by username; their email addresses are never sent to other people.
 export interface MemberView { userId: string; name: string; role: "owner" | "member" | "viewer"; isYou: boolean }
@@ -145,8 +165,11 @@ export interface TeamsView {
   resendAt: number;
   // Set when Supabase ended the session (expired or revoked): the user is asked to sign in again.
   sessionEnded: string | null;
-  // False when this computer cannot encrypt the session: it then ends when the app quits.
+  // False when this computer cannot encrypt the session: it then ends when the app quits (and
+  // "Keep me logged in" is not offered).
   rememberSession: boolean;
+  // Signed in with a password reset code: the account chooses its new password before going on.
+  needsPassword: boolean;
   teams: TeamView[];
   // Set when the last load failed (for example offline); the previous teams are kept.
   loadProblem: string | null;
@@ -227,6 +250,12 @@ const MESSAGES: Record<string, string> = {
   email_provider_disabled: "Email sign-in is turned off on this Teams server.",
   not_signed_in: "Sign in to Teams first.",
   email_not_confirmed: "Your email address is not confirmed yet. Sign in again with a code.",
+  invalid_credentials: "Wrong email or password. If you made your account with email codes only, choose \"Forgot password?\" to set a password.",
+  weak_password: "That password is too weak for the Teams server. Use a longer one with letters, digits and symbols.",
+  same_password: "Choose a password you have not used for this account before.",
+  user_already_exists: "There is already an account with that email. Sign in instead.",
+  email_exists: "There is already an account with that email. Sign in instead.",
+  reauthentication_needed: "For your safety, ask for a new reset code and set the password right after.",
   invalid_team_name: "Give the team a name of 1 to 80 characters.",
   too_many_teams: "You already own 20 teams.",
   not_team_owner: "Only the team owner can do that.",
@@ -403,6 +432,10 @@ export class TeamsService {
   private pendingEmail: string | null = null;
   private pendingMode: CodeMode | null = null;
   private pendingUsername: string | null = null;
+  // "Keep me logged in": whether the session is written to this computer. A session read from the
+  // computer was kept, so it stays kept.
+  private keepSignedIn = true;
+  private needsPassword = false;
   private username: string | null = null;
   private profileLoaded = false;
   private friends: FriendView[] = [];
@@ -460,11 +493,17 @@ export class TeamsService {
     return this.apiFor.api;
   }
 
+  // Reads the saved session once. Before Electron is ready the system's encryption reports itself
+  // unavailable, so a read then would find nothing and the app would ask for a code again: it is
+  // tried again on the next call instead (a computer that never offers encryption saves nothing).
   private restore(): void {
     if (this.restored) return;
-    this.restored = true;
     const config = this.configured();
-    if (config) this.session = this.deps.sessions.load(config.url);
+    if (!config || !this.deps.sessions.canPersist()) return;
+    this.restored = true;
+    if (this.session) return;
+    this.session = this.deps.sessions.load(config.url);
+    if (this.session) this.keepSignedIn = true;
   }
 
   view(): TeamsView {
@@ -492,6 +531,7 @@ export class TeamsService {
       resendAt: this.resendAt > this.now() ? this.resendAt : 0,
       sessionEnded: this.session ? null : this.sessionEnded,
       rememberSession: this.deps.sessions.canPersist(),
+      needsPassword: status === "signed_in" && this.needsPassword,
       teams: status === "signed_in" ? this.teams : [],
       loadProblem: status === "signed_in" ? this.loadProblem : null,
       presence: status === "signed_in" ? this.presence : {},
@@ -1019,42 +1059,195 @@ export class TeamsService {
   // ---- Sign-in ------------------------------------------------------------------------------
 
   // Sends a one-time code. "sign_in" (the default) never creates an account; "register" creates one
-  // with the display name in its profile.
+  // with the display name in its profile. The account screens use register / signInWithPassword /
+  // requestPasswordReset; this code-only way stays for resending and for accounts made before passwords.
   async sendCode(raw: unknown, rawOptions?: unknown): Promise<TeamsView> {
-    const email = typeof raw === "string" ? raw.trim().toLowerCase() : "";
-    if (!EMAIL.test(email) || email.length > 254) throw new Error(MESSAGES.invalid_email);
+    const email = this.cleanEmail(raw);
     const o = (rawOptions ?? {}) as Record<string, unknown>;
     const mode: CodeMode = o.mode === "register" ? "register" : "sign_in";
     // A resend for the same new account keeps the username given the first time.
     const given = typeof o.username === "string" ? o.username.trim().replace(/^@/, "").toLowerCase() : "";
     const username = given || (mode === "register" && email === this.pendingEmail ? (this.pendingUsername ?? "") : "");
     if (mode === "register" && !USERNAME.test(username)) throw new Error(MESSAGES.invalid_username);
-    if (email === this.pendingEmail && this.resendAt > this.now()) {
-      throw new Error(`You can ask for a new code in ${Math.ceil((this.resendAt - this.now()) / 1000)} seconds.`);
-    }
-    if (mode === "register") {
-      let free: unknown;
-      try {
-        free = await this.api().rpc<boolean>(null, "username_available", { p_username: username });
-      } catch (error) {
-        this.noteNetwork(error);
-        throw new Error(friendlyError(error), { cause: error });
-      }
-      if (free !== true) throw new Error(MESSAGES.username_taken);
-    }
+    this.checkCooldown(email);
+    if (mode === "register") await this.checkUsernameFree(username);
     try {
       await this.api().sendCode(email, { createUser: mode === "register", ...(mode === "register" ? { displayName: username, username } : {}) });
       this.serverProblem = null;
     } catch (error) {
-      this.noteNetwork(error);
-      // Supabase's own wait ("…only request this after 42 seconds") becomes the cooldown.
-      const wait = error instanceof SupabaseError ? /after (\d+) seconds?/i.exec(error.message) : null;
-      if (wait) this.resendAt = this.now() + Number(wait[1]) * 1000;
-      if (error instanceof SupabaseError && (error.code === "otp_disabled" || /signups not allowed/i.test(error.message))) {
-        throw new Error(`There is no 0rqestra account for ${email}. Choose Create account to make one.`, { cause: error });
-      }
-      throw new Error(wait ? `You can ask for a new code in ${wait[1]} seconds.` : friendlyError(error), { cause: error });
+      this.emailFailed(error, email);
     }
+    return this.codeSent(email, mode, mode === "register" ? username : null);
+  }
+
+  // Creates an account with a password. Supabase emails a code that confirms the address; the
+  // account is signed in when that code is entered (verifyCode). The password goes straight to
+  // Supabase and is not kept.
+  async register(rawEmail: unknown, rawUsername: unknown, password: unknown, confirm: unknown): Promise<TeamsView> {
+    const email = this.cleanEmail(rawEmail);
+    const username = typeof rawUsername === "string" ? rawUsername.trim().replace(/^@/, "").toLowerCase() : "";
+    if (!USERNAME.test(username)) throw new Error(MESSAGES.invalid_username);
+    const problem = passwordProblem(password, confirm);
+    if (problem) throw new Error(problem);
+    this.checkCooldown(email);
+    await this.checkUsernameFree(username);
+    let session: AuthSession | null;
+    try {
+      session = await this.api().signUp(email, password as string, { display_name: username, username });
+      this.serverProblem = null;
+    } catch (error) {
+      if (error instanceof SupabaseError && error.code === "weak_password") throw new Error(`The Teams server needs a stronger password. ${error.message}`.trim(), { cause: error });
+      this.emailFailed(error, email);
+    }
+    // "Confirm email" off on the server: the account is signed in at once (kept, as before).
+    if (session) return this.signedIn(session, username, true);
+    return this.codeSent(email, "register", username);
+  }
+
+  // Signs in with email and password, then asks for an email code as well. The password's own
+  // session is ended on the server right away; the account is signed in when the code is entered.
+  // Supabase cannot require an email code after a password itself, so this second step is the app's.
+  async signInWithPassword(rawEmail: unknown, password: unknown): Promise<TeamsView> {
+    const email = this.cleanEmail(rawEmail);
+    if (typeof password !== "string" || !password) throw new Error("Enter your password.");
+    this.checkCooldown(email);
+    let checked: AuthSession;
+    try {
+      checked = await this.api().signInWithPassword(email, password);
+      this.serverProblem = null;
+    } catch (error) {
+      this.noteNetwork(error);
+      // An account whose address was never confirmed gets the confirmation code again.
+      if (error instanceof SupabaseError && error.code === "email_not_confirmed") {
+        try {
+          await this.api().resendSignupCode(email);
+        } catch (again) {
+          this.emailFailed(again, email);
+        }
+        return this.codeSent(email, "register", null);
+      }
+      throw new Error(friendlyError(error), { cause: error });
+    }
+    try {
+      await this.api().signOut(checked.accessToken);
+    } catch {
+      /* the code step decides; this session expires on its own */
+    }
+    try {
+      await this.api().sendCode(email, { createUser: false });
+    } catch (error) {
+      this.emailFailed(error, email);
+    }
+    return this.codeSent(email, "sign_in", null);
+  }
+
+  // "Forgot password?" (and accounts made before passwords): emails a code; after it, the account
+  // chooses a new password (setPassword). Supabase says nothing about whether the address has an account.
+  async requestPasswordReset(rawEmail: unknown): Promise<TeamsView> {
+    const email = this.cleanEmail(rawEmail);
+    this.checkCooldown(email);
+    try {
+      await this.api().sendPasswordReset(email);
+      this.serverProblem = null;
+    } catch (error) {
+      this.emailFailed(error, email);
+    }
+    return this.codeSent(email, "recovery", null);
+  }
+
+  // "Send a new code" for the code being waited for.
+  async resendCode(): Promise<TeamsView> {
+    const email = this.pendingEmail;
+    if (!email || !this.pendingMode) throw new Error("Ask for a code first.");
+    const mode = this.pendingMode;
+    this.checkCooldown(email);
+    try {
+      if (mode === "register") await this.api().resendSignupCode(email);
+      else if (mode === "recovery") await this.api().sendPasswordReset(email);
+      else await this.api().sendCode(email, { createUser: false });
+      this.serverProblem = null;
+    } catch (error) {
+      this.emailFailed(error, email);
+    }
+    return this.codeSent(email, mode, this.pendingUsername);
+  }
+
+  // Enters the emailed code. keep ("Keep me logged in", default on): the session is saved on this
+  // computer and the next start signs in directly; off: it lasts until the app quits.
+  async verifyCode(raw: unknown, rawOptions?: unknown): Promise<TeamsView> {
+    const code = typeof raw === "string" ? raw.replace(/\s+/g, "") : "";
+    if (!this.pendingEmail || !this.pendingMode) throw new Error("Ask for a code first.");
+    if (!/^\d{6,10}$/.test(code)) throw new Error("Enter the code from the email (only digits).");
+    const keep = (rawOptions as { keep?: unknown } | undefined)?.keep !== false;
+    const mode = this.pendingMode;
+    let session: AuthSession;
+    try {
+      session = await this.api().verifyCode(this.pendingEmail, code, mode === "recovery" ? "recovery" : "email");
+    } catch (error) {
+      this.noteNetwork(error);
+      throw new Error(friendlyError(error), { cause: error });
+    }
+    const wanted = mode === "register" ? this.pendingUsername : null;
+    const view = await this.signedIn(session, wanted, keep);
+    if (mode === "recovery") {
+      this.needsPassword = true;
+      return this.changed();
+    }
+    return view;
+  }
+
+  // The new password after a reset code.
+  async setPassword(password: unknown, confirm: unknown): Promise<TeamsView> {
+    this.restore();
+    if (!this.session) throw new Error(MESSAGES.not_signed_in);
+    const problem = passwordProblem(password, confirm);
+    if (problem) throw new Error(problem);
+    try {
+      await this.call((api, token) => api.setPassword(token, password as string));
+    } catch (error) {
+      this.noteNetwork(error);
+      if (error instanceof SupabaseError && error.code === "weak_password") throw new Error(`The Teams server needs a stronger password. ${error.message}`.trim(), { cause: error });
+      throw new Error(friendlyError(error), { cause: error });
+    }
+    this.needsPassword = false;
+    return this.changed();
+  }
+
+  private cleanEmail(raw: unknown): string {
+    const email = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    if (!EMAIL.test(email) || email.length > 254) throw new Error(MESSAGES.invalid_email);
+    return email;
+  }
+
+  private checkCooldown(email: string): void {
+    if (email === this.pendingEmail && this.resendAt > this.now()) {
+      throw new Error(`You can ask for a new code in ${Math.ceil((this.resendAt - this.now()) / 1000)} seconds.`);
+    }
+  }
+
+  private async checkUsernameFree(username: string): Promise<void> {
+    let free: unknown;
+    try {
+      free = await this.api().rpc<boolean>(null, "username_available", { p_username: username });
+    } catch (error) {
+      this.noteNetwork(error);
+      throw new Error(friendlyError(error), { cause: error });
+    }
+    if (free !== true) throw new Error(MESSAGES.username_taken);
+  }
+
+  // A failed email request: Supabase's own wait ("…only request this after 42 seconds") becomes the cooldown.
+  private emailFailed(error: unknown, email: string): never {
+    this.noteNetwork(error);
+    const wait = error instanceof SupabaseError ? /after (\d+) seconds?/i.exec(error.message) : null;
+    if (wait) this.resendAt = this.now() + Number(wait[1]) * 1000;
+    if (error instanceof SupabaseError && (error.code === "otp_disabled" || /signups not allowed/i.test(error.message))) {
+      throw new Error(`There is no 0rqestra account for ${email}. Choose Register to make one.`, { cause: error });
+    }
+    throw new Error(wait ? `You can ask for a new code in ${wait[1]} seconds.` : friendlyError(error), { cause: error });
+  }
+
+  private codeSent(email: string, mode: CodeMode, username: string | null): TeamsView {
     this.pendingEmail = email;
     this.pendingMode = mode;
     this.pendingUsername = mode === "register" ? username : null;
@@ -1062,19 +1255,9 @@ export class TeamsService {
     return this.changed();
   }
 
-  async verifyCode(raw: unknown): Promise<TeamsView> {
-    const code = typeof raw === "string" ? raw.replace(/\s+/g, "") : "";
-    if (!this.pendingEmail) throw new Error("Ask for a code first.");
-    if (!/^\d{6,10}$/.test(code)) throw new Error("Enter the code from the email (only digits).");
-    let session: AuthSession;
-    try {
-      session = await this.api().verifyCode(this.pendingEmail, code);
-    } catch (error) {
-      this.noteNetwork(error);
-      throw new Error(friendlyError(error), { cause: error });
-    }
-    const wanted = this.pendingMode === "register" ? this.pendingUsername : null;
-    // Another account's teams, presence, briefs and friends must not remain in the view.
+  // A new session from a code (or a sign-up without confirmation): another account's data leaves
+  // the view, the session is kept or not, and a new account gets the username it registered with.
+  private async signedIn(session: AuthSession, wanted: string | null, keep: boolean): Promise<TeamsView> {
     this.resetAccountData();
     this.teams = [];
     this.presence = {};
@@ -1084,14 +1267,19 @@ export class TeamsService {
     this.checklist = {};
     this.loadProblem = null;
     this.createdInvites.clear();
+    this.needsPassword = false;
+    this.keepSignedIn = keep && this.deps.sessions.canPersist();
+    // A session from before (another account, or one not kept) must not be read back later.
+    this.restored = true;
+    if (!this.keepSignedIn) this.deps.sessions.clear();
     this.setSession(session);
     this.pendingEmail = null;
     this.pendingMode = null;
     this.pendingUsername = null;
     this.resendAt = 0;
     this.sessionEnded = null;
-    // A new account gets the username it registered with. An account that already had one keeps
-    // it; if the name was taken in the meantime, the app asks for another.
+    // An account that already had a username keeps it; if the name was taken in the meantime, the
+    // app asks for another.
     if (wanted) {
       try {
         const rows = await this.call((api, token) => api.select<{ username: string }>(token, "profiles", `select=username&user_id=eq.${session.user.id}`));
@@ -1113,17 +1301,21 @@ export class TeamsService {
     return this.changed();
   }
 
+  // Signs out: the saved session leaves this computer at once, and the session is ended on the
+  // server (with a fresh token, so an expired one does not leave it alive there).
   async signOut(): Promise<TeamsView> {
     this.restore();
     const s = this.session;
     this.clearSession();
     this.sessionEnded = null;
+    this.needsPassword = false;
     if (s) {
-      // The local session is gone either way; telling the server is best effort.
+      // Best effort: offline or already ended, the local session is gone either way.
       try {
-        await this.api().signOut(s.accessToken);
+        const access = s.expiresAt - REFRESH_MARGIN_MS > this.now() ? s.accessToken : (await this.api().refresh(s.refreshToken)).accessToken;
+        await this.api().signOut(access);
       } catch {
-        /* offline or already expired */
+        /* offline or already ended */
       }
     }
     return this.changed();
@@ -1132,10 +1324,16 @@ export class TeamsService {
   private setSession(session: AuthSession): void {
     this.session = session;
     const config = this.configured();
-    if (config) this.deps.sessions.save(config.url, session);
+    if (!config || !this.keepSignedIn) return;
+    try {
+      this.deps.sessions.save(config.url, session);
+    } catch {
+      /* not written this time; the next refresh writes it again */
+    }
   }
 
   private clearSession(): void {
+    this.restored = true;
     this.stopSyncs();
     this.workLog?.forget();
     this.session = null;
@@ -1225,8 +1423,9 @@ export class TeamsService {
           return kept;
         })
         .catch((error: unknown) => {
-          // A refused refresh token means the session is over; a network problem does not.
-          if (error instanceof SupabaseError && error.status >= 400 && error.status < 500) {
+          // A refused refresh token means the session is over; a network problem, a rate limit or a
+          // timeout does not.
+          if (sessionRefused(error)) {
             this.clearSession();
             this.sessionEnded = "Your 0rqestra session has ended. Sign in again to use your account and Teams.";
             this.changed();

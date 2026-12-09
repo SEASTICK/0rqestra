@@ -132,9 +132,14 @@ contextBridge.exposeInMainWorld("orqestra", {
   },
   teams: {
     status: (refresh?: boolean) => ipcRenderer.invoke("teams:status", refresh === true),
-    sendCode: (email: string, options?: { mode?: string; username?: string }) =>
-      ipcRenderer.invoke("teams:send-code", String(email), { mode: options?.mode === "register" ? "register" : "sign_in", username: String(options?.username ?? "").slice(0, 100) }),
-    verifyCode: (code: string) => ipcRenderer.invoke("teams:verify-code", String(code)),
+    // Passwords go straight to the main process (which sends them only to Supabase); nothing here keeps them.
+    register: (email: string, username: string, password: string, confirm: string) =>
+      ipcRenderer.invoke("teams:register", String(email), String(username ?? "").slice(0, 100), String(password ?? "").slice(0, 200), String(confirm ?? "").slice(0, 200)),
+    signIn: (email: string, password: string) => ipcRenderer.invoke("teams:sign-in", String(email), String(password ?? "").slice(0, 200)),
+    resetPassword: (email: string) => ipcRenderer.invoke("teams:reset-password", String(email)),
+    setPassword: (password: string, confirm: string) => ipcRenderer.invoke("teams:set-password", String(password ?? "").slice(0, 200), String(confirm ?? "").slice(0, 200)),
+    resendCode: () => ipcRenderer.invoke("teams:resend-code"),
+    verifyCode: (code: string, options?: { keep?: boolean }) => ipcRenderer.invoke("teams:verify-code", String(code), { keep: options?.keep !== false }),
     cancelCode: () => ipcRenderer.invoke("teams:cancel-code"),
     signOut: () => ipcRenderer.invoke("teams:sign-out"),
     sendMessage: (projectId: string, body: string, kind?: "message" | "summary") => ipcRenderer.invoke("teams:send-message", String(projectId), String(body ?? ""), kind === "summary" ? "summary" : "message"),

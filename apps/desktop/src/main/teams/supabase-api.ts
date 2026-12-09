@@ -113,8 +113,37 @@ export class SupabaseApi {
     await this.request("PUT", "/auth/v1/user", { token, body: { data: { display_name: displayName } } });
   }
 
-  async verifyCode(email: string, token: string): Promise<AuthSession> {
-    return sessionFrom(await this.request("POST", "/auth/v1/verify", { body: { type: "email", email, token } }), this.now());
+  // type "email": a code from sendCode or the code that confirms a new account (signUp,
+  // resendSignupCode); Supabase checks both. "recovery": the code sent by sendPasswordReset.
+  async verifyCode(email: string, token: string, type: "email" | "recovery" = "email"): Promise<AuthSession> {
+    return sessionFrom(await this.request("POST", "/auth/v1/verify", { body: { type, email, token } }), this.now());
+  }
+
+  // Creates an account with a password. With "Confirm email" on (both projects), Supabase answers
+  // without a session and emails a code that verifyCode checks; null then. With it off,
+  // the session comes back at once.
+  async signUp(email: string, password: string, data: Record<string, string>): Promise<AuthSession | null> {
+    const body = await this.request("POST", "/auth/v1/signup", { body: { email, password, data } });
+    const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+    return typeof b.access_token === "string" ? sessionFrom(body, this.now()) : null;
+  }
+
+  // Sends the sign-up confirmation code again.
+  async resendSignupCode(email: string): Promise<void> {
+    await this.request("POST", "/auth/v1/resend", { body: { type: "signup", email } });
+  }
+
+  async signInWithPassword(email: string, password: string): Promise<AuthSession> {
+    return sessionFrom(await this.request("POST", "/auth/v1/token?grant_type=password", { body: { email, password } }), this.now());
+  }
+
+  // Emails a password reset code (the "Reset password" template shows {{ .Token }}).
+  async sendPasswordReset(email: string): Promise<void> {
+    await this.request("POST", "/auth/v1/recover", { body: { email } });
+  }
+
+  async setPassword(token: string, password: string): Promise<void> {
+    await this.request("PUT", "/auth/v1/user", { token, body: { password } });
   }
 
   async refresh(refreshToken: string): Promise<AuthSession> {

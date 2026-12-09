@@ -302,6 +302,11 @@
 .account-local{align-self:flex-start;padding:0;border:0;background:none;color:var(--shell-text);text-decoration:underline;font-size:12.5px}
 .account-footnote{margin:0;font-size:11px;line-height:1.5;color:var(--shell-muted)}
 .account-actions .primary-button,.account-choices .primary-button{color:light-dark(#ffffff,#303030)}
+.account-field input[aria-invalid="true"]{border-color:light-dark(#c98a8a,#8a4a4a)}
+.account-field-error{margin:0;font-size:11.5px;line-height:1.4;color:light-dark(#7a2121,#f2b8b8)}
+.account-check{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--shell-text)}
+.account-check input{width:15px;height:15px;margin:0}
+.account-link{align-self:flex-start;padding:0;border:0;background:none;color:var(--shell-muted);text-decoration:underline;font-size:12px}
 /* No tool connected (Demo mode removed) */
 .node-no-tool-label{color:var(--shell-muted);font-size:10.5px;line-height:1.35}
 .node-no-tool{border-style:dashed}

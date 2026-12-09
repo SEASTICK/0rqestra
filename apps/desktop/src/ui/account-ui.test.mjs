@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { USERNAME_RULE, accountLabel, cleanError, cleanUsername, gateState, secondsLeft } from './account-ui.mjs';
+import { USERNAME_RULE, accountLabel, cleanError, cleanUsername, gateState, passwordErrors, registerErrors, secondsLeft } from './account-ui.mjs';
 
 describe('first launch and staying signed in', () => {
   const signedIn = { status: 'signed_in', email: 'ann@x.se', displayName: 'Ann' };
@@ -44,5 +44,23 @@ describe('usernames', () => {
     expect(USERNAME_RULE.test(cleanUsername(' @Ann_P '))).toBe(true);
     expect(USERNAME_RULE.test(cleanUsername('_ann'))).toBe(false);
     expect(USERNAME_RULE.test(cleanUsername('ab'))).toBe(false);
+  });
+});
+
+describe('passwords on the account screens', () => {
+  it('shows field errors for passwords that do not match and a weak password', () => {
+    expect(passwordErrors('Correct-horse-9', 'Correct-horse-9')).toEqual({});
+    expect(passwordErrors('Correct-horse-9', 'Correct-horse-8')).toEqual({ confirm: 'The passwords do not match.' });
+    expect(passwordErrors('short', 'short').password).toMatch(/at least 8/);
+    expect(passwordErrors('        ', '        ').password).toMatch(/only spaces/);
+    expect(passwordErrors('å'.repeat(40), 'å'.repeat(40)).password).toMatch(/at most 72/);
+  });
+  it('checks every register field before anything is sent', () => {
+    expect(registerErrors({ email: 'ann@x.se', username: 'Ann_P', password: 'Correct-horse-9', confirm: 'Correct-horse-9' })).toEqual({});
+    expect(Object.keys(registerErrors({ email: 'nope', username: '_a', password: 'x', confirm: 'y' })).sort()).toEqual(['confirm', 'email', 'password', 'username']);
+  });
+  it('asks for a new password after a reset code, before the app opens', () => {
+    expect(gateState({ loaded: true, view: { status: 'signed_in', needsPassword: true }, choice: null })).toBe('password');
+    expect(gateState({ loaded: true, view: { status: 'signed_in', needsPassword: true }, choice: 'local' })).toBe('password');
   });
 });
