@@ -1,0 +1,23 @@
+{
+  "name": "hello-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A tiny Express 5 + TypeScript greeting API with a static frontend.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "test": "node --test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.3",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.2"
+  }
+}

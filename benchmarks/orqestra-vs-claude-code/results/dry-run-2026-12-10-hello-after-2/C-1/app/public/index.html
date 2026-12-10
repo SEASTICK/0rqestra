@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hello API</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 32rem; margin: 3rem auto; padding: 0 1rem; }
+    input, button { font-size: 1rem; padding: 0.4rem 0.6rem; }
+    #greeting { margin-top: 1rem; font-size: 1.25rem; min-height: 1.5em; }
+    #greeting.error { color: #b00020; }
+  </style>
+</head>
+<body>
+  <h1>Hello API</h1>
+  <form id="form">
+    <label for="name">Name</label>
+    <input id="name" name="name" type="text" autocomplete="off">
+    <button id="greet" type="submit">Greet</button>
+  </form>
+  <p id="greeting" aria-live="polite"></p>
+
+  <script>
+    (function () {
+      var form = document.getElementById('form');
+      var input = document.getElementById('name');
+      var output = document.getElementById('greeting');
+
+      async function greet(event) {
+        if (event) event.preventDefault();
+        var name = input.value.trim();
+        var url = 'api/hello' + (name ? '?name=' + encodeURIComponent(name) : '');
+        output.classList.remove('error');
+        try {
+          var res = await fetch(url);
+          var data = await res.json().catch(function () { return {}; });
+          if (res.ok && typeof data.message === 'string') {
+            output.textContent = data.message;
+          } else {
+            output.classList.add('error');
+            output.textContent = typeof data.error === 'string' ? data.error : 'Request failed (' + res.status + ')';
+          }
+        } catch (err) {
+          output.classList.add('error');
+          output.textContent = 'Network error: ' + (err && err.message ? err.message : String(err));
+        }
+      }
+
+      form.addEventListener('submit', greet);
+    })();
+  </script>
+</body>
+</html>

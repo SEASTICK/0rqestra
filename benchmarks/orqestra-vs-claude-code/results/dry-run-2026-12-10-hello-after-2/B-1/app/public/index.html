@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hello API</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 32rem; margin: 3rem auto; padding: 0 1rem; }
+    input, button { font-size: 1rem; padding: 0.4rem 0.6rem; }
+    #greeting { margin-top: 1rem; font-size: 1.25rem; min-height: 1.5em; }
+    #greeting.error { color: #b00020; }
+  </style>
+</head>
+<body>
+  <h1>Hello API</h1>
+  <label for="name">Name</label>
+  <input id="name" type="text" placeholder="Ada">
+  <button id="greet" type="button">Greet</button>
+  <p id="greeting" aria-live="polite"></p>
+
+  <script>
+    (function () {
+      var input = document.getElementById('name');
+      var button = document.getElementById('greet');
+      var output = document.getElementById('greeting');
+
+      function show(text, isError) {
+        output.textContent = text;
+        output.className = isError ? 'error' : '';
+      }
+
+      async function greet() {
+        var name = input.value.trim();
+        var url = 'api/hello' + (name ? '?name=' + encodeURIComponent(name) : '');
+        try {
+          var res = await fetch(url);
+          var data = null;
+          try { data = await res.json(); } catch (e) { data = null; }
+          if (res.ok && data && typeof data.message === 'string') {
+            show(data.message, false);
+          } else if (data && typeof data.error === 'string') {
+            show(data.error, true);
+          } else {
+            show('Request failed (' + res.status + ')', true);
+          }
+        } catch (err) {
+          show('Network error: ' + (err && err.message ? err.message : String(err)), true);
+        }
+      }
+
+      button.addEventListener('click', greet);
+      input.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') greet();
+      });
+    })();
+  </script>
+</body>
+</html>

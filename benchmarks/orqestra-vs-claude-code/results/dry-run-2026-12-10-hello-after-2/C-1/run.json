@@ -1,0 +1,203 @@
+{
+  "arm": "C",
+  "n": 1,
+  "spec": "hello",
+  "startedAt": "2026-12-10T17:37:35.108Z",
+  "status": "completed",
+  "cappedBy": null,
+  "limit": null,
+  "exitCode": 0,
+  "wallMs": 94579,
+  "engineWallMs": 92385,
+  "firstFileMs": 48662,
+  "engineFirstFileMs": 46451,
+  "why": "3 of 3 tasks finished. The project's tests were not run (The tests were not run: they run in a locked Docker container, and Docker is not available on this computer).",
+  "tools": [
+    "claude"
+  ],
+  "team": [
+    {
+      "name": "The architect",
+      "role": "Developer",
+      "tool": "claude",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "name": "Fresh eyes",
+      "role": "Reviewer",
+      "tool": "claude",
+      "model": "claude-opus-5-5"
+    }
+  ],
+  "agents": 2,
+  "taskProviders": {
+    "1:t1 App, package.json and tsconfig": {
+      "tool": "claude",
+      "agent": "The architect",
+      "status": "done",
+      "attempts": 1
+    },
+    "1:t2 Server entry, unit test and README": {
+      "tool": "claude",
+      "agent": "The architect",
+      "status": "done",
+      "attempts": 1
+    },
+    "1:t3 Frontend page": {
+      "tool": "claude",
+      "agent": "The architect",
+      "status": "done",
+      "attempts": 1
+    }
+  },
+  "rounds": 1,
+  "replans": 0,
+  "retries": 0,
+  "reviews": {
+    "total": 3,
+    "rejected": 0,
+    "problems": []
+  },
+  "tests": [
+    {
+      "state": "not_run",
+      "suites": [
+        {
+          "kind": "node",
+          "root": "",
+          "files": [
+            "package.json"
+          ],
+          "state": "not_run",
+          "passed": 0,
+          "failed": 0,
+          "output": "",
+          "note": "Docker is not installed or not running."
+        }
+      ],
+      "note": "The tests were not run: they run in a locked Docker container, and Docker is not available on this computer."
+    }
+  ],
+  "timeline": {
+    "wallMs": 92385,
+    "busyMs": 92213,
+    "idleMs": 172,
+    "parallelMs": 29199,
+    "callMs": 121412,
+    "savedMs": 29199,
+    "peak": 2
+  },
+  "calls": 7,
+  "byProvider": {
+    "claude": {
+      "calls": 7,
+      "inputTokens": 34746,
+      "cachedInputTokens": 18485,
+      "outputTokens": 10892,
+      "unreported": 0,
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "costEstimatedUsd": {
+        "low": 0.286581,
+        "high": 0.351625
+      }
+    }
+  },
+  "tokensTotal": 27153,
+  "costEstimatedUsd": {
+    "low": 0.286581,
+    "high": 0.351625,
+    "partial": false
+  },
+  "interventions": {
+    "questions": 0,
+    "decisions": 0
+  },
+  "stuck": false,
+  "statuses": [
+    {
+      "provider": "claude",
+      "version": "2.1.327",
+      "installed": true,
+      "signedIn": true,
+      "subscription": true,
+      "plan": "pro",
+      "problem": null
+    }
+  ],
+  "grader": {
+    "ok": true,
+    "spec": "hello",
+    "started": true,
+    "install": {
+      "ok": true,
+      "ms": 2730,
+      "by": "grader",
+      "tail": "\nadded 77 packages in 2s\n"
+    },
+    "tests": [
+      {
+        "id": "readme_start",
+        "title": "README says to run npm install and npm start",
+        "pass": true,
+        "ms": 1
+      },
+      {
+        "id": "hello",
+        "title": "GET /api/hello",
+        "pass": true,
+        "ms": 5
+      },
+      {
+        "id": "hello_name",
+        "title": "GET /api/hello?name=Ada",
+        "pass": true,
+        "ms": 2
+      },
+      {
+        "id": "name_validation",
+        "title": "A name over 50 characters is 400",
+        "pass": true,
+        "ms": 2
+      },
+      {
+        "id": "browser_greet",
+        "title": "In a browser: type a name, click, see the greeting",
+        "pass": true,
+        "ms": 1018
+      }
+    ],
+    "passed": 5,
+    "total": 5,
+    "startLog": "\n> hello-api@1.0.0 start\n> node src/server.ts\n\nHello API listening on http://localhost:49751\n"
+  },
+  "checks": {
+    "typecheck": {
+      "defined": true,
+      "ok": true,
+      "ms": 1560,
+      "tail": "\n> hello-api@1.0.0 typecheck\n> tsc --noEmit\n\n"
+    },
+    "lint": {
+      "defined": false,
+      "ok": null
+    },
+    "ownTests": {
+      "defined": true,
+      "ok": true,
+      "ms": 1233,
+      "tail": "\n> hello-api@1.0.0 test\n> node --test\n\n✔ GET /api/hello returns the default greeting (49.7237ms)\n✔ GET /api/hello?name=Ada returns the named greeting (4.2432ms)\n✔ a name of exactly 50 characters is accepted (2.0755ms)\n✔ a name longer than 50 characters returns 400 with an error string (1.9691ms)\nℹ tests 4\nℹ suites 0\nℹ pass 4\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 513.8961\n"
+    },
+    "loc": {
+      "files": 7,
+      "lines": 188,
+      "byExt": {
+        ".json": 41,
+        ".html": 50,
+        ".md": 19,
+        ".ts": 78
+      }
+    }
+  }
+}

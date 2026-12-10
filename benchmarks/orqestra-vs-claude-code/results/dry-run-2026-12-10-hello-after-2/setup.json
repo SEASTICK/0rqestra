@@ -1,0 +1,51 @@
+{
+  "date": "2026-12-10T17:34:43.544Z",
+  "machine": {
+    "platform": "Windows_NT 10.0.26300",
+    "arch": "x64",
+    "cpu": "11th Gen Intel(R) Core(TM) i5-11400F @ 2.60GHz",
+    "cores": 12,
+    "memoryGb": 16
+  },
+  "node": "v24.14.1",
+  "claudeCode": "2.1.327 (Claude Code)",
+  "codex": "codex-cli 0.170.0",
+  "orqestraCommit": "0840f13a6197c887ad1f27d94c0f052209001e74",
+  "orqestraDirty": false,
+  "startedAt": "2026-12-10T17:34:45.485Z",
+  "spec": "hello",
+  "runs": 1,
+  "arms": [
+    "A",
+    "B",
+    "C"
+  ],
+  "caps": {
+    "timeMin": 20,
+    "tokens": 3000000,
+    "costUsd": 10
+  },
+  "model": "claude-opus-5-5",
+  "bTools": [
+    "claude",
+    "codex"
+  ],
+  "sessions": [
+    {
+      "date": "2026-12-10T17:34:43.544Z",
+      "machine": {
+        "platform": "Windows_NT 10.0.26300",
+        "arch": "x64",
+        "cpu": "11th Gen Intel(R) Core(TM) i5-11400F @ 2.60GHz",
+        "cores": 12,
+        "memoryGb": 16
+      },
+      "node": "v24.14.1",
+      "claudeCode": "2.1.327 (Claude Code)",
+      "codex": "codex-cli 0.170.0",
+      "orqestraCommit": "0840f13a6197c887ad1f27d94c0f052209001e74",
+      "orqestraDirty": false,
+      "startedAt": "2026-12-10T17:34:45.485Z"
+    }
+  ]
+}
