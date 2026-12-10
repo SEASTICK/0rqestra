@@ -190,3 +190,15 @@ export function copyDir(src, dst, skip = new Set(["node_modules"])) {
     else if (e.isFile()) fs.copyFileSync(s, d);
   }
 }
+
+/**
+ * A subscription usage limit in a 0rqestra team event, or null. Only the engine's "usage_limit" reason counts:
+ * its "limit" reason is the run's own cap of agent requests (or cost budget), which is a failed run, not a limit to wait out.
+ */
+export function usageLimitIn(e) {
+  const reason = e?.kind === "team" && e.event?.type === "task" ? e.event.reason : null;
+  if (reason?.kind === "usage_limit") return { tool: reason.provider ?? e.event.tool ?? null, window: null, resetsAt: reason.resetsAt ?? null };
+  if (e?.kind === "error" && typeof e.message === "string" && !/agent requests|cost budget/i.test(e.message)
+    && /usage limit|hit your limit/i.test(e.message)) return { tool: null, window: null, resetsAt: null };
+  return null;
+}

@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { REPO_DIR, redact, taskPrompt } from "./lib/common.mjs";
+import { REPO_DIR, redact, taskPrompt, usageLimitIn } from "./lib/common.mjs";
 
 const require = createRequire(import.meta.url);
 const dist = (p) => path.join(REPO_DIR, "apps", "desktop", "dist", "main", p);
@@ -72,9 +72,8 @@ const result = await runBench({
     events.write(`${redact(JSON.stringify(e))}\n`);
     if (e.kind === "plan" && e.usage) tokens += (e.usage.inputTokens ?? 0) - (e.usage.cachedInputTokens ?? 0) + (e.usage.outputTokens ?? 0);
     if (e.kind === "team" && e.event.type === "usage") { const u = e.event.entry; tokens += (u.inputTokens ?? 0) - (u.cachedInputTokens ?? 0) + (u.outputTokens ?? 0); }
-    const reason = e.kind === "team" && e.event.type === "task" ? e.event.reason : null;
-    if (reason && (reason.kind === "usage_limit" || reason.kind === "limit")) { limit ??= { tool: reason.provider ?? e.event.tool ?? null, window: null, resetsAt: reason.resetsAt ?? null }; return "usage_limit"; }
-    if (e.kind === "error" && /usage limit|limit (is )?reached|hit your limit/i.test(e.message)) { limit ??= { tool: null, window: null, resetsAt: null }; return "usage_limit"; }
+    const hit = usageLimitIn(e);
+    if (hit) { limit ??= hit; return "usage_limit"; }
     if (Date.now() - t0 > timeCapMs) return "time";
     if (tokenCap && tokens > tokenCap) return "tokens";
     return null;

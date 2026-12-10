@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { countLoc, estimateCost, estimateCostRange, median, parseGraderOutput, redact, runCapped, spread, taskPrompt } from "../lib/common.mjs";
+import { countLoc, estimateCost, estimateCostRange, median, parseGraderOutput, redact, runCapped, spread, taskPrompt, usageLimitIn } from "../lib/common.mjs";
 import { aggregate, chartHtml, reportMarkdown, succeeded, summaryLines } from "../report.mjs";
 import { parseClaudeStream, claudeArgs } from "../run-claude-code.mjs";
 import { summarizeOrqestra } from "../run-orqestra.mjs";
@@ -174,5 +174,19 @@ describe("before vs after", async () => {
     expect(md).toContain("| Wall time | 5.0 min | 2.5 min (-50%, better) |");
     expect(md).toContain("| Share of input from cache | 10% | 70% (+600%, better) |");
     expect(md).toContain("| Cost per run | $1.60 | $0.80 (-50%, better) |");
+  });
+});
+
+describe("usage limit vs the engine's request cap", () => {
+  const task = (reason) => ({ kind: "team", event: { type: "task", taskId: "t1", status: "failed", tool: "claude", reason } });
+  it("treats the provider's usage limit as a limit to wait out", () => {
+    expect(usageLimitIn(task({ kind: "usage_limit", provider: "codex", resetsAt: "2026-12-10T23:00:00Z" })))
+      .toEqual({ tool: "codex", window: null, resetsAt: "2026-12-10T23:00:00Z" });
+    expect(usageLimitIn({ kind: "error", message: "Claude Code: You've hit your limit" })).not.toBeNull();
+  });
+  it("does not treat the run's cap of agent requests as a usage limit", () => {
+    expect(usageLimitIn(task({ kind: "limit", title: "The run reached its limit of agent requests before this task passed.", detail: "The limit of 25 agent requests for this run is reached." }))).toBeNull();
+    expect(usageLimitIn({ kind: "error", message: "The limit of 25 agent requests for this run is reached." })).toBeNull();
+    expect(usageLimitIn({ kind: "error", message: "The work reached its cost budget (usage limit of the run)." })).toBeNull();
   });
 });
