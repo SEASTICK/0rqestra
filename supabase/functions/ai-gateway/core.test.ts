@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anthropicMessages, chargeFor, providerPieces, configFrom, deepseekRates, opusRates, geminiRates, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, responsesInput, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
+import { anthropicMessages, chargeFor, providerPieces, configFrom, deepseekRates, opusRates, gptFamilyRates, geminiRates, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, responsesInput, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
 
 // A fake AI company and a fake database: no real requests, no real keys. Rates are made-up test numbers, in USD per
 // million tokens.
@@ -1105,6 +1105,37 @@ describe("number tokens from Cloudflare", () => {
     const text: string[] = [];
     for await (const p of providerPieces("cloudflare", sse([chunk("Du har"), chunk(10), chunk(" 000 kronor, 20"), chunk(26), chunk(".")]))) if (p.text) text.push(p.text);
     expect(text.join("")).toBe("Du har 10 000 kronor, 2026.");
+  });
+});
+
+describe("GPT family opt-in", () => {
+  const ON = { OPENAI_API_KEY: "test-o", GATEWAY_GPT_FAMILY_ENABLED: "true" };
+  const FAMILY = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna", "gpt-5.6-terra"];
+  it("is offered only when turned on and an OpenAI key exists, through the Responses API", () => {
+    expect(config().rates["gpt-6.2-astra"]).toBeUndefined();
+    expect(config({}, { OPENAI_API_KEY: "test-o" }).rates["gpt-6.2-astra"]).toBeUndefined();
+    expect(config({}, { GATEWAY_GPT_FAMILY_ENABLED: "true", OPENAI_API_KEY: "" }).rates["gpt-6.2-astra"]).toBeUndefined();
+    const on = config({}, ON);
+    for (const id of FAMILY) expect(on.rates[id]).toMatchObject({ provider: "openai", api: "responses", tools: true, reasoning: true });
+    const listed = (modelList(on).data as { id: string }[]).map((m) => m.id);
+    for (const id of FAMILY) expect(listed).toContain(id);
+  });
+  it("charges OpenAI's published Standard prices, with long context above 272K", () => {
+    const r = config({}, ON).rates;
+    expect(r["gpt-6.2-astra"]).toMatchObject({ input: 8, output: 40, cacheRead: 0.4, long: { above: 272000, input: 16, output: 60, cacheRead: 0.8 } });
+    expect(r["gpt-6.1-terra"]).toMatchObject({ input: 1, output: 5, cacheRead: 0.05, efforts: ["none", "low", "medium", "high", "xhigh", "max"] });
+    expect(r["gpt-6-astra"]).toMatchObject({ input: 10, output: 50, cacheRead: 1 });
+    expect(r["gpt-6-sol"]).toMatchObject({ input: 2, output: 10, cacheRead: 0.2 });
+    expect(r["gpt-6.1-sol"]).toMatchObject({ input: 2, output: 10, cacheRead: 0.1, efforts: ["low", "medium", "high"] });
+    expect(r["gpt-5.6-luna"]).toMatchObject({ input: 0.2, output: 1.2, cacheRead: 0.02 });
+    // A cache write is never priced below the input price.
+    for (const rate of Object.values(parseRates(gptFamilyRates()))) expect(rate.cacheWrite).toBeGreaterThanOrEqual(rate.input);
+  });
+  it("keeps the operator's own GPT prices and every other GATEWAY_RATES entry", () => {
+    const own = config({}, { ...ON, GATEWAY_RATES: JSON.stringify({ "gpt-6.2-sol": { provider: "openai", api: "responses", input: 3, output: 11 } }) });
+    expect(own.rates["gpt-6.2-sol"]).toMatchObject({ input: 3, output: 11 });
+    expect(own.rates["gpt-6.2-astra"]?.input).toBe(8);
+    expect(config({}, ON).rates["claude-x"]).toEqual(config().rates["claude-x"]);
   });
 });
 
