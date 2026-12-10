@@ -1,0 +1,59 @@
+:root {
+  --bg: #f4f6f3;
+  --card: #ffffff;
+  --text: #1d2a1f;
+  --muted: #5d6b60;
+  --accent: #1f7a4c;
+  --accent-text: #ffffff;
+  --booked: #eef0ee;
+  --danger: #b3261e;
+  --danger-bg: #fdecea;
+  --border: #d6ddd7;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131815;
+    --card: #1c231e;
+    --text: #e6ece7;
+    --muted: #9aa89d;
+    --accent: #3fae74;
+    --accent-text: #08130c;
+    --booked: #252d27;
+    --danger: #ff8a80;
+    --danger-bg: #3a1f1d;
+    --border: #2f3a32;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+main { max-width: 640px; margin: 0 auto; padding: 24px 16px 48px; }
+h1 { font-size: 1.6rem; margin: 0 0 16px; }
+#controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 16px; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--muted); }
+select, input {
+  font: inherit; font-size: 1rem; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--card); color: var(--text);
+}
+#message { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; }
+#message.error { background: var(--danger-bg); color: var(--danger); }
+#message.ok { background: var(--booked); color: var(--text); }
+#slots { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+#slots li {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--card);
+}
+#slots li.booked { background: var(--booked); }
+.time { font-weight: 600; font-variant-numeric: tabular-nums; }
+.status { color: var(--muted); font-size: .9rem; flex: 1; }
+button {
+  font: inherit; padding: 6px 14px; border-radius: 8px; cursor: pointer; border: 1px solid transparent;
+}
+button.book { background: var(--accent); color: var(--accent-text); }
+button.cancel { background: transparent; color: var(--danger); border-color: var(--danger); }
+button:disabled { opacity: .6; cursor: progress; }

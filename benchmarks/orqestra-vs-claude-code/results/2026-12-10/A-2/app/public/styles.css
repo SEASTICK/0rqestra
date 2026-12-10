@@ -1,0 +1,56 @@
+:root {
+  --bg: #f4f6f5;
+  --card: #ffffff;
+  --text: #1c2421;
+  --muted: #5f6b66;
+  --accent: #1f7a4d;
+  --accent-text: #ffffff;
+  --booked: #eef0ef;
+  --danger: #b3261e;
+  --border: #d6dcd9;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131816;
+    --card: #1c2320;
+    --text: #e6ece9;
+    --muted: #9aa7a1;
+    --accent: #3fa772;
+    --accent-text: #0b130f;
+    --booked: #252d29;
+    --danger: #f2827a;
+    --border: #33403a;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+main { max-width: 640px; margin: 0 auto; padding: 24px 16px 48px; }
+h1 { font-size: 1.6rem; margin: 0 0 16px; }
+#controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 12px; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); }
+select, input {
+  font: inherit; color: var(--text); background: var(--card);
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+}
+#message { min-height: 1.5em; margin: 8px 0; font-weight: 500; }
+#message.error { color: var(--danger); }
+#message.ok { color: var(--accent); }
+#slots { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+#slots li {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px;
+}
+#slots li.booked { background: var(--booked); }
+.time { font-variant-numeric: tabular-nums; font-weight: 600; }
+.status { color: var(--muted); font-size: 0.9rem; flex: 1; }
+button {
+  font: inherit; border: none; border-radius: 8px; padding: 6px 14px; cursor: pointer;
+}
+button.book { background: var(--accent); color: var(--accent-text); }
+button.cancel { background: transparent; color: var(--danger); border: 1px solid var(--danger); }
+button:disabled { opacity: 0.6; cursor: wait; }

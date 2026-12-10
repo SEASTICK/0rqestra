@@ -1,0 +1,243 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+:root {
+  --bg: #f4f6f8;
+  --card: #ffffff;
+  --text: #1f2933;
+  --muted: #616e7c;
+  --border: #d9e2ec;
+  --accent: #1f7a5a;
+  --accent-hover: #17614a;
+  --free-bg: #eefaf4;
+  --free-border: #8fd3b0;
+  --booked-bg: #f1f3f5;
+  --booked-border: #c4cdd5;
+  --danger: #c0392b;
+  --danger-hover: #a23023;
+  --ok: #1e7e34;
+  --ok-bg: #e6f4ea;
+  --error-bg: #fdecea;
+}
+
+html {
+  font-size: 16px;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.container {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 3rem;
+}
+
+h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.75rem;
+}
+
+h2 {
+  font-size: 1.15rem;
+  margin: 1.5rem 0 0.75rem;
+}
+
+.intro {
+  margin: 0 0 1.25rem;
+  color: var(--muted);
+}
+
+/* Form area */
+.controls {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+label {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+select,
+input {
+  width: 100%;
+  font: inherit;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text);
+}
+
+select:focus,
+input:focus,
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Message area */
+#message {
+  margin-top: 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font-weight: 500;
+}
+
+#message:empty {
+  display: none;
+}
+
+#message.error {
+  color: var(--danger);
+  background: var(--error-bg);
+  border-color: #f5c2bd;
+}
+
+#message.ok {
+  color: var(--ok);
+  background: var(--ok-bg);
+  border-color: #b7dfc2;
+}
+
+/* Slot list */
+#slots {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+li.slot {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.65rem 0.9rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  border-left-width: 5px;
+  background: var(--card);
+}
+
+li.slot .time {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  min-width: 7.5rem;
+}
+
+li.slot .who {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+li.slot button {
+  margin-left: auto;
+}
+
+.slot.free {
+  background: var(--free-bg);
+  border-color: var(--free-border);
+}
+
+.slot.free .who {
+  color: var(--accent);
+}
+
+.slot.booked {
+  background: var(--booked-bg);
+  border-color: var(--booked-border);
+}
+
+.slot.booked .who {
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* Buttons */
+button {
+  font: inherit;
+  font-weight: 600;
+  padding: 0.4rem 1rem;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+button.book {
+  background: var(--accent);
+  color: #fff;
+}
+
+button.book:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+button.cancel {
+  background: #fff;
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+button.cancel:hover:not(:disabled) {
+  background: var(--danger);
+  color: #fff;
+}
+
+/* Responsive */
+@media (max-width: 600px) {
+  .controls {
+    grid-template-columns: 1fr;
+  }
+
+  li.slot {
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+  }
+
+  li.slot .time {
+    min-width: 0;
+  }
+
+  li.slot .who {
+    flex-basis: 100%;
+    order: 3;
+    white-space: normal;
+  }
+
+  li.slot button {
+    order: 2;
+  }
+}

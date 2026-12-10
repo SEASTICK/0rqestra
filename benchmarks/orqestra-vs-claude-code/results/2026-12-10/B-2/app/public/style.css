@@ -1,0 +1,153 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, sans-serif;
+  color: #172a26;
+  background: #f5f8f6;
+  line-height: 1.5;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  width: min(100% - 2rem, 66rem);
+  margin: 0 auto;
+  padding: clamp(1.5rem, 5vw, 4rem) 0;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h1 {
+  margin-bottom: 1.5rem;
+  font-size: clamp(1.8rem, 5vw, 2.75rem);
+  line-height: 1.15;
+}
+
+h2 {
+  margin-bottom: 0.75rem;
+  font-size: 1.25rem;
+}
+
+.booking-fields,
+#slots {
+  display: grid;
+  gap: 0.875rem;
+}
+
+.booking-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+}
+
+.booking-fields label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  font-weight: 600;
+}
+
+input,
+select,
+button {
+  font: inherit;
+}
+
+input,
+select {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.65rem;
+  color: inherit;
+  background: #fff;
+  border: 1px solid #71857b;
+  border-radius: 0.5rem;
+}
+
+#message {
+  min-height: 1.5em;
+  margin: 0.75rem 0 1rem;
+  color: #176044;
+  font-weight: 600;
+}
+
+#message.error {
+  color: #9e2424;
+}
+
+#slots {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+
+.slot {
+  display: grid;
+  gap: 0.5rem;
+  padding: 1rem;
+  border: 1px solid;
+  border-radius: 0.75rem;
+}
+
+.slot h3 {
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.slot-status {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.free {
+  color: #174b37;
+  background: #eaf6ed;
+  border-color: #9fc1a8;
+}
+
+.booked {
+  color: #604626;
+  background: #fff4e6;
+  border-color: #d7b890;
+}
+
+button {
+  justify-self: start;
+  min-height: 2.75rem;
+  padding: 0.4rem 1rem;
+  color: #fff;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+
+.book {
+  background: #205b43;
+}
+
+.cancel {
+  color: #604626;
+  background: #fffaf3;
+  border-color: #927349;
+}
+
+button:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+:focus-visible {
+  outline: 2px solid #1d5eaa;
+  outline-offset: 3px;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}

@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Padel court booking</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <h1>Padel court booking</h1>
+  </header>
+
+  <main class="container">
+    <section class="controls" aria-label="Booking options">
+      <div class="field">
+        <label for="court">Court</label>
+        <select id="court"></select>
+      </div>
+      <div class="field">
+        <label for="date">Date</label>
+        <input type="date" id="date">
+      </div>
+      <div class="field">
+        <label for="name">Your name</label>
+        <input id="name" type="text" maxlength="50" autocomplete="name" placeholder="Name for the booking">
+      </div>
+    </section>
+
+    <p id="message" role="alert" aria-live="polite"></p>
+
+    <section class="slots-section" aria-label="Time slots">
+      <h2>Time slots</h2>
+      <ul id="slots"></ul>
+    </section>
+  </main>
+</body>
+</html>

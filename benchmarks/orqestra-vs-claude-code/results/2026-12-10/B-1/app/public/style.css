@@ -1,0 +1,235 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+:root {
+  --bg: #f4f6f8;
+  --card: #ffffff;
+  --text: #1d2733;
+  --muted: #5b6775;
+  --border: #d5dbe2;
+  --accent: #0b6e4f;
+  --accent-hover: #095a41;
+  --danger: #b42318;
+  --danger-hover: #912018;
+  --danger-bg: #fdecea;
+  --booked-bg: #f1f2f4;
+  --focus: #1a5fd0;
+  --radius: 10px;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.site-header {
+  background: var(--accent);
+  color: #fff;
+  padding: 1.25rem 1rem;
+}
+
+.site-header h1 {
+  margin: 0;
+  font-size: 1.6rem;
+  max-width: 960px;
+  margin-inline: auto;
+}
+
+.subtitle {
+  margin: 0.25rem auto 0;
+  max-width: 960px;
+  opacity: 0.9;
+}
+
+main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+h2 {
+  font-size: 1.2rem;
+  margin: 1.5rem 0 0.75rem;
+}
+
+/* Form */
+.controls {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem;
+}
+
+.form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 1rem;
+  margin: 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+label {
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+select,
+input {
+  font: inherit;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--text);
+}
+
+select:focus-visible,
+input:focus-visible,
+button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Error and message */
+#error {
+  margin: 1rem 0 0;
+  padding: 0.75rem 1rem;
+  border: 2px solid var(--danger);
+  border-left-width: 6px;
+  border-radius: 8px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+#message {
+  margin: 0.75rem 0 0;
+  min-height: 1.5em;
+  color: var(--muted);
+}
+
+/* Slots */
+#slots {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 0.75rem;
+}
+
+.slot {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.85rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-left: 5px solid var(--accent);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+
+.slot.booked {
+  background: var(--booked-bg);
+  border-left-color: var(--muted);
+}
+
+.slot .time {
+  font-weight: 700;
+  font-size: 1.1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.slot .status {
+  color: var(--accent);
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+.slot.booked .status {
+  color: var(--muted);
+}
+
+/* Buttons */
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+button.book,
+button.cancel {
+  margin-top: auto;
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  border-radius: 8px;
+  font-weight: 600;
+  border: 2px solid transparent;
+}
+
+button.book {
+  background: var(--accent);
+  color: #fff;
+}
+
+button.book:hover {
+  background: var(--accent-hover);
+}
+
+button.cancel {
+  background: #fff;
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+button.cancel:hover {
+  background: var(--danger);
+  color: #fff;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Narrow phones */
+@media (max-width: 480px) {
+  main {
+    padding: 0.75rem;
+  }
+
+  .site-header h1 {
+    font-size: 1.35rem;
+  }
+
+  .form {
+    grid-template-columns: 1fr;
+  }
+
+  #slots {
+    grid-template-columns: 1fr;
+  }
+}

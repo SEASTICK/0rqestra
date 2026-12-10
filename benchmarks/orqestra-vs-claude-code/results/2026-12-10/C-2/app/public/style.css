@@ -1,0 +1,252 @@
+:root {
+  --bg: #f4f6f8;
+  --surface: #ffffff;
+  --text: #1f2933;
+  --muted: #616e7c;
+  --border: #d9e2ec;
+  --accent: #1f6feb;
+  --accent-dark: #1858c4;
+  --free: #1e8e3e;
+  --free-bg: #e6f4ea;
+  --booked: #b3261e;
+  --booked-bg: #fce8e6;
+  --radius: 10px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+}
+
+.site-header {
+  background: var(--accent);
+  color: #fff;
+  padding: 1rem;
+  text-align: center;
+}
+
+.site-header h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+
+.container {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+/* Form controls */
+.controls {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.field label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.field select,
+.field input {
+  width: 100%;
+  font: inherit;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text);
+  min-height: 2.5rem;
+}
+
+.field select:focus,
+.field input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+
+/* Message area */
+#message {
+  min-height: 1.5rem;
+  margin: 1rem 0;
+  padding: 0;
+  font-weight: 500;
+}
+
+#message:empty {
+  margin: 0.5rem 0;
+}
+
+#message.error,
+#message.ok {
+  padding: 0.625rem 0.875rem;
+  border-radius: 6px;
+  border: 1px solid transparent;
+}
+
+#message.error {
+  color: var(--booked);
+  background: var(--booked-bg);
+  border-color: #f5c2bd;
+}
+
+#message.ok {
+  color: var(--free);
+  background: var(--free-bg);
+  border-color: #b7dfc3;
+}
+
+/* Slots */
+.slots-section h2 {
+  font-size: 1.125rem;
+  margin: 0 0 0.5rem;
+}
+
+#slots {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+#slots li[data-slot] {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 6px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.625rem 0.875rem;
+}
+
+#slots li[data-slot] .time {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  min-width: 3.5rem;
+}
+
+#slots li[data-slot] .status {
+  flex: 1;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+#slots li[data-slot].free {
+  border-left-color: var(--free);
+  background: var(--free-bg);
+}
+
+#slots li[data-slot].free .status {
+  color: var(--free);
+}
+
+#slots li[data-slot].booked {
+  border-left-color: var(--booked);
+  background: var(--booked-bg);
+}
+
+#slots li[data-slot].booked .status {
+  color: var(--booked);
+}
+
+/* Buttons */
+button.book,
+button.cancel {
+  font: inherit;
+  font-weight: 600;
+  padding: 0.4rem 0.9rem;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  min-height: 2.25rem;
+  white-space: nowrap;
+}
+
+button.book {
+  background: var(--accent);
+  color: #fff;
+}
+
+button.book:hover {
+  background: var(--accent-dark);
+}
+
+button.cancel {
+  background: #fff;
+  color: var(--booked);
+  border-color: var(--booked);
+}
+
+button.cancel:hover {
+  background: var(--booked);
+  color: #fff;
+}
+
+button.book:focus-visible,
+button.cancel:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+button.book:disabled,
+button.cancel:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Mobile */
+@media (max-width: 600px) {
+  .controls {
+    grid-template-columns: 1fr;
+  }
+
+  .site-header h1 {
+    font-size: 1.25rem;
+  }
+
+  #slots li[data-slot] {
+    flex-wrap: wrap;
+  }
+
+  #slots li[data-slot] .status {
+    flex: 1 1 8rem;
+  }
+
+  button.book,
+  button.cancel {
+    flex: 1 1 100%;
+  }
+}
