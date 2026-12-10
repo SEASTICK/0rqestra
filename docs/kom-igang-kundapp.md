@@ -287,6 +287,7 @@ dem på `https://claude.com/pricing` innan du skriver in dem, eftersom det är d
 | Modell | Id | In | Ut | Läsa cache | Skriva cache (5 min) |
 |---|---|---|---|---|---|
 | Claude Opus 5.5 | `claude-opus-5-5` | 4 | 20 | 0,20 | 5 |
+| Claude Fable 5.2 | `claude-fable-5-2` | 8 | 40 | 0,20 | 10 |
 | Claude Sonnet 5.5 | `claude-sonnet-5-5` | 2 | 10 | 0,10 | 2,50 |
 | Claude Haiku 5.5 | `claude-haiku-5-5` | 0,10 | 0,50 | se prislistan | se prislistan |
 

@@ -260,3 +260,27 @@ describe("trial models", () => {
     expect(router.choose({ surface: "chat", text: "Skriv ett kort mejl" }, [cohere])).toBeNull();
   });
 });
+
+describe("frontier models and data rules", () => {
+  const fable = { provider: "orqestra-ai", model: "claude-fable-5-2", efforts: ["low", "medium", "high", "xhigh", "max"], abilities: ["tools", "vision", "pdf"], inputPrice: 8, outputPrice: 40, retentionDays: 30 };
+  const luna = { provider: "orqestra-ai", model: "gpt-6-luna", efforts: ["low", "medium", "high"], abilities: ["tools", "vision", "pdf"], inputPrice: 0.1, outputPrice: 0.5 };
+  it("leaves Claude Fable out below complexity 5, and in at it (repeated failures count)", () => {
+    const router = new IntelligentRouter();
+    const plain = { surface: "tool-engine" as const, text: "Write a function that adds two numbers." };
+    expect(router.rank(plain, [fable, luna]).map((o) => o.model)).toEqual(expect.not.arrayContaining(["claude-fable-5-2"]));
+    expect(router.rank({ ...plain, explicitNeed: "strong" }, [fable]).length).toBe(0);
+    expect(router.rank({ ...plain, explicitNeed: "strong", retryLevel: 1 }, [fable])[0]?.model).toBe("claude-fable-5-2");
+  });
+  it("never offers it when the budget does not cover it", () => {
+    const router = new IntelligentRouter();
+    const hard = { surface: "tool-engine" as const, text: "x", explicitNeed: "strong" as const, retryLevel: 2 };
+    expect(router.rank(hard, [fable])[0]?.model).toBe("claude-fable-5-2");
+    expect(router.rank(hard, [fable], { budgetMicros: 1 })).toHaveLength(0);
+  });
+  it("leaves out models that keep requests when the data rules forbid retention", () => {
+    const router = new IntelligentRouter();
+    const hard = { surface: "tool-engine" as const, text: "x", explicitNeed: "strong" as const, retryLevel: 2 };
+    expect(router.rank(hard, [fable, luna], { noRetention: true }).map((o) => o.model)).toEqual(expect.not.arrayContaining(["claude-fable-5-2"]));
+    expect(router.rank(hard, [fable, luna], { noRetention: true }).length).toBeGreaterThan(0);
+  });
+});

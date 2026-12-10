@@ -348,3 +348,33 @@ describe("Settings → AI: models switched off", () => {
     expect(sent.filter((s) => s.url.endsWith("/chat/completions")).map((s) => s.body?.model)).toEqual(["gpt-x"]);
   });
 });
+
+describe("Settings → AI: the customer's data rules", () => {
+  const WITH_FABLE = { text: JSON.stringify({ object: "list", data: [
+    { id: "claude-x", object: "model", orqestra: { tools: true, reasoning: false } },
+    { id: "claude-fable-5-2", object: "model", orqestra: { tools: true, vision: true, pdf: true, reasoning: true, efforts: ["low", "medium", "high", "xhigh", "max"], api: "messages", terms: { retention_days: 30, zero_retention: false } } },
+  ] }) };
+  it("reads what each model's AI company keeps, and offers Fable with its five levels when nothing forbids it", async () => {
+    const { ai } = make({ "/models": () => WITH_FABLE });
+    await ai.refresh(true);
+    expect(ai.abilitiesFor("claude-fable-5-2")).toMatchObject({ reasoning: true, retentionDays: 30, efforts: ["low", "medium", "high", "xhigh", "max"] });
+    expect(ai.abilitiesFor("claude-x").retentionDays).toBeUndefined();
+    expect(ai.status().models.find((m) => m.id === "claude-fable-5-2")).toMatchObject({ retentionDays: 30, efforts: ["low", "medium", "high", "xhigh", "max"] });
+    expect(ai.listed()).toEqual([{ id: "claude-x", allowed: true }, { id: "claude-fable-5-2", allowed: true, retentionDays: 30 }]);
+  });
+  it("with no retention allowed: Fable is never offered, routed to or called, and every request tells the gateway", async () => {
+    const { ai, sent } = make({ "/models": () => WITH_FABLE, "/chat/completions": () => ({ text: sse([chunk("x"), final, "[DONE]"]) }) });
+    await ai.refresh(true);
+    expect(ai.setDataPolicy("no_retention")).toBe("no_retention");
+    expect(ai.status().models.map((m) => m.id)).toEqual(["claude-x"]);
+    expect(ai.listed()).toEqual([{ id: "claude-x", allowed: true }, { id: "claude-fable-5-2", allowed: false, retentionDays: 30, blocked: "data_policy" }]);
+    expect(await events(ai.chat(request({ model: "claude-fable-5-2" })))).toEqual([expect.objectContaining({ type: "failed", message: expect.stringContaining("data rules") })]);
+    await events(ai.chat(request({ model: "auto" })));
+    const calls = sent.filter((s) => s.url.endsWith("/chat/completions"));
+    expect(calls.map((s) => s.body?.model)).toEqual(["claude-x"]);
+    expect(calls[0]!.body?.metadata).toEqual({ data_policy: "no_retention" });
+    // Anything else clears it.
+    expect(ai.setDataPolicy("something")).toBeNull();
+    expect(ai.status().models.map((m) => m.id)).toEqual(["claude-x", "claude-fable-5-2"]);
+  });
+});

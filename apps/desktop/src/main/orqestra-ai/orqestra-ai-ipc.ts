@@ -24,6 +24,14 @@ export function registerOrqestraAIIpc(isTrusted: (event: IpcMainInvokeEvent) => 
     changed();
     return off;
   });
+  // Settings → AI: the customer's data rules ("no_retention" leaves out models whose AI company keeps requests).
+  ipcMain.handle("orqestra-ai:set-data-policy", (event, policy: unknown) => {
+    guard(event);
+    if (!ai) return null;
+    const set = ai.setDataPolicy(policy);
+    changed();
+    return set;
+  });
   const micros = (v: unknown) => (v === null ? null : typeof v === "number" ? v : NaN);
   // The person's own monthly cap (micro-dollars, or null to remove it).
   ipcMain.handle("orqestra-ai:set-budget", async (event, value: unknown) => {

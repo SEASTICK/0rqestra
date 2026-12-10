@@ -79,6 +79,14 @@ export const MODEL_PROFILES: Record<string, ModelProfile> = {
     quality: { ...all(4.6), chat: 4.5, writing: 4.7, research: 4.7, analysis: 4.8, code: 4.8, test: 4.6, security: 4.8, data: 4.6, design: 4.6 },
     speed: "slow", agentic: 4.8,
   },
+  // Anthropic's most capable model at twice Opus's price (four times Sonnet's). The router offers it only for
+  // exceptionally complex work (FRONTIER_ONLY in intelligent-routing.ts), where it stands above Opus; a person can
+  // always choose it.
+  "claude-fable-5-2": {
+    name: "Claude Fable 5.2",
+    quality: { ...all(4.8), chat: 4.6, writing: 4.8, research: 4.9, analysis: 4.95, code: 4.95, test: 4.8, security: 4.9, data: 4.8, design: 4.7 },
+    speed: "slow", agentic: 4.95,
+  },
   "claude-sonnet-5-5": {
     name: "Claude Sonnet 5.5",
     quality: { ...all(4.3), chat: 4.4, writing: 4.6, research: 4.4, analysis: 4.2, code: 4.5, test: 4.3, security: 4.4, data: 4.2, design: 4.5 },

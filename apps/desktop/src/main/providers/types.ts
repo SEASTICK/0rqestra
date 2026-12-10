@@ -246,6 +246,8 @@ export interface ModelOption {
   abilities?: string[];
   inputPrice?: number | null;
   outputPrice?: number | null;
+  // Days the AI company must keep the requests (Claude Fable 5.2: 30), when the gateway says so.
+  retentionDays?: number;
 }
 
 export interface ProviderStatus {

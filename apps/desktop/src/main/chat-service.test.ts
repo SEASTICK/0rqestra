@@ -358,11 +358,11 @@ describe("Auto picks the tool", () => {
       { id: "claude-sonnet-5-5", inputPrice: 3, outputPrice: 15, isDefault: true },
       { id: "claude-opus-5-5", inputPrice: 5, outputPrice: 25 },
     ];
-    async function run(text: string, advisor: ((m: string) => Promise<unknown>) | null) {
+    async function run(text: string, advisor: ((m: string) => Promise<unknown>) | null, models: { id: string; inputPrice: number; outputPrice: number; isDefault?: boolean; efforts?: string[]; retentionDays?: number }[] = priced) {
       const used: string[] = [];
       const asked: string[] = [];
       const off = (id: "claude" | "codex") => ({ id, status: async () => ({ provider: id, name: id, installed: false, version: null, signedIn: false, plan: null, subscription: false, models: [], limits: [], problem: "not offered" }), chat: () => { throw new Error("must not start"); } });
-      const builtIn = { id: "conn_orqestraai", status: async () => ({ provider: "conn_orqestraai", name: "Orqestra AI", installed: true, version: null, signedIn: true, plan: null, subscription: true, billing: "orqestra", models: priced, limits: [], problem: null }), chat: (r: { model: string | null }) => {
+      const builtIn = { id: "conn_orqestraai", status: async () => ({ provider: "conn_orqestraai", name: "Orqestra AI", installed: true, version: null, signedIn: true, plan: null, subscription: true, billing: "orqestra", models, limits: [], problem: null }), chat: (r: { model: string | null }) => {
         used.push(r.model ?? "");
         return { events: (async function* () { yield { type: "completed", text: "ok", usage: { inputTokens: 10, outputTokens: 20, chargedMicros: 1000 }, limits: [] }; })(), stop() {} };
       } };
@@ -397,6 +397,24 @@ describe("Auto picks the tool", () => {
       expect(hard.asked).toEqual([]);
       expect(hard.used).not.toEqual(["claude-haiku-5-5"]);
       expect(hard.route?.route.complexity).toBeGreaterThanOrEqual(4);
+    });
+
+    it("with Claude Fable offered, asks about clearly hard work and uses Fable only when it is judged very hard", async () => {
+      const fable = { id: "claude-fable-5-2", inputPrice: 8, outputPrice: 40, efforts: ["low", "medium", "high", "xhigh", "max"], retentionDays: 30 };
+      const text = "Härled Eulers knäckningsformel från differentialekvationen för en balk. Förklara varje steg och samtliga variabler.";
+      const veryHard = await run(text, async () => ({ level: 5, why: "very hard", model: "claude-haiku-5-5", costMicros: 100 }), [...priced, fable]);
+      expect(veryHard.asked).toEqual([text]);
+      expect(veryHard.used[0]).toBe("claude-fable-5-2");
+      const hard = await run(text, async () => ({ level: 4, why: "hard", model: "claude-haiku-5-5", costMicros: 100 }), [...priced, fable]);
+      expect(hard.asked).toEqual([text]);
+      expect(hard.used).not.toContain("claude-fable-5-2");
+      // The check's verdict below 5 leaves the rules' own level as it was.
+      const without = await run(text, async () => { throw new Error("must not be asked"); });
+      expect(hard.route?.route.complexity).toBe(without.route?.route.complexity);
+      // Simple questions are never sent to it, and are not asked about.
+      const easy = await run("Hej.", async () => { throw new Error("must not be asked"); }, [...priced, fable]);
+      expect(easy.asked).toEqual([]);
+      expect(easy.used).toEqual(["claude-haiku-5-5"]);
     });
 
     it("answers with the rules' choice when the check fails or gives nothing", async () => {

@@ -187,8 +187,8 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts }) {
           <input type="checkbox" role="switch" aria-label={`Use ${g.name} models`} checked={on > 0} disabled={on > 0 && familyLast} onChange={(e) => setFamily(g, e.target.checked)}/>
         </label>
         {g.rows.map((r) => <label key={r.id} className="settings-row ai-model-row">
-          <span><strong>{modelLabel(r.id) || r.id}</strong><small>{r.source}</small></span>
-          <input type="checkbox" role="switch" aria-label={`Use ${modelLabel(r.id) || r.id}`} checked={r.on} disabled={r.on && onCount <= 1} onChange={(e) => setModel(r.id, e.target.checked)}/>
+          <span><strong>{modelLabel(r.id) || r.id}</strong><small>{r.blocked ? `${r.source} · Not allowed by your data rules` : r.source}</small></span>
+          <input type="checkbox" role="switch" aria-label={`Use ${modelLabel(r.id) || r.id}`} checked={r.on} disabled={r.blocked || (r.on && onCount <= 1)} onChange={(e) => setModel(r.id, e.target.checked)}/>
         </label>)}
       </section>;
     })}
@@ -198,6 +198,12 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts }) {
         <span><strong>{t.name || t.provider}</strong><small>Signed in</small></span>
         <input type="checkbox" role="switch" aria-label={`Let the team use ${t.name || t.provider}`} checked={on} disabled={on && onCount <= 1} onChange={(e) => onAISettings?.(toggleAI(aiSettings, t.provider, e.target.checked))}/>
       </label>; })}
+    </section>}
+    {rows.some((r) => r.retentionDays) && <section className="ai-model-group" aria-label="Data rules">
+      <label className="settings-row ai-model-family">
+        <span><strong>No mandatory data retention</strong><small>Leave out models whose AI company must keep your requests (for 30 days with Claude Fable 5.2).</small></span>
+        <input type="checkbox" role="switch" aria-label="No mandatory data retention" checked={aiSettings.noRetention === true} onChange={(e) => onAISettings?.({ ...aiSettings, noRetention: e.target.checked })}/>
+      </label>
     </section>}
     {(groups.length > 0 || tools.length > 0) && <p className="settings-note">Only models that are connected and available to you are listed. To add more, open <button type="button" className="settings-link" onClick={onAccounts}>AI accounts</button>.</p>}
   </>;
