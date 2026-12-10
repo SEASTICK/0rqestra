@@ -26,6 +26,11 @@ This uses your real subscriptions. Options: `--arms A,B,C`, `--runs N`, `--time-
 node benchmarks/orqestra-vs-claude-code/run-all.mjs --spec hello --runs 1
 ```
 
+Subscriptions only: the runner refuses to start unless Claude Code is signed in with claude.ai and Codex with
+ChatGPT, and no API key reaches a tool. When a usage limit is reached, the run in progress is set aside (not counted,
+kept in `_limited/`) and the benchmark stops; continue after the reset with
+`node benchmarks/orqestra-vs-claude-code/run-all.mjs --resume results/<date>` (same settings, finished runs skipped).
+
 Rebuild a report from a results folder: `node benchmarks/orqestra-vs-claude-code/report.mjs results/<date>`.
 
 Needs: Node 24, Claude Code and Codex signed in with subscriptions, Chrome or Edge (the grader's browser test; set

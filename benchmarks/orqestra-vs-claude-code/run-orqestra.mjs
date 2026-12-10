@@ -15,11 +15,11 @@ export function summarizeOrqestra(arm, r, run) {
   }
   const providerOf = {};
   for (const t of r.tasks ?? []) providerOf[`${t.round}:${t.id} ${t.title}`] = { tool: t.tool, agent: t.agent, status: t.status, attempts: t.attempts };
-  const capped = run.cappedBy ?? (r.status === "stopped" && /^(time|tokens)$/.test(r.why) ? r.why : null);
-  const status = capped ? "capped" : r.status === "done" ? "completed" : r.status === "stuck" ? "stuck" : r.status === "error" && !r.calls?.length ? "crashed" : "failed";
+  const capped = r.limit ? null : run.cappedBy ?? (r.status === "stopped" && /^(time|tokens)$/.test(r.why) ? r.why : null);
+  const status = r.limit ? "limit" : capped ? "capped" : r.status === "done" ? "completed" : r.status === "stuck" ? "stuck" : r.status === "error" && !r.calls?.length ? "crashed" : "failed";
   const costs = Object.values(byProvider).map((p) => p.costEstimatedUsd).filter(Boolean);
   return {
-    arm, status, cappedBy: capped, exitCode: run.code, wallMs: run.ms, engineWallMs: r.wallMs ?? null, firstFileMs: null, engineFirstFileMs: r.firstFileMs ?? null,
+    arm, status, cappedBy: capped, limit: r.limit ?? null, exitCode: run.code, wallMs: run.ms, engineWallMs: r.wallMs ?? null, firstFileMs: null, engineFirstFileMs: r.firstFileMs ?? null,
     why: redact(r.why ?? ""), tools: r.tools, team: r.team, agents: (r.team ?? []).length, taskProviders: providerOf,
     rounds: r.rounds, replans: r.replans, retries: r.retries, reviews: r.reviews, tests: r.tests,
     timeline: r.timeline, calls: (r.calls ?? []).length, byProvider, tokensTotal: r.tokensTotal ?? null,

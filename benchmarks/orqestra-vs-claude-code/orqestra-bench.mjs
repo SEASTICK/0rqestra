@@ -58,6 +58,8 @@ const events = fs.createWriteStream(path.join(logDir, "events.jsonl"));
 const t0 = Date.now();
 // The token cap counts uncached input and output (the ledger folds cache reads into input, so they are taken out).
 let tokens = 0;
+// A subscription's usage limit stops the run at once: it is not counted, and run-all does it again after the reset.
+let limit = null;
 const result = await runBench({
   brief: taskPrompt(fs.readFileSync(path.join(appDir, "SPEC.md"), "utf8")),
   workspace: appDir,
@@ -70,13 +72,16 @@ const result = await runBench({
     events.write(`${redact(JSON.stringify(e))}\n`);
     if (e.kind === "plan" && e.usage) tokens += (e.usage.inputTokens ?? 0) - (e.usage.cachedInputTokens ?? 0) + (e.usage.outputTokens ?? 0);
     if (e.kind === "team" && e.event.type === "usage") { const u = e.event.entry; tokens += (u.inputTokens ?? 0) - (u.cachedInputTokens ?? 0) + (u.outputTokens ?? 0); }
+    const reason = e.kind === "team" && e.event.type === "task" ? e.event.reason : null;
+    if (reason && (reason.kind === "usage_limit" || reason.kind === "limit")) { limit ??= { tool: reason.provider ?? e.event.tool ?? null, window: null, resetsAt: reason.resetsAt ?? null }; return "usage_limit"; }
+    if (e.kind === "error" && /usage limit|limit (is )?reached|hit your limit/i.test(e.message)) { limit ??= { tool: null, window: null, resetsAt: null }; return "usage_limit"; }
     if (Date.now() - t0 > timeCapMs) return "time";
     if (tokenCap && tokens > tokenCap) return "tokens";
     return null;
   },
 });
 await new Promise((r) => events.end(r));
-const out = { ...result, tools, claudeModel, statuses: statusInfo, tokensTotal: tokens };
+const out = { ...result, tools, claudeModel, statuses: statusInfo, tokensTotal: tokens, limit };
 fs.writeFileSync(path.join(logDir, "result.json"), JSON.stringify(out, null, 2));
 console.log(`BENCH_RESULT ${JSON.stringify({ status: out.status, why: out.why.slice(0, 200), wallMs: out.wallMs })}`);
 try { fs.rmSync(settingsDir, { recursive: true, force: true }); } catch { /* left for the OS */ }

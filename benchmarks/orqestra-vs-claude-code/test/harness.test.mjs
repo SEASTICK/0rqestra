@@ -139,3 +139,26 @@ describe("subscriptions only", async () => {
     expect(subscriptionProblems({ tools: ["claude", "codex"], claudeStatus: ok, codexStatus: "Logged in using an API key" })[0]).toMatch(/Codex/);
   });
 });
+
+describe("usage limits", async () => {
+  const { pendingRuns } = await import("../run-all.mjs");
+  it("sees a used-up Claude window, with when it resets", () => {
+    const ev = { type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: 1796917200, unifiedWindows: { five_hour: { status: "rejected", resetsAt: 1796917200 }, seven_day: { status: "allowed" } } } };
+    expect(parseClaudeStream([{ ms: 1, line: JSON.stringify(ev) }]).limit).toEqual({ tool: "claude", window: "five_hour", resetsAt: 1796917200 });
+    const allowed = { ...ev, rate_limit_info: { status: "allowed", unifiedWindows: { five_hour: { status: "allowed" } } } };
+    expect(parseClaudeStream([{ ms: 1, line: JSON.stringify(allowed) }]).limit).toBeNull();
+    expect(parseClaudeStream([{ ms: 1, line: JSON.stringify({ type: "result", is_error: true, result: "You've hit your limit · resets 5pm" }) }]).limit).toMatchObject({ tool: "claude" });
+  });
+  it("marks a 0rqestra run stopped by a limit as not counted", () => {
+    const r = summarizeOrqestra("B", { status: "stopped", why: "usage_limit", limit: { tool: "codex", resetsAt: null }, byTool: {}, calls: [], tasks: [] }, { code: 0, ms: 1000, cappedBy: null });
+    expect(r).toMatchObject({ status: "limit", cappedBy: null, limit: { tool: "codex" } });
+  });
+  it("resumes with the runs that have no counted result, in the same order", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-resume-"));
+    for (const done of ["A-1", "B-1"]) { fs.mkdirSync(path.join(dir, done)); fs.writeFileSync(path.join(dir, done, "run.json"), "{}"); }
+    fs.mkdirSync(path.join(dir, "_limited", "C-1-x"), { recursive: true });
+    expect(pendingRuns({ runs: 2, arms: ["A", "B", "C"] }, dir).map((r) => `${r.arm}-${r.n}`)).toEqual(["C-1", "B-2", "C-2", "A-2"]);
+    expect(parseArgs(["node", "x", "--resume", dir])).toMatchObject({ resume: true, out: dir });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});

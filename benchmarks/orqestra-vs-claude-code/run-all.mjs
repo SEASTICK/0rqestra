@@ -5,6 +5,8 @@
 //   node benchmarks/orqestra-vs-claude-code/run-all.mjs --spec padel --runs 3
 //   options: --arms A,B,C  --time-cap-min 45  --token-cap 10000000 (uncached input + output)  --cost-cap-usd 40  --b-tools claude,codex
 //            --out results/<name>  --skip-build
+//   When a subscription's usage limit is reached, the run in progress is set aside (not counted) and the benchmark
+//   stops. Continue after the reset with:  node .../run-all.mjs --resume results/<name>
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -38,7 +40,8 @@ export function parseArgs(argv) {
     costCapUsd: Number(get("cost-cap-usd", 40)) || null,
     bTools: get("b-tools", "claude,codex").split(",").map((t) => t.trim()),
     model: get("model", "claude-opus-5-5"),
-    out: path.resolve(BENCH_DIR, get("out", path.join("results", spec === "padel" ? date : `${date}-${spec}`))),
+    out: path.resolve(BENCH_DIR, get("resume", get("out", path.join("results", spec === "padel" ? date : `${date}-${spec}`)))),
+    resume: argv.includes("--resume"),
     skipBuild: argv.includes("--skip-build"),
   };
 }
@@ -57,6 +60,19 @@ export function projectChecks(appDir) {
   return { typecheck: script("typecheck", 180_000), lint: script("lint", 180_000), ownTests: script("test", 300_000), loc: countLoc(appDir) };
 }
 
+// The runs still to do, in the benchmark's fixed order (rounds, arms rotated per round): every one without a counted
+// result in the results folder. A run set aside at a usage limit has no result there, so it is done again.
+export function pendingRuns(cfg, outDir) {
+  const out = [];
+  for (let round = 0; round < cfg.runs; round++) {
+    for (const arm of armOrder(cfg.arms, round)) {
+      const n = round + 1;
+      if (!fs.existsSync(path.join(outDir, `${arm}-${n}`, "run.json"))) out.push({ arm, n });
+    }
+  }
+  return out;
+}
+
 async function oneRun(cfg, arm, n, specText) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "orq-bench-run-"));
   const appDir = path.join(root, "app");
@@ -73,7 +89,16 @@ async function oneRun(cfg, arm, n, specText) {
   } catch (e) {
     armResult = { arm, status: "crashed", why: String(e?.message ?? e) };
   }
-  console.log(`  ${arm}-${n}: ${armResult.status} in ${Math.round((armResult.wallMs ?? 0) / 1000)} s; grading`);
+  console.log(`  ${arm}-${n}: ${armResult.status} in ${Math.round((armResult.wallMs ?? 0) / 1000)} s${armResult.status === "limit" ? "" : "; grading"}`);
+  if (armResult.status === "limit") {
+    // Not counted: kept apart, for anyone checking, and done again from the start after the reset.
+    const aside = path.join(cfg.out, "_limited", `${arm}-${n}-${startedAt.replace(/[:.]/g, "-")}`);
+    copyDir(appDir, path.join(aside, "app"), new Set(["node_modules", ".git"]));
+    if (fs.existsSync(logDir)) copyDir(logDir, path.join(aside, "logs"));
+    fs.writeFileSync(path.join(aside, "run.json"), JSON.stringify({ arm, n, spec: cfg.spec, startedAt, ...armResult }, null, 2));
+    try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* removed by the OS later */ }
+    return { arm, n, ...armResult };
+  }
   // The grader comes in only now, next to the app (never inside it).
   const graderDir = path.join(root, ".grader");
   copyDir(path.join(BENCH_DIR, "grader"), graderDir);
@@ -93,6 +118,12 @@ async function oneRun(cfg, arm, n, specText) {
 }
 
 export async function runAll(cfg) {
+  const earlier = path.join(cfg.out, "setup.json");
+  if (cfg.resume) {
+    if (!fs.existsSync(earlier)) throw new Error(`Nothing to resume in ${cfg.out}.`);
+    const s0 = JSON.parse(fs.readFileSync(earlier, "utf8"));
+    Object.assign(cfg, { arms: s0.arms, bTools: s0.bTools });
+  }
   // Subscriptions only: refuse to start when a tool would run on an API key (a bill) instead of its subscription.
   const tools = [...new Set(cfg.arms.flatMap((a) => (a === "B" ? cfg.bTools : ["claude"])))];
   const env = subscriptionEnv();
@@ -105,18 +136,41 @@ export async function runAll(cfg) {
     const b = run("npm", ["run", "build", "-w", "@0rqestra/desktop"], { cwd: REPO_DIR, timeout: 10 * 60_000 });
     if (!b.ok) throw new Error(`Build failed:\n${b.tail}`);
   }
-  const specText = fs.readFileSync(SPECS[cfg.spec], "utf8");
-  const setup = { ...setupInfo(), spec: cfg.spec, runs: cfg.runs, arms: cfg.arms, caps: { timeMin: cfg.timeCapMs / 60_000, tokens: cfg.tokenCap, costUsd: cfg.costCapUsd }, model: cfg.model, bTools: cfg.bTools };
-  fs.writeFileSync(path.join(cfg.out, "setup.json"), JSON.stringify(setup, null, 2));
-  const results = [];
-  for (let round = 0; round < cfg.runs; round++) {
-    for (const arm of armOrder(cfg.arms, round)) results.push(await oneRun(cfg, arm, round + 1, specText));
+  const setupFile = path.join(cfg.out, "setup.json");
+  const session = { ...setupInfo(), startedAt: new Date().toISOString() };
+  let setup;
+  if (cfg.resume && fs.existsSync(setupFile)) {
+    // A resumed benchmark keeps its first settings, so every run is under the same rules; each session is recorded.
+    setup = JSON.parse(fs.readFileSync(setupFile, "utf8"));
+    Object.assign(cfg, { spec: setup.spec, runs: setup.runs, arms: setup.arms, timeCapMs: setup.caps.timeMin * 60_000, tokenCap: setup.caps.tokens, costCapUsd: setup.caps.costUsd, model: setup.model, bTools: setup.bTools });
+    if (session.orqestraCommit !== setup.orqestraCommit) console.log(`Note: the 0rqestra commit changed since the first session (${setup.orqestraCommit?.slice(0, 12)} -> ${session.orqestraCommit?.slice(0, 12)}); the report says so.`);
+    setup.sessions = [...(setup.sessions ?? []), session];
+  } else {
+    setup = { ...session, spec: cfg.spec, runs: cfg.runs, arms: cfg.arms, caps: { timeMin: cfg.timeCapMs / 60_000, tokens: cfg.tokenCap, costUsd: cfg.costCapUsd }, model: cfg.model, bTools: cfg.bTools, sessions: [session] };
   }
+  fs.writeFileSync(setupFile, JSON.stringify(setup, null, 2));
+  const specText = fs.readFileSync(SPECS[cfg.spec], "utf8");
+  const plan = pendingRuns(cfg, cfg.out);
+  console.log(`${plan.length} run(s) to do: ${plan.map(({ arm, n }) => `${arm}-${n}`).join(", ") || "none"}`);
+  for (const { arm, n } of plan) {
+    const r = await oneRun(cfg, arm, n, specText);
+    if (r.status === "limit") {
+      const when = r.limit?.resetsAt ? new Date(r.limit.resetsAt * 1000).toLocaleString() : "when the provider's window resets";
+      const progress = { stoppedAt: new Date().toISOString(), limit: r.limit, run: `${arm}-${n}`, left: pendingRuns(cfg, cfg.out).map(({ arm: a, n: k }) => `${a}-${k}`) };
+      fs.writeFileSync(path.join(cfg.out, "progress.json"), JSON.stringify(progress, null, 2));
+      writeReport(cfg.out);
+      console.log(`STOPPED: the ${r.limit?.tool ?? "subscription"} usage limit was reached during ${arm}-${n} (not counted). It resets ${when}.`);
+      console.log(`Continue then with: node benchmarks/orqestra-vs-claude-code/run-all.mjs --resume ${path.relative(REPO_DIR, cfg.out)}`);
+      return { stopped: progress, reportFile: path.join(cfg.out, "REPORT.md") };
+    }
+  }
+  fs.rmSync(path.join(cfg.out, "progress.json"), { force: true });
   return writeReport(cfg.out);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const cfg = parseArgs(process.argv);
-  const { reportFile } = await runAll(cfg);
-  console.log(`Report: ${reportFile}`);
+  const { reportFile, stopped } = await runAll(cfg);
+  console.log(`Report${stopped ? " (so far)" : ""}: ${reportFile}`);
+  process.exit(stopped ? 3 : 0);
 }

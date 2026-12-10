@@ -153,6 +153,10 @@ export function reportMarkdown(setup, arms, runs) {
   L.push(`- Claude Code ${setup.claudeCode ?? "?"}; Codex ${setup.codex ?? "?"}. 0rqestra commit ${setup.orqestraCommit?.slice(0, 12) ?? "?"}${setup.orqestraDirty ? " (with uncommitted changes in apps/desktop/src)" : ""}.`);
   L.push(`- Claude model in every arm: ${setup.model} (arm A with --model; 0rqestra's Claude agents with the same model; Claude calls the engine moves to another seat run on Claude Code's default model, which is the same on this machine). Codex runs on its own default model, recorded per call in results.json.`);
   L.push(`- Arm B tools: ${setup.bTools.join(" + ")}; arm C: claude only. Caps per run: ${setup.caps.timeMin} min, ${num(setup.caps.tokens)} uncached tokens, $${setup.caps.costUsd} reported cost (arm A only; Claude Code's --max-budget-usd).`);
+  if ((setup.sessions?.length ?? 1) > 1) {
+    const commits = [...new Set(setup.sessions.map((x) => x.orqestraCommit?.slice(0, 12)))];
+    L.push(`- Ran in ${setup.sessions.length} sessions because a subscription's usage limit was reached: ${setup.sessions.map((x) => x.startedAt?.slice(0, 16).replace("T", " ")).join(", ")}. A run stopped by a limit is not counted; it was done again from the start after the reset${setup.setAside ? ` (${setup.setAside} set aside, kept in _limited/)` : ""}.${commits.length > 1 ? ` The 0rqestra commit changed between sessions: ${commits.join(", ")}.` : ""}`);
+  }
   L.push(`- Arm order alternates per round (A,B,C / B,C,A / C,A,B). Each run starts in a fresh temp folder holding only SPEC.md; the grader is copied in after the run ends.`, "");
   L.push("## Limits and known differences", "");
   L.push("- One task type and few runs: the spread above is real and a single run can swing a median.");
@@ -172,6 +176,8 @@ export function loadRuns(outDir) {
 
 export function writeReport(outDir) {
   const setup = JSON.parse(fs.readFileSync(path.join(outDir, "setup.json"), "utf8"));
+  const aside = path.join(outDir, "_limited");
+  setup.setAside = fs.existsSync(aside) ? fs.readdirSync(aside).length : 0;
   const runs = loadRuns(outDir);
   const arms = aggregate(runs);
   const reportFile = path.join(outDir, "REPORT.md");
