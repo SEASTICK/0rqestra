@@ -32,7 +32,7 @@ import { readableFiles } from "./context-request";
 import { accessFingerprint, clashWith, CONCURRENCY_ERROR, ContextMemo, FileClaims, integrationCheck, isCode, ProviderGate, readSet, sectionSizes, writeSet, type IntegrationResult, type PromptSection } from "./execution";
 import { applyEdits } from "./edits";
 import { changesText, skillsText } from "./prompts";
-import { answerReviewerNeed, bottlenecks, SLOW_FIRST_OUTPUT_MS, type Bottleneck, type ReviewStats } from "./review";
+import { answerReviewerNeed, bottlenecks, reviewLevel, SLOW_FIRST_OUTPUT_MS, type Bottleneck, type ReviewLevel, type ReviewStats } from "./review";
 import { attachmentHeader, handoffText } from "./handoff";
 import { admitFollowUp, buildResult, isVerified, followUpFormat, missionHeader, missionIdOf, missionOf, parseFollowUps, validateMission, verificationLine, type FollowUpProposal, type MissionResult } from "./mission";
 
@@ -202,6 +202,10 @@ export interface RunOptions {
   providerLimits?: Partial<Record<string, number>>;
   // Phase 7.1 (review.ts): after how long without output a provider request is reported as slow.
   slowMs?: number;
+  // Review matched to risk (review.ts reviewLevel): none for docs, styling and config, one reviewer for code, two for
+  // server, database, sign-in, file, network or secret work and for work a review rejected before. The app turns it on
+  // for every run (team-service.ts); without it every task is reviewed, as before.
+  reviewByRisk?: boolean;
 }
 
 // The agents a run may give work to: everyone but the Manager (strict Manager role).
@@ -1441,9 +1445,24 @@ The user answered: ${q.answer}`);
       this.outputs.set(task.id, { title: task.title, role: task.role, summary: brief.summary, files: saved.map((f) => f.path), brief });
       // Dependents that finished on the version this one replaces check their work against it (a fixed review).
       this.markStaleDependents(task, saved.map((f) => f.path), problems);
+      // Review matched to risk (fix 5): how many reviewers this version needs, from its files, the plan and earlier
+      // rejections. A direct request and a panel task keep their reviews.
+      const risk = task.open || task.panel || !this.o.reviewByRisk ? null : reviewLevel({ files: outgoing, planned: task.review ?? [], rejectedBefore: (this.reviewNotes.get(task.id)?.length ?? 0) > 0 });
+      if (risk?.level === 0) {
+        this.finishWorkerRouting(task.id, attempt, true);
+        this.keepBrief(task, brief);
+        this.checkpoint(task, { step: "reviewed", agentId: worker.id, agentName: worker.name, attempt, files: saved.map((f) => f.path), summary: brief.summary, completed: [...(this.checkpoints.get(task.id)?.completed ?? []), `Delivered ${saved.map((f) => f.path).join(", ")}; no review needed (${risk.why}).`], pending: [], findings: [] });
+        this.passedChecks.set(task.id, [`Delivery check: ${saved.map((f) => f.path).join(", ")} delivered, none empty`, ...(outgoing.some((f) => /\.(json|c?js)$/i.test(f.path)) ? ["Syntax check of the JSON and JavaScript files (compiled, not run)"] : [])]);
+        this.set(task, "done", worker.id, attempt, `No review needed: ${risk.why}. The app's delivery check passed.`);
+        const shares = parseShares(text);
+        if (shares.length) this.receiveShares(task.id, shares, this.versions.get(task.id) ?? 0, worker.name);
+        const proposals = parseFollowUps(text);
+        if (proposals.length) this.receiveFollowUps(task.id, proposals, this.versions.get(task.id) ?? 0, worker.name);
+        return;
+      }
       // A panel has one reviewer per AI; the usual reviewer takes a free AI from the pool other than the author's.
-      // Every task is reviewed, test tasks too (phase 3); a review's author is never its own reviewer.
-      const chosen = this.reviewersFor(task, worker);
+      // A review's author is never its own reviewer.
+      const chosen = this.reviewersFor(task, worker, risk?.level ?? null);
       // Phase 7.1: the planned reviewer per kind of review; the agent that actually reviews is the first free one among
       // the qualified reviewers for that kind (chosen.options), picked when the review starts.
       const panel = chosen.reviewers;
@@ -2017,13 +2036,15 @@ The user answered: ${q.answer}`);
 
   // Who reviews a task: the tree's reviewer, and for a panel task one reviewer per connected AI, so Claude,
   // Codex and Gemini all read it at once. An AI with no agent in the tree reviews as "<AI> reviewer".
-  private reviewersFor(task: PlanTask, worker: TeamAgent): { reviewers: TeamAgent[]; kinds: Map<string, Capability[]>; missing: string[]; options: Map<string, TeamAgent[]> } {
+  private reviewersFor(task: PlanTask, worker: TeamAgent, level: ReviewLevel | null = null): { reviewers: TeamAgent[]; kinds: Map<string, Capability[]>; missing: string[]; options: Map<string, TeamAgent[]> } {
     const agents = this.team();
     const reviewSkills = task.handoff?.reviewSkills ?? [];
     const usable = (a: TeamAgent) => a.ready !== false && !this.exhausted.has(a.tool) &&
       (!this.o.playbook || !this.o.virtualResources || this.mayReadWorkspace(a)) &&
       reviewSkills.every((id) => this.liveSkills(a).some((skill) => skill.id === id));
-    const wanted: Capability[] = task.review?.length ? task.review : ["review"];
+    const planned: Capability[] = task.review?.length ? task.review : ["review"];
+    // One reviewer: the code review only (a security review is planned, or the files call for one, at level 2).
+    const wanted: Capability[] = level === 1 ? (planned.includes("review") ? ["review"] : planned.slice(0, 1)) : planned;
     const kinds = new Map<string, Capability[]>();
     const missing: string[] = [];
     const reviewers: TeamAgent[] = [];
@@ -2038,6 +2059,14 @@ The user answered: ${q.answer}`);
       if (!covering) reviewers.push(r);
       kinds.set(r.id, [...(kinds.get(r.id) ?? []), kind]);
     }
+    // Two reviewers at level 2: a second, independent review by another agent that may review (another tool when there
+    // is one) when the planned kinds gave only one.
+    if (level === 2 && reviewers.length === 1) {
+      const first = reviewers[0]!;
+      const second = agents.filter((a) => a.id !== worker.id && a.id !== first.id && usable(a) && !reserve(a) && capabilitiesOf(a).some((k) => k === "review" || k === "security-review"))
+        .sort((a, b) => Number(a.tool === worker.tool) - Number(b.tool === worker.tool) || Number(a.tool === first.tool) - Number(b.tool === first.tool) || byPriority(a, b))[0];
+      if (second) { reviewers.push(second); kinds.set(second.id, capabilitiesOf(second).includes("review") ? ["review"] : ["security-review"]); }
+    }
     // Phase 7.1: every qualified reviewer for a slot's kinds, in the order reviewerFor prefers (another tool than the
     // author's, the standard role, the configured priority). Never the author, never a reviewer that has a slot of its
     // own in this task (no duplicate review), and a configured backup only after its primary's usage limit.
@@ -2047,7 +2076,12 @@ The user answered: ${q.answer}`);
       const others = new Set(reviewers.filter((x) => x.id !== r.id).map((x) => x.id));
       const list = qualified(agents.filter((a) => a.id !== worker.id && usable(a) && !others.has(a.id) && !reserve(a) && need.every((k) => capabilitiesOf(a).includes(k))), { capabilities: need, permissions: [], role: need.includes("security-review") ? "Security Reviewer" : "Reviewer" });
       const ordered = [...list.filter((a) => a.tool !== worker.tool), ...list.filter((a) => a.tool === worker.tool)];
-      options.set(r.id, [r, ...ordered.filter((a) => a.id !== r.id)]);
+      // Spread the plain code reviews (fix 5): when the code reviewers are busy, another free agent whose role reviews
+      // (a Security Reviewer) may take one, so no review waits while a fitting reviewer is free.
+      const family = need.length === 1 && need[0] === "review"
+        ? agents.filter((a) => a.id !== worker.id && usable(a) && !others.has(a.id) && !reserve(a) && !list.includes(a) && capabilitiesOf(a).includes("security-review"))
+        : [];
+      options.set(r.id, [r, ...ordered.filter((a) => a.id !== r.id), ...family.filter((a) => a.id !== r.id)]);
     }
     if (!task.panel || reviewSkills.length) return { reviewers, kinds, missing, options };
     // A panel task: one reviewer per connected AI (Claude, Codex, Gemini), each with the review capability when the
