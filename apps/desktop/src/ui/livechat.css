@@ -1342,3 +1342,5 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 @keyframes live-status-ring{0%{transform:scale(.6);opacity:.7}100%{transform:scale(1.9);opacity:0}}
 @keyframes live-status-glow{0%,100%{opacity:1;filter:drop-shadow(0 0 0 #7c6cf000)}50%{opacity:.75;filter:drop-shadow(0 0 4px #7c6cf0aa)}}
 @media (prefers-reduced-motion:reduce){.live-status-dot,.live-status-dot::after,.live-status-logo,.live-status-mark{animation:none}}
+/* Web search card: what would be sent, quoted on its own line. */
+.web-search-sends{display:flex;flex-direction:column;gap:4px}.web-search-sends q{display:block;padding:6px 9px;border-radius:8px;background:var(--shell-hover);color:var(--shell-text);font-size:12.5px;overflow-wrap:anywhere;max-height:72px;overflow:auto}.web-search-sends q::before,.web-search-sends q::after{content:none}

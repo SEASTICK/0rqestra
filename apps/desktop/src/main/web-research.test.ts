@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { needsWebSearch, NO_SEARCH_RULE, webContext, type WebResearch } from "./web-research";
+import { needsWebSearch, NO_SEARCH_RULE, webContext, withPermit, type WebResearch } from "./web-research";
 
 // Regression: asked about Enity Holding's latest quarterly report, a model without search said the company did not
 // exist and recommended Unity Software. The prompt as Philip described it.
@@ -39,5 +39,18 @@ describe("what the model is given", () => {
   it("without a search, says so instead of guessing", () => {
     expect(NO_SEARCH_RULE).toMatch(/could not check current\s+sources/);
     expect(NO_SEARCH_RULE).toMatch(/never suggest a different one with a similar name/);
+  });
+});
+
+describe("a search only after the person allows it", () => {
+  it("sends nothing when the answer is no, and searches when it is yes", async () => {
+    const sent: string[] = [];
+    const search = async (q: string) => { sent.push(q); return { found: false, notes: "", sources: [], queries: [], costMicros: null, model: null }; };
+    expect(await withPermit(search, async () => false)("Enity CET1", "")).toMatchObject({ code: "declined" });
+    expect(sent).toEqual([]);
+    await withPermit(search, async () => true)("Enity CET1", "");
+    expect(sent).toEqual(["Enity CET1"]);
+    // Without a permit (tests, or no window) the search is used as it is.
+    expect(withPermit(search, null)).toBe(search);
   });
 });

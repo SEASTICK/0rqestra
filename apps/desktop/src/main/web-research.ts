@@ -6,6 +6,15 @@
 export interface WebSource { url: string; title: string; age: string | null }
 export interface WebResearch { found: boolean; notes: string; sources: WebSource[]; queries: string[]; costMicros: number | null; model: string | null }
 export type WebSearch = (query: string, context: string, opts?: { projectId?: string; signal?: AbortSignal }) => Promise<WebResearch | { error: string; code: string }>;
+// Asks the person whether this search may leave the computer (access/direct-approvals.ts). Yes or no.
+export type WebPermit = (query: string) => Promise<boolean>;
+
+// A search the person did not allow: nothing is sent, and the model is told why there are no sources.
+export const DECLINED = { error: "You chose not to allow web search for this message.", code: "declined" } as const;
+export function withPermit(search: WebSearch, permit?: WebPermit | null): WebSearch {
+  if (!permit) return search;
+  return async (query, context, opts) => (await permit(query)) ? search(query, context, opts) : { ...DECLINED };
+}
 
 // Current or dated facts: news, prices, reports, people in roles, "latest", years from now on.
 const CURRENT = /\b(senaste|latest|aktuell\w*|current\w*|just nu|right now|idag|today|i år|this year|nyhet\w*|news|kvartalsrapport\w*|delårsrapport\w*|årsredovisning\w*|bokslutskommuniké\w*|quarterly|interim report|annual report|earnings|resultat(?:et)? för|aktie\w*|stock\w*|share price|börs\w*|kurs(?:en)?|marknadsvärde|market cap|värdering|valuation|utdelning\w*|dividend\w*|prognos\w*|forecast|guidance|pris(?:et|er)? på|price of|kostar|vd|ceo|grundare|founder|ägare|owner|förvärv\w*|acquisition|uppköp|lansera\w*|launch\w*|släpp\w*|release date|version|uppdatering|update[sd]?|väder|weather|valet|election|20(2[5-9]|[3-9]\d))\b/i;
@@ -50,6 +59,12 @@ export function webContext(r: WebResearch, today = new Date()): string {
 }
 
 // The answer when no search could be made (search off or failed): the model may not pretend to know.
+export const DECLINED_SEARCH_RULE = [
+  "This question needs current facts, but the person chose not to allow a web search for this message. Answer from what",
+  "you reliably know, say plainly that current sources were not checked, and date what you give. Never invent figures",
+  "or sources. Say they can allow web search and ask again for a checked answer.",
+].join("\n");
+
 export const NO_SEARCH_RULE = [
   "This question needs current facts, but no web search could be made. Say plainly that you could not check current",
   "sources and that your knowledge may be out of date. Never claim a company, person or product does not exist because",

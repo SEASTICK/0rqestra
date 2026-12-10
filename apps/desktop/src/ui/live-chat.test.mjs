@@ -1245,3 +1245,20 @@ describe('the model menu', async () => {
     expect(effectiveTarget(t, status(['gpt-6.2-sol'])).family).toBeUndefined();
   });
 });
+
+describe('web search card on a waiting reply', () => {
+  const ask = { type: 'permission', need: 'web', reason: 'Needs current facts.', sends: ['Enity Holding Q3', 42], to: 'Orqestra web search' };
+  it('keeps why, what is sent and where, as plain text', () => {
+    const m = applyChatEvent(newAssistant('a1', { provider: 'auto', model: 'auto', effort: null }), ask);
+    expect(m.permission).toEqual({ need: 'web', reason: 'Needs current facts.', sends: ['Enity Holding Q3'], to: 'Orqestra web search' });
+  });
+  it('closes the card as soon as the reply moves on, or when the app closed while it waited', () => {
+    const waiting = applyChatEvent(newAssistant('a1', { provider: 'auto', model: 'auto', effort: null }), ask);
+    expect(applyChatEvent(waiting, { type: 'working', activity: 'searching', provider: 'x', model: null, effort: null }).permission).toBeNull();
+    expect(applyChatEvent(waiting, { type: 'cancelled', text: '' })).toMatchObject({ permission: null, status: 'stopped' });
+    expect(settleInterrupted([{ ...waiting, kind: 'assistant' }])[0].permission).toBeNull();
+  });
+  it('ignores a question about anything but web search', () => {
+    expect(applyChatEvent(newAssistant('a1', { provider: 'auto', model: 'auto', effort: null }), { ...ask, need: 'files' }).permission).toBeNull();
+  });
+});

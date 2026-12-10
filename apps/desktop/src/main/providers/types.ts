@@ -55,6 +55,9 @@ export interface ChatRequest {
   workBrowser?: boolean;
   // A shared (Teams) project's id: Orqestra AI records the use against its shared budget.
   sharedProjectId?: string;
+  // Asks the person before a web search leaves this computer (chat-service webPermit, access/direct-approvals.ts).
+  // Every search made for this request, by Orqestra or by an agent, goes through it.
+  webPermit?: (query: string) => Promise<boolean>;
   // The Manager's own skills (Capabilities), read from the skill store for this message: names and
   // short descriptions, plus the full instructions of a skill the user invoked by name (/id).
   manager?: ManagerSkills;
@@ -148,6 +151,10 @@ export type ChatEvent =
   // Working directly: one of the Tool Engine's agents started, changed status or ended (the project tree shows each
   // as its own box, under the agent that started it).
   | { type: "agent"; agent: ChatAgent }
+  // The reply waits for the person: it needs access it was not given (web search sends words from the message to a
+  // search service outside this computer). reason: why; sends: what would leave the computer; to: where it goes. The
+  // reply continues by itself after Allow, Always allow (this project) or Deny (chat:answer-permission).
+  | { type: "permission"; need: "web"; reason: string; sends: string[]; to: string }
   // elapsedMs: from the message being sent to the finished reply, the quick check included.
   // calls: every model call the reply made, as reported (chat replies only): who wrote it, and any switch on the way.
   | { type: "completed"; text: string; usage: Usage | null; limits: RateLimit[]; elapsedMs?: number; calls?: ReplyCall[] }

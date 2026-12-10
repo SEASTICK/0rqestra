@@ -16,7 +16,7 @@ import { modelTier } from "./team/routing";
 import { adviseAssessment, explainChoice, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
 import { needsPeerReview, upstreamFamily } from "./quality-policy";
 import { profileOf } from "./model-profiles";
-import { needsWebSearch, NO_SEARCH_RULE, searchQuery, webContext, type WebSearch } from "./web-research";
+import { DECLINED, DECLINED_SEARCH_RULE, needsWebSearch, NO_SEARCH_RULE, searchQuery, webContext, type WebPermit, type WebSearch } from "./web-research";
 import { hasInlineVisual, inlineVisualRequest, presentationNeed, presentationLabel, visualProblem, withoutVisualPlan } from "./visual-format";
 import { chooseLead, readLead, type Lead, type LeadDecision } from "./lead";
 import type { Advisor } from "./orqestra-ai/complexity-advisor";
@@ -421,6 +421,7 @@ export class ChatService {
       ...(strict && payload.coordination ? { coordination: payload.coordination } : {}),
       // What the person asked to see: the prompt explains just those visual blocks (visual-format.ts).
       ...(visualKinds.length ? { visual: visualKinds } : {}),
+      webPermit: this.webPermit(payload, emit),
     };
     // With a team, code in the Manager's reply is left out as it streams and in the finished text.
     let filter = strict ? new CoordinatorFilter() : null;
@@ -470,11 +471,16 @@ export class ChatService {
         // Questions about current or specific facts are searched by Orqestra first, for whichever model answers
         // (web-research.ts): the model gets the real sources, or is told no search could be made.
         if (needsWebSearch(payload.text) && !needsInlineVisual && (this.webSearch || tool === builtIn)) {
-          emit(payload.requestId, { type: "working", activity: "searching", provider, model: null, effort: null });
-          const found = this.webSearch ? await this.webSearch(searchQuery(payload.text), payload.text.slice(0, 2000), payload.sharedProjectId ? { projectId: payload.sharedProjectId } : {}).catch(() => null) : null;
+          // The search sends the message's words outside this computer: the person is asked first (Allow, Always
+          // allow for this project, Deny), and the reply continues by itself with or without sources.
+          const query = searchQuery(payload.text);
+          const allowed = this.webSearch ? await request.webPermit(query) : false;
+          if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); return; }
+          if (allowed) emit(payload.requestId, { type: "working", activity: "searching", provider, model: null, effort: null });
+          const found = this.webSearch ? allowed ? await this.webSearch(query, payload.text.slice(0, 2000), payload.sharedProjectId ? { projectId: payload.sharedProjectId } : {}).catch(() => null) : { ...DECLINED } : null;
           if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); return; }
           if (found && !("error" in found)) { Object.assign(request, { webContext: webContext(found) }); checkCost += found.costMicros ?? 0; }
-          else Object.assign(request, { webContext: NO_SEARCH_RULE });
+          else Object.assign(request, { webContext: found && "error" in found && found.code === "declined" ? DECLINED_SEARCH_RULE : NO_SEARCH_RULE });
         }
         let routeChoice = automaticChoice?.choice ?? null;
         if (checkFirst && this.advisor) {
@@ -703,6 +709,7 @@ export class ChatService {
         emit(payload.requestId, { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" });
       } finally {
         this.running.delete(payload.requestId);
+        this.directApprovals?.finish(payload.requestId);
         // Limits and sign-in can change with every reply; read them fresh next time.
         this.statusCache = null;
       }
@@ -744,6 +751,7 @@ export class ChatService {
         emit(payload.requestId, { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" });
       } finally {
         this.running.delete(payload.requestId);
+        this.directApprovals?.finish(payload.requestId);
         this.statusCache = null;
       }
     })();
@@ -771,6 +779,7 @@ export class ChatService {
     const request = {
       provider: tool, model, effort: payload.provider === tool ? payload.effort : null, history: payload.history, text: payload.text, cwd: this.cwd(), workFolder: folder, ...(payload.directCommands ? { workCommands: true } : {}), ...(payload.directBrowser && tool === "claude" ? { workBrowser: true } : {}),
       ...(attachments.length ? { attachments } : {}), ...(payload.memory?.length ? { memory: payload.memory } : {}),
+      webPermit: this.webPermit(payload, emit),
     };
     let current = adapterOf(this.adapters, tool).chat(request);
     let stopped = false;
@@ -808,6 +817,7 @@ export class ChatService {
         emit(payload.requestId, { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" });
       } finally {
         this.running.delete(payload.requestId);
+        this.directApprovals?.finish(payload.requestId);
         this.statusCache = null;
       }
     })();
@@ -887,6 +897,7 @@ export class ChatService {
         emit(payload.requestId, { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" });
       } finally {
         this.running.delete(payload.requestId);
+        this.directApprovals?.finish(payload.requestId);
         this.statusCache = null;
       }
     })();
@@ -901,16 +912,33 @@ export class ChatService {
     }
   }
 
+  // Web search sends words from the message to a search service outside this computer (Orqestra AI's /search). It is
+  // asked once per reply in the chat, for Orqestra's own search and for any model or agent that searches while the
+  // reply runs; "Always allow" holds for the project until it is revoked in Settings. Without the approvals (tests
+  // that build a service by hand) nothing is asked.
+  private webPermit(payload: SendPayload, emit: Emit): WebPermit {
+    return (query) => this.directApprovals
+      ? this.directApprovals.ask(payload.projectId, payload.requestId, { commands: false, browser: false, web: true }, () => emit(payload.requestId, {
+        type: "permission", need: "web",
+        reason: "This needs current, verifiable facts from the web, which the AI cannot know reliably on its own.",
+        sends: [query.replace(/\s+/g, " ").trim().slice(0, 300)],
+        to: "Orqestra web search, which sends the search to a web search service",
+      }))
+      : Promise.resolve(true);
+  }
+
   stop(requestId: unknown): boolean {
     if (typeof requestId !== "string") return false;
     const run = this.running.get(requestId);
     if (!run) return false;
     run.handle.stop();
+    // A question the reply waits on (web search) is answered no, so the reply can end.
+    this.directApprovals?.finish(requestId);
     return true;
   }
 
   stopAll(): void {
-    for (const run of this.running.values()) run.handle.stop();
+    for (const [requestId, run] of this.running) { run.handle.stop(); this.directApprovals?.finish(requestId); }
   }
 
   get runningCount(): number {

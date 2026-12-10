@@ -351,3 +351,21 @@ export function QuestionCard({ questions, onAnswer, disabled }) {
     </div>
   );
 }
+
+// A reply waits for the person: a web search would send words from the message outside this computer. Discreet,
+// above the composer like the access card; the reply continues by itself after the answer (App.jsx answerWebSearch).
+export function WebSearchCard({ ask, onAnswer }) {
+  if (!ask) return null;
+  return (
+    <section className="chat-access-request web-search-request" role="group" aria-label="Allow web search">
+      <strong>Search the web?</strong>
+      <p>{ask.reason}</p>
+      {ask.sends.length > 0 && <p className="web-search-sends">Sent to {ask.to}:{ask.sends.map((q, i) => <q key={i}>{q}</q>)}</p>}
+      <div className="chat-access-actions">
+        <button type="button" className="button" onClick={() => onAnswer('deny')} title="Answer without searching. Nothing is sent.">Deny</button>
+        <button type="button" className="button" onClick={() => onAnswer('standing')} title="Always allow web search in this project. You can turn it off in Settings → Permissions.">Always allow</button>
+        <button type="button" className="button primary-button" onClick={() => onAnswer('once')} title="Allow web search for this message only.">Allow</button>
+      </div>
+    </section>
+  );
+}

@@ -221,6 +221,9 @@ export function upsertAgent(list, raw, now = Date.now()) {
 }
 
 export function applyChatEvent(message, event) {
+  // The reply waits for the person (web search): the card shows until anything else happens to the reply.
+  if (event && event.type === 'permission') return { ...message, permission: webPermission(event) };
+  if (message && message.permission && event && !['agent', 'route'].includes(event.type)) return applyChatEvent({ ...message, permission: null }, event);
   switch (event && event.type) {
     case 'started': return { ...message, model: event.model || message.model };
     // Auto chose the chatbot and level for this message.
@@ -237,6 +240,13 @@ export function applyChatEvent(message, event) {
     case 'failed': return { ...withCalls(message, event), text: event.text || message.text, status: 'failed', error: event.message, reason: event.reason, resetsAt: Number.isFinite(event.resetsAt) && event.resetsAt > 0 ? event.resetsAt : null };
     default: return message;
   }
+}
+
+// What the web search card shows: why, what would leave the computer, and where it goes. Only plain text is kept.
+export function webPermission(event) {
+  if (!event || event.need !== 'web') return null;
+  const sends = (Array.isArray(event.sends) ? event.sends : []).filter(x => typeof x === 'string' && x.trim()).map(x => x.trim().slice(0, 300)).slice(0, 3);
+  return { need: 'web', reason: String(event.reason || 'This needs current facts from the web.').slice(0, 300), sends, to: String(event.to || 'Orqestra web search').slice(0, 200) };
 }
 
 // Ett kvotfel visas som ett kort. Behåll tidigare arbete, men inte samma feltext en gång till.
@@ -272,7 +282,7 @@ export function withoutQuotaError(text, error) {
 
 // A reply that was still being written when the app closed cannot continue.
 export function settleInterrupted(messages) {
-  return (messages || []).map((m) => (m.kind === 'assistant' && m.status === 'streaming' ? { ...m, status: 'stopped' }
+  return (messages || []).map((m) => (m.kind === 'assistant' && m.status === 'streaming' ? { ...m, status: 'stopped', ...(m.permission ? { permission: null } : {}) }
     : m.kind === 'team' && m.run ? { ...m, run: settleTeamRun(m.run) }
       : m.planning && m.planning.status === 'running' ? { ...m, planning: { ...m.planning, status: 'failed', error: 'The app closed while the Planner was working.' } } : m));
 }

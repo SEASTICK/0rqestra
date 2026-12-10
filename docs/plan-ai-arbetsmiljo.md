@@ -79,6 +79,12 @@ Varje beslut har en motivering och de alternativ som valdes bort.
   - Det är redan så Tool Engine och GitHub-förmedlaren fungerar (`tool-engine/tools.ts`, `github/broker.ts`).
   - Mönstret uppfyller säkerhetskraven: inga nycklar till modeller, godkännande av känsliga åtgärder och loggning.
 - **Bortvalt:** att låta modellernas egna verktyg (som Claude Codes MCP) nå tjänsterna direkt. Då förlorar vi behörighetskontroll, loggning och möjligheten att låta alla modeller använda samma integrationer.
+- **Första delen på plats: godkännanden.** `access/direct-approvals.ts` är den gemensamma platsen för godkännanden av åtkomst
+  som lämnar den vanliga chatten: kommandon, Chrome och webbsökning. Webbsökning frågas medan svaret väntar, med
+  *Allow* (det här svaret), *Always allow* (projektet, sparas tills det återkallas under Settings → Permissions) och
+  *Deny*. Kortet visar varför sökningen behövs, exakt vad som skickas och vart. Samma svar gäller alla sökningar i
+  svaret, både Orqestras egen och de som en agent gör efter att Manager delegerat (`ChatRequest.webPermit`). G2 bygger
+  vidare på samma modul när verktygen får manifest, i stället för att lägga till ett eget godkännandesystem.
 
 **B2. MCP och egna API-adaptrar, bakom samma gränssnitt.**
 - **Beslut:** en integration är antingen en *MCP-anslutning* (Model Context Protocol) till en officiell server hos tjänsten, eller en *egen adapter* mot tjänstens API. Båda blir verktyg enligt B1.
