@@ -60,7 +60,8 @@ describe("tests start from the spec", () => {
   it("tells the Planner that work the brief pins down depends on nothing and starts at once", () => {
     const { stable } = plannerPromptParts("Build it.", { id: "p", name: "Planner", role: "Planner" }, [], ["SPEC.md"]);
     expect(stable).toContain(SPEC_FIRST_RULE);
-    expect(SPEC_FIRST_RULE).toMatch(/gets no dependsOn on the code it uses/);
+    expect(SPEC_FIRST_RULE).toMatch(/gets no dependsOn on the code behind that interface/);
+    expect(SPEC_FIRST_RULE).toMatch(/Code that imports or calls another task.s module depends on that task unless the brief states that module.s exported functions with their parameters and what each returns/);
     expect(SPEC_FIRST_RULE).toMatch(/one follow-up to line them up/);
   });
 

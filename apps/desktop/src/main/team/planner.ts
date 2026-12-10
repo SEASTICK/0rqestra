@@ -25,12 +25,14 @@ export const PLAN_SIZE_RULE = [
 ].join(" ");
 
 export const SPEC_FIRST_RULE = [
-  "Dependencies: a task depends on another only when it cannot be written without that task's delivered files. Work the brief",
-  "already pins down (for example tests written against the API, rules and file names the brief or an existing spec states, or a",
-  "page written against stated routes) gets no dependsOn on the code it uses, so it starts at once next to that code; give it the",
-  "spec as a reference. When tasks that run side by side share an interface (a module's exported functions, an API's routes),",
-  "write the same file names and exported names in the goal of each of them. If the real files differ, the app's integration",
-  "check gives the task one follow-up to line them up.",
+  "Dependencies: a task depends on another only when it cannot be written without that task's delivered files. Work that uses",
+  "only an interface the brief spells out exactly (for example tests that go through the API routes and JSON the brief states, or",
+  "a page written against stated routes and element ids) gets no dependsOn on the code behind that interface, so it starts at",
+  "once next to that code; give it the spec as a reference. Code that imports or calls another task's module depends on that",
+  "task unless the brief states that module's exported functions with their parameters and what each returns: names alone are",
+  "not enough, because two tasks that guess a function's arguments or result differently write code that does not fit. When",
+  "tasks that run side by side share an interface, write the same file names and exported names in the goal of each of them.",
+  "If the real files differ, the app's integration check gives the task one follow-up to line them up.",
 ].join(" ");
 
 export function plannerPrompt(brief: string, planner: AgentRef, team: TeamMember[], existing: string[], teamNow: string | null = null, usageLeft: string | null = null): string {
