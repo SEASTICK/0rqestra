@@ -74,6 +74,7 @@ describe("test commands", () => {
 describe("scoring", () => {
   it("reads node --test counts", () => {
     expect(tapCounts("# tests 8\n# pass 6\n# fail 2\n")).toEqual({ pass: 6, fail: 2 });
+    expect(tapCounts("✔ ok\nℹ tests 3\nℹ pass 3\nℹ fail 0\n")).toEqual({ pass: 3, fail: 0 });
     expect(tapCounts("crash")).toBeNull();
   });
 

@@ -115,8 +115,9 @@ export function recoveries(testRuns) {
 // check, so a run that got most of it right still scores most of it.
 
 export function tapCounts(output) {
-  const pass = /# pass (\d+)/.exec(output ?? "");
-  const fail = /# fail (\d+)/.exec(output ?? "");
+  // TAP ("# pass 3", Node 22 without a terminal) or the spec reporter ("ℹ pass 3", the default from Node 23).
+  const pass = /^(?:#|ℹ) pass (\d+)/m.exec(output ?? "");
+  const fail = /^(?:#|ℹ) fail (\d+)/m.exec(output ?? "");
   return pass && fail ? { pass: Number(pass[1]), fail: Number(fail[1]) } : null;
 }
 
