@@ -1,0 +1,96 @@
+:root {
+  --bg: #f4f6f3;
+  --card: #ffffff;
+  --text: #1c2420;
+  --muted: #5d6b63;
+  --accent: #1f7a4d;
+  --accent-text: #ffffff;
+  --booked: #eef0ee;
+  --danger: #b3261e;
+  --border: #d6ddd8;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+main {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+}
+
+h1 { margin: 0 0 16px; font-size: 1.6rem; }
+
+#controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+select, input {
+  font: inherit;
+  font-size: 1rem;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+}
+
+#message {
+  padding: 10px 12px;
+  border-radius: 8px;
+  margin: 0 0 16px;
+}
+#message.error { background: #fdecea; color: var(--danger); }
+#message.success { background: #e6f4ec; color: var(--accent); }
+
+#slots {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.slot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.slot.booked { background: var(--booked); }
+
+.slot .time { font-weight: 600; font-variant-numeric: tabular-nums; }
+.slot .status { flex: 1; color: var(--muted); font-size: 0.9rem; overflow-wrap: anywhere; }
+
+button {
+  font: inherit;
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+button.book { background: var(--accent); color: var(--accent-text); }
+button.cancel { background: transparent; border-color: var(--danger); color: var(--danger); }
+button:disabled { opacity: 0.6; cursor: wait; }

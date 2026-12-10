@@ -1,0 +1,23 @@
+{
+  "name": "padel-booking",
+  "version": "1.0.0",
+  "description": "A small web app for booking padel courts (Node 24, TypeScript, Express 5, node:sqlite)",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "test": "node --test test/",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.3",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.2"
+  }
+}

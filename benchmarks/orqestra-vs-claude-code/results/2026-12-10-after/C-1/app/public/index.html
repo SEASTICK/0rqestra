@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Padel court booking</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: #f3f6f4;
+      color: #1d2b24;
+    }
+    main {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 24px 16px 48px;
+    }
+    h1 { margin: 0 0 16px; font-size: 1.6rem; }
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      background: #fff;
+      padding: 16px;
+      border-radius: 10px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+    label { display: flex; flex-direction: column; font-size: 0.85rem; font-weight: 600; gap: 4px; }
+    select, input {
+      font: inherit;
+      font-weight: 400;
+      padding: 8px 10px;
+      border: 1px solid #b9c7bf;
+      border-radius: 6px;
+      background: #fff;
+    }
+    #error {
+      margin: 16px 0 0;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: #fde8e8;
+      color: #8a1c1c;
+      border: 1px solid #f3b4b4;
+    }
+    #error[hidden] { display: none; }
+    #status { margin: 16px 0 8px; font-size: 0.9rem; color: #4a5d53; min-height: 1.2em; }
+    #slots {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 8px;
+    }
+    .slot {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 14px;
+      background: #fff;
+      border-radius: 8px;
+      border-left: 5px solid #2e9d5b;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    }
+    .slot.booked { border-left-color: #c0392b; background: #fbf4f3; }
+    .slot .time { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 110px; }
+    .slot .info { flex: 1; color: #4a5d53; overflow-wrap: anywhere; }
+    button {
+      font: inherit;
+      padding: 6px 14px;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      color: #fff;
+    }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    button.book { background: #2e9d5b; }
+    button.book:hover:not(:disabled) { background: #257f49; }
+    button.cancel { background: #c0392b; }
+    button.cancel:hover:not(:disabled) { background: #9e2f23; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Padel court booking</h1>
+
+    <div class="controls">
+      <label for="court">Court
+        <select id="court"></select>
+      </label>
+      <label for="date">Date
+        <input type="date" id="date">
+      </label>
+      <label for="name">Your name
+        <input id="name" type="text" maxlength="50" autocomplete="name" placeholder="Name">
+      </label>
+    </div>
+
+    <div id="error" role="alert" hidden></div>
+    <p id="status" aria-live="polite"></p>
+
+    <ul id="slots"></ul>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

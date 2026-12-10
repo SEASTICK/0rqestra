@@ -122,6 +122,8 @@ export function reportMarkdown(setup, arms, runs) {
     for (const r of regraded) L.push(`| ${r.arm}-${r.n} | ${r.graderAtRun.passed}/${r.graderAtRun.total} | ${r.grader.passed}/${r.grader.total} |`);
     L.push("");
   }
+  const noted = runs.filter((r) => r.note);
+  if (noted.length) { L.push("### Run notes", ""); for (const r of noted) L.push(`- **${r.arm}-${r.n}:** ${r.note}`); L.push(""); }
   L.push("## Results per arm", "", "Median, with the lowest–highest run in brackets.", "");
   L.push(`| | ${ids.map((a) => arms[a].name).join(" | ")} |`, `|---|${ids.map(() => "---").join("|")}|`);
   const rowOf = (label, f) => L.push(`| ${label} | ${ids.map((a) => f(arms[a])).join(" | ")} |`);

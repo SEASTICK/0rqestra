@@ -1,0 +1,166 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background: #f3f6f4;
+  color: #1d2a24;
+  line-height: 1.4;
+}
+
+.container {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+}
+
+h1 {
+  margin: 0 0 20px;
+  font-size: 1.8rem;
+  color: #145a3a;
+}
+
+h2 {
+  font-size: 1.15rem;
+  margin: 24px 0 10px;
+}
+
+.controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  background: #fff;
+  padding: 16px;
+  border-radius: 10px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.controls select,
+.controls input {
+  font: inherit;
+  font-weight: 400;
+  padding: 8px 10px;
+  border: 1px solid #b9c7bf;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.controls select:focus,
+.controls input:focus {
+  outline: 2px solid #2a8a5c;
+  outline-offset: 1px;
+}
+
+.message {
+  margin-top: 16px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  font-weight: 500;
+}
+
+.message.error {
+  background: #fdecec;
+  color: #8a1f1f;
+  border: 1px solid #f0b4b4;
+}
+
+.message.success {
+  background: #e7f6ed;
+  color: #145a3a;
+  border: 1px solid #a9dcbf;
+}
+
+.slots {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.slots[aria-busy="true"] {
+  opacity: 0.6;
+}
+
+.slot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  background: #fff;
+  border-radius: 8px;
+  border-left: 5px solid #b9c7bf;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.slot.free {
+  border-left-color: #2a8a5c;
+}
+
+.slot.booked {
+  border-left-color: #c0392b;
+  background: #fbf4f3;
+}
+
+.slot.unknown {
+  color: #7a8680;
+}
+
+.slot .time {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  min-width: 110px;
+}
+
+.slot .status {
+  flex: 1;
+  font-size: 0.9rem;
+}
+
+.slot button {
+  font: inherit;
+  font-size: 0.9rem;
+  padding: 6px 14px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  color: #fff;
+}
+
+.slot button.book {
+  background: #2a8a5c;
+}
+
+.slot button.book:hover {
+  background: #21704a;
+}
+
+.slot button.cancel {
+  background: #c0392b;
+}
+
+.slot button.cancel:hover {
+  background: #9e2e23;
+}
+
+.slot button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.slot button:focus-visible {
+  outline: 2px solid #1d2a24;
+  outline-offset: 2px;
+}

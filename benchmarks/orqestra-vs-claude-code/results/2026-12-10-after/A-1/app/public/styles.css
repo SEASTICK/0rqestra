@@ -1,0 +1,41 @@
+:root {
+  --bg: #f4f6f3;
+  --card: #ffffff;
+  --text: #1d2a22;
+  --muted: #5d6b62;
+  --accent: #1f7a4d;
+  --danger: #b3261e;
+  --border: #d8ded9;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+main { max-width: 720px; margin: 0 auto; padding: 24px 16px; }
+h1 { margin: 0 0 16px; font-size: 1.6rem; }
+#controls { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+#controls label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); flex: 1 1 180px; }
+select, input {
+  font: inherit; padding: 8px 10px; border: 1px solid var(--border);
+  border-radius: 6px; background: var(--card); color: var(--text);
+}
+.error, .message { padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; }
+.error { background: #fdecea; color: var(--danger); border: 1px solid #f3c2bd; }
+.message { background: #e7f4ec; color: var(--accent); border: 1px solid #bfe0cc; }
+.slots { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.slot {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px;
+}
+.slot .time { font-weight: 600; font-variant-numeric: tabular-nums; }
+.slot .status { flex: 1; color: var(--muted); }
+.slot.booked { background: #f0f2f0; }
+button {
+  font: inherit; border: 0; border-radius: 6px; padding: 7px 14px; cursor: pointer; color: #fff;
+}
+button.book { background: var(--accent); }
+button.cancel { background: var(--danger); }
+button:disabled { opacity: 0.6; cursor: wait; }
