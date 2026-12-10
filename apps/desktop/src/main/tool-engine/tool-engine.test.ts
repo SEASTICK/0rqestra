@@ -8,7 +8,7 @@ import { anthropicClient, errorFor, openAIClient } from "./clients";
 import { compact, deliverNotes, spreadChoice, ToolEngine, type EngineEvent } from "./engine";
 import { WorkspaceGuard, isSecretPath } from "./guard";
 import { classifyCommand, commandEnv, type ApprovalRequest, type CommandRunner } from "./permissions";
-import { chooseModel, type OfferedModel } from "./router";
+import { chooseModel, type Need, type OfferedModel } from "./router";
 import { anthropicMessages, AnthropicStream, OpenAIStream, type EngineMessage, type ModelClient, type ModelTurn, type ToolCall, type TurnRequest } from "./standard";
 import { detectTests, testSummary } from "./tools";
 import { IntelligentRouter } from "../intelligent-routing";
@@ -614,6 +614,31 @@ describe("Claude Opus 5.5 in Auto", () => {
   });
   it("can be chosen by hand", () => {
     expect(chooseModel(claude.filter((m) => m.id === "claude-opus-5-5"), "light")?.model).toBe("claude-opus-5-5");
+  });
+});
+
+describe("the whole GPT family in Auto", () => {
+  const gpt = (id: string, inputPrice: number, outputPrice: number): OfferedModel => ({ id, abilities: ABLE, inputPrice, outputPrice });
+  const family: OfferedModel[] = [
+    gpt("gpt-6.2-sol", 2, 10), gpt("gpt-6.2-astra", 8, 40), gpt("gpt-6.1-terra", 1, 5), gpt("gpt-6.1-sol", 2, 10),
+    gpt("gpt-6-astra", 10, 50), gpt("gpt-6-sol", 2, 10), gpt("gpt-6-luna", 0.1, 0.5), gpt("gpt-5.6-luna", 0.2, 1.2), gpt("gpt-5.6-terra", 2, 12),
+  ];
+  const older = ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-5.6-luna", "gpt-5.6-terra"];
+  it("keeps to the newest model of each size and never pays for Astra on ordinary work", () => {
+    const tasks: [Need, Parameters<typeof chooseModel>[2]][] = [
+      ["light", { task: { surface: "chat", text: "Hej, hur mår du?" } }],
+      ["standard", { task: { surface: "tool-engine", text: "Rename a variable in utils.ts", agentic: true } }],
+      ["strong", { qualityFirst: true, task: { surface: "tool-engine", text: "Audit the payment service for security holes and fix the race condition in settlement", agentic: true } }],
+      ["strong", { qualityFirst: true, task: { surface: "tool-engine", text: "Implement OAuth sign-in with database migrations and audit logging", agentic: true, deliverables: 3, dependencies: 2, review: true } }],
+    ];
+    for (const [need, o] of tasks) {
+      const pick = chooseModel(family, need, o)?.model;
+      expect(older).not.toContain(pick);
+      if (need !== "strong") expect(pick).not.toMatch(/astra/);
+    }
+  });
+  it("lets a person choose any of them by hand", () => {
+    for (const m of family) expect(chooseModel([m], "light")?.model).toBe(m.id);
   });
 });
 

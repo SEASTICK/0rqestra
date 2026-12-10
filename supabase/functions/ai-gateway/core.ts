@@ -259,6 +259,29 @@ export function opusRates(): string {
   return JSON.stringify({ "claude-opus-5-5": { provider: "anthropic", input: 4, output: 20, cache_read: 0.20, cache_write: 5, tools: true, vision: true, pdf: true, reasoning: false } });
 }
 
+// The rest of OpenAI's GPT family, at the Standard prices on developers.openai.com/api/docs/pricing (USD per million
+// tokens; long context is above 272K input tokens). Separate opt-in (GATEWAY_GPT_FAMILY_ENABLED) on the existing
+// OPENAI_API_KEY; never replaces a GATEWAY_RATES entry, so the operator's own GPT-6.2 Sol, GPT-6 Luna and GPT-5.6
+// Terra prices stay. All go through the Responses API, which is where OpenAI supports tool calls for GPT-6.
+// Reasoning levels are the ones OpenAI's model pages list; a model without a page in OpenAI's catalog gets the
+// three levels every reasoning model takes.
+export function gptFamilyRates(): string {
+  const common = { provider: "openai", api: "responses", reasoning: true, tools: true, vision: true, pdf: true };
+  const basic = ["low", "medium", "high"];
+  const long = (input: number, cache: number, output: number) => ({ above: 272000, input, cache_read: cache, output });
+  return JSON.stringify({
+    "gpt-6.2-sol": { ...common, efforts: ["low", "medium", "high", "xhigh", "max"], input: 2, cache_read: 0.10, output: 10, long: long(4, 0.20, 15) },
+    "gpt-6.2-astra": { ...common, efforts: ["low", "medium", "high", "xhigh", "max"], input: 8, cache_read: 0.40, output: 40, long: long(16, 0.80, 60) },
+    "gpt-6.1-terra": { ...common, efforts: ["none", "low", "medium", "high", "xhigh", "max"], input: 1, cache_read: 0.05, output: 5, long: long(2, 0.10, 7.5) },
+    "gpt-6.1-sol": { ...common, efforts: basic, input: 2, cache_read: 0.10, output: 10, long: long(4, 0.20, 15) },
+    "gpt-6-astra": { ...common, efforts: basic, input: 10, cache_read: 1, output: 50, long: long(20, 2, 75) },
+    "gpt-6-sol": { ...common, efforts: basic, input: 2, cache_read: 0.20, output: 10, long: long(4, 0.40, 15) },
+    "gpt-6-luna": { ...common, efforts: ["none", "low", "medium", "high", "xhigh", "max"], input: 0.10, cache_read: 0.01, output: 0.50, long: long(0.20, 0.02, 0.75) },
+    "gpt-5.6-luna": { ...common, efforts: basic, input: 0.20, cache_read: 0.02, output: 1.20, long: long(0.40, 0.04, 1.80) },
+    "gpt-5.6-terra": { ...common, efforts: basic, input: 2, cache_read: 0.20, output: 12, long: long(4, 0.40, 18) },
+  });
+}
+
 // Global standard token rates, including long-context pricing; no paid server-side tools or priority tier.
 export function grokRates(): string {
   return JSON.stringify({
@@ -296,6 +319,12 @@ export function configFrom(env: (name: string) => string | undefined, now = Date
   if (env("GATEWAY_OPUS_ENABLED") === "true" && env("ANTHROPIC_API_KEY")) {
     for (const [id, rate] of Object.entries(parseRates(opusRates()))) {
       if (rate.provider === "anthropic" && !Object.hasOwn(rates, id)) rates[id] = rate;
+    }
+  }
+  // The GPT models ChatGPT offers, beyond the ones the operator priced: offered only when turned on, with an OpenAI key.
+  if (env("GATEWAY_GPT_FAMILY_ENABLED") === "true" && env("OPENAI_API_KEY")) {
+    for (const [id, rate] of Object.entries(parseRates(gptFamilyRates()))) {
+      if (rate.provider === "openai" && !Object.hasOwn(rates, id)) rates[id] = rate;
     }
   }
   // Opt in after reviewing customer data handling. No paid OpenRouter models are offered.
