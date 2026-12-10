@@ -76,9 +76,14 @@ export function resolveHandoff(plan: Plan, task: PlanTask, workspace: string, ou
     const owner = fileOwner(plan, file);
     return !owner || owner.id === task.id || before.has(owner.id);
   };
+  // Given up front (engine speed-up, fix 6): the files of the tasks it depends on, and project files its mission names.
+  const depFiles = task.open ? [] : task.dependsOn.flatMap((d) => outputs.get(d)?.files ?? plan.tasks.find((t) => t.id === d)?.deliverables ?? []).filter((f) => !DOCUMENT.test(f));
+  const named = task.open ? [] : namedFiles(plan, task);
   const allowed = new Set(virtual ? [
     ...task.deliverables,
     ...task.handoff!.references.flatMap((ref) => ref.file && owned(ref.file) ? [ref.file] : []),
+    ...depFiles.filter(owned),
+    ...named.filter(owned),
   ] : []);
   const resources = new Map(virtual?.listResources(mayRead ? allowed : new Set()).map((ref) => [ref.path.slice(WORKSPACE_FILES.length + 1), ref]));
   const existing = virtual ? [...resources.keys()] : listFiles(workspace);
@@ -143,6 +148,12 @@ export function resolveHandoff(plan: Plan, task: PlanTask, workspace: string, ou
   }
   // Its own files, if they exist, so the agent changes them instead of starting over.
   for (const own of task.deliverables) if (exists(own)) attach(own, "your current version", "", true);
+  // Fix 6: what it builds on, before the first request, instead of a round trip to ask for it: the files the tasks it
+  // depends on delivered, then the project files its mission (goal, acceptance, decisions, rules, the plan's goal and
+  // rules) names, such as the spec. Within the same size limit; what does not fit is listed to ask for, as before.
+  // A report or other document from a task it depends on is not given whole: its findings come with that task's brief.
+  for (const d of task.dependsOn) for (const file of outputs.get(d)?.files ?? []) if (exists(file) && !DOCUMENT.test(file)) attach(file, `from task ${d}`, "A task this one builds on delivered it.", true);
+  for (const file of named) if (exists(file) && owned(file)) attach(file, fileOwner(plan, file) ? `from task ${fileOwner(plan, file)!.id}` : "a project file", "Named in this task's mission.", true);
   // The tasks it directly depends on, in a line each.
   for (const d of task.dependsOn) {
     const line = describe(d);
@@ -152,7 +163,25 @@ export function resolveHandoff(plan: Plan, task: PlanTask, workspace: string, ou
   return { handoff, attachments, earlier, problems, provided: [], dependents };
 }
 
+const DOCUMENT = /\.(md|markdown|txt|rst)$/i;
 const bullets = (items: string[]) => items.map((i) => `- ${i}`).join("\n");
+
+// Project files a task's mission names (fix 6): its goal, acceptance, decisions, findings and rules, and the plan's goal
+// and rules, at most six. Paths with a folder or a file name with an extension (SPEC.md, src/db.ts).
+const PATH_IN_TEXT = /[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.[A-Za-z][A-Za-z0-9]{0,5}\b/g;
+export function namedFiles(plan: Plan, task: PlanTask, max = 6): string[] {
+  const h = task.handoff;
+  const text = [task.goal, h?.deliverable ?? "", ...(h?.acceptance ?? []), ...(h?.decisions ?? []), ...(h?.findings ?? []), ...(h?.rules ?? []), plan.goal, ...(plan.rules ?? [])].join("\n");
+  const own = new Set(task.deliverables.map((d) => d.toLowerCase()));
+  const out: string[] = [];
+  for (const [m] of text.matchAll(PATH_IN_TEXT)) {
+    const file = m.replace(/^\.\//, "");
+    if (own.has(file.toLowerCase()) || out.some((o) => o.toLowerCase() === file.toLowerCase()) || /^\d/.test(file)) continue;
+    out.push(file);
+    if (out.length >= max) break;
+  }
+  return out;
+}
 
 // The handoff in the one format every role reads. The structured handoff is kept whole inside the
 // app; the prompt only shows the parts that say something (Stage 3: empty sections, defaults and
