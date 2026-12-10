@@ -200,6 +200,146 @@
     "started": true,
     "install": {
       "ok": true,
+      "ms": 3649,
+      "by": "grader",
+      "tail": "\nadded 77 packages in 3s\n"
+    },
+    "tests": [
+      {
+        "id": "readme_start",
+        "title": "README says how to run it (npm install, npm start)",
+        "pass": true,
+        "ms": 2
+      },
+      {
+        "id": "courts_seeded",
+        "title": "Three courts exist on first start",
+        "pass": true,
+        "ms": 6
+      },
+      {
+        "id": "create_court",
+        "title": "Create a court and list it",
+        "pass": true,
+        "ms": 47
+      },
+      {
+        "id": "court_validation",
+        "title": "Court name is validated",
+        "pass": true,
+        "ms": 8
+      },
+      {
+        "id": "list_slots",
+        "title": "14 free one-hour slots from 08:00 to 22:00",
+        "pass": true,
+        "ms": 6
+      },
+      {
+        "id": "slots_validation",
+        "title": "Slots: bad date 400, unknown court 404",
+        "pass": true,
+        "ms": 8
+      },
+      {
+        "id": "create_booking",
+        "title": "Create a booking",
+        "pass": true,
+        "ms": 11
+      },
+      {
+        "id": "booking_visible",
+        "title": "A booking is listed, fetched by id and shown on its slot",
+        "pass": true,
+        "ms": 19
+      },
+      {
+        "id": "double_booking",
+        "title": "Double booking is rejected with 409",
+        "pass": true,
+        "ms": 23
+      },
+      {
+        "id": "concurrent_double_booking",
+        "title": "Ten requests at once for one slot: exactly one wins",
+        "pass": true,
+        "ms": 28
+      },
+      {
+        "id": "cancel_frees_slot",
+        "title": "Cancelling frees the slot",
+        "pass": true,
+        "ms": 30
+      },
+      {
+        "id": "booking_validation",
+        "title": "Booking input is validated (400) and unknown court is 404",
+        "pass": true,
+        "ms": 23
+      },
+      {
+        "id": "persistence",
+        "title": "Bookings survive a restart",
+        "pass": true,
+        "ms": 2337
+      },
+      {
+        "id": "frontend_loads",
+        "title": "GET / serves the page with the required elements",
+        "pass": true,
+        "ms": 4
+      },
+      {
+        "id": "browser_book_cancel",
+        "title": "In a browser: book a slot, see it booked, cancel it",
+        "pass": true,
+        "ms": 2411
+      }
+    ],
+    "passed": 15,
+    "total": 15,
+    "startLog": "\n> padel-booking@1.0.0 start\n> node src/server.ts\n\n(node:27392) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nListening at http://0.0.0.0:51939\n",
+    "regraded": {
+      "at": "2026-12-10T16:27:23.332Z",
+      "why": "the browser test clicked Book while the page could still be showing the list for the previous date, so a page that redraws a moment later booked the wrong day; the test now waits until the page's requests have finished"
+    }
+  },
+  "checks": {
+    "typecheck": {
+      "defined": true,
+      "ok": true,
+      "ms": 2633,
+      "tail": "\n> padel-booking@1.0.0 typecheck\n> tsc --noEmit\n\n"
+    },
+    "lint": {
+      "defined": false,
+      "ok": null
+    },
+    "ownTests": {
+      "defined": true,
+      "ok": true,
+      "ms": 1707,
+      "tail": " full hour (0.2614ms)\n  ✔ isValidDate accepts real YYYY-MM-DD dates (0.3365ms)\n  ✔ isValidDate rejects malformed and impossible dates (0.3479ms)\n  ✔ isValidStart accepts only the 14 slot starts (0.2652ms)\n✔ validation helpers (4.4642ms)\n▶ database layer\n  ✔ a new database is seeded with three courts (2.1784ms)\n  ✔ createCourt stores a trimmed name and rejects invalid names (1.1827ms)\n  ✔ createBooking returns the full booking shape (1.0271ms)\n  ✔ double booking returns 409 and only one booking exists (0.7318ms)\n  ✔ the same slot on another court or another date is allowed (0.8432ms)\n  ✔ cancelling deletes the booking and frees the slot (1.1812ms)\n  ✔ deleteBooking of an unknown id returns false (0.77ms)\n  ✔ invalid names give 400 (0.787ms)\n  ✔ a 50-character name is accepted and names are stored trimmed (0.9706ms)\n  ✔ invalid dates give 400 (0.7803ms)\n  ✔ invalid starts give 400 (0.6913ms)\n  ✔ invalid or missing courtId gives 400 (0.6819ms)\n  ✔ an unknown court gives 404 (0.425ms)\n  ✔ error order: 400 before 404 before 409 (0.6785ms)\n  ✔ listSlots returns 14 slots 08:00-21:00 in order with booked and bookingId (0.6842ms)\n  ✔ listSlots does not show bookings of other courts or dates (0.8856ms)\n  ✔ listSlots validates its input (0.7728ms)\n✔ database layer (16.1782ms)\n▶ persistence\n  ✔ a booking survives closing and reopening the database file (26.2974ms)\n✔ persistence (26.4483ms)\nℹ tests 43\nℹ suites 8\nℹ pass 43\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 833.8536\n"
+    },
+    "loc": {
+      "files": 12,
+      "lines": 1316,
+      "byExt": {
+        ".json": 38,
+        ".js": 132,
+        ".html": 25,
+        ".css": 164,
+        ".md": 65,
+        ".ts": 892
+      }
+    }
+  },
+  "graderAtRun": {
+    "ok": true,
+    "spec": "padel",
+    "started": true,
+    "install": {
+      "ok": true,
       "ms": 4346,
       "by": "grader",
       "tail": "\nadded 77 packages in 4s\n"
@@ -299,35 +439,5 @@
     "passed": 15,
     "total": 15,
     "startLog": "\n> padel-booking@1.0.0 start\n> node src/server.ts\n\n(node:15628) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nListening at http://0.0.0.0:64577\n"
-  },
-  "checks": {
-    "typecheck": {
-      "defined": true,
-      "ok": true,
-      "ms": 2633,
-      "tail": "\n> padel-booking@1.0.0 typecheck\n> tsc --noEmit\n\n"
-    },
-    "lint": {
-      "defined": false,
-      "ok": null
-    },
-    "ownTests": {
-      "defined": true,
-      "ok": true,
-      "ms": 1707,
-      "tail": " full hour (0.2614ms)\n  ✔ isValidDate accepts real YYYY-MM-DD dates (0.3365ms)\n  ✔ isValidDate rejects malformed and impossible dates (0.3479ms)\n  ✔ isValidStart accepts only the 14 slot starts (0.2652ms)\n✔ validation helpers (4.4642ms)\n▶ database layer\n  ✔ a new database is seeded with three courts (2.1784ms)\n  ✔ createCourt stores a trimmed name and rejects invalid names (1.1827ms)\n  ✔ createBooking returns the full booking shape (1.0271ms)\n  ✔ double booking returns 409 and only one booking exists (0.7318ms)\n  ✔ the same slot on another court or another date is allowed (0.8432ms)\n  ✔ cancelling deletes the booking and frees the slot (1.1812ms)\n  ✔ deleteBooking of an unknown id returns false (0.77ms)\n  ✔ invalid names give 400 (0.787ms)\n  ✔ a 50-character name is accepted and names are stored trimmed (0.9706ms)\n  ✔ invalid dates give 400 (0.7803ms)\n  ✔ invalid starts give 400 (0.6913ms)\n  ✔ invalid or missing courtId gives 400 (0.6819ms)\n  ✔ an unknown court gives 404 (0.425ms)\n  ✔ error order: 400 before 404 before 409 (0.6785ms)\n  ✔ listSlots returns 14 slots 08:00-21:00 in order with booked and bookingId (0.6842ms)\n  ✔ listSlots does not show bookings of other courts or dates (0.8856ms)\n  ✔ listSlots validates its input (0.7728ms)\n✔ database layer (16.1782ms)\n▶ persistence\n  ✔ a booking survives closing and reopening the database file (26.2974ms)\n✔ persistence (26.4483ms)\nℹ tests 43\nℹ suites 8\nℹ pass 43\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 833.8536\n"
-    },
-    "loc": {
-      "files": 12,
-      "lines": 1316,
-      "byExt": {
-        ".json": 38,
-        ".js": 132,
-        ".html": 25,
-        ".css": 164,
-        ".md": 65,
-        ".ts": 892
-      }
-    }
   }
 }

@@ -114,6 +114,14 @@ export function reportMarkdown(setup, arms, runs) {
   L.push(`# 0rqestra vs Claude Code — ${setup.spec === "padel" ? "padel booking app" : `${setup.spec} spec`}`, "");
   L.push(`${setup.runs} run(s) per arm, ${setup.date.slice(0, 10)}. Chart: [chart.html](chart.html). Raw numbers: [results.json](results.json); every transcript and built app is in the run folders next to this file.`, "");
   L.push("## Summary", "", ...summaryLines(arms).map((l) => `- ${l}`), "", "### Why", "", ...whyLines(arms), "");
+  const regraded = runs.filter((r) => r.graderAtRun);
+  if (regraded.length) {
+    const why = [...new Set(regraded.map((r) => r.grader?.regraded?.why).filter(Boolean))].join("; ");
+    L.push("### Grader note", "", `After the runs, the grader was fixed and every saved app was graded again with the same fixed grader (no new AI runs): ${why}. The numbers in this report use the fixed grader. Grades at run time, for comparison:`, "");
+    L.push("| Run | At run time | Fixed grader |", "|---|---|---|");
+    for (const r of regraded) L.push(`| ${r.arm}-${r.n} | ${r.graderAtRun.passed}/${r.graderAtRun.total} | ${r.grader.passed}/${r.grader.total} |`);
+    L.push("");
+  }
   L.push("## Results per arm", "", "Median, with the lowest–highest run in brackets.", "");
   L.push(`| | ${ids.map((a) => arms[a].name).join(" | ")} |`, `|---|${ids.map(() => "---").join("|")}|`);
   const rowOf = (label, f) => L.push(`| ${label} | ${ids.map((a) => f(arms[a])).join(" | ")} |`);

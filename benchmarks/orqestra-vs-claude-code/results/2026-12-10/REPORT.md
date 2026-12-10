@@ -5,7 +5,7 @@
 ## Summary
 
 - **Fastest:** Claude Code (one agent), median 3.3 min; 0rqestra, Claude only 5.2 min; 0rqestra, several LLMs 5.8 min.
-- **Most correct app (hidden tests):** 0rqestra, several LLMs and 0rqestra, Claude only (tied), median 100% passed; Claude Code (one agent) 93%.
+- **Most correct app (hidden tests):** Claude Code (one agent) and 0rqestra, several LLMs and 0rqestra, Claude only (tied), median 100% passed.
 - **Cost per run (median):** Claude Code (one agent) $0.74; 0rqestra, several LLMs $0.86 (estimate, Codex tokens not priced); 0rqestra, Claude only $1.59 (estimate).
 - **Failed, capped or stuck runs:** none.
 
@@ -16,6 +16,22 @@
 - **Claude Code (one agent):** one agent, median 12 turns. It can run commands (npm install, its own tests, the server), which 0rqestra's team agents cannot: they only write files.
 - **Several LLMs vs Claude only (B vs C):** B 5.8 min vs C 5.2 min, hidden tests 100% vs 100%. The difference between B and C is what the second provider adds; the difference between C and A is what the engine adds with the same model.
 
+### Grader note
+
+After the runs, the grader was fixed and every saved app was graded again with the same fixed grader (no new AI runs): the browser test clicked Book while the page could still be showing the list for the previous date, so a page that redraws a moment later booked the wrong day; the test now waits until the page's requests have finished. The numbers in this report use the fixed grader. Grades at run time, for comparison:
+
+| Run | At run time | Fixed grader |
+|---|---|---|
+| A-1 | 14/15 | 15/15 |
+| A-2 | 14/15 | 15/15 |
+| A-3 | 15/15 | 15/15 |
+| B-1 | 15/15 | 15/15 |
+| B-2 | 15/15 | 15/15 |
+| B-3 | 15/15 | 15/15 |
+| C-1 | 15/15 | 15/15 |
+| C-2 | 15/15 | 15/15 |
+| C-3 | 15/15 | 15/15 |
+
 ## Results per arm
 
 Median, with the lowest–highest run in brackets.
@@ -25,7 +41,7 @@ Median, with the lowest–highest run in brackets.
 | Runs | 3 | 3 | 3 |
 | Wall time | 3.3 min (3.0 min–3.4 min) | 5.8 min (5.6 min–6.0 min) | 5.2 min (4.7 min–6.1 min) |
 | Time to first file | 0.3 min (0.2 min–0.9 min) | 1.8 min (1.7 min–1.9 min) | 1.6 min (1.5 min–1.7 min) |
-| Hidden tests passed | 93% (93%–100%) of 15 | 100% (100%–100%) of 15 | 100% (100%–100%) of 15 |
+| Hidden tests passed | 100% (100%–100%) of 15 | 100% (100%–100%) of 15 | 100% (100%–100%) of 15 |
 | App starts with `npm start` | 3/3 | 3/3 | 3/3 |
 | Typecheck clean | 3/3 | 3/3 | 3/3 |
 | Lint clean | no lint script | no lint script | no lint script |
@@ -58,7 +74,7 @@ Median, with the lowest–highest run in brackets.
 | Booking input is validated (400) and unknown court is 404 | 3/3 | 3/3 | 3/3 |
 | Bookings survive a restart | 3/3 | 3/3 | 3/3 |
 | GET / serves the page with the required elements | 3/3 | 3/3 | 3/3 |
-| In a browser: book a slot, see it booked, cancel it | 1/3 | 3/3 | 3/3 |
+| In a browser: book a slot, see it booked, cancel it | 3/3 | 3/3 | 3/3 |
 
 ### Tokens and cost per provider (median per run)
 
@@ -73,8 +89,8 @@ Median, with the lowest–highest run in brackets.
 
 | Run | Status | Wall | Hidden tests | Notes |
 |---|---|---|---|---|
-| A-1 | completed | 3.4 min | 14/15 | model claude-opus-5-5 |
-| A-2 | completed | 3.3 min | 14/15 | model claude-opus-5-5 |
+| A-1 | completed | 3.4 min | 15/15 | model claude-opus-5-5 |
+| A-2 | completed | 3.3 min | 15/15 | model claude-opus-5-5 |
 | A-3 | completed | 3.0 min | 15/15 | model claude-opus-5-5 |
 | B-1 | completed | 6.0 min | 15/15 | team: Database on codex (gpt-6.2-sol), Developer on codex (gpt-6.2-sol), Developer on claude (claude-opus-5-5), Tester on codex (gpt-6.2-sol), Security Reviewer on codex (gpt-6.2-sol), Reviewer on claude (claude-opus-5-5); 5 of 5 tasks finished. The project's tests were not run (The tests were not run: they run in a locked Docker container,  |
 | B-2 | completed | 5.8 min | 15/15 | team: Database on codex (gpt-6.2-sol), Developer on codex (gpt-6.2-sol), Developer on claude (claude-opus-5-5), Tester on codex (gpt-6.2-sol), Security Reviewer on codex (gpt-6.2-sol), Reviewer on claude (claude-opus-5-5); 5 of 5 tasks finished. The project's tests were not run (The tests were not run: they run in a locked Docker container,  |

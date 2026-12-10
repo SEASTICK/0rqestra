@@ -184,8 +184,14 @@ export default [
       try {
         await page.goto(app.base + "/");
         await page.waitFor("document.querySelectorAll('#court option').length > 0");
+        // Count the page's requests, so the test waits until the list for the new date has loaded (a person would see
+        // it reload). Without this the click could land on the list for today that was still on screen (fixed after
+        // the 2026-12-10 runs; see the report's grader note).
+        await page.eval(`(() => { window.__pending = 0; const f = window.fetch.bind(window); window.fetch = (...a) => { window.__pending++; return f(...a).finally(() => { window.__pending--; }); }; })()`);
         await page.eval(`(() => { const d = document.querySelector('#date'); d.value = '2031-01-09'; d.dispatchEvent(new Event('input', {bubbles:true})); d.dispatchEvent(new Event('change', {bubbles:true})); })()`);
-        await page.waitFor("document.querySelectorAll('#slots [data-slot]').length === 14 && document.querySelector('[data-slot=\"11:00\"] button.book')");
+        await new Promise((r) => setTimeout(r, 500));
+        await page.waitFor("window.__pending === 0 && document.querySelectorAll('#slots [data-slot]').length === 14 && document.querySelector('[data-slot=\"11:00\"] button.book')");
+        await new Promise((r) => setTimeout(r, 300));
         await page.eval(`(() => { const n = document.querySelector('#name'); n.value = 'Browser'; n.dispatchEvent(new Event('input', {bubbles:true})); document.querySelector('[data-slot="11:00"] button.book').click(); })()`);
         await page.waitFor("document.querySelector('[data-slot=\"11:00\"] button.cancel')");
         const courtId = Number(await page.eval("document.querySelector('#court').value"));
