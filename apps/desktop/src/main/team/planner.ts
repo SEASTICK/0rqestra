@@ -5,6 +5,18 @@ import { instructionsText, joinPrompt, type AgentRef, type PromptParts } from ".
 // The Planner turns the Manager's brief into a plan (decision A6). Its answer is read like the
 // Manager's own plan used to be, and validated again before it is shown.
 
+// Dependencies only where a task needs another's delivered files (engine speed-up, fix 3). Work the brief already pins
+// down (tests against a stated API and rules, a page against stated routes) starts at once, side by side; if the real
+// names then differ, the app's integration check gives that task one follow-up to line them up (runner.ts integrate).
+export const SPEC_FIRST_RULE = [
+  "Dependencies: a task depends on another only when it cannot be written without that task's delivered files. Work the brief",
+  "already pins down (for example tests written against the API, rules and file names the brief or an existing spec states, or a",
+  "page written against stated routes) gets no dependsOn on the code it uses, so it starts at once next to that code; give it the",
+  "spec as a reference. When tasks that run side by side share an interface (a module's exported functions, an API's routes),",
+  "write the same file names and exported names in the goal of each of them. If the real files differ, the app's integration",
+  "check gives the task one follow-up to line them up.",
+].join(" ");
+
 export function plannerPrompt(brief: string, planner: AgentRef, team: TeamMember[], existing: string[], teamNow: string | null = null, usageLeft: string | null = null): string {
   return joinPrompt(plannerPromptParts(brief, planner, team, existing, teamNow, usageLeft));
 }
@@ -21,6 +33,7 @@ export function plannerPromptParts(brief: string, planner: AgentRef, team: TeamM
       PLAN_FORMAT,
       PLAN_RULES,
       "You cannot run tools or commands. Plan only work the agents can do by writing files.",
+      SPEC_FIRST_RULE,
       "Never name a file as a task's input or reference unless it is in the list of existing files below or an earlier task delivers it. Do not guess file names. If the code is not yet known, the first task must find it (by searching with the computer access it has, starting from the folder the brief names) and report the real paths in its brief; later tasks use what that brief found.",
     ].join("\n"),
   ];
