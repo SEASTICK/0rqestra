@@ -131,6 +131,10 @@ export async function runAll(cfg) {
   const env = subscriptionEnv();
   const problems = subscriptionProblems({ tools, claudeStatus: run("claude", ["auth", "status"], { env, timeout: 30_000 }).stdout, codexStatus: (({ stdout, stderr }) => stdout + stderr)(run("codex", ["login", "status"], { env, timeout: 30_000 })) });
   if (problems.length) throw new Error(`Not starting: ${problems.join(" ")}`);
+  // A fresh start never mixes with runs already in the folder (they would be skipped as done, or overwritten).
+  if (!cfg.resume && fs.existsSync(cfg.out) && fs.readdirSync(cfg.out).some((d) => fs.existsSync(path.join(cfg.out, d, "run.json")))) {
+    throw new Error(`${cfg.out} already holds runs. Continue them with --resume, or choose another --out.`);
+  }
   fs.mkdirSync(cfg.out, { recursive: true });
   if (!findBrowser()) console.log("Warning: no Chrome or Edge found; the browser tests will fail.");
   if (!cfg.skipBuild && cfg.arms.some((a) => a !== "A")) {
