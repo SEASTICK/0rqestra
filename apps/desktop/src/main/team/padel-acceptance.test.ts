@@ -147,3 +147,102 @@ describe("padel acceptance (fakes)", () => {
     expect(autoRecovery(stopped.card)).toMatchObject({ replan: false, why: "stopped" });
   });
 });
+
+// Reviews don't block the next task (engine speed-up, fix 1): a dependent starts on the delivered files while the
+// review runs, a rejected and fixed part makes the dependents that used the old version re-check, and the run only
+// finishes when every review is settled.
+class Timed implements ProviderAdapter {
+  prompts: { text: string; at: number }[] = [];
+  constructor(readonly id: ProviderId, private readonly answer: (prompt: string) => string, private readonly ms: (prompt: string) => number) {}
+  async status(): Promise<ProviderStatus> { throw new Error("not used"); }
+  chat(request: ChatRequest) {
+    this.prompts.push({ text: request.text, at: Date.now() });
+    const queue = new EventQueue<ChatEvent>();
+    const text = this.answer(request.text);
+    setTimeout(() => { queue.push({ type: "completed", text, usage: { inputTokens: 10, outputTokens: 5 }, limits: [] }); queue.end(); }, this.ms(request.text));
+    return { events: queue, stop: () => { queue.push({ type: "cancelled", text: "" }); queue.end(); } };
+  }
+}
+
+describe("reviews don't block the next task (fakes)", () => {
+  const chain = parsePlan({ goal: "En bokningssida för padelbanor", tasks: [
+    { id: "logic", title: "Bokningslogik", role: "Builder", goal: "Boka och avboka en tid", dependsOn: [], deliverables: ["booking.js"] },
+    { id: "docs", title: "Instruktioner", role: "Builder", goal: "Hur man bokar", dependsOn: ["logic"], deliverables: ["README.md"] },
+  ] }, roles);
+  const slowReview = (p: string) => (isReview(p) ? 200 : 20);
+  const times = (events: { e: TeamEvent; at: number }[], pick: (e: TeamEvent) => boolean) => events.filter((x) => pick(x.e)).map((x) => x.at);
+
+  async function runTimed(codex: Timed, claude: Timed) {
+    const events: { e: TeamEvent; at: number }[] = [];
+    const team = new TeamRun({ plan: chain, agents: [codexBuilder, claudeBuilder, reviewer], adapters: { codex, claude }, workspace: dir, cwd: dir, emit: (e) => void events.push({ e, at: Date.now() }) });
+    await team.start();
+    let card = newTeamRun("run-1", chain, 0);
+    for (const x of events) card = applyTeamEvent(card, x.e, 1);
+    return { events, card, finished: events.at(-1)!.e as Extract<TeamEvent, { type: "run-finished" }> };
+  }
+
+  it("starts a dependent on the delivered files before the dependency's review finishes, and is done only after it", async () => {
+    const answer = (p: string) => (isReview(p) ? approve : deliver(p));
+    const { events, finished, card } = await runTimed(new Timed("codex", answer, slowReview), new Timed("claude", answer, slowReview));
+    const docsStarted = times(events, (e) => e.type === "task" && e.taskId === "docs" && e.status === "working")[0]!;
+    const logicReviewed = times(events, (e) => e.type === "review" && e.taskId === "logic")[0]!;
+    expect(docsStarted).toBeLessThan(logicReviewed);
+    // While its review ran, logic was shown as delivered with the review pending, never as done.
+    const pending = events.find((x) => x.e.type === "task" && x.e.taskId === "logic" && x.e.status === "reviewing" && /review pending/.test(x.e.note ?? ""));
+    expect(pending).toBeTruthy();
+    const logicDone = times(events, (e) => e.type === "task" && e.taskId === "logic" && e.status === "done")[0]!;
+    expect(logicDone).toBeGreaterThanOrEqual(logicReviewed);
+    expect(finished.status).toBe("done");
+    expect(card.tasks.every((t: { status: string }) => t.status === "done")).toBe(true);
+  });
+
+  it("tells a dependent that used the old version what the fix changed, re-checks it, and finishes only when every review is settled", async () => {
+    let logicReviews = 0;
+    const answer = (p: string) => {
+      if (isReview(p)) {
+        if (p.includes("Deliver exactly these files: booking.js") || p.includes("--- booking.js") && p.includes("Bokningslogik") && !p.includes("README.md")) { logicReviews += 1; return logicReviews === 1 ? reject("Avbokning saknas") : approve; }
+        return approve;
+      }
+      if (p.includes("Deliver exactly these files: booking.js")) return p.includes("Fix these problems") ? file("booking.js", "export const book = (s) => ({ ...s, booked: true }); export const cancel = (s) => ({ ...s, booked: false });") : file("booking.js", "export const book = (s) => ({ ...s, booked: true });");
+      return file("README.md", "# Boka en bana");
+    };
+    const codex = new Timed("codex", answer, slowReview), claude = new Timed("claude", answer, slowReview);
+    const { events, finished } = await runTimed(codex, claude);
+    expect(logicReviews).toBe(2);
+    // docs started on the first version, while logic's first review was still running.
+    const docsStarted = times(events, (e) => e.type === "task" && e.taskId === "docs" && e.status === "working")[0]!;
+    const firstLogicReview = times(events, (e) => e.type === "review" && e.taskId === "logic")[0]!;
+    expect(docsStarted).toBeLessThan(firstLogicReview);
+    // It was told what changed and why, and checked its work against the fix.
+    const notice = events.find((x) => x.e.type === "share" && x.e.share.to.includes("docs"));
+    expect(notice).toBeTruthy();
+    const recheck = [...codex.prompts, ...claude.prompts].find((p) => !isReview(p.text) && p.text.includes("changed booking.js after you used it"));
+    expect(recheck?.text).toContain("Avbokning saknas");
+    // Nothing to change in the README, so it kept its approval without another review.
+    expect(events.some((x) => x.e.type === "task" && x.e.taskId === "docs" && /nothing to change/.test(x.e.note ?? ""))).toBe(true);
+    // The run finished after the last review, and logic was never reported done on the rejected version.
+    const lastReview = Math.max(...times(events, (e) => e.type === "review"));
+    expect(times(events, (e) => e.type === "run-finished")[0]!).toBeGreaterThanOrEqual(lastReview);
+    const logicStatuses = events.filter((x) => x.e.type === "task" && x.e.taskId === "logic").map((x) => (x.e as { status: string }).status);
+    expect(logicStatuses.indexOf("done")).toBeGreaterThan(logicStatuses.lastIndexOf("working"));
+    expect(finished.status).toBe("done");
+  });
+
+  it("starts no dependent while paused, even when its dependency is delivered and under review", async () => {
+    const answer = (p: string) => (isReview(p) ? approve : deliver(p));
+    const codex = new Timed("codex", answer, slowReview), claude = new Timed("claude", answer, slowReview);
+    const events: TeamEvent[] = [];
+    const team = new TeamRun({ plan: chain, agents: [codexBuilder, claudeBuilder, reviewer], adapters: { codex, claude }, workspace: dir, cwd: dir, emit: (e) => {
+      events.push(e);
+      if (e.type === "files" && e.taskId === "logic") team.pause();
+    } });
+    const done = team.start();
+    await new Promise((r) => setTimeout(r, 400));
+    const docsPrompts = () => [...codex.prompts, ...claude.prompts].filter((p) => !isReview(p.text) && p.text.includes("Deliver exactly these files: README.md")).length;
+    expect(docsPrompts()).toBe(0);
+    team.resume();
+    await done;
+    expect(docsPrompts()).toBe(1);
+    expect((events.at(-1) as { status: string }).status).toBe("done");
+  });
+});

@@ -188,11 +188,14 @@ describe("team run", () => {
     const codex = new ScriptedTool("codex", deliverOwned);
     const claude = new ScriptedTool("claude", () => reject);
     const { events, finished } = await run(plan, [builder, reviewer], codex, claude);
-    expect(codex.prompts[1]).toContain("Fix these problems:\n- Add a heading");
+    // t2 may start on t1's delivered files while t1 is reviewed (reviews don't block the next task). t1's fixes carry
+    // the reviewer's problems.
+    expect(codex.prompts.some((p) => p.includes("Fix these problems:\n- Add a heading"))).toBe(true);
     expect(events.find((e) => e.type === "task" && e.taskId === "t1" && e.status === "failed")).toBeTruthy();
-    expect(events.find((e) => e.type === "task" && e.taskId === "t2" && e.status === "blocked")).toBeTruthy();
+    // t2 never ends as done: it built on work that did not pass review.
+    const t2 = events.filter((e) => e.type === "task" && e.taskId === "t2").at(-1) as { status: string };
+    expect(["blocked", "failed"]).toContain(t2.status);
     expect(finished.status).toBe("failed");
-    expect(codex.prompts.length).toBe(3);
   });
 
   it("retries an answer with missing or extra files, and marks unreviewed work", async () => {

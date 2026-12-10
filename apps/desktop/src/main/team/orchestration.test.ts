@@ -592,10 +592,12 @@ describe("the chain's cost budget", () => {
     const h = harness(plan, [MANAGER, dev, rev], { claude, codex }, { budget: { maxMicros: 1_000_000, spentMicros: 700_000 } });
     await h.run.start();
     expect(h.last("t1").status).toBe("done");
-    expect(codex.work()).toHaveLength(1);
+    // t2 starts on t1's delivered files while t1 is reviewed, so both requests go out before the budget is reached;
+    // nothing starts after it.
+    expect(codex.work()).toHaveLength(2);
     expect(h.last("t2").status).toBe("failed");
     expect(h.last("t2").reason?.kind).toBe("limit");
-    expect(h.last("t2").note).toMatch(/cost budget of \$1\.00 for this piece of work is used up \(\$1\.10 spent/);
+    expect(h.last("t2").note).toMatch(/cost budget of \$1\.00 for this piece of work is used up \(\$1\.\d0 spent/);
     expect(h.finished().status).toBe("failed");
   });
 

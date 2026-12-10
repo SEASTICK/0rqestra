@@ -371,6 +371,17 @@ export class TeamRun {
   private readonly failedChecks = new Map<string, string[]>();
   private readonly approvedBy = new Map<string, string[]>();
   private readonly rejected = new Map<string, string[]>();
+  // Reviews don't block the next task: a task whose files are written and pass the app's checks counts as ready for its
+  // dependents while its review runs. It is only done when the review approves; the run waits for every review.
+  private readonly provisional = new Set<string>();
+  // A dependent that finished on a version that later changed (a rejected review was fixed): it checks its own work
+  // against the change, once it is no longer running. taskId -> what changed and why.
+  private readonly recheck = new Map<string, string[]>();
+  // Tasks re-checking after a change, with the status they had: unchanged files keep that status without a review.
+  private readonly rechecking = new Map<string, TaskStatus>();
+  // Tasks started while a task they build on was still under review: if that review never passes, their result rests on
+  // rejected work and they are reported as waiting for it (blocked by the dependency), whatever their own outcome.
+  private readonly startedOnProvisional = new Set<string>();
   private readonly missingReviews = new Map<string, string[]>();
   private readonly checksRun = new Map<string, { label: string; ok: boolean }[]>();
   private readonly reviewNotes = new Map<string, string[]>();
@@ -545,6 +556,8 @@ export class TeamRun {
 
   private set(task: PlanTask, status: TaskStatus, agentId: string | null, attempt: number, note?: string, reason?: TaskReason, cause: "own" | "dependency" | "halted" = "own"): void {
     this.status.set(task.id, status);
+    // Ready for dependents only while its delivered version is being reviewed; a fix, a failure or Stop ends that.
+    if (status !== "reviewing") this.provisional.delete(task.id);
     this.cause.set(task.id, cause);
     if (reason && (status === "blocked" || status === "failed")) this.reasonOf.set(task.id, reason.kind);
     else this.reasonOf.delete(task.id);
@@ -1296,6 +1309,15 @@ The user answered: ${q.answer}`);
       }
       // What the files were before this answer, so the reviewer can read the change.
       const previous = new Map(readFiles(workspace, outgoing.map((f) => f.path), Number.MAX_SAFE_INTEGER).map((f) => [f.path.toLowerCase(), f.content]));
+      // A re-check after a dependency changed that found nothing to change: the files are exactly the reviewed ones, so
+      // the task keeps the status it had, without another review.
+      const recheckOf = this.rechecking.get(task.id);
+      this.rechecking.delete(task.id);
+      if (recheckOf && outgoing.length && outgoing.every((f) => previous.get(f.path.toLowerCase()) === f.content)) {
+        this.finishWorkerRouting(task.id, attempt, true);
+        this.set(task, recheckOf, worker.id, attempt, "Re-checked after a task it builds on changed: nothing to change.");
+        return;
+      }
       if (this.o.writeGuard) {
         try {
           await this.o.writeGuard.authorize(outgoing.map((f) => f.path), task.id);
@@ -1408,6 +1430,8 @@ The user answered: ${q.answer}`);
       const observed = [`Delivered ${saved.map((f) => f.path).join(", ")}: the expected files, none empty, no others.`];
       const brief = completeBrief(parseBrief(text, task.id, plan.tasks.map((t) => t.id)), task.id, summary, saved.map((f) => f.path), observed);
       this.outputs.set(task.id, { title: task.title, role: task.role, summary: brief.summary, files: saved.map((f) => f.path), brief });
+      // Dependents that finished on the version this one replaces check their work against it (a fixed review).
+      this.markStaleDependents(task, saved.map((f) => f.path), problems);
       // A panel has one reviewer per AI; the usual reviewer takes a free AI from the pool other than the author's.
       // Every task is reviewed, test tasks too (phase 3); a review's author is never its own reviewer.
       const chosen = this.reviewersFor(task, worker);
@@ -1449,7 +1473,11 @@ The user answered: ${q.answer}`);
         ...(panel.length > 1 ? [`${panel.length} reviewers (${panel.map((r) => TOOL_NAME[r.tool] ?? r.tool).join(", ")}) review this at the same time; the author gets all your points together. Approve only when you would hand this in as it is.`] : []),
         "No code was run: agents cannot run tools in this version, so any test results in the author's brief are agent-reported.",
       ];
-      this.set(task, "reviewing", panel[0]!.id, attempt, panel.length > 1 ? `Reviewed at the same time by ${panel.map((r) => r.name).join(", ")}` : undefined);
+      // Delivered, review pending: the tasks that build on it may start now; it is done only when the review approves.
+      const waitingOnThis = plan.tasks.filter((t) => t.dependsOn.includes(task.id)).length;
+      this.set(task, "reviewing", panel[0]!.id, attempt, [panel.length > 1 ? `Reviewed at the same time by ${panel.map((r) => r.name).join(", ")}` : "", waitingOnThis ? "Delivered, review pending: the tasks that build on it have started" : ""].filter(Boolean).join(". ") || undefined);
+      this.provisional.add(task.id);
+      { const w = this.wakeUp; this.wakeUp = null; w?.(); }
       // Every reviewer at once. A reviewer that fails (a limit, an error) is noted, not waited for.
       // Phase 7.1: the reviewer keeps the full context (phase 7). A compact context was measured in an A/B test and gave no
       // proven benefit (docs/manager-fas7-1-reviewer-optimization-performance.md), so it was not kept.
@@ -1776,7 +1804,52 @@ The user answered: ${q.answer}`);
     const read = (p: string) => readFiles(this.o.workspace, [p], Number.MAX_SAFE_INTEGER)[0]?.content ?? null;
     const shape = (t: PlanTask) => ({ id: t.id, writes: [...new Set([...writeSet(t), ...this.claims.held(t.id)])], reads: readSet(t, read, files) });
     const others = [...running].map((id) => this.o.plan.tasks.find((t) => t.id === id)).filter((t): t is PlanTask => Boolean(t)).map(shape);
-    return others.length ? clashWith(shape(task), others) : null;
+    if (!others.length) return null;
+    const me = shape(task);
+    // A task whose files are written and under review may be read: only writing the same file waits. If its review
+    // rejects, the fix changes the files and a dependent that read them redoes or re-checks its work (version checks).
+    const inReview = others.filter((o) => this.provisional.has(o.id));
+    for (const o of inReview) { const same = me.writes.find((f) => o.writes.includes(f)); if (same) return { taskId: o.id, file: same, kind: "file" }; }
+    return clashWith(me, others.filter((o) => !this.provisional.has(o.id)));
+  }
+
+  // After a task wrote a new version: every dependent that already finished on an older version of a file it read is
+  // told what changed and why, and checks its own work against it (recheck). A dependent still working sees the change
+  // in the version check before it writes, and redoes its answer then.
+  private markStaleDependents(task: PlanTask, written: string[], why: string[]): void {
+    const now = fileVersions(this.o.workspace, written);
+    for (const t of this.o.plan.tasks) {
+      if (!t.dependsOn.includes(task.id)) continue;
+      const state = this.status.get(t.id);
+      if (!["reviewing", "done", "unverified"].includes(state ?? "")) continue;
+      const reads = this.readSeen.get(t.id);
+      const touched = written.filter((p) => reads?.has(p) && reads.get(p) !== now.get(p.toLowerCase()));
+      if (!touched.length) continue;
+      const note = `Task "${task.title}" changed ${touched.join(", ")} after you used ${touched.length === 1 ? "it" : "them"}${why.length ? `, because a review found: ${why.slice(0, 4).join("; ")}` : ""}. Check your files against the new version and change only what this affects. If nothing you wrote depends on the change, deliver your files unchanged.`;
+      this.recheck.set(t.id, [...(this.recheck.get(t.id) ?? []), note]);
+      this.notices.push(`${t.title}: re-checked after ${task.title} changed ${touched.join(", ")}.`);
+      const version = this.versions.get(task.id) ?? 0;
+      this.o.emit({ type: "share", share: { key: `recheck-${task.id}-${t.id}-${version}`, from: task.id, fromAgent: task.title.slice(0, 48), to: [t.id], topic: "note", title: `${task.title} changed after review`.slice(0, 100), content: note.slice(0, 1200), files: touched, version } });
+    }
+  }
+
+  // Dependents marked for a re-check start again once they are not running: with the change as their problem, and their
+  // own files as the version to check. Returns true when one was reopened.
+  private reopenRechecks(running: Map<string, Promise<void>>): boolean {
+    let reopened = false;
+    for (const [id, notes] of [...this.recheck]) {
+      if (running.has(id)) continue;
+      const t = this.o.plan.tasks.find((x) => x.id === id);
+      const state = this.status.get(id);
+      this.recheck.delete(id);
+      if (!t || (state !== "done" && state !== "unverified")) continue;
+      const files = readFiles(this.o.workspace, [...t.deliverables, ...(t.extra ?? [])], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
+      this.carry.set(id, { problems: notes, files });
+      this.rechecking.set(id, state);
+      this.set(t, "waiting", null, 0, `Re-checking: ${notes[0]!.slice(0, 200)}`);
+      reopened = true;
+    }
+    return reopened;
   }
 
   // Phase 7: the run's code changes checked together (execution.ts integrationCheck), once the run has nothing running.
@@ -2661,12 +2734,20 @@ The user answered: ${q.answer}`);
     try {
       while (true) {
         if (this.teamDirty && !this.stopped) this.reopenForTeam();
-        const finished = (id: string) => ["done", "unverified"].includes(this.status.get(id) ?? "");
+        if (!this.stopped && !failure) this.reopenRechecks(running);
+        // Ready for a dependent: finished, or delivered and under review (the review runs alongside; see provisional).
+        const finished = (id: string) => ["done", "unverified"].includes(this.status.get(id) ?? "") || (this.status.get(id) === "reviewing" && this.provisional.has(id));
         for (const t of plan.tasks) {
           const failedDeps = t.dependsOn.filter((d) => ["failed", "blocked", "stopped"].includes(this.status.get(d) ?? ""));
           if (!this.stopped && ["waiting", "queued"].includes(this.status.get(t.id) ?? "") && failedDeps.length) {
             const names = failedDeps.map((d) => plan.tasks.find((x) => x.id === d)?.title ?? d);
             this.set(t, "blocked", null, 0, "An earlier task it needs did not finish.", { kind: "dependency", title: `Waiting for ${names.join(", ")} to pass. Retry that task first.`, detail: `Depends on ${failedDeps.join(", ")}.`, after: failedDeps }, "dependency");
+          }
+          // A dependent that finished on a version still under review, whose review then never passed: its work rests on
+          // rejected work, so it is not done either (it waits for that task, like one that never started).
+          if (!this.stopped && failedDeps.length && !running.has(t.id) && this.startedOnProvisional.has(t.id) && ["done", "unverified", "failed"].includes(this.status.get(t.id) ?? "") && this.cause.get(t.id) !== "dependency") {
+            const names = failedDeps.map((d) => plan.tasks.find((x) => x.id === d)?.title ?? d);
+            this.set(t, "blocked", null, 0, `Built on ${names.join(", ")}, which did not pass review.`, { kind: "dependency", title: `Built on ${names.join(", ")}, which did not pass review. Retry that task first.`, detail: `Depends on ${failedDeps.join(", ")}.`, after: failedDeps }, "dependency");
           }
         }
         if (!this.stopped && !failure) {
@@ -2712,6 +2793,7 @@ The user answered: ${q.answer}`);
               }
             }).finally(() => { running.delete(t.id); this.workingOn.delete(t.id); this.release(t); this.locks.releaseAll(`${t.id}:review`); this.claims.release(t.id); });
             this.claims.claim(t.id, writeSet(t));
+            if (t.dependsOn.some((d) => this.provisional.has(d))) this.startedOnProvisional.add(t.id);
             running.set(t.id, job);
             this.stats.peakTasks = Math.max(this.stats.peakTasks, running.size);
           }
