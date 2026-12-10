@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PlanTask } from "./plan";
 import { permissionsOf } from "./assignment";
+import { callMismatches } from "./signatures";
 
 // Specialist execution (Lightweight Manager, phase 7). Plain code, no AI: which tasks may run side by side, which
 // files each running task holds, how changes made in parallel are integrated and checked together, how many requests
@@ -278,6 +279,13 @@ export function integrationCheck(o: { files: string[]; read: (p: string) => stri
       if (imp.wantsDefault && ex.module === "esm" && !ex.hasDefault) {
         checked += 1;
         problems.push({ file: name(f), target: name(target), text: `${name(f)} imports the default export of ${name(target)}, which has none.`, owner });
+      }
+      // How the file calls what it takes: a result used from a function that returns nothing, or a wrong argument count.
+      const targetSource = readScoped(target);
+      if (targetSource !== null && imp.names.length) {
+        for (const text of callMismatches({ file: name(f), importer: content, spec: imp.spec, targetFile: name(target), target: targetSource })) {
+          problems.push({ file: name(f), target: name(target), text, owner });
+        }
       }
     }
   }
