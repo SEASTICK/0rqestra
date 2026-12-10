@@ -7,7 +7,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus } from "../providers/types.js";
 import { parsePlan } from "./plan.js";
-import { plannerPromptParts, SPEC_FIRST_RULE } from "./planner.js";
+import { PLAN_SIZE_RULE, plannerPromptParts, SPEC_FIRST_RULE } from "./planner.js";
+import { COMPACT_PLAN_FORMAT, PLAN_FORMAT } from "../providers/history.js";
 import { TeamRun, type TeamAgent, type TeamEvent } from "./runner.js";
 
 let dir: string;
@@ -61,6 +62,16 @@ describe("tests start from the spec", () => {
     expect(stable).toContain(SPEC_FIRST_RULE);
     expect(SPEC_FIRST_RULE).toMatch(/gets no dependsOn on the code it uses/);
     expect(SPEC_FIRST_RULE).toMatch(/one follow-up to line them up/);
+  });
+
+  it("asks the Planner for a short plan in the compact format that references the spec instead of copying it (fix 4)", () => {
+    const { stable } = plannerPromptParts("Build it.", { id: "p", name: "Planner", role: "Planner" }, [], ["SPEC.md"]);
+    expect(stable).toContain(COMPACT_PLAN_FORMAT);
+    expect(stable).toContain(PLAN_SIZE_RULE);
+    expect(PLAN_SIZE_RULE).toMatch(/at most 4 acceptance items/);
+    expect(PLAN_SIZE_RULE).toMatch(/do not copy them into the plan/);
+    // The long format's example and team rules are gone from the Planner's prompt.
+    expect(stable).not.toContain(PLAN_FORMAT);
   });
 
   it("starts the test task right after the plan, next to the code, with the spec in its first prompt", async () => {

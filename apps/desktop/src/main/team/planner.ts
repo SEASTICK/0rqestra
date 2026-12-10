@@ -1,4 +1,4 @@
-import { PLAN_FORMAT, PLAN_RULES, teamSection } from "../providers/history";
+import { COMPACT_PLAN_FORMAT, COMPACT_PLAN_RULES, teamSection } from "../providers/history";
 import type { TeamMember } from "../providers/types";
 import { instructionsText, joinPrompt, type AgentRef, type PromptParts } from "./prompts";
 
@@ -8,6 +8,16 @@ import { instructionsText, joinPrompt, type AgentRef, type PromptParts } from ".
 // Dependencies only where a task needs another's delivered files (engine speed-up, fix 3). Work the brief already pins
 // down (tests against a stated API and rules, a page against stated routes) starts at once, side by side; if the real
 // names then differ, the app's integration check gives that task one follow-up to line them up (runner.ts integrate).
+// A short plan (engine speed-up, fix 4): nothing starts until the plan is written, so every word of it delays the work.
+// The compact format (the Manager's own, providers/history.ts) and no copying of the brief: a task that needs the details
+// of a spec file references it, and gets the file itself.
+export const PLAN_SIZE_RULE = [
+  "Keep the plan short: no work starts until it is written. One sentence before it; per task a goal of one or two sentences,",
+  "at most 4 acceptance items, and decisions only for choices the brief leaves open. When the brief's details are in a project",
+  "file (such as SPEC.md), do not copy them into the plan: give each task that needs them a reference to that file",
+  "({\"file\": \"SPEC.md\", \"full\": true}) and say in its goal which part of it the task covers.",
+].join(" ");
+
 export const SPEC_FIRST_RULE = [
   "Dependencies: a task depends on another only when it cannot be written without that task's delivered files. Work the brief",
   "already pins down (for example tests written against the API, rules and file names the brief or an existing spec states, or a",
@@ -30,8 +40,9 @@ export function plannerPromptParts(brief: string, planner: AgentRef, team: TeamM
     "The Manager has talked with the user and asks you for a plan the team can carry out.",
     [
       "Answer with one short sentence about the plan, then end with it exactly in this form, with nothing after it:",
-      PLAN_FORMAT,
-      PLAN_RULES,
+      COMPACT_PLAN_FORMAT,
+      COMPACT_PLAN_RULES,
+      PLAN_SIZE_RULE,
       "You cannot run tools or commands. Plan only work the agents can do by writing files.",
       SPEC_FIRST_RULE,
       "Never name a file as a task's input or reference unless it is in the list of existing files below or an earlier task delivers it. Do not guess file names. If the code is not yet known, the first task must find it (by searching with the computer access it has, starting from the folder the brief names) and report the real paths in its brief; later tasks use what that brief found.",
