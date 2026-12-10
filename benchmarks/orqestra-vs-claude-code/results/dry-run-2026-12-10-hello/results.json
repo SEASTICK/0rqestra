@@ -1,0 +1,1312 @@
+{
+  "setup": {
+    "date": "2026-12-10T11:08:42.854Z",
+    "machine": {
+      "platform": "Windows_NT 10.0.26300",
+      "arch": "x64",
+      "cpu": "11th Gen Intel(R) Core(TM) i5-11400F @ 2.60GHz",
+      "cores": 12,
+      "memoryGb": 16
+    },
+    "node": "v24.14.1",
+    "claudeCode": "2.1.327 (Claude Code)",
+    "codex": "codex-cli 0.170.0",
+    "orqestraCommit": "27f6deca6a8220e48efe558439131c72873296a9",
+    "orqestraDirty": true,
+    "spec": "hello",
+    "runs": 1,
+    "arms": [
+      "A",
+      "B",
+      "C"
+    ],
+    "caps": {
+      "timeMin": 20,
+      "tokens": 3000000,
+      "costUsd": 10
+    },
+    "model": "claude-opus-5-5",
+    "bTools": [
+      "claude",
+      "codex"
+    ]
+  },
+  "arms": {
+    "A": {
+      "name": "Claude Code (one agent)",
+      "runs": 1,
+      "wallMs": {
+        "median": 67538,
+        "spread": {
+          "min": 67538,
+          "max": 67538,
+          "n": 1
+        }
+      },
+      "firstFileMs": {
+        "median": 29305,
+        "spread": {
+          "min": 29305,
+          "max": 29305,
+          "n": 1
+        }
+      },
+      "passRate": {
+        "median": 100,
+        "spread": {
+          "min": 100,
+          "max": 100,
+          "n": 1
+        }
+      },
+      "testsPassed": {
+        "median": 5,
+        "spread": {
+          "min": 5,
+          "max": 5,
+          "n": 1
+        }
+      },
+      "testsTotal": 5,
+      "tests": {
+        "readme_start": {
+          "title": "README says to run npm install and npm start",
+          "passed": 1,
+          "runs": 1
+        },
+        "hello": {
+          "title": "GET /api/hello",
+          "passed": 1,
+          "runs": 1
+        },
+        "hello_name": {
+          "title": "GET /api/hello?name=Ada",
+          "passed": 1,
+          "runs": 1
+        },
+        "name_validation": {
+          "title": "A name over 50 characters is 400",
+          "passed": 1,
+          "runs": 1
+        },
+        "browser_greet": {
+          "title": "In a browser: type a name, click, see the greeting",
+          "passed": 1,
+          "runs": 1
+        }
+      },
+      "appStarts": 1,
+      "typecheckClean": 1,
+      "lint": {
+        "defined": 0,
+        "clean": 0
+      },
+      "ownTestsPass": 1,
+      "loc": {
+        "median": 171,
+        "spread": {
+          "min": 171,
+          "max": 171,
+          "n": 1
+        }
+      },
+      "cost": {
+        "median": 0.219947,
+        "spread": {
+          "min": 0.219947,
+          "max": 0.219947,
+          "n": 1
+        }
+      },
+      "costKind": "reported by Claude Code",
+      "tokensUncached": {
+        "median": 11932,
+        "spread": {
+          "min": 11932,
+          "max": 11932,
+          "n": 1
+        }
+      },
+      "providers": {
+        "claude": {
+          "calls": {
+            "median": 7,
+            "spread": {
+              "min": 7,
+              "max": 7,
+              "n": 1
+            }
+          },
+          "input": {
+            "median": 186683,
+            "spread": {
+              "min": 186683,
+              "max": 186683,
+              "n": 1
+            }
+          },
+          "cached": {
+            "median": 175415,
+            "spread": {
+              "min": 175415,
+              "max": 175415,
+              "n": 1
+            }
+          },
+          "output": {
+            "median": 4738,
+            "spread": {
+              "min": 4738,
+              "max": 4738,
+              "n": 1
+            }
+          },
+          "costLow": {
+            "median": null,
+            "spread": null
+          },
+          "costHigh": {
+            "median": null,
+            "spread": null
+          },
+          "costReported": {
+            "median": 0.219947,
+            "spread": {
+              "min": 0.219947,
+              "max": 0.219947,
+              "n": 1
+            }
+          }
+        }
+      },
+      "retries": {
+        "median": 0,
+        "spread": {
+          "min": 0,
+          "max": 0,
+          "n": 1
+        }
+      },
+      "replans": {
+        "median": 0,
+        "spread": {
+          "min": 0,
+          "max": 0,
+          "n": 1
+        }
+      },
+      "turns": {
+        "median": 7,
+        "spread": {
+          "min": 7,
+          "max": 7,
+          "n": 1
+        }
+      },
+      "reviews": {
+        "total": 0,
+        "rejected": 0,
+        "problems": []
+      },
+      "parallelSavedMs": {
+        "median": null,
+        "spread": null
+      },
+      "parallelMs": {
+        "median": null,
+        "spread": null
+      },
+      "idleMs": {
+        "median": null,
+        "spread": null
+      },
+      "peakAgents": {
+        "median": null,
+        "spread": null
+      },
+      "failed": 0,
+      "capped": 0,
+      "stuck": 0,
+      "interventions": 0,
+      "permissionDenials": 0
+    },
+    "B": {
+      "name": "0rqestra, several LLMs",
+      "runs": 1,
+      "wallMs": {
+        "median": 190146,
+        "spread": {
+          "min": 190146,
+          "max": 190146,
+          "n": 1
+        }
+      },
+      "firstFileMs": {
+        "median": 60084,
+        "spread": {
+          "min": 60084,
+          "max": 60084,
+          "n": 1
+        }
+      },
+      "passRate": {
+        "median": 100,
+        "spread": {
+          "min": 100,
+          "max": 100,
+          "n": 1
+        }
+      },
+      "testsPassed": {
+        "median": 5,
+        "spread": {
+          "min": 5,
+          "max": 5,
+          "n": 1
+        }
+      },
+      "testsTotal": 5,
+      "tests": {
+        "readme_start": {
+          "title": "README says to run npm install and npm start",
+          "passed": 1,
+          "runs": 1
+        },
+        "hello": {
+          "title": "GET /api/hello",
+          "passed": 1,
+          "runs": 1
+        },
+        "hello_name": {
+          "title": "GET /api/hello?name=Ada",
+          "passed": 1,
+          "runs": 1
+        },
+        "name_validation": {
+          "title": "A name over 50 characters is 400",
+          "passed": 1,
+          "runs": 1
+        },
+        "browser_greet": {
+          "title": "In a browser: type a name, click, see the greeting",
+          "passed": 1,
+          "runs": 1
+        }
+      },
+      "appStarts": 1,
+      "typecheckClean": 1,
+      "lint": {
+        "defined": 0,
+        "clean": 0
+      },
+      "ownTestsPass": 1,
+      "loc": {
+        "median": 296,
+        "spread": {
+          "min": 296,
+          "max": 296,
+          "n": 1
+        }
+      },
+      "cost": {
+        "median": 0.6242778,
+        "spread": {
+          "min": 0.6242778,
+          "max": 0.6242778,
+          "n": 1
+        }
+      },
+      "costKind": "estimated from tokens (API list prices)",
+      "tokensUncached": {
+        "median": 193667,
+        "spread": {
+          "min": 193667,
+          "max": 193667,
+          "n": 1
+        }
+      },
+      "providers": {
+        "claude": {
+          "calls": {
+            "median": 11,
+            "spread": {
+              "min": 11,
+              "max": 11,
+              "n": 1
+            }
+          },
+          "input": {
+            "median": 61170,
+            "spread": {
+              "min": 61170,
+              "max": 61170,
+              "n": 1
+            }
+          },
+          "cached": {
+            "median": 17759,
+            "spread": {
+              "min": 17759,
+              "max": 17759,
+              "n": 1
+            }
+          },
+          "output": {
+            "median": 18013,
+            "spread": {
+              "min": 18013,
+              "max": 18013,
+              "n": 1
+            }
+          },
+          "costLow": {
+            "median": 0.5374558,
+            "spread": {
+              "min": 0.5374558,
+              "max": 0.5374558,
+              "n": 1
+            }
+          },
+          "costHigh": {
+            "median": 0.7110998000000001,
+            "spread": {
+              "min": 0.7110998000000001,
+              "max": 0.7110998000000001,
+              "n": 1
+            }
+          },
+          "costReported": {
+            "median": null,
+            "spread": null
+          }
+        },
+        "codex": {
+          "calls": {
+            "median": 9,
+            "spread": {
+              "min": 9,
+              "max": 9,
+              "n": 1
+            }
+          },
+          "input": {
+            "median": 140348,
+            "spread": {
+              "min": 140348,
+              "max": 140348,
+              "n": 1
+            }
+          },
+          "cached": {
+            "median": 10496,
+            "spread": {
+              "min": 10496,
+              "max": 10496,
+              "n": 1
+            }
+          },
+          "output": {
+            "median": 2391,
+            "spread": {
+              "min": 2391,
+              "max": 2391,
+              "n": 1
+            }
+          },
+          "costLow": {
+            "median": null,
+            "spread": null
+          },
+          "costHigh": {
+            "median": null,
+            "spread": null
+          },
+          "costReported": {
+            "median": null,
+            "spread": null
+          }
+        }
+      },
+      "retries": {
+        "median": 1,
+        "spread": {
+          "min": 1,
+          "max": 1,
+          "n": 1
+        }
+      },
+      "replans": {
+        "median": 0,
+        "spread": {
+          "min": 0,
+          "max": 0,
+          "n": 1
+        }
+      },
+      "turns": {
+        "median": null,
+        "spread": null
+      },
+      "reviews": {
+        "total": 11,
+        "rejected": 2,
+        "problems": [
+          "src/greet.ts: success message changed to `Hello, ${trimmed || 'World'}!`, which breaks the acceptance criteria 'GET /api/hello returns 200 {\"message\":\"hello\"}' and 'GET /api/hello?name=Ada returns 200 {\"message\":\"hello Ada\"}'. Restore `trimmed ? `hello ${trimmed}` : 'hello'` and report the README mismatch to t2 instead of changing the API contract.",
+          "src/greet.ts: error text changed to 'Name must be at most 50 characters'; the task spec requires exactly 'name must be at most 50 characters'. Revert to the specified string.",
+          "src/greet.ts: the success message was changed to `Hello, ${trimmed || 'World'}!`, which breaks the acceptance criteria 'GET /api/hello returns 200 {\"message\":\"hello\"}' and 'GET /api/hello?name=Ada returns 200 {\"message\":\"hello Ada\"}' and the task spec. Restore `trimmed ? `hello ${trimmed}` : 'hello'` (and the spec's error text 'name must be at most 50 characters'), and have the README updated to match the code instead."
+        ]
+      },
+      "parallelSavedMs": {
+        "median": 118320,
+        "spread": {
+          "min": 118320,
+          "max": 118320,
+          "n": 1
+        }
+      },
+      "parallelMs": {
+        "median": 83171,
+        "spread": {
+          "min": 83171,
+          "max": 83171,
+          "n": 1
+        }
+      },
+      "idleMs": {
+        "median": 1448,
+        "spread": {
+          "min": 1448,
+          "max": 1448,
+          "n": 1
+        }
+      },
+      "peakAgents": {
+        "median": 4,
+        "spread": {
+          "min": 4,
+          "max": 4,
+          "n": 1
+        }
+      },
+      "failed": 0,
+      "capped": 0,
+      "stuck": 0,
+      "interventions": 0,
+      "permissionDenials": 0
+    },
+    "C": {
+      "name": "0rqestra, Claude only",
+      "runs": 1,
+      "wallMs": {
+        "median": 138779,
+        "spread": {
+          "min": 138779,
+          "max": 138779,
+          "n": 1
+        }
+      },
+      "firstFileMs": {
+        "median": 60030,
+        "spread": {
+          "min": 60030,
+          "max": 60030,
+          "n": 1
+        }
+      },
+      "passRate": {
+        "median": 100,
+        "spread": {
+          "min": 100,
+          "max": 100,
+          "n": 1
+        }
+      },
+      "testsPassed": {
+        "median": 5,
+        "spread": {
+          "min": 5,
+          "max": 5,
+          "n": 1
+        }
+      },
+      "testsTotal": 5,
+      "tests": {
+        "readme_start": {
+          "title": "README says to run npm install and npm start",
+          "passed": 1,
+          "runs": 1
+        },
+        "hello": {
+          "title": "GET /api/hello",
+          "passed": 1,
+          "runs": 1
+        },
+        "hello_name": {
+          "title": "GET /api/hello?name=Ada",
+          "passed": 1,
+          "runs": 1
+        },
+        "name_validation": {
+          "title": "A name over 50 characters is 400",
+          "passed": 1,
+          "runs": 1
+        },
+        "browser_greet": {
+          "title": "In a browser: type a name, click, see the greeting",
+          "passed": 1,
+          "runs": 1
+        }
+      },
+      "appStarts": 1,
+      "typecheckClean": 1,
+      "lint": {
+        "defined": 0,
+        "clean": 0
+      },
+      "ownTestsPass": 1,
+      "loc": {
+        "median": 309,
+        "spread": {
+          "min": 309,
+          "max": 309,
+          "n": 1
+        }
+      },
+      "cost": {
+        "median": 0.5842794,
+        "spread": {
+          "min": 0.5842794,
+          "max": 0.5842794,
+          "n": 1
+        }
+      },
+      "costKind": "estimated from tokens (API list prices)",
+      "tokensUncached": {
+        "median": 53526,
+        "spread": {
+          "min": 53526,
+          "max": 53526,
+          "n": 1
+        }
+      },
+      "providers": {
+        "claude": {
+          "calls": {
+            "median": 10,
+            "spread": {
+              "min": 10,
+              "max": 10,
+              "n": 1
+            }
+          },
+          "input": {
+            "median": 56566,
+            "spread": {
+              "min": 56566,
+              "max": 56566,
+              "n": 1
+            }
+          },
+          "cached": {
+            "median": 21527,
+            "spread": {
+              "min": 21527,
+              "max": 21527,
+              "n": 1
+            }
+          },
+          "output": {
+            "median": 18487,
+            "spread": {
+              "min": 18487,
+              "max": 18487,
+              "n": 1
+            }
+          },
+          "costLow": {
+            "median": 0.5142014,
+            "spread": {
+              "min": 0.5142014,
+              "max": 0.5142014,
+              "n": 1
+            }
+          },
+          "costHigh": {
+            "median": 0.6543574,
+            "spread": {
+              "min": 0.6543574,
+              "max": 0.6543574,
+              "n": 1
+            }
+          },
+          "costReported": {
+            "median": null,
+            "spread": null
+          }
+        }
+      },
+      "retries": {
+        "median": 0,
+        "spread": {
+          "min": 0,
+          "max": 0,
+          "n": 1
+        }
+      },
+      "replans": {
+        "median": 0,
+        "spread": {
+          "min": 0,
+          "max": 0,
+          "n": 1
+        }
+      },
+      "turns": {
+        "median": null,
+        "spread": null
+      },
+      "reviews": {
+        "total": 5,
+        "rejected": 0,
+        "problems": []
+      },
+      "parallelSavedMs": {
+        "median": 68137,
+        "spread": {
+          "min": 68137,
+          "max": 68137,
+          "n": 1
+        }
+      },
+      "parallelMs": {
+        "median": 51072,
+        "spread": {
+          "min": 51072,
+          "max": 51072,
+          "n": 1
+        }
+      },
+      "idleMs": {
+        "median": 116,
+        "spread": {
+          "min": 116,
+          "max": 116,
+          "n": 1
+        }
+      },
+      "peakAgents": {
+        "median": 3,
+        "spread": {
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "failed": 0,
+      "capped": 0,
+      "stuck": 0,
+      "interventions": 0,
+      "permissionDenials": 0
+    }
+  },
+  "runs": [
+    {
+      "arm": "A",
+      "n": 1,
+      "spec": "hello",
+      "startedAt": "2026-12-10T11:08:44.833Z",
+      "status": "completed",
+      "cappedBy": null,
+      "exitCode": 0,
+      "wallMs": 67538,
+      "firstFileMs": 29305,
+      "firstWriteToolMs": 41230,
+      "model": "claude-opus-5-5",
+      "claudeCodeVersion": "2.1.327",
+      "turns": 7,
+      "toolUses": {
+        "Bash": 4,
+        "Edit": 2
+      },
+      "subagents": 0,
+      "usage": {
+        "inputTokens": 10,
+        "cacheWriteTokens": 11258,
+        "cachedInputTokens": 175415,
+        "outputTokens": 4738
+      },
+      "tokensTotal": 11932,
+      "costReportedUsd": 0.219947,
+      "costEstimatedUsd": 0.219947,
+      "byProvider": {
+        "claude": {
+          "calls": 7,
+          "inputTokens": 10,
+          "cacheWriteTokens": 11258,
+          "cachedInputTokens": 175415,
+          "outputTokens": 4738,
+          "costReportedUsd": 0.219947
+        }
+      },
+      "interventions": {
+        "questions": 0,
+        "permissionDenials": []
+      },
+      "stuck": false,
+      "grader": {
+        "ok": true,
+        "spec": "hello",
+        "started": true,
+        "install": {
+          "ok": true,
+          "ms": 0,
+          "by": "arm"
+        },
+        "tests": [
+          {
+            "id": "readme_start",
+            "title": "README says to run npm install and npm start",
+            "pass": true,
+            "ms": 1
+          },
+          {
+            "id": "hello",
+            "title": "GET /api/hello",
+            "pass": true,
+            "ms": 7
+          },
+          {
+            "id": "hello_name",
+            "title": "GET /api/hello?name=Ada",
+            "pass": true,
+            "ms": 2
+          },
+          {
+            "id": "name_validation",
+            "title": "A name over 50 characters is 400",
+            "pass": true,
+            "ms": 2
+          },
+          {
+            "id": "browser_greet",
+            "title": "In a browser: type a name, click, see the greeting",
+            "pass": true,
+            "ms": 1299
+          }
+        ],
+        "passed": 5,
+        "total": 5,
+        "startLog": "\n> hello-api@1.0.0 start\n> node src/server.ts\n\nServer listening on http://localhost:56451\n"
+      },
+      "checks": {
+        "typecheck": {
+          "defined": true,
+          "ok": true,
+          "ms": 1056,
+          "tail": "\n> hello-api@1.0.0 typecheck\n> tsc --noEmit\n\n"
+        },
+        "lint": {
+          "defined": false,
+          "ok": null
+        },
+        "ownTests": {
+          "defined": true,
+          "ok": true,
+          "ms": 1427,
+          "tail": "\n> hello-api@1.0.0 test\n> node --test \"test/**/*.test.ts\"\n\n✔ buildGreeting without name (2.57ms)\n✔ buildGreeting with name (0.2027ms)\n✔ buildGreeting accepts 50 chars, rejects 51 (0.17ms)\n✔ GET /api/hello (60.738ms)\n✔ GET /api/hello?name=Ada (8.9464ms)\n✔ GET /api/hello with too-long name returns 400 (3.8701ms)\n✔ GET / serves index.html with required elements (8.1484ms)\nℹ tests 7\nℹ suites 0\nℹ pass 7\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 637.5743\n"
+        },
+        "loc": {
+          "files": 9,
+          "lines": 171,
+          "byExt": {
+            ".json": 37,
+            ".js": 18,
+            ".html": 16,
+            ".md": 15,
+            ".ts": 85
+          }
+        }
+      }
+    },
+    {
+      "arm": "B",
+      "n": 1,
+      "spec": "hello",
+      "startedAt": "2026-12-10T11:09:58.872Z",
+      "status": "completed",
+      "cappedBy": null,
+      "exitCode": 0,
+      "wallMs": 190146,
+      "engineWallMs": 183430,
+      "firstFileMs": 60084,
+      "engineFirstFileMs": 53169,
+      "why": "4 of 4 tasks finished. The project's tests were not run (The tests were not run: they run in a locked Docker container, and Docker is not available on this computer).",
+      "tools": [
+        "claude",
+        "codex"
+      ],
+      "team": [
+        {
+          "name": "Server builder",
+          "role": "Developer",
+          "tool": "codex",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "name": "Page builder",
+          "role": "Developer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Test writer",
+          "role": "Tester",
+          "tool": "codex",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "name": "Server guard",
+          "role": "Security Reviewer",
+          "tool": "codex",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "name": "Fresh eyes",
+          "role": "Reviewer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        }
+      ],
+      "agents": 5,
+      "taskProviders": {
+        "1:t1 Build greeting logic and Express server": {
+          "tool": "claude",
+          "agent": "Page builder",
+          "status": "done",
+          "attempts": 2
+        },
+        "1:t2 Write package.json, tsconfig.json and README": {
+          "tool": "codex",
+          "agent": "Server builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t3 Build the frontend page": {
+          "tool": "codex",
+          "agent": "Server builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t4 Write unit tests": {
+          "tool": "codex",
+          "agent": "Test writer",
+          "status": "done",
+          "attempts": 1
+        }
+      },
+      "rounds": 1,
+      "replans": 0,
+      "retries": 1,
+      "reviews": {
+        "total": 11,
+        "rejected": 2,
+        "problems": [
+          "src/greet.ts: success message changed to `Hello, ${trimmed || 'World'}!`, which breaks the acceptance criteria 'GET /api/hello returns 200 {\"message\":\"hello\"}' and 'GET /api/hello?name=Ada returns 200 {\"message\":\"hello Ada\"}'. Restore `trimmed ? `hello ${trimmed}` : 'hello'` and report the README mismatch to t2 instead of changing the API contract.",
+          "src/greet.ts: error text changed to 'Name must be at most 50 characters'; the task spec requires exactly 'name must be at most 50 characters'. Revert to the specified string.",
+          "src/greet.ts: the success message was changed to `Hello, ${trimmed || 'World'}!`, which breaks the acceptance criteria 'GET /api/hello returns 200 {\"message\":\"hello\"}' and 'GET /api/hello?name=Ada returns 200 {\"message\":\"hello Ada\"}' and the task spec. Restore `trimmed ? `hello ${trimmed}` : 'hello'` (and the spec's error text 'name must be at most 50 characters'), and have the README updated to match the code instead."
+        ]
+      },
+      "tests": [
+        {
+          "state": "not_run",
+          "suites": [
+            {
+              "kind": "node",
+              "root": "",
+              "files": [
+                "package.json"
+              ],
+              "state": "not_run",
+              "passed": 0,
+              "failed": 0,
+              "output": "",
+              "note": "Docker is not installed or not running."
+            }
+          ],
+          "note": "The tests were not run: they run in a locked Docker container, and Docker is not available on this computer."
+        }
+      ],
+      "timeline": {
+        "wallMs": 183430,
+        "busyMs": 181982,
+        "idleMs": 1448,
+        "parallelMs": 83171,
+        "callMs": 300302,
+        "savedMs": 118320,
+        "peak": 4
+      },
+      "calls": 20,
+      "byProvider": {
+        "claude": {
+          "calls": 11,
+          "inputTokens": 61170,
+          "cachedInputTokens": 17759,
+          "outputTokens": 18013,
+          "unreported": 0,
+          "models": [
+            "claude-opus-5-5",
+            "default"
+          ],
+          "costEstimatedUsd": {
+            "low": 0.5374558,
+            "high": 0.7110998000000001
+          }
+        },
+        "codex": {
+          "calls": 9,
+          "inputTokens": 140348,
+          "cachedInputTokens": 10496,
+          "outputTokens": 2391,
+          "unreported": 0,
+          "models": [
+            "gpt-6.2-sol",
+            "default"
+          ],
+          "costEstimatedUsd": null
+        }
+      },
+      "tokensTotal": 193667,
+      "costEstimatedUsd": {
+        "low": 0.5374558,
+        "high": 0.7110998000000001,
+        "partial": true
+      },
+      "interventions": {
+        "questions": 0,
+        "decisions": 0
+      },
+      "stuck": false,
+      "statuses": [
+        {
+          "provider": "claude",
+          "version": "2.1.327",
+          "installed": true,
+          "signedIn": true,
+          "subscription": true,
+          "plan": "pro",
+          "problem": null
+        },
+        {
+          "provider": "codex",
+          "version": "0.170.0",
+          "installed": true,
+          "signedIn": true,
+          "subscription": true,
+          "plan": "plus",
+          "problem": null
+        }
+      ],
+      "grader": {
+        "ok": true,
+        "spec": "hello",
+        "started": true,
+        "install": {
+          "ok": true,
+          "ms": 5074,
+          "by": "grader",
+          "tail": "\nadded 77 packages in 4s\n"
+        },
+        "tests": [
+          {
+            "id": "readme_start",
+            "title": "README says to run npm install and npm start",
+            "pass": true,
+            "ms": 3
+          },
+          {
+            "id": "hello",
+            "title": "GET /api/hello",
+            "pass": true,
+            "ms": 9
+          },
+          {
+            "id": "hello_name",
+            "title": "GET /api/hello?name=Ada",
+            "pass": true,
+            "ms": 3
+          },
+          {
+            "id": "name_validation",
+            "title": "A name over 50 characters is 400",
+            "pass": true,
+            "ms": 2
+          },
+          {
+            "id": "browser_greet",
+            "title": "In a browser: type a name, click, see the greeting",
+            "pass": true,
+            "ms": 1574
+          }
+        ],
+        "passed": 5,
+        "total": 5,
+        "startLog": "\n> hello-api@1.0.0 start\n> node src/server.ts\n\nListening on http://localhost:50156\n"
+      },
+      "checks": {
+        "typecheck": {
+          "defined": true,
+          "ok": true,
+          "ms": 2723,
+          "tail": "\n> hello-api@1.0.0 typecheck\n> tsc --noEmit\n\n"
+        },
+        "lint": {
+          "defined": false,
+          "ok": null
+        },
+        "ownTests": {
+          "defined": true,
+          "ok": true,
+          "ms": 1849,
+          "tail": "\n> hello-api@1.0.0 test\n> node --test test/greet.test.ts\n\n✔ MAX_NAME_LENGTH is 50 (1.51ms)\n✔ no name returns 200 with default greeting (1.3767ms)\n✔ 'Ada' returns 200 with personalised greeting (0.2467ms)\n✔ empty string returns default greeting (0.2108ms)\n✔ name of exactly 50 characters is allowed (0.2943ms)\n✔ name of 51 characters returns 400 with an error string (0.3077ms)\n✔ non-string input (array) returns default greeting without throwing (0.4427ms)\n✔ HTTP GET /api/hello responds with JSON (92.2984ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 828.624\n"
+        },
+        "loc": {
+          "files": 8,
+          "lines": 296,
+          "byExt": {
+            ".json": 37,
+            ".html": 90,
+            ".md": 67,
+            ".ts": 102
+          }
+        }
+      }
+    },
+    {
+      "arm": "C",
+      "n": 1,
+      "spec": "hello",
+      "startedAt": "2026-12-10T11:13:23.432Z",
+      "status": "completed",
+      "cappedBy": null,
+      "exitCode": 0,
+      "wallMs": 138779,
+      "engineWallMs": 135731,
+      "firstFileMs": 60030,
+      "engineFirstFileMs": 57019,
+      "why": "4 of 4 tasks finished. The project's tests were not run (The tests were not run: they run in a locked Docker container, and Docker is not available on this computer).",
+      "tools": [
+        "claude"
+      ],
+      "team": [
+        {
+          "name": "API builder",
+          "role": "Developer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Page builder",
+          "role": "Developer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Test writer",
+          "role": "Tester",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Fresh eyes",
+          "role": "Reviewer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Server guard",
+          "role": "Security Reviewer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        }
+      ],
+      "agents": 5,
+      "taskProviders": {
+        "1:t1 Project config and README": {
+          "tool": "claude",
+          "agent": "API builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t2 Express API and server": {
+          "tool": "claude",
+          "agent": "Page builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t3 Frontend page": {
+          "tool": "claude",
+          "agent": "API builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t4 Unit tests": {
+          "tool": "claude",
+          "agent": "Test writer",
+          "status": "done",
+          "attempts": 1
+        }
+      },
+      "rounds": 1,
+      "replans": 0,
+      "retries": 0,
+      "reviews": {
+        "total": 5,
+        "rejected": 0,
+        "problems": []
+      },
+      "tests": [
+        {
+          "state": "not_run",
+          "suites": [
+            {
+              "kind": "node",
+              "root": "",
+              "files": [
+                "package.json"
+              ],
+              "state": "not_run",
+              "passed": 0,
+              "failed": 0,
+              "output": "",
+              "note": "Docker is not installed or not running."
+            }
+          ],
+          "note": "The tests were not run: they run in a locked Docker container, and Docker is not available on this computer."
+        }
+      ],
+      "timeline": {
+        "wallMs": 135731,
+        "busyMs": 135615,
+        "idleMs": 116,
+        "parallelMs": 51072,
+        "callMs": 203752,
+        "savedMs": 68137,
+        "peak": 3
+      },
+      "calls": 10,
+      "byProvider": {
+        "claude": {
+          "calls": 10,
+          "inputTokens": 56566,
+          "cachedInputTokens": 21527,
+          "outputTokens": 18487,
+          "unreported": 0,
+          "models": [
+            "claude-opus-5-5"
+          ],
+          "costEstimatedUsd": {
+            "low": 0.5142014,
+            "high": 0.6543574
+          }
+        }
+      },
+      "tokensTotal": 53526,
+      "costEstimatedUsd": {
+        "low": 0.5142014,
+        "high": 0.6543574,
+        "partial": false
+      },
+      "interventions": {
+        "questions": 0,
+        "decisions": 0
+      },
+      "stuck": false,
+      "statuses": [
+        {
+          "provider": "claude",
+          "version": "2.1.327",
+          "installed": true,
+          "signedIn": true,
+          "subscription": true,
+          "plan": "pro",
+          "problem": null
+        }
+      ],
+      "grader": {
+        "ok": true,
+        "spec": "hello",
+        "started": true,
+        "install": {
+          "ok": true,
+          "ms": 4996,
+          "by": "grader",
+          "tail": "\nadded 77 packages in 4s\n"
+        },
+        "tests": [
+          {
+            "id": "readme_start",
+            "title": "README says to run npm install and npm start",
+            "pass": true,
+            "ms": 3
+          },
+          {
+            "id": "hello",
+            "title": "GET /api/hello",
+            "pass": true,
+            "ms": 8
+          },
+          {
+            "id": "hello_name",
+            "title": "GET /api/hello?name=Ada",
+            "pass": true,
+            "ms": 2
+          },
+          {
+            "id": "name_validation",
+            "title": "A name over 50 characters is 400",
+            "pass": true,
+            "ms": 2
+          },
+          {
+            "id": "browser_greet",
+            "title": "In a browser: type a name, click, see the greeting",
+            "pass": true,
+            "ms": 1413
+          }
+        ],
+        "passed": 5,
+        "total": 5,
+        "startLog": "\n> hello-api@1.0.0 start\n> node src/server.ts\n\nHello API listening on http://localhost:57249 (bound to 0.0.0.0)\n"
+      },
+      "checks": {
+        "typecheck": {
+          "defined": true,
+          "ok": true,
+          "ms": 2824,
+          "tail": "\n> hello-api@1.0.0 typecheck\n> tsc --noEmit\n\n"
+        },
+        "lint": {
+          "defined": false,
+          "ok": null
+        },
+        "ownTests": {
+          "defined": true,
+          "ok": true,
+          "ms": 1759,
+          "tail": "\n> hello-api@1.0.0 test\n> node --test \"test/**/*.test.ts\"\n\n▶ greet\n  ✔ undefined name gives 200 hello (2.1058ms)\n  ✔ named greeting (0.2497ms)\n  ✔ name with surrounding whitespace is trimmed (0.1851ms)\n  ✔ blank name gives 200 hello (0.1891ms)\n  ✔ exactly 50 characters is accepted (0.2137ms)\n  ✔ 51 characters gives 400 with a string error (0.3002ms)\n✔ greet (4.9191ms)\n▶ HTTP\n  ✔ GET /api/hello returns hello (81.06ms)\n  ✔ GET /api/hello?name=Ada returns hello Ada (7.5411ms)\n  ✔ GET /api/hello with a 50-character name returns 200 (4.3364ms)\n  ✔ GET /api/hello with a 51-character name returns 400 with a string error (3.5878ms)\n  ✔ GET / returns the HTML page with the greeting element (12.283ms)\n✔ HTTP (121.3446ms)\nℹ tests 11\nℹ suites 2\nℹ pass 11\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 822.4134\n"
+        },
+        "loc": {
+          "files": 8,
+          "lines": 309,
+          "byExt": {
+            ".json": 37,
+            ".js": 45,
+            ".html": 65,
+            ".md": 31,
+            ".ts": 131
+          }
+        }
+      }
+    }
+  ]
+}

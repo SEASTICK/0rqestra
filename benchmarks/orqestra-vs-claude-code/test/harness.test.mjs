@@ -1,0 +1,126 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { countLoc, estimateCost, estimateCostRange, median, parseGraderOutput, redact, runCapped, spread, taskPrompt } from "../lib/common.mjs";
+import { aggregate, chartHtml, reportMarkdown, succeeded, summaryLines } from "../report.mjs";
+import { parseClaudeStream, claudeArgs } from "../run-claude-code.mjs";
+import { summarizeOrqestra } from "../run-orqestra.mjs";
+import { armOrder, parseArgs } from "../run-all.mjs";
+
+const graderLine = (tests) => `npm noise\nGRADER_RESULT ${JSON.stringify({ spec: "hello", started: true, install: { ok: true }, tests, passed: 0, total: tests.length })}\n`;
+
+describe("grader output", () => {
+  it("reads the result line and counts passes itself", () => {
+    const g = parseGraderOutput(graderLine([{ id: "a", title: "A", pass: true, ms: 3 }, { id: "b", title: "B", pass: false, ms: 1, error: "boom" }, { id: "c", pass: "yes" }]));
+    expect(g).toMatchObject({ ok: true, spec: "hello", started: true, passed: 1, total: 3 });
+    expect(g.tests[1]).toEqual({ id: "b", title: "B", pass: false, ms: 1, error: "boom" });
+    expect(g.tests[2].pass).toBe(false);
+  });
+  it("reports a missing or broken result as no tests passed", () => {
+    expect(parseGraderOutput("crashed")).toMatchObject({ ok: false, passed: 0, total: 0 });
+    expect(parseGraderOutput("GRADER_RESULT {nope")).toMatchObject({ ok: false, passed: 0 });
+  });
+});
+
+describe("statistics", () => {
+  it("median and spread ignore missing values", () => {
+    expect(median([3, 1, 2])).toBe(2);
+    expect(median([4, 1, 3, 2])).toBe(2.5);
+    expect(median([null, undefined, NaN])).toBeNull();
+    expect(spread([5, null, 2, 9])).toEqual({ min: 2, max: 9, n: 3 });
+    expect(spread([])).toBeNull();
+  });
+
+  const run = (arm, n, over = {}) => ({ arm, n, status: "completed", wallMs: n * 60_000, firstFileMs: 1000 * n, grader: { started: true, passed: n, total: 4, tests: [{ id: "t1", title: "T1", pass: true }, { id: "t2", title: "T2", pass: n > 1 }] }, checks: { typecheck: { ok: true }, lint: { defined: false }, ownTests: { ok: n !== 2 }, loc: { lines: 100 * n } }, ...over });
+  it("aggregates each arm: medians, spreads, pass counts per test and failures", () => {
+    const runs = [run("A", 1), run("A", 2), run("A", 3, { costReportedUsd: 1.5, byProvider: { claude: { calls: 3, inputTokens: 10, outputTokens: 5, costReportedUsd: 1.5 } } }), run("B", 1, { status: "capped", cappedBy: "time" }), run("B", 3, { timeline: { savedMs: 120_000, parallelMs: 60_000, idleMs: 0, peak: 2 }, reviews: { total: 4, rejected: 1, problems: ["no validation"] } })];
+    const arms = aggregate(runs);
+    expect(arms.A.wallMs).toEqual({ median: 120_000, spread: { min: 60_000, max: 180_000, n: 3 } });
+    expect(arms.A.passRate.median).toBe(50);
+    expect(arms.A.tests.t2).toEqual({ title: "T2", passed: 2, runs: 3 });
+    expect(arms.A.ownTestsPass).toBe(2);
+    expect(arms.A.failed).toBe(0);
+    expect(arms.B.failed).toBe(1);
+    expect(arms.B.capped).toBe(1);
+    expect(arms.B.reviews).toMatchObject({ total: 4, rejected: 1 });
+    const text = summaryLines(arms).join("\n");
+    expect(text).toContain("Fastest:** Claude Code (one agent)");
+    expect(text).toContain("0rqestra, several LLMs 1 of 2");
+    const md = reportMarkdown({ spec: "hello", runs: 3, date: "2026-12-10T00:00:00Z", machine: { platform: "x", cpu: "y", cores: 1, memoryGb: 1 }, node: "v24", model: "claude-opus-5-5", bTools: ["claude", "codex"], caps: { timeMin: 45, tokens: 1, costUsd: 1 } }, arms, runs);
+    expect(md).toContain("| Wall time | 2.0 min (1.0 min–3.0 min) |");
+    expect(md).toContain("Limits and known differences");
+    expect(chartHtml(arms)).toContain("<svg");
+  });
+});
+
+describe("caps", () => {
+  it("stops a run at the time cap and says so", async () => {
+    const r = await runCapped(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { cwd: os.tmpdir(), env: process.env, timeCapMs: 300 });
+    expect(r.timedOut).toBe(true);
+    expect(r.cappedBy).toBe("time");
+    expect(r.ms).toBeLessThan(20_000);
+  });
+  it("stops a run when a line trips a cap", async () => {
+    const r = await runCapped(process.execPath, ["-e", "let i=0; setInterval(() => console.log(JSON.stringify({ tokens: ++i * 1000 })), 20)"], { cwd: os.tmpdir(), env: process.env, timeCapMs: 20_000, onLine: (l) => (JSON.parse(l).tokens > 3000 ? "tokens" : null) });
+    expect(r.cappedBy).toBe("tokens");
+  });
+  it("counts a capped run as failed in the report, with what it built", () => {
+    const capped = summarizeOrqestra("B", { status: "stopped", why: "time", byTool: {}, calls: [], tasks: [] }, { code: 0, ms: 2_700_000, cappedBy: null });
+    expect(capped).toMatchObject({ status: "capped", cappedBy: "time" });
+    expect(succeeded(capped)).toBe(false);
+    const killed = summarizeOrqestra("C", { status: "error", why: "Killed at the hard time limit." }, { code: null, ms: 2_760_000, cappedBy: "time" });
+    expect(killed.status).toBe("capped");
+    const arms = aggregate([{ ...capped, n: 1, grader: { passed: 3, total: 15, tests: [] } }]);
+    expect(arms.B).toMatchObject({ failed: 1, capped: 1 });
+    expect(arms.B.passRate.median).toBe(20);
+  });
+});
+
+describe("arm A stream", () => {
+  it("reads model, turns, tokens, cost, writes, questions and denials", () => {
+    const lines = [
+      { ms: 10, line: JSON.stringify({ type: "system", subtype: "init", model: "claude-opus-5-5", claude_code_version: "2.1.327" }) },
+      { ms: 900, line: JSON.stringify({ type: "assistant", message: { id: "m1", usage: { input_tokens: 5, cache_creation_input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 50 }, content: [{ type: "tool_use", name: "Write" }] } }) },
+      { ms: 950, line: JSON.stringify({ type: "assistant", message: { id: "m1", usage: { input_tokens: 5, cache_creation_input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 50 }, content: [{ type: "tool_use", name: "AskUserQuestion" }] } }) },
+      { ms: 990, line: "not json" },
+      { ms: 1000, line: JSON.stringify({ type: "result", subtype: "success", num_turns: 7, total_cost_usd: 0.42, is_error: false, usage: { input_tokens: 5, cache_creation_input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 50 }, permission_denials: [{ tool_name: "Bash", tool_input: { command: "rm -rf /" } }] }) },
+    ];
+    const s = parseClaudeStream(lines);
+    expect(s).toMatchObject({ model: "claude-opus-5-5", version: "2.1.327", turns: 7, costUsd: 0.42, isError: false, firstWriteMs: 900, questions: 1, tokens: 155, sawResult: true });
+    expect(s.permissionDenials).toHaveLength(1);
+  });
+  it("uses the flags that keep the run headless and inside its folder", () => {
+    const a = claudeArgs({ model: "claude-opus-5-5", costCapUsd: 10 });
+    expect(a).toEqual(expect.arrayContaining(["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--safe-mode", "--max-budget-usd"]));
+    expect(a).not.toContain("--dangerously-skip-permissions");
+  });
+});
+
+describe("runner", () => {
+  it("alternates the arm order per round", () => {
+    expect([0, 1, 2, 3].map((r) => armOrder(["A", "B", "C"], r).join(""))).toEqual(["ABC", "BCA", "CAB", "ABC"]);
+  });
+  it("reads options with safe defaults", () => {
+    const c = parseArgs(["node", "run-all.mjs", "--spec", "hello", "--runs", "1", "--arms", "a,c"]);
+    expect(c).toMatchObject({ spec: "hello", runs: 1, arms: ["A", "C"], timeCapMs: 45 * 60_000, bTools: ["claude", "codex"] });
+    expect(() => parseArgs(["node", "x", "--spec", "nope"])).toThrow();
+  });
+  it("gives every arm the same task text", () => {
+    expect(taskPrompt("# Spec\nX")).toMatch(/SPEC\.md[\s\S]*# Spec\nX$/);
+  });
+  it("prices tokens and counts code lines", () => {
+    expect(estimateCost("claude-opus-5-5", { inputTokens: 1e6, outputTokens: 1e6 })).toBe(24);
+    expect(estimateCostRange("claude-opus-5-5", { inputTokens: 2e6, cachedInputTokens: 1e6, outputTokens: 0 })).toEqual({ low: 4.2, high: 8.2 });
+    expect(estimateCost("gpt-x", { inputTokens: 1 })).toBeNull();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-loc-"));
+    fs.mkdirSync(path.join(dir, "node_modules"));
+    fs.writeFileSync(path.join(dir, "node_modules", "x.js"), "a\nb\n");
+    fs.writeFileSync(path.join(dir, "a.ts"), "const a = 1;\n\nconst b = 2;\n");
+    expect(countLoc(dir)).toMatchObject({ files: 1, lines: 2 });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  it("masks secrets in logs", () => {
+    expect(redact('token: "abcdefghijklmnop1234" sk-ant-abcdefghijklmnopqrstu')).not.toMatch(/abcdefghijklmnop1234|sk-ant-abc/);
+  });
+});
