@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anthropicMessages, chargeFor, providerPieces, configFrom, deepseekRates, opusRates, gptFamilyRates, geminiRates, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, responsesInput, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
+import { anthropicMessages, chargeFor, providerPieces, configFrom, deepseekRates, opusRates, gptFamilyRates, geminiRates, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, readUpstreamError, responsesInput, upstreamFailure, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
 
 // A fake AI company and a fake database: no real requests, no real keys. Rates are made-up test numbers, in USD per
 // million tokens.
@@ -157,6 +157,10 @@ describe("rates and requests", () => {
     expect(parseRequest({ ...ask, messages: [{ role: "user", content: "a" }, { role: "assistant", content: "b" }] }, c)).toEqual({ error: "invalid_messages" });
     expect(parseRequest({ ...ask, max_tokens: 0 }, c)).toEqual({ error: "invalid_max_tokens" });
     expect(parseRequest({ ...ask, max_tokens: 1e9 }, c)).toMatchObject({ maxTokens: 8000 });
+    // A reasoning model gets its own, higher ceiling (its reasoning counts against the output).
+    expect(parseRequest({ ...ask, model: "think-x", max_tokens: 1e9 }, c)).toMatchObject({ maxTokens: 32000 });
+    expect(parseRequest({ ...ask, model: "think-x", max_tokens: 20000 }, c)).toMatchObject({ maxTokens: 20000 });
+    expect(parseRequest({ ...ask, model: "think-x", max_tokens: 1e9 }, config({}, { GATEWAY_MAX_REASONING_OUTPUT_TOKENS: "16000" }))).toMatchObject({ maxTokens: 16000 });
     expect(parseRequest({ ...ask, project_id: "../x" }, c)).toMatchObject({ projectId: null });
   });
 });
@@ -843,6 +847,17 @@ describe("DeepSeek gateway", () => {
       expect(r.status).toBe(503);expect(bodyOf(r).error.code).toBe(({402:"provider_no_balance",404:"provider_config"} as Record<number,string>)[status]??"provider_busy");
       expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
     }
+  });
+});
+
+describe("why an AI company refused", () => {
+  const stream = (json: unknown) => new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new TextEncoder().encode(JSON.stringify(json))); c.close(); } });
+  it("knows an Anthropic account out of credit from its message, without keeping the message", async () => {
+    const e = await readUpstreamError(stream({ type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits." } }));
+    expect(e).toEqual({ code: "invalid_request_error", type: "invalid_request_error", credit: true });
+    expect(upstreamFailure(400, e)).toBe("provider_no_balance");
+    const bad = await readUpstreamError(stream({ type: "error", error: { type: "invalid_request_error", message: "max_tokens: field required" } }));
+    expect(upstreamFailure(400, bad)).toBe("provider_rejected");
   });
 });
 

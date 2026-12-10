@@ -608,6 +608,57 @@ describe("Auto byter AI när kvoten är slut", () => {
   });
 });
 
+// Regression (Philip's tests, 2026-12): DeepSeek V4 Pro on the damped pendulum and GPT-OSS 120B on supply and demand
+// answered with nothing (DeepSeek's reasoning used the whole output limit), and the reply stopped there.
+describe("Orqestra AI empty answers",()=>{
+  const PENDULUM="Härled differentialekvationen för en dämpad pendel och förklara skillnaden mellan underkritisk, kritisk och överkritisk dämpning. Visualisera samtliga tre fall.";
+  const MARKET="Visa hur utbud och efterfrågan påverkar jämviktspriset på en marknad. Lägg till interaktiva reglage för efterfrågan, utbud och skatt.";
+  const FIGURE="Svar.\n\n```figure\n<svg viewBox=\"0 0 20 20\"><rect width=\"10\" height=\"10\"/></svg>\n```";
+  async function reply(text:string, models:string[], empty:(model:string,call:number)=>boolean, model="auto"){
+    const used: string[]=[];
+    const off=(id:string)=>({id,status:async()=>({provider:id,installed:false,subscription:false,models:[],limits:[]}),chat:()=>{throw Error("No subscription tool available");}});
+    const builtIn={id:"conn_orqestraai",status:async()=>({provider:"conn_orqestraai",name:"Orqestra AI",installed:true,signedIn:true,subscription:true,billing:"orqestra",models:models.map(id=>({id,abilities:["pdf","vision"],efforts:["medium"]})),limits:[],problem:null}),chat:(r:{model:string})=>{
+      used.push(r.model);
+      const call=used.length;
+      return {events:(async function*(){
+        if(empty(r.model,call))yield {type:"failed",reason:"provider_error",failureCode:"empty_answer",message:`${r.model} used its whole output limit on reasoning and wrote no answer.`,text:""};
+        else yield {type:"completed",text:FIGURE,usage:{inputTokens:1,outputTokens:1,chargedMicros:5},limits:[]};
+      })(),stop(){}};
+    }};
+    const connections={adapter:(id:string)=>id===builtIn.id?builtIn:null,statuses:async()=>[await builtIn.status()]};
+    const {ChatService}=await import("./chat-service.js");
+    const service=new ChatService({claude:off("claude"),codex:off("codex"),connections} as never,()=>"/tmp");
+    await service.providers(true);
+    const events: import("./providers/types").ChatEvent[]=[];
+    await new Promise<void>(resolve=>service.start({...valid,provider:"conn_orqestraai",model,text},(_id,e)=>{events.push(e);if(e.type==="completed"||e.type==="failed")resolve();}));
+    return {used,events};
+  }
+  const family=(m:string)=>m.split("-")[0];
+  it("the damped pendulum: an empty answer from one model is finished by another company's model",async()=>{
+    const r=await reply(PENDULUM,["deepseek-v4-pro","deepseek-flash","gpt-6.2-sol","claude-sonnet-5-5"],(_m,call)=>call===1);
+    expect(r.used.length).toBeGreaterThanOrEqual(2);
+    expect(family(r.used[1]!)).not.toBe(family(r.used[0]!));
+    expect(r.events).toContainEqual(expect.objectContaining({type:"routed",restart:true,reason:expect.stringContaining("gave no answer")}));
+    expect(r.events.at(-1)).toMatchObject({type:"completed",text:expect.stringContaining("```figure")});
+  });
+  it("supply and demand with sliders: an empty answer from GPT-OSS 120B does not end the reply",async()=>{
+    const r=await reply(MARKET,["groq-gpt-oss-120b","gpt-6.2-sol"],(_m,call)=>call===1);
+    expect(r.used).toHaveLength(2);
+    expect(new Set(r.used).size).toBe(2);
+    expect(r.events.at(-1)).toMatchObject({type:"completed"});
+  });
+  it("tries at most two other models after empty answers, since each was charged",async()=>{
+    const r=await reply(PENDULUM,["deepseek-v4-pro","gpt-6.2-sol","claude-sonnet-5-5","grok-4.7","gemini-3.8-flash"],()=>true);
+    expect(r.used).toHaveLength(3);
+    expect(r.events.at(-1)).toMatchObject({type:"failed",failureCode:"empty_answer",message:expect.stringContaining("2 other models were tried")});
+  });
+  it("never swaps a model the person chose: they are told and choose",async()=>{
+    const r=await reply(PENDULUM,["deepseek-v4-pro","gpt-6.2-sol"],()=>true,"deepseek-v4-pro");
+    expect(r.used).toEqual(["deepseek-v4-pro"]);
+    expect(r.events.at(-1)).toMatchObject({type:"failed",message:expect.stringContaining("choose another model or Auto")});
+  });
+});
+
 describe("commercial quality workflow", () => {
   it("adds the real charge of each model call", async () => {
     const { addUsage } = await import("./chat-service.js");

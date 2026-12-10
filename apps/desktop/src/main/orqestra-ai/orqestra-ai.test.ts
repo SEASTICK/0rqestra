@@ -218,6 +218,22 @@ describe("Orqestra AI chat", () => {
     expect(bodies[1]).not.toHaveProperty("reasoning_effort");
     expect(bodies[2]).not.toHaveProperty("reasoning_effort");
   });
+  // Regression: DeepSeek V4 Pro used all 8000 output tokens on reasoning for the damped pendulum and wrote nothing.
+  it("gives a reasoning model room to reason, and reports an answer that is only reasoning as empty, so Auto can move on", async () => {
+    const listed = { text: JSON.stringify({ object: "list", data: [
+      { id: "deepseek-v4-pro", orqestra: { tools: true, vision: false, pdf: false, reasoning: true, efforts: ["none", "low", "high", "max"], api: "chat", input_per_million: 1, output_per_million: 4 } },
+      { id: "gpt-x", orqestra: { tools: true, vision: true, pdf: true, reasoning: false, api: "chat", input_per_million: 1, output_per_million: 4 } },
+    ] }) };
+    const cut = { object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "length" }], usage: { prompt_tokens: 1623, completion_tokens: 8000 }, orqestra: { charged_micros: 32516, balance_micros: 1 } };
+    const { ai, sent } = make({ "/models": () => listed, "/chat/completions": () => ({ text: sse([cut, "[DONE]"]) }) });
+    await ai.refresh();
+    const got = await events(ai.chat(request({ model: "deepseek-v4-pro", effort: "high" })));
+    expect(got.at(-1)).toMatchObject({ type: "failed", reason: "provider_error", failureCode: "empty_answer", message: expect.stringContaining("used its whole output limit on reasoning") });
+    await events(ai.chat(request({ model: "gpt-x" })));
+    const bodies = sent.filter((x) => x.url.endsWith("/chat/completions")).map((x) => x.body!);
+    expect(bodies[0]!.max_completion_tokens).toBe(32_000);
+    expect(bodies[1]).not.toHaveProperty("max_completion_tokens");
+  });
   it("sends pictures and PDFs inline to a model that reads them, and knows what each model can do", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orqai-"));
     const png = path.join(dir, "a.png");

@@ -10,7 +10,7 @@ import { MAX_PER_MESSAGE, type Attachment } from "./attachments";
 import { EFFORT_NAME, MODEL_NAME, providerEnv } from "./providers/process";
 import { parseTeamMembers } from "./team/team-service";
 import { instructionsFor, loadSkill, parseSkillRefs, profileStore, skillsFor } from "./capabilities/registry";
-import { adapterOf, isUpstreamFailure, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type ReplyCall, type RouteDetails, type TeamMember, type ToolId, type Usage } from "./providers/types";
+import { adapterOf, canTryAnotherModel, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type ReplyCall, type RouteDetails, type TeamMember, type ToolId, type Usage } from "./providers/types";
 import { MODEL_ID } from "./connections/openai-compatible";
 import { modelTier } from "./team/routing";
 import { adviseAssessment, explainChoice, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
@@ -28,6 +28,8 @@ import { ASK_ANYTHING_BLOCKER, canCoordinateOnly, CoordinatorFilter, directSpeci
 
 export const MAX_HISTORY_ITEMS = 200;
 export const MAX_RUNNING = 3;
+// How many other models Auto may try after empty answers in one reply (each empty answer was charged).
+export const MAX_EMPTY_RETRIES = 2;
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const PROJECT_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
@@ -462,6 +464,7 @@ export class ChatService {
       let selectedModel = model;
       const unavailableFamilies = new Set<string>();
       const attemptedGatewayModels = new Set<string>();
+      let emptyAnswers = 0;
       let checkCost = 0;
       try {
         // Questions about current or specific facts are searched by Orqestra first, for whichever model answers
@@ -515,7 +518,7 @@ export class ChatService {
             if (event.type === "failed") {
               modelAttempt.failed = true;
               modelAttempt.finishedAt = Date.now();
-              if (tool === builtIn && isUpstreamFailure(event.failureCode)) {
+              if (tool === builtIn && canTryAnotherModel(event.failureCode)) {
                 limitFailure = event;
                 busyModel = modelAttempt.model;
               } else if (event.reason === "usage_limit") { limitFailure = event; modelAttempt.limit = true; }
@@ -634,24 +637,37 @@ export class ChatService {
           if (tool === builtIn) {
             // A real account, project, service or concurrency limit is not a model failure.
             // Do not bypass these limits by trying a different model or charging a different connection.
-            if (!isUpstreamFailure(failure.failureCode)) {
+            if (!canTryAnotherModel(failure.failureCode)) {
               emit(payload.requestId, { ...failure, calls: callsSoFar() });
               break;
             }
+            const empty = failure.failureCode === "empty_answer";
+            // An empty answer was charged: Auto tries other models a limited number of times, never endlessly.
+            if (empty) emptyAnswers += 1;
             // A model the person chose themselves is never swapped for another: they are told, and choose.
             if (payload.model !== AUTO && !routed && !automaticChoice) {
               const name = profileOf(busyModel ?? selectedModel ?? "")?.name ?? busyModel ?? selectedModel ?? "The selected model";
               // Only a busy company is "temporarily unavailable"; no credit or a wrong setup keeps the gateway's words.
-              const message = failure.failureCode === "provider_busy"
+              const message = empty
+                ? `${failure.message} Try again, or choose another model or Auto.`
+                : failure.failureCode === "provider_busy"
                 ? `${name} is temporarily unavailable. Try again in a moment, or choose another model or Auto. This is not a limit on your Orqestra AI balance.`
                 : `${name} cannot answer right now. ${failure.message}`;
               emit(payload.requestId, { ...failure, message, calls: callsSoFar() });
               break;
             }
+            if (empty && emptyAnswers > MAX_EMPTY_RETRIES) {
+              emit(payload.requestId, { ...failure, message: `${failure.message} ${MAX_EMPTY_RETRIES} other models were tried and none could finish it.`, calls: callsSoFar() });
+              break;
+            }
+            // A company that refused is avoided for the rest of the reply; after an empty answer only that model is
+            // (another model of the same company may still answer, and the next pick prefers another company anyway).
             const failedFamily = gatewayModelFamily(busyModel ?? selectedModel);
-            if (failedFamily) unavailableFamilies.add(failedFamily);
-            const candidates = modelCandidates(tool, statuses()).filter(c =>
+            if (failedFamily && !empty) unavailableFamilies.add(failedFamily);
+            const fresh = modelCandidates(tool, statuses()).filter(c =>
               !attemptedGatewayModels.has(c.model) && !unavailableFamilies.has(gatewayModelFamily(c.model)));
+            const otherCompany = fresh.filter((c) => gatewayModelFamily(c.model) !== failedFamily);
+            const candidates = otherCompany.length ? otherCompany : fresh;
             const required = [...new Set(attachments.flatMap(a => a.kind === "pdf" ? ["pdf"] : a.kind === "image" ? ["vision"] : []))];
             const next = this.router.choose({ ...answerTask, requiredAbilities: required }, candidates, routeChoice ? { assessment: routeChoice } : {});
             if (!next) {
@@ -667,7 +683,7 @@ export class ChatService {
             // Do not reuse the previous Lead's failed model for a subsequent planning call.
             leadDecision = null;
             answering = null;
-            emit(payload.requestId, { type: "routed", provider: tool, model: selectedModel, reason: `${busyModel ?? "The previous AI"} is temporarily unavailable; switching to ${selectedModel}.`, restart: true });
+            emit(payload.requestId, { type: "routed", provider: tool, model: selectedModel, reason: empty ? `${profileOf(busyModel ?? "")?.name ?? busyModel ?? "The previous AI"} gave no answer; ${profileOf(selectedModel ?? "")?.name ?? selectedModel} takes over.` : `${busyModel ?? "The previous AI"} is temporarily unavailable; switching to ${selectedModel}.`, restart: true });
             emit(payload.requestId, { type: "route", route: { ...routeDetails(tool, next), ...(presentation ? { presentation } : {}) } });
             continue;
           }
