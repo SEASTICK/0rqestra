@@ -84,9 +84,6 @@ export function workerPromptParts(plan: Plan, task: PlanTask, agent: AgentRef, r
       "</orqestra-edit>",
       "One edit block per file, with as many pairs as needed, applied in order; the rest of the file stays as it is.",
       "A listed file that needs no change: an empty edit block (the opening line, then the closing line).",
-      ...(isWeb(task) ? [WEB_RULES] : []),
-      ...(isApp(task) ? [APP_RULES] : []),
-      ...(isDocument(task) ? [DOCUMENT_RULES] : []),
     ].join("\n"),
     `Project goal: ${plan.goal}`,
   ];
@@ -100,7 +97,8 @@ export function workerPromptParts(plan: Plan, task: PlanTask, agent: AgentRef, r
   if (refs.length) parts.push(refs.map((a) => `${attachmentHeader(a)}\n${a.content}`).join("\n\n"));
   if (problems.length) parts.push(`Your previous attempt was not approved. Fix these problems:\n${list(problems)}`);
   if (current.length) parts.push(`Your last submitted version (change only what the problems need):\n${fileBlocks(current)}`);
-  parts.push([...(task.deliverables.length > 1 ? [LONG_ANSWER] : []), answerFormat(resolved.dependents)].join("\n"));
+  // The rules for the kind of file (web, app, document) differ per task, so they come with the task, not in the fixed part.
+  parts.push([...(task.deliverables.length > 1 ? [LONG_ANSWER] : []), answerFormat(resolved.dependents), ...(isWeb(task) ? [WEB_RULES] : []), ...(isApp(task) ? [APP_RULES] : []), ...(isDocument(task) ? [DOCUMENT_RULES] : [])].join("\n"));
   return { stable: stable.join("\n\n"), text: parts.join("\n\n") };
 }
 

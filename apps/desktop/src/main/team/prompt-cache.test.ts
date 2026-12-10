@@ -73,6 +73,20 @@ describe("prompt order for the cache", () => {
     expect(reviews[0]!.text.indexOf("Your name in the team")).toBeGreaterThan(reviews[0]!.text.indexOf("<orqestra-review>"));
   });
 
+  it("gives workers on different kinds of files (a page, a script) the same fixed part", async () => {
+    const mixed = parsePlan({ goal: "A padel booking site", tasks: [
+      { id: "page", title: "Page", role: "Builder", goal: "The page.", dependsOn: [], deliverables: ["index.html"] },
+      { id: "logic", title: "Logic", role: "Builder", goal: "The rules.", dependsOn: [], deliverables: ["rules.js"] },
+    ] }, roles);
+    const claude = new Recorder("claude", true), codex = new Recorder("codex", false);
+    await new TeamRun({ plan: mixed, agents: [builderA, builderB, reviewer], adapters: { claude, codex }, workspace: dir, cwd: dir, emit: () => {} }).start();
+    const work = claude.requests.filter((r) => !(r.stable ?? "").includes("Review another agent's work"));
+    expect(work).toHaveLength(2);
+    expect(work[0]!.stable).toBe(work[1]!.stable);
+    // The web rules still reach the page's agent, with its task.
+    expect(work.find((r) => r.text.includes("index.html"))!.text).toContain("preview in the app");
+  });
+
   it("puts the Planner's fixed rules first, and the brief, files and team after them", () => {
     const a = plannerPromptParts("Build a padel site.", { id: "p", name: "The architect", role: "Planner" }, [], []);
     const b = plannerPromptParts("Fix the booking page.", { id: "p2", name: "Planner 2", role: "Planner" }, [], ["index.html"]);

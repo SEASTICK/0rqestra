@@ -72,6 +72,9 @@ describe("tests start from the spec", () => {
     expect(PLAN_SIZE_RULE).toMatch(/do not copy them into the plan/);
     // The long format's example and team rules are gone from the Planner's prompt.
     expect(stable).not.toContain(PLAN_FORMAT);
+    // No per-task model choice (every agent keeps its model), and each skill goes to the role that has it.
+    expect(stable).not.toMatch(/"model" may only be/);
+    expect(stable).toContain("test a Tester");
   });
 
   it("starts the test task right after the plan, next to the code, with the spec in its first prompt", async () => {

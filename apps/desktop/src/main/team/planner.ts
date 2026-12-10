@@ -11,6 +11,12 @@ import { instructionsText, joinPrompt, type AgentRef, type PromptParts } from ".
 // A short plan (engine speed-up, fix 4): nothing starts until the plan is written, so every word of it delays the work.
 // The compact format (the Manager's own, providers/history.ts) and no copying of the brief: a task that needs the details
 // of a spec file references it, and gets the file itself.
+// The compact rules without the per-task model choice (every agent keeps the model set for it, as before), and with the
+// role that has each skill, so a task never asks for a skill its role does not have (a "test" task given to a Developer
+// found no agent and the run had to re-plan).
+export const PLANNER_RULES = COMPACT_PLAN_RULES.split("\n").filter((line) => !/^A task's "model" may only be/.test(line)).join("\n")
+  + "\nGive each task the role that has the skill it requires: code a Developer, test a Tester, database a Database agent, research a Researcher, debug a Debugger.";
+
 export const PLAN_SIZE_RULE = [
   "Keep the plan short: no work starts until it is written. One sentence before it; per task a goal of one or two sentences,",
   "at most 4 acceptance items, and decisions only for choices the brief leaves open. When the brief's details are in a project",
@@ -41,7 +47,7 @@ export function plannerPromptParts(brief: string, planner: AgentRef, team: TeamM
     [
       "Answer with one short sentence about the plan, then end with it exactly in this form, with nothing after it:",
       COMPACT_PLAN_FORMAT,
-      COMPACT_PLAN_RULES,
+      PLANNER_RULES,
       PLAN_SIZE_RULE,
       "You cannot run tools or commands. Plan only work the agents can do by writing files.",
       SPEC_FIRST_RULE,
