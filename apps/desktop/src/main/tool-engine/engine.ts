@@ -35,6 +35,9 @@ export interface EngineOptions {
   models: OfferedModel[];
   // The model the person chose for the lead, when they chose one.
   leadModel?: string | null;
+  // One model alone, with the same tools but no other agents or reviewers: the baseline the benchmark compares
+  // Orqestra with (apps/desktop/scripts/bench). Never set by the app.
+  solo?: boolean;
   commands: boolean;
   // Where commands run (isolation.ts). "required" (the customer app): without a sandbox, commands are off.
   // "preferred" (Orqestra Dev, the default): the sandbox when there is one, otherwise as the person.
@@ -135,6 +138,16 @@ function systemPrompt(agent: Agent, opts: EngineOptions, commandsOff: string | n
   const can = [agent.permissions.write ? "read and change files" : "read files", commands, agent.permissions.browse ? "read web pages" : null].filter(Boolean).join(", ");
   const team = "\nOther agents may work at the same time. When you decide something they need (an interface, a file layout, a pitfall), tell them with share_note; their notes reach you under [Notes from your team]. A file you read again unchanged is not sent twice: use your earlier read.";
   const memory = opts.memory?.length ? `\n\nThe project's saved facts and decisions:\n${opts.memory.map((m) => `- ${m}`).join("\n")}` : "";
+  if (agent.kind === "lead" && opts.solo) {
+    return `You are ${agent.name}, an engineer working alone, directly in the person's project folder. You can ${can}.
+Plan the work, then do it until it is done:
+1. Look at the project first (list_files, read_file, search_files).
+2. Do the work yourself, in as many steps as you need.
+3. Run the tests (run_tests) and fix what fails.
+4. Check the integrated result yourself before you finish. If a necessary check cannot run, report that limitation rather than claiming success.
+5. End with finish.
+${RULES}${memory}`;
+  }
   if (agent.kind === "lead") {
     return `You are ${agent.name}, the lead engineer of Orqestra, working directly in the person's project folder. You can ${can}.
 Plan the work, then do it until it is done:
@@ -226,7 +239,7 @@ export class ToolEngine {
     });
     if (!model) return result("failed", "None of the available models can use tools, so none can work in the folder. Choose another model or AI.", { kind: "refused", message: "No model with tools." });
     const reasoning = model === lead?.model ? lead.reasoning : null;
-    const agent = this.makeAgent({ name: "Lead", role: "Lead", kind: "lead", taskId: "main", model, reasoning, parent: null, instructions: this.o.goal, write: true, delegate: true });
+    const agent = this.makeAgent({ name: "Lead", role: "Lead", kind: "lead", taskId: "main", model, reasoning, parent: null, instructions: this.o.goal, write: true, delegate: !this.o.solo });
     this.areas.claim(agent.id, agent.name, null, [""]);
     await this.slots.take();
     let end: AgentEnd;
