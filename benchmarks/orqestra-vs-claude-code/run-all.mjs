@@ -166,7 +166,7 @@ export async function runAll(cfg) {
       fs.writeFileSync(path.join(cfg.out, "progress.json"), JSON.stringify(progress, null, 2));
       writeReport(cfg.out);
       console.log(`STOPPED: the ${r.limit?.tool ?? "subscription"} usage limit was reached during ${arm}-${n} (not counted). It resets ${when}.`);
-      console.log(`Continue then with: node benchmarks/orqestra-vs-claude-code/run-all.mjs --resume ${path.relative(REPO_DIR, cfg.out)}`);
+      console.log(`Continue then with: node benchmarks/orqestra-vs-claude-code/run-all.mjs --resume ${path.relative(BENCH_DIR, cfg.out).replaceAll("\\", "/")}`);
       return { stopped: progress, reportFile: path.join(cfg.out, "REPORT.md") };
     }
   }
