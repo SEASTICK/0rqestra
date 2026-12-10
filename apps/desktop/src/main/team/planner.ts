@@ -1,28 +1,38 @@
 import { PLAN_FORMAT, PLAN_RULES, teamSection } from "../providers/history";
 import type { TeamMember } from "../providers/types";
-import { instructionsText, type AgentRef } from "./prompts";
+import { instructionsText, joinPrompt, type AgentRef, type PromptParts } from "./prompts";
 
 // The Planner turns the Manager's brief into a plan (decision A6). Its answer is read like the
 // Manager's own plan used to be, and validated again before it is shown.
 
 export function plannerPrompt(brief: string, planner: AgentRef, team: TeamMember[], existing: string[], teamNow: string | null = null, usageLeft: string | null = null): string {
-  return [
-    `You are ${planner.name}, the Planner in a team of AI agents led by a Manager in the app 0rqestra.`,
+  return joinPrompt(plannerPromptParts(brief, planner, team, existing, teamNow, usageLeft));
+}
+
+// In two parts for the provider's prompt cache (prompts.ts PromptParts): the Planner's fixed rules and plan format first,
+// then this request's brief, files and team.
+export function plannerPromptParts(brief: string, planner: AgentRef, team: TeamMember[], existing: string[], teamNow: string | null = null, usageLeft: string | null = null): PromptParts {
+  const stable = [
+    "You are the Planner in a team of AI agents led by a Manager in the app 0rqestra.",
     ...instructionsText(planner),
     "The Manager has talked with the user and asks you for a plan the team can carry out.",
-    `The Manager's brief:\n${brief}`,
-    existing.length ? `Files already in the project folder: ${existing.join(", ")}` : "The project folder is empty.",
     [
       "Answer with one short sentence about the plan, then end with it exactly in this form, with nothing after it:",
       PLAN_FORMAT,
       PLAN_RULES,
       "You cannot run tools or commands. Plan only work the agents can do by writing files.",
-      "Never name a file as a task's input or reference unless it is in the list of existing files above or an earlier task delivers it. Do not guess file names. If the code is not yet known, the first task must find it (by searching with the computer access it has, starting from the folder the brief names) and report the real paths in its brief; later tasks use what that brief found.",
+      "Never name a file as a task's input or reference unless it is in the list of existing files below or an earlier task delivers it. Do not guess file names. If the code is not yet known, the first task must find it (by searching with the computer access it has, starting from the folder the brief names) and report the real paths in its brief; later tasks use what that brief found.",
     ].join("\n"),
+  ];
+  const text = [
+    `Your name in the team: ${planner.name}.`,
+    `The Manager's brief:\n${brief}`,
+    existing.length ? `Files already in the project folder: ${existing.join(", ")}` : "The project folder is empty.",
     teamSection(team),
     ...(usageLeft ? [`How much each subscription has left right now: ${usageLeft}. The person wants all of them used evenly so none runs out: when two agents suit a task about equally well, give it to the one whose tool has more left, and give little to a tool with under 25% left.`] : []),
     ...(teamNow ? [teamNow] : []),
-  ].join("\n\n");
+  ];
+  return { stable: stable.join("\n\n"), text: text.join("\n\n") };
 }
 
 const PLAN = /<orqestra-plan>\s*([\s\S]*?)\s*<\/orqestra-plan>\s*$/;

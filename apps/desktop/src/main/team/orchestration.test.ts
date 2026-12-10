@@ -26,7 +26,7 @@ type Answer = string | { limit: true } | { fail: "provider_error" | "not_signed_
 const APPROVE = '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>';
 const reject = (...problems: string[]) => `<orqestra-review>${JSON.stringify({ approved: false, problems })}</orqestra-review>`;
 const isReview = (p: string) => p.includes("Review another agent's work");
-const who = (p: string) => /^You are ([^,]+),/.exec(p)?.[1] ?? "?";
+const who = (p: string) => /^Your name in the team: (.+?)\.\r?$/m.exec(p)?.[1] ?? "?";
 const fileOf = (p: string) => /Deliver exactly these files: ([^\s,]+)/.exec(p)?.[1] ?? "notes/x.md";
 const deliver = (p: string) => `Done.\n<orqestra-file path="${fileOf(p)}">\n${/\.js$/.test(fileOf(p)) ? `// ${fileOf(p)}` : `content of ${fileOf(p)}`}\n</orqestra-file>`;
 

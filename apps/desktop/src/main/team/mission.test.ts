@@ -26,7 +26,7 @@ afterEach(() => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetrie
 const APPROVE = '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>';
 const reject = (...problems: string[]) => `<orqestra-review>${JSON.stringify({ approved: false, problems })}</orqestra-review>`;
 const isReview = (p: string) => p.includes("Review another agent's work");
-const who = (p: string) => /^You are ([^,]+),/.exec(p)?.[1] ?? "?";
+const who = (p: string) => /^Your name in the team: (.+?)\.\r?$/m.exec(p)?.[1] ?? "?";
 const fileOf = (p: string) => /Deliver exactly these files: ([^\s,]+)/.exec(p)?.[1] ?? "notes/x.md";
 const file = (p: string, content: string) => `<orqestra-file path="${p}">\n${content}\n</orqestra-file>`;
 const deliver = (p: string, extra = "") => `Done.\n${file(fileOf(p), /\.js$/.test(fileOf(p)) ? `// ${fileOf(p)}` : `content of ${fileOf(p)}`)}${extra}`;
@@ -290,7 +290,7 @@ describe("follow-ups between specialists", () => {
     const codex = new Tool("codex", (p) => {
       if (isReview(p)) return APPROVE;
       n += 1;
-      const to = p.includes("You are tst") ? "code" : "test";
+      const to = p.includes("Your name in the team: tst.") ? "code" : "test";
       return deliver(p, proposal({ to, title: `Step ${n}`, goal: `Step ${n}.`, deliverables: [`s${n}.js`], why: "w" }));
     });
     const h = harness(planOf([task("t1", "Tester", ["t.test.js"])]), [dev, tester, rev], { claude: new Tool("claude"), codex });
@@ -299,7 +299,7 @@ describe("follow-ups between specialists", () => {
     expect(h.added().length).toBeGreaterThan(0);
     expect(h.decisions().length).toBe(1);
     // With a small budget a follow-up stops at the limit, with a clear blocker.
-    const codex2 = new Tool("codex", (p) => (isReview(p) ? APPROVE : p.includes("You are tst") ? deliver(p, proposal({ to: "code", title: "Fix", goal: "Fix.", deliverables: ["fix.js"], why: "w" })) : deliver(p)));
+    const codex2 = new Tool("codex", (p) => (isReview(p) ? APPROVE : p.includes("Your name in the team: tst.") ? deliver(p, proposal({ to: "code", title: "Fix", goal: "Fix.", deliverables: ["fix.js"], why: "w" })) : deliver(p)));
     const h2 = harness(planOf([task("t1", "Tester", ["t.test.js"])]), [dev, tester, rev], { claude: new Tool("claude"), codex: codex2 }, { limits: { maxCalls: 3 } });
     await h2.run.start();
     expect(h2.last("f1")).toMatchObject({ status: "failed", reason: { kind: "limit" } });

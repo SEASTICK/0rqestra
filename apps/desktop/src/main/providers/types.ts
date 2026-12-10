@@ -32,6 +32,10 @@ export interface ChatRequest {
   effort: string | null;
   history: ChatTurn[];
   text: string;
+  // Team runs: the part of the prompt that is the same on every request of one role (fixed rules, answer format), sent
+  // ahead of text so the provider's prompt cache can reuse it. Only for an adapter with takesStable; the runner puts it
+  // at the start of text for any other.
+  stable?: string;
   cwd: string;
   // Team runs send their own full prompt; the chat's Manager preamble and history are not added.
   raw?: boolean;
@@ -281,6 +285,8 @@ export interface ChatHandle {
 
 export interface ProviderAdapter {
   readonly id: ToolId;
+  // Takes ChatRequest.stable apart from the text (Claude Code: in its system prompt, which it caches).
+  readonly takesStable?: boolean;
   readonly specialistIntegration?: SpecialistIntegration;
   status(): Promise<ProviderStatus>;
   chat(request: ChatRequest): ChatHandle;

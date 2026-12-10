@@ -330,7 +330,7 @@ describe("the team run", () => {
     const r = await run([task("t1", "Developer", "login.js", { review: ["review", "security-review"] })], team, { claude, codex });
     const reviews = [...claude.calls, ...codex.calls].filter((c) => c.review);
     expect(reviews).toHaveLength(2);
-    expect(reviews.some((c) => c.prompt.includes("You are sr") && c.prompt.includes("security only"))).toBe(true);
+    expect(reviews.some((c) => c.prompt.includes("Your name in the team: sr.") && c.prompt.includes("security only"))).toBe(true);
     expect(r.last("t1").status).toBe("done");
     // Without a security reviewer the task is not called done.
     const r2 = await run([task("t1", "Developer", "login.js", { review: ["review", "security-review"] })], team.filter((a) => a.id !== "sr"), { claude: new Tool("claude"), codex: new Tool("codex") });

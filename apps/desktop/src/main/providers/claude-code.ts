@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { CLAUDE_GITHUB_DENIED, withoutGithubSignIn } from "../github/agent-guard";
 import { MATH_FORMAT } from "./math-format";
@@ -78,7 +79,10 @@ export const WORK_DENIED_COMMANDS = [
 // The Claude in Chrome extension's tools (Claude Code's --chrome): the only MCP tools allowed, and only when asked.
 export const CHROME_TOOLS = "mcp__claude-in-chrome";
 
-export function claudeArgs(settingsFile: string, model: string | null, work = false, commands = false, browser = false): string[] {
+// stableFile: a team request's fixed part (ChatRequest.stable), added to Claude Code's system prompt. Claude Code caches
+// its system prompt, so requests with the same fixed part reuse it; without the per-machine sections (cwd, memory path)
+// that system prompt is identical from one request to the next (claude --help: --exclude-dynamic-system-prompt-sections).
+export function claudeArgs(settingsFile: string, model: string | null, work = false, commands = false, browser = false, stableFile: string | null = null): string[] {
   if (work) {
     return [
       "-p",
@@ -120,6 +124,7 @@ export function claudeArgs(settingsFile: string, model: string | null, work = fa
     "--permission-prompts", "none",
     "--max-turns", "1",
     "--no-session-persistence",
+    ...(stableFile ? ["--exclude-dynamic-system-prompt-sections", "--append-system-prompt-file", stableFile] : []),
     ...(model && model !== "default" ? ["--model", model] : []),
   ];
 }
@@ -224,6 +229,7 @@ export function claudeContent(prompt: string, attachments: Attachment[]): string
 
 export class ClaudeCodeAdapter implements ProviderAdapter {
   readonly id = "claude" as const;
+  readonly takesStable = true;
   private readonly find: () => ToolBinary | null;
   private auth: { at: number; value: AuthStatus } | null = null;
 
@@ -241,6 +247,15 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, "claude-chat-settings.json");
     fs.writeFileSync(file, JSON.stringify({ disableAllHooks: true, switchModelsOnFlag: false }));
+    return file;
+  }
+
+  // A team request's fixed part, in a file named by its content (the same text is written once and reused).
+  private stableFile(text: string): string {
+    const dir = path.join(this.options.settingsDir ?? path.join(os.tmpdir(), "orqestra"), "stable-prompts");
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${crypto.createHash("sha256").update(text).digest("hex").slice(0, 32)}.txt`);
+    if (!fs.existsSync(file)) fs.writeFileSync(file, text);
     return file;
   }
 
@@ -323,7 +338,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     }
 
     const child = spawnTool({
-      bin, prefixArgs: this.options.prefixArgs, args: claudeArgs(this.settingsFile(), request.model, Boolean(request.workFolder), Boolean(request.workFolder && request.workCommands), Boolean(request.workFolder && request.workBrowser)), cwd: request.workFolder ?? request.cwd, env: request.workFolder && request.workCommands ? withoutGithubSignIn(this.env()) : this.env(),
+      bin, prefixArgs: this.options.prefixArgs, args: claudeArgs(this.settingsFile(), request.model, Boolean(request.workFolder), Boolean(request.workFolder && request.workCommands), Boolean(request.workFolder && request.workBrowser), request.raw && request.stable && !request.workFolder ? this.stableFile(request.stable) : null), cwd: request.workFolder ?? request.cwd, env: request.workFolder && request.workCommands ? withoutGithubSignIn(this.env()) : this.env(),
     });
     let finished = false;
     let sawDelta = false;

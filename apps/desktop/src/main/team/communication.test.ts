@@ -22,7 +22,7 @@ afterEach(() => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetrie
 
 const APPROVE = '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>';
 const isReview = (p: string) => p.includes("Review another agent's work");
-const who = (p: string) => /^You are ([^,]+),/.exec(p)?.[1] ?? "?";
+const who = (p: string) => /^Your name in the team: (.+?)\.\r?$/m.exec(p)?.[1] ?? "?";
 const fileOf = (p: string) => /Deliver exactly these files: ([^\s,]+)/.exec(p)?.[1] ?? "x.js";
 const deliver = (p: string, extra = "") => `Done.\n<orqestra-file path="${fileOf(p)}">\n// ${fileOf(p)}\n</orqestra-file>${extra}`;
 const share = (o: Record<string, unknown>) => `\n<orqestra-share>${JSON.stringify(o)}</orqestra-share>`;

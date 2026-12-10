@@ -148,7 +148,7 @@ describe("a discovery Researcher in a team run", () => {
     ] }, ["Researcher", "Builder", "Code Reviewer"]);
     const codex = new Tool("codex", (p) => {
       if (p.includes("Deliver exactly these files: research.md") || p.includes("Find where run usage totals")) {
-        if (!p.includes("You are Bob")) return `<orqestra-file path="research.md">\nChange ${f}/team/usage-ledger.ts#L2-5 and ${f}/team/usage.test.ts#L1; see team/runner.ts. Not team/missing.ts.\n</orqestra-file>\n<orqestra-brief>{"summary": "ok", "verified": [], "unresolved": []}</orqestra-brief>`;
+        if (!p.includes("Your name in the team: Bob.")) return `<orqestra-file path="research.md">\nChange ${f}/team/usage-ledger.ts#L2-5 and ${f}/team/usage.test.ts#L1; see team/runner.ts. Not team/missing.ts.\n</orqestra-file>\n<orqestra-brief>{"summary": "ok", "verified": [], "unresolved": []}</orqestra-brief>`;
       }
       if (!p.includes("You asked for the file team/usage.test.ts")) return '<orqestra-need>[{"kind": "file", "ref": "team/usage.test.ts", "why": "tests"}, {"kind": "file", "ref": "team/other.ts", "why": "x"}]</orqestra-need>';
       return 'Done.\n<orqestra-file path="team/usage-ledger.ts">\n// changed ledger\n</orqestra-file>\n<orqestra-file path="team/usage.test.ts">\n// changed test\n</orqestra-file>\n<orqestra-brief>{"summary": "ok", "verified": [], "unresolved": []}</orqestra-brief>';
@@ -157,7 +157,7 @@ describe("a discovery Researcher in a team run", () => {
     const events: TeamEvent[] = [];
     await new TeamRun({ plan: twoStep, agents: [rita, bob, vera], adapters: { claude, codex }, workspace, cwd: workspace, emit: (e) => events.push(e), computer: gate }).start();
     expect(events.at(-1)).toMatchObject({ status: "done" });
-    const builderFirst = codex.requests.find((r) => r.text.includes("You are Bob"))!.text;
+    const builderFirst = codex.requests.find((r) => r.text.includes("Your name in the team: Bob."))!.text;
     expect(builderFirst).toContain("also names these existing files");
     expect(builderFirst).toContain("team/usage.test.ts, team/runner.ts");
     expect(builderFirst).not.toMatch(/existing files[^\n]*team\/missing\.ts/);

@@ -10,7 +10,8 @@ import { sharedLimits, usageLeftText } from "../providers/limits-store";
 import { EFFORT_NAME, MODEL_NAME } from "../providers/process";
 import { instructionsFor, parseSkillRefs, skillsFor } from "../capabilities/registry";
 import type { ChatEvent, ChatHandle, TeamMember, Usage } from "../providers/types";
-import { extractPlan, plannerPrompt } from "./planner";
+import { extractPlan, plannerPromptParts } from "./planner";
+import { joinPrompt } from "./prompts";
 import { listFiles } from "./workspace";
 import { adapterOf, isConnectionId, isToolId, PROVIDER_IDS, type AdapterSet, type ProviderId, type ToolId } from "../providers/types";
 
@@ -613,9 +614,12 @@ export class TeamService {
     const playbook = sharedBook(shared) ?? this.decisions.playbook(v.projectId);
     const protocol = [managerProtocol(playbook, this.decisions.decided(v.projectId), v.brief, agents.map(({ role }) => role)),
       sharedManagerDecisions(shared, v.brief)].filter(Boolean).join("\n");
-    const prompt = [plannerPrompt(v.brief.trim(), planner!, team, listFiles(this.workspaceFor(v.projectId)), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left())), protocol].filter(Boolean).join("\n\n");
+    const parts = plannerPromptParts(v.brief.trim(), planner!, team, listFiles(this.workspaceFor(v.projectId)), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left()));
+    const text = [parts.text, protocol].filter(Boolean).join("\n\n");
     const startedAt = Date.now();
-    const handle = adapterOf(this.adapters, planner!.tool).chat({ provider: planner!.tool, model: planner!.model, effort: planner!.effort, history: [], text: prompt, cwd: this.cwd(), raw: true });
+    const adapter = adapterOf(this.adapters, planner!.tool);
+    // The Planner's fixed rules and format apart when the adapter takes them so (its prompt cache), else first in the text.
+    const handle = adapter.chat({ provider: planner!.tool, model: planner!.model, effort: planner!.effort, history: [], text: adapter.takesStable ? text : joinPrompt({ stable: parts.stable, text }), ...(adapter.takesStable ? { stable: parts.stable } : {}), cwd: this.cwd(), raw: true });
     this.planning.set(requestId, handle);
     let last: ChatEvent | null = null;
     try {

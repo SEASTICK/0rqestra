@@ -10,7 +10,7 @@ import type { ComputerGate } from "../access/access-service";
 import { adapterOf, isConnectionId, type AdapterSet, type ChatEvent, type ProviderId, type ToolId, type Usage } from "../providers/types";
 import { ancestors, CODE_FILE, DB_FILE, safeRelativePath, type Plan, type PlanTask } from "./plan";
 import { blamedFiles, findSuites, runTests, type TestDocker, type TestResult } from "./test-check";
-import { deliveryProblems, parseFiles, parseReview, reviewPrompt, workerPrompt, type AgentRef, type LoadedSkill } from "./prompts";
+import { deliveryProblems, joinPrompt, parseFiles, parseReview, reviewPromptParts, workerPromptParts, type AgentRef, type LoadedSkill, type PromptParts } from "./prompts";
 import { loadSkill, skillsFor, skillStore, type SkillSummary } from "../capabilities/registry";
 import { resolveHandoff, type ResolvedHandoff, type TaskOutput } from "./handoff";
 import { discoverableWorkspaceFiles, followUpPrompt, needKey, parseAnswer, readablePaths, researchedFiles, resolveNeed } from "./context-request";
@@ -800,7 +800,7 @@ The user answered: ${q.answer}`);
   // One request to one agent. Returns the full text, or throws with a message for the next attempt.
   // Every request is recorded once in the usage ledger (Stage 3), also when it fails or is stopped:
   // only the final event of a reply counts, so streamed updates never add up twice.
-  private async ask(agent: TeamAgent, prompt: string, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }): Promise<string> {
+  private async ask(agent: TeamAgent, prompt: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }): Promise<string> {
     if (this.stopped) throw new Stopped();
     while (this.pausedNow && !this.stopped) await this.pausedNow.wait;
     if (this.stopped) throw new Stopped();
@@ -824,7 +824,10 @@ The user answered: ${q.answer}`);
     }
   }
 
-  private async askNow(agent: TeamAgent, prompt: string, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }): Promise<string> {
+  private async askNow(agent: TeamAgent, input: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }): Promise<string> {
+    // The fixed part first, so the provider's prompt cache can reuse it (prompts.ts PromptParts).
+    const stable = typeof input === "string" ? "" : input.stable;
+    let prompt = typeof input === "string" ? input : input.text;
     // The task's model when the Manager chose one and this agent's tool offers it; else the agent's own.
     const managerChose = Boolean(meta.model && agent.models?.includes(meta.model));
     let model = managerChose ? meta.model! : agent.model;
@@ -864,7 +867,11 @@ The user answered: ${q.answer}`);
         meta.sections = { ...meta.sections, orchestration: extra.length + 2 };
       }
     }
-    const handle = adapterOf(this.o.adapters, agent.tool).chat({ provider: agent.tool, model, effort, history: [], text: prompt, cwd: this.o.cwd, raw: true });
+    const adapter = adapterOf(this.o.adapters, agent.tool);
+    // An adapter that takes the fixed part apart (Claude Code: its cached system prompt) gets it so; any other gets the
+    // whole prompt as one text with the fixed part first.
+    const apart = Boolean(stable && adapter.takesStable);
+    const handle = adapter.chat({ provider: agent.tool, model, effort, history: [], text: apart ? prompt : joinPrompt({ stable, text: prompt }), ...(apart ? { stable } : {}), cwd: this.o.cwd, raw: true });
     this.calls += 1;
     const seq = this.ledger.open();
     this.active.add(handle);
@@ -908,7 +915,7 @@ The user answered: ${q.answer}`);
       const { sections, model: _asked, queueMs, ...rest } = meta;
       void _asked;
       const timing = { queueMs: queueMs ?? 0, firstOutputMs: firstOutputMs ?? (last?.type === "completed" ? Date.now() - sentAtMs : null), durationMs: Date.now() - sentAtMs };
-      const entry = this.ledger.record(seq, { ...rest, agentId: agent.id, agentName: agent.name, role: agent.role, tool: agent.tool, model, effort: effort ?? null, outcome, promptChars: prompt.length, ...(sections ? { sections } : {}), timing }, usage);
+      const entry = this.ledger.record(seq, { ...rest, agentId: agent.id, agentName: agent.name, role: agent.role, tool: agent.tool, model, effort: effort ?? null, outcome, promptChars: prompt.length + (stable ? stable.length + 2 : 0), ...(sections ? { sections } : {}), timing }, usage);
       if (entry) this.o.emit({ type: "usage", entry });
       if (usage?.chargedMicros && usage.chargedMicros > 0) this.micros += usage.chargedMicros;
       try {
@@ -1175,13 +1182,15 @@ The user answered: ${q.answer}`);
         const indexed = [this.resourceHint(task, worker, workerContext),
           this.capabilityHint(task, worker, workSkills.length > 0),
         ].filter(Boolean).join("\n");
-        const base = withComputer(workerPrompt(plan, task, worker, workerContext, problems, sent, { context: openContext, files: existing }, workSkills), this.o.computer?.describe(worker.agentKey));
+        const workParts = workerPromptParts(plan, task, worker, workerContext, problems, sent, { context: openContext, files: existing }, workSkills);
+        const base = withComputer(workParts.text, this.o.computer?.describe(worker.agentKey));
         const prompt = extra ? `${base}\n\n${extra}` : base;
         const full = resumeNote ? `${prompt}\n\n${resumeNote}` : prompt;
+        const fixed = workParts.stable ? workParts.stable.length + 2 : 0;
         if ((resolved.virtualReads || resolved.attachments.some((a) => a.version)) && !this.mayReadWorkspace(worker)) {
           throw new Error("The agent no longer has read permission for the workspace files.");
         }
-        text = await this.ask(worker, indexed ? `${full}\n\n${indexed}` : full, { taskId: task.id, kind: "worker", attempt, model: task.model, sections: workSections(full.length + (indexed ? indexed.length + 2 : 0), plan, task, workerContext, { skills: workSkills, problems, current: sent, open: openContext, resume: resumeNote, extra }) });
+        text = await this.ask(worker, { stable: workParts.stable, text: indexed ? `${full}\n\n${indexed}` : full }, { taskId: task.id, kind: "worker", attempt, model: task.model, sections: workSections(fixed + full.length + (indexed ? indexed.length + 2 : 0), plan, task, workerContext, { skills: workSkills, problems, current: sent, open: openContext, resume: resumeNote, extra }) });
       } catch (error) {
         if (error instanceof Stopped) throw error;
         // Phase 7: the provider refused the request for having too many at once. One fewer at once with that provider
@@ -1544,13 +1553,14 @@ The user answered: ${q.answer}`);
           verifyReviewSources();
           const reviewSkills = this.skills(task, reviewer, "review");
           const reviewContext = this.indexHandoff(reviewer, reviewResolved, reviewSkills);
-          const reviewBase = withComputer(reviewPrompt(plan, task, reviewer, worker, changes, reviewContext, checks, brief, reviewSkills, slotKinds, this.reviewNotes.get(task.id) ?? [], this.checksRun.get(task.id) ?? []), this.o.computer?.describe(reviewer.agentKey));
+          const reviewParts = reviewPromptParts(plan, task, reviewer, worker, changes, reviewContext, checks, brief, reviewSkills, slotKinds, this.reviewNotes.get(task.id) ?? [], this.checksRun.get(task.id) ?? []);
+          const reviewBase = withComputer(reviewParts.text, this.o.computer?.describe(reviewer.agentKey));
           const reviewerHints = [this.resourceHint(task, reviewer, reviewContext, true),
             this.capabilityHint(task, reviewer),
           ].filter(Boolean).join("\n");
           const reviewerPromptText = reviewerHints ? `${reviewBase}\n\n${reviewerHints}` : reviewBase;
           const folderReplies: ResolvedHandoff[] = [];
-          let reviewText = await this.ask(reviewer, reviewerPromptText, { taskId: task.id, kind: "review", attempt, sections: reviewSections(reviewerPromptText.length, plan, task, reviewContext, changes, checks, this.reviewNotes.get(task.id) ?? []) });
+          let reviewText = await this.ask(reviewer, { stable: reviewParts.stable, text: reviewerPromptText }, { taskId: task.id, kind: "review", attempt, sections: reviewSections(reviewParts.stable.length + 2 + reviewerPromptText.length, plan, task, reviewContext, changes, checks, this.reviewNotes.get(task.id) ?? []) });
           // A reviewer with computer access may read the checkout or run an approved check, then review. Any reviewer that
           // asks for a file of the task, or an item the author was given (#n), gets it in code (phase 7.1), within the task.
           for (let round = 0; round < 2; round += 1) {
@@ -1588,7 +1598,7 @@ The user answered: ${q.answer}`);
             }
             if (this.indexHandoff(reviewer, reviewResolved, reviewSkills).provided.length !== reviewContext.provided.length) throw new Error(INDEX_EVIDENCE_REFUSED);
             for (const reply of currentFolderReplies) answers.push(...this.indexHandoff(reviewer, reply, reviewSkills).provided);
-            reviewText = await this.ask(reviewer, `${reviewerPromptText}\n\n## What you asked for\n${answers.join("\n\n")}\n\nNow give your review.`, { taskId: task.id, kind: "review", attempt });
+            reviewText = await this.ask(reviewer, { stable: reviewParts.stable, text: `${reviewerPromptText}\n\n## What you asked for\n${answers.join("\n\n")}\n\nNow give your review.` }, { taskId: task.id, kind: "review", attempt });
           }
           verifyReviewSources(true);
           this.indexHandoff(reviewer, reviewResolved);
