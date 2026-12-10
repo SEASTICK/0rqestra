@@ -123,5 +123,5 @@ export function liveTeam(agents, segments) {
   }
   const working = (agents || []).filter((a) => a.status === 'working');
   if (!working.some((a) => !a.lead)) return [];
-  return working.map((a) => ({ id: a.id, name: a.lead ? 'Lead' : a.name, model: a.model || null, lead: Boolean(a.lead), now: latest.get(a.lead ? 'Lead' : a.name) || null }));
+  return working.map((a) => ({ id: a.id, name: a.lead ? 'Lead' : a.name, model: a.model || null, lead: Boolean(a.lead), task: a.task || null, now: latest.get(a.lead ? 'Lead' : a.name) || null }));
 }

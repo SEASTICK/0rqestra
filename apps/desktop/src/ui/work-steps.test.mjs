@@ -62,9 +62,13 @@ describe('agents and live work in a reply', () => {
       { id: 'a3', name: 'Writer 2', status: 'done', model: 'kimi-k3' },
     ];
     expect(liveTeam(agents, segs)).toEqual([
-      { id: 'a1', name: 'Lead', model: 'gpt-6.2-sol', lead: true, now: { verb: 'Read', detail: 'a.py' } },
-      { id: 'a2', name: 'Tester 1', model: 'claude-sonnet-5-5', lead: false, now: { verb: 'Ran', detail: 'npm test' } },
+      { id: 'a1', name: 'Lead', model: 'gpt-6.2-sol', lead: true, task: null, now: { verb: 'Read', detail: 'a.py' } },
+      { id: 'a2', name: 'Tester 1', model: 'claude-sonnet-5-5', lead: false, task: null, now: { verb: 'Ran', detail: 'npm test' } },
     ]);
     expect(liveTeam([agents[0]], segs)).toEqual([]);
+  });
+  it('shows what each part of a shared answer does while it has no step yet', () => {
+    const parts = [{ id: 'e', name: 'Explainer', status: 'working', model: 'claude-sonnet-5-5', task: 'Deriving' }, { id: 'v', name: 'Visualizer', status: 'working', model: 'gpt-6.2-sol', task: 'Visualizing' }];
+    expect(liveTeam(parts, []).map((a) => [a.name, a.task])).toEqual([['Explainer', 'Deriving'], ['Visualizer', 'Visualizing']]);
   });
 });

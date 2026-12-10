@@ -148,7 +148,7 @@ function LiveTeam({ team }) {
             {vendor && <AILogo id={vendor} size={13} className="work-agent-logo"/>}
             <span className="work-agent-name">{a.name}</span>
             {a.model && <span className="live-team-model">{modelLabel(a.model) || a.model}</span>}
-            <span className="live-team-now">{a.now ? <>{doing[a.now.verb] || a.now.verb} {a.now.detail && <code>{a.now.detail}</code>}</> : 'Thinking…'}</span>
+            <span className="live-team-now">{a.now ? <>{doing[a.now.verb] || a.now.verb} {a.now.detail && <code>{a.now.detail}</code>}</> : a.task ? `${a.task}…` : 'Thinking…'}</span>
           </div>
         );
       })}
