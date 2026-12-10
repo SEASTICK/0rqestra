@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hello API</title>
+</head>
+<body>
+  <main>
+    <h1>Hello API</h1>
+    <label for="name">Name (optional)</label>
+    <input id="name" type="text">
+    <button id="greet" type="button">Greet</button>
+    <p id="greeting" role="status"></p>
+  </main>
+
+  <script>
+    const nameInput = document.getElementById('name');
+    const greetButton = document.getElementById('greet');
+    const greeting = document.getElementById('greeting');
+
+    greetButton.addEventListener('click', async () => {
+      greetButton.disabled = true;
+
+      try {
+        const name = nameInput.value;
+        const url = name === '' ? '/api/hello' : `/api/hello?name=${encodeURIComponent(name)}`;
+        const response = await fetch(url);
+        const result = await response.json();
+
+        greeting.textContent = response.ok
+          ? result.message
+          : result.error ?? 'Could not load the greeting.';
+      } catch {
+        greeting.textContent = 'Could not load the greeting.';
+      } finally {
+        greetButton.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

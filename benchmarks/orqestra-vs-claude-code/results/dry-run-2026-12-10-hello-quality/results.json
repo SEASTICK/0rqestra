@@ -1,0 +1,1303 @@
+{
+  "setup": {
+    "date": "2026-12-10T21:46:53.208Z",
+    "machine": {
+      "platform": "Windows_NT 10.0.26300",
+      "arch": "x64",
+      "cpu": "11th Gen Intel(R) Core(TM) i5-11400F @ 2.60GHz",
+      "cores": 12,
+      "memoryGb": 16
+    },
+    "node": "v24.14.1",
+    "claudeCode": "2.1.327 (Claude Code)",
+    "codex": "codex-cli 0.170.0",
+    "orqestraCommit": "e06ca784f67c7ef4a28de24db1e4ff51ce0aa56e",
+    "orqestraDirty": false,
+    "startedAt": "2026-12-10T21:46:55.114Z",
+    "spec": "hello",
+    "runs": 1,
+    "arms": [
+      "A",
+      "B",
+      "C"
+    ],
+    "caps": {
+      "timeMin": 45,
+      "tokens": 10000000,
+      "costUsd": 40
+    },
+    "model": "claude-opus-5-5",
+    "bTools": [
+      "claude",
+      "codex"
+    ],
+    "sessions": [
+      {
+        "date": "2026-12-10T21:46:53.208Z",
+        "machine": {
+          "platform": "Windows_NT 10.0.26300",
+          "arch": "x64",
+          "cpu": "11th Gen Intel(R) Core(TM) i5-11400F @ 2.60GHz",
+          "cores": 12,
+          "memoryGb": 16
+        },
+        "node": "v24.14.1",
+        "claudeCode": "2.1.327 (Claude Code)",
+        "codex": "codex-cli 0.170.0",
+        "orqestraCommit": "e06ca784f67c7ef4a28de24db1e4ff51ce0aa56e",
+        "orqestraDirty": false,
+        "startedAt": "2026-12-10T21:46:55.114Z"
+      }
+    ],
+    "setAside": 0
+  },
+  "arms": {
+    "A": {
+      "name": "Claude Code (one agent)",
+      "runs": 1,
+      "wallMs": {
+        "median": 83531,
+        "spread": {
+          "min": 83531,
+          "max": 83531,
+          "n": 1
+        }
+      },
+      "firstFileMs": {
+        "median": 9968,
+        "spread": {
+          "min": 9968,
+          "max": 9968,
+          "n": 1
+        }
+      },
+      "passRate": {
+        "median": 100,
+        "spread": {
+          "min": 100,
+          "max": 100,
+          "n": 1
+        }
+      },
+      "testsPassed": {
+        "median": 5,
+        "spread": {
+          "min": 5,
+          "max": 5,
+          "n": 1
+        }
+      },
+      "testsTotal": 5,
+      "tests": {
+        "readme_start": {
+          "title": "README says to run npm install and npm start",
+          "passed": 1,
+          "runs": 1
+        },
+        "hello": {
+          "title": "GET /api/hello",
+          "passed": 1,
+          "runs": 1
+        },
+        "hello_name": {
+          "title": "GET /api/hello?name=Ada",
+          "passed": 1,
+          "runs": 1
+        },
+        "name_validation": {
+          "title": "A name over 50 characters is 400",
+          "passed": 1,
+          "runs": 1
+        },
+        "browser_greet": {
+          "title": "In a browser: type a name, click, see the greeting",
+          "passed": 1,
+          "runs": 1
+        }
+      },
+      "appStarts": 1,
+      "typecheckClean": 1,
+      "lint": {
+        "defined": 0,
+        "clean": 0
+      },
+      "ownTestsPass": 1,
+      "loc": {
+        "median": 198,
+        "spread": {
+          "min": 198,
+          "max": 198,
+          "n": 1
+        }
+      },
+      "cost": {
+        "median": 0.5029092,
+        "spread": {
+          "min": 0.5029092,
+          "max": 0.5029092,
+          "n": 1
+        }
+      },
+      "costKind": "reported by Claude Code",
+      "tokensUncached": {
+        "median": 41965,
+        "spread": {
+          "min": 41965,
+          "max": 41965,
+          "n": 1
+        }
+      },
+      "providers": {
+        "claude": {
+          "calls": {
+            "median": 16,
+            "spread": {
+              "min": 16,
+              "max": 16,
+              "n": 1
+            }
+          },
+          "input": {
+            "median": 314987,
+            "spread": {
+              "min": 314987,
+              "max": 314987,
+              "n": 1
+            }
+          },
+          "cached": {
+            "median": 273126,
+            "spread": {
+              "min": 273126,
+              "max": 273126,
+              "n": 1
+            }
+          },
+          "output": {
+            "median": 5673,
+            "spread": {
+              "min": 5673,
+              "max": 5673,
+              "n": 1
+            }
+          },
+          "costLow": {
+            "median": null,
+            "spread": null
+          },
+          "costHigh": {
+            "median": null,
+            "spread": null
+          },
+          "costReported": {
+            "median": 0.5029092,
+            "spread": {
+              "min": 0.5029092,
+              "max": 0.5029092,
+              "n": 1
+            }
+          }
+        }
+      },
+      "retries": {
+        "median": 0,
+        "spread": {
+          "min": 0,
+          "max": 0,
+          "n": 1
+        }
+      },
+      "replans": {
+        "median": 0,
+        "spread": {
+          "min": 0,
+          "max": 0,
+          "n": 1
+        }
+      },
+      "turns": {
+        "median": 16,
+        "spread": {
+          "min": 16,
+          "max": 16,
+          "n": 1
+        }
+      },
+      "reviews": {
+        "total": 0,
+        "rejected": 0,
+        "problems": []
+      },
+      "parallelSavedMs": {
+        "median": null,
+        "spread": null
+      },
+      "parallelMs": {
+        "median": null,
+        "spread": null
+      },
+      "idleMs": {
+        "median": null,
+        "spread": null
+      },
+      "peakAgents": {
+        "median": null,
+        "spread": null
+      },
+      "failed": 0,
+      "capped": 0,
+      "stuck": 0,
+      "interventions": 0,
+      "permissionDenials": 0
+    },
+    "B": {
+      "name": "0rqestra, several LLMs",
+      "runs": 1,
+      "wallMs": {
+        "median": 63831,
+        "spread": {
+          "min": 63831,
+          "max": 63831,
+          "n": 1
+        }
+      },
+      "firstFileMs": {
+        "median": 47596,
+        "spread": {
+          "min": 47596,
+          "max": 47596,
+          "n": 1
+        }
+      },
+      "passRate": {
+        "median": 100,
+        "spread": {
+          "min": 100,
+          "max": 100,
+          "n": 1
+        }
+      },
+      "testsPassed": {
+        "median": 5,
+        "spread": {
+          "min": 5,
+          "max": 5,
+          "n": 1
+        }
+      },
+      "testsTotal": 5,
+      "tests": {
+        "readme_start": {
+          "title": "README says to run npm install and npm start",
+          "passed": 1,
+          "runs": 1
+        },
+        "hello": {
+          "title": "GET /api/hello",
+          "passed": 1,
+          "runs": 1
+        },
+        "hello_name": {
+          "title": "GET /api/hello?name=Ada",
+          "passed": 1,
+          "runs": 1
+        },
+        "name_validation": {
+          "title": "A name over 50 characters is 400",
+          "passed": 1,
+          "runs": 1
+        },
+        "browser_greet": {
+          "title": "In a browser: type a name, click, see the greeting",
+          "passed": 1,
+          "runs": 1
+        }
+      },
+      "appStarts": 1,
+      "typecheckClean": 1,
+      "lint": {
+        "defined": 0,
+        "clean": 0
+      },
+      "ownTestsPass": 1,
+      "loc": {
+        "median": 142,
+        "spread": {
+          "min": 142,
+          "max": 142,
+          "n": 1
+        }
+      },
+      "cost": {
+        "median": 0.22765839999999998,
+        "spread": {
+          "min": 0.22765839999999998,
+          "max": 0.22765839999999998,
+          "n": 1
+        }
+      },
+      "costKind": "estimated from tokens (API list prices)",
+      "tokensUncached": {
+        "median": 57424,
+        "spread": {
+          "min": 57424,
+          "max": 57424,
+          "n": 1
+        }
+      },
+      "providers": {
+        "claude": {
+          "calls": {
+            "median": 4,
+            "spread": {
+              "min": 4,
+              "max": 4,
+              "n": 1
+            }
+          },
+          "input": {
+            "median": 19484,
+            "spread": {
+              "min": 19484,
+              "max": 19484,
+              "n": 1
+            }
+          },
+          "cached": {
+            "median": 2632,
+            "spread": {
+              "min": 2632,
+              "max": 2632,
+              "n": 1
+            }
+          },
+          "output": {
+            "median": 6301,
+            "spread": {
+              "min": 6301,
+              "max": 6301,
+              "n": 1
+            }
+          },
+          "costLow": {
+            "median": 0.1939544,
+            "spread": {
+              "min": 0.1939544,
+              "max": 0.1939544,
+              "n": 1
+            }
+          },
+          "costHigh": {
+            "median": 0.2613624,
+            "spread": {
+              "min": 0.2613624,
+              "max": 0.2613624,
+              "n": 1
+            }
+          },
+          "costReported": {
+            "median": null,
+            "spread": null
+          }
+        },
+        "codex": {
+          "calls": {
+            "median": 3,
+            "spread": {
+              "min": 3,
+              "max": 3,
+              "n": 1
+            }
+          },
+          "input": {
+            "median": 44753,
+            "spread": {
+              "min": 44753,
+              "max": 44753,
+              "n": 1
+            }
+          },
+          "cached": {
+            "median": 11648,
+            "spread": {
+              "min": 11648,
+              "max": 11648,
+              "n": 1
+            }
+          },
+          "output": {
+            "median": 1166,
+            "spread": {
+              "min": 1166,
+              "max": 1166,
+              "n": 1
+            }
+          },
+          "costLow": {
+            "median": null,
+            "spread": null
+          },
+          "costHigh": {
+            "median": null,
+            "spread": null
+          },
+          "costReported": {
+            "median": null,
+            "spread": null
+          }
+        }
+      },
+      "retries": {
+        "median": 0,
+        "spread": {
+          "min": 0,
+          "max": 0,
+          "n": 1
+        }
+      },
+      "replans": {
+        "median": 0,
+        "spread": {
+          "min": 0,
+          "max": 0,
+          "n": 1
+        }
+      },
+      "turns": {
+        "median": null,
+        "spread": null
+      },
+      "reviews": {
+        "total": 3,
+        "rejected": 0,
+        "problems": []
+      },
+      "parallelSavedMs": {
+        "median": 53415,
+        "spread": {
+          "min": 53415,
+          "max": 53415,
+          "n": 1
+        }
+      },
+      "parallelMs": {
+        "median": 30781,
+        "spread": {
+          "min": 30781,
+          "max": 30781,
+          "n": 1
+        }
+      },
+      "idleMs": {
+        "median": 822,
+        "spread": {
+          "min": 822,
+          "max": 822,
+          "n": 1
+        }
+      },
+      "peakAgents": {
+        "median": 3,
+        "spread": {
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "failed": 0,
+      "capped": 0,
+      "stuck": 0,
+      "interventions": 0,
+      "permissionDenials": 0
+    },
+    "C": {
+      "name": "0rqestra, Claude only",
+      "runs": 1,
+      "wallMs": {
+        "median": 98999,
+        "spread": {
+          "min": 98999,
+          "max": 98999,
+          "n": 1
+        }
+      },
+      "firstFileMs": {
+        "median": 43143,
+        "spread": {
+          "min": 43143,
+          "max": 43143,
+          "n": 1
+        }
+      },
+      "passRate": {
+        "median": 100,
+        "spread": {
+          "min": 100,
+          "max": 100,
+          "n": 1
+        }
+      },
+      "testsPassed": {
+        "median": 5,
+        "spread": {
+          "min": 5,
+          "max": 5,
+          "n": 1
+        }
+      },
+      "testsTotal": 5,
+      "tests": {
+        "readme_start": {
+          "title": "README says to run npm install and npm start",
+          "passed": 1,
+          "runs": 1
+        },
+        "hello": {
+          "title": "GET /api/hello",
+          "passed": 1,
+          "runs": 1
+        },
+        "hello_name": {
+          "title": "GET /api/hello?name=Ada",
+          "passed": 1,
+          "runs": 1
+        },
+        "name_validation": {
+          "title": "A name over 50 characters is 400",
+          "passed": 1,
+          "runs": 1
+        },
+        "browser_greet": {
+          "title": "In a browser: type a name, click, see the greeting",
+          "passed": 1,
+          "runs": 1
+        }
+      },
+      "appStarts": 1,
+      "typecheckClean": 1,
+      "lint": {
+        "defined": 0,
+        "clean": 0
+      },
+      "ownTestsPass": 1,
+      "loc": {
+        "median": 195,
+        "spread": {
+          "min": 195,
+          "max": 195,
+          "n": 1
+        }
+      },
+      "cost": {
+        "median": 0.40871820000000003,
+        "spread": {
+          "min": 0.40871820000000003,
+          "max": 0.40871820000000003,
+          "n": 1
+        }
+      },
+      "costKind": "estimated from tokens (API list prices)",
+      "tokensUncached": {
+        "median": 37448,
+        "spread": {
+          "min": 37448,
+          "max": 37448,
+          "n": 1
+        }
+      },
+      "providers": {
+        "claude": {
+          "calls": {
+            "median": 9,
+            "spread": {
+              "min": 9,
+              "max": 9,
+              "n": 1
+            }
+          },
+          "input": {
+            "median": 42693,
+            "spread": {
+              "min": 42693,
+              "max": 42693,
+              "n": 1
+            }
+          },
+          "cached": {
+            "median": 18131,
+            "spread": {
+              "min": 18131,
+              "max": 18131,
+              "n": 1
+            }
+          },
+          "output": {
+            "median": 12886,
+            "spread": {
+              "min": 12886,
+              "max": 12886,
+              "n": 1
+            }
+          },
+          "costLow": {
+            "median": 0.35959420000000003,
+            "spread": {
+              "min": 0.35959420000000003,
+              "max": 0.35959420000000003,
+              "n": 1
+            }
+          },
+          "costHigh": {
+            "median": 0.45784220000000003,
+            "spread": {
+              "min": 0.45784220000000003,
+              "max": 0.45784220000000003,
+              "n": 1
+            }
+          },
+          "costReported": {
+            "median": null,
+            "spread": null
+          }
+        }
+      },
+      "retries": {
+        "median": 0,
+        "spread": {
+          "min": 0,
+          "max": 0,
+          "n": 1
+        }
+      },
+      "replans": {
+        "median": 0,
+        "spread": {
+          "min": 0,
+          "max": 0,
+          "n": 1
+        }
+      },
+      "turns": {
+        "median": null,
+        "spread": null
+      },
+      "reviews": {
+        "total": 4,
+        "rejected": 0,
+        "problems": []
+      },
+      "parallelSavedMs": {
+        "median": 50091,
+        "spread": {
+          "min": 50091,
+          "max": 50091,
+          "n": 1
+        }
+      },
+      "parallelMs": {
+        "median": 36233,
+        "spread": {
+          "min": 36233,
+          "max": 36233,
+          "n": 1
+        }
+      },
+      "idleMs": {
+        "median": 96,
+        "spread": {
+          "min": 96,
+          "max": 96,
+          "n": 1
+        }
+      },
+      "peakAgents": {
+        "median": 3,
+        "spread": {
+          "min": 3,
+          "max": 3,
+          "n": 1
+        }
+      },
+      "failed": 0,
+      "capped": 0,
+      "stuck": 0,
+      "interventions": 0,
+      "permissionDenials": 0
+    }
+  },
+  "runs": [
+    {
+      "arm": "A",
+      "n": 1,
+      "spec": "hello",
+      "startedAt": "2026-12-10T21:46:55.118Z",
+      "status": "completed",
+      "cappedBy": null,
+      "limit": null,
+      "exitCode": 0,
+      "wallMs": 83531,
+      "firstFileMs": 9968,
+      "firstWriteToolMs": 9494,
+      "model": "claude-opus-5-5",
+      "claudeCodeVersion": "2.1.327",
+      "turns": 16,
+      "toolUses": {
+        "PowerShell": 5,
+        "Write": 9,
+        "Bash": 1
+      },
+      "subagents": 0,
+      "usage": {
+        "inputTokens": 16,
+        "cacheWriteTokens": 41845,
+        "cachedInputTokens": 273126,
+        "outputTokens": 5673
+      },
+      "tokensTotal": 41965,
+      "costReportedUsd": 0.5029092,
+      "costEstimatedUsd": 0.5029092000000001,
+      "byProvider": {
+        "claude": {
+          "calls": 16,
+          "inputTokens": 16,
+          "cacheWriteTokens": 41845,
+          "cachedInputTokens": 273126,
+          "outputTokens": 5673,
+          "costReportedUsd": 0.5029092
+        }
+      },
+      "interventions": {
+        "questions": 0,
+        "permissionDenials": []
+      },
+      "stuck": false,
+      "grader": {
+        "ok": true,
+        "spec": "hello",
+        "started": true,
+        "install": {
+          "ok": true,
+          "ms": 0,
+          "by": "arm"
+        },
+        "tests": [
+          {
+            "id": "readme_start",
+            "title": "README says to run npm install and npm start",
+            "pass": true,
+            "ms": 1
+          },
+          {
+            "id": "hello",
+            "title": "GET /api/hello",
+            "pass": true,
+            "ms": 9
+          },
+          {
+            "id": "hello_name",
+            "title": "GET /api/hello?name=Ada",
+            "pass": true,
+            "ms": 2
+          },
+          {
+            "id": "name_validation",
+            "title": "A name over 50 characters is 400",
+            "pass": true,
+            "ms": 3
+          },
+          {
+            "id": "browser_greet",
+            "title": "In a browser: type a name, click, see the greeting",
+            "pass": true,
+            "ms": 1765
+          }
+        ],
+        "passed": 5,
+        "total": 5,
+        "startLog": "\n> hello-api@1.0.0 start\n> node src/server.ts\n\nServer listening on http://localhost:62510\n"
+      },
+      "checks": {
+        "typecheck": {
+          "defined": true,
+          "ok": true,
+          "ms": 926,
+          "tail": "\n> hello-api@1.0.0 typecheck\n> tsc --noEmit\n\n"
+        },
+        "lint": {
+          "defined": false,
+          "ok": null
+        },
+        "ownTests": {
+          "defined": true,
+          "ok": true,
+          "ms": 1218,
+          "tail": "\n> hello-api@1.0.0 test\n> node --test \"test/**/*.test.ts\"\n\n✔ greet without a name says hello (2.0652ms)\n✔ greet with a name includes it (0.134ms)\n✔ greet accepts exactly 50 characters and rejects 51 (0.156ms)\n✔ GET /api/hello (43.6071ms)\n✔ GET /api/hello?name=Ada (3.6744ms)\n✔ GET /api/hello with a too-long name answers 400 (2.394ms)\n✔ GET / serves the page (7.5489ms)\nℹ tests 7\nℹ suites 0\nℹ pass 7\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 499.0239\n"
+        },
+        "loc": {
+          "files": 9,
+          "lines": 198,
+          "byExt": {
+            ".json": 38,
+            ".js": 25,
+            ".html": 22,
+            ".md": 15,
+            ".ts": 98
+          }
+        }
+      }
+    },
+    {
+      "arm": "B",
+      "n": 1,
+      "spec": "hello",
+      "startedAt": "2026-12-10T21:48:25.212Z",
+      "status": "completed",
+      "cappedBy": null,
+      "limit": null,
+      "exitCode": 0,
+      "wallMs": 63831,
+      "engineWallMs": 57947,
+      "firstFileMs": 47596,
+      "engineFirstFileMs": 41256,
+      "why": "3 of 3 tasks finished. The project's tests were not run (The tests were not run: they run in a locked Docker container, and Docker is not available on this computer).",
+      "tools": [
+        "claude",
+        "codex"
+      ],
+      "team": [
+        {
+          "name": "Server builder",
+          "role": "Developer",
+          "tool": "codex",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "name": "Test writer",
+          "role": "Tester",
+          "tool": "codex",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "name": "Fresh eyes",
+          "role": "Reviewer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Server builder 2",
+          "role": "Developer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        }
+      ],
+      "agents": 4,
+      "taskProviders": {
+        "1:t1 Server and package.json": {
+          "tool": "codex",
+          "agent": "Server builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t2 Unit tests and tsconfig": {
+          "tool": "codex",
+          "agent": "Test writer",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t3 Frontend and README": {
+          "tool": "codex",
+          "agent": "Server builder",
+          "status": "done",
+          "attempts": 1
+        }
+      },
+      "rounds": 1,
+      "replans": 0,
+      "retries": 0,
+      "reviews": {
+        "total": 3,
+        "rejected": 0,
+        "problems": []
+      },
+      "tests": [
+        {
+          "state": "not_run",
+          "suites": [
+            {
+              "kind": "node",
+              "root": "",
+              "files": [
+                "package.json"
+              ],
+              "state": "not_run",
+              "passed": 0,
+              "failed": 0,
+              "output": "",
+              "note": "Docker is not installed or not running."
+            }
+          ],
+          "note": "The tests were not run: they run in a locked Docker container, and Docker is not available on this computer."
+        }
+      ],
+      "timeline": {
+        "wallMs": 57947,
+        "busyMs": 57125,
+        "idleMs": 822,
+        "parallelMs": 30781,
+        "callMs": 110540,
+        "savedMs": 53415,
+        "peak": 3
+      },
+      "calls": 7,
+      "byProvider": {
+        "claude": {
+          "calls": 4,
+          "inputTokens": 19484,
+          "cachedInputTokens": 2632,
+          "outputTokens": 6301,
+          "unreported": 0,
+          "models": [
+            "claude-opus-5-5",
+            "default"
+          ],
+          "costEstimatedUsd": {
+            "low": 0.1939544,
+            "high": 0.2613624
+          }
+        },
+        "codex": {
+          "calls": 3,
+          "inputTokens": 44753,
+          "cachedInputTokens": 11648,
+          "outputTokens": 1166,
+          "unreported": 0,
+          "models": [
+            "gpt-6.2-sol",
+            "default"
+          ],
+          "costEstimatedUsd": null
+        }
+      },
+      "tokensTotal": 57424,
+      "costEstimatedUsd": {
+        "low": 0.1939544,
+        "high": 0.2613624,
+        "partial": true
+      },
+      "interventions": {
+        "questions": 0,
+        "decisions": 0
+      },
+      "stuck": false,
+      "statuses": [
+        {
+          "provider": "claude",
+          "version": "2.1.327",
+          "installed": true,
+          "signedIn": true,
+          "subscription": true,
+          "plan": "pro",
+          "problem": null
+        },
+        {
+          "provider": "codex",
+          "version": "0.170.0",
+          "installed": true,
+          "signedIn": true,
+          "subscription": true,
+          "plan": "plus",
+          "problem": null
+        }
+      ],
+      "grader": {
+        "ok": true,
+        "spec": "hello",
+        "started": true,
+        "install": {
+          "ok": true,
+          "ms": 2908,
+          "by": "grader",
+          "tail": "\nadded 77 packages in 2s\n"
+        },
+        "tests": [
+          {
+            "id": "readme_start",
+            "title": "README says to run npm install and npm start",
+            "pass": true,
+            "ms": 2
+          },
+          {
+            "id": "hello",
+            "title": "GET /api/hello",
+            "pass": true,
+            "ms": 5
+          },
+          {
+            "id": "hello_name",
+            "title": "GET /api/hello?name=Ada",
+            "pass": true,
+            "ms": 1
+          },
+          {
+            "id": "name_validation",
+            "title": "A name over 50 characters is 400",
+            "pass": true,
+            "ms": 2
+          },
+          {
+            "id": "browser_greet",
+            "title": "In a browser: type a name, click, see the greeting",
+            "pass": true,
+            "ms": 1059
+          }
+        ],
+        "passed": 5,
+        "total": 5,
+        "startLog": "\n> start\n> node src/server.ts\n\n"
+      },
+      "checks": {
+        "typecheck": {
+          "defined": true,
+          "ok": true,
+          "ms": 1658,
+          "tail": "\n> typecheck\n> tsc --noEmit\n\n"
+        },
+        "lint": {
+          "defined": false,
+          "ok": null
+        },
+        "ownTests": {
+          "defined": true,
+          "ok": true,
+          "ms": 1049,
+          "tail": "\n> test\n> node --test test/*.test.ts\n\n✔ no name answers 200 with \"hello\" (1.5207ms)\n✔ a name answers 200 with \"hello <name>\" (0.1548ms)\n✔ a name of exactly 50 characters is still accepted (0.1163ms)\n✔ a name over 50 characters answers 400 with an error string (0.1649ms)\nℹ tests 4\nℹ suites 0\nℹ pass 4\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 393.3958\n"
+        },
+        "loc": {
+          "files": 7,
+          "lines": 142,
+          "byExt": {
+            ".json": 33,
+            ".html": 38,
+            ".md": 9,
+            ".ts": 62
+          }
+        }
+      }
+    },
+    {
+      "arm": "C",
+      "n": 1,
+      "spec": "hello",
+      "startedAt": "2026-12-10T21:49:37.930Z",
+      "status": "completed",
+      "cappedBy": null,
+      "limit": null,
+      "exitCode": 0,
+      "wallMs": 98999,
+      "engineWallMs": 96875,
+      "firstFileMs": 43143,
+      "engineFirstFileMs": 41025,
+      "why": "4 of 4 tasks finished. The project's tests were not run (The tests were not run: they run in a locked Docker container, and Docker is not available on this computer).",
+      "tools": [
+        "claude"
+      ],
+      "team": [
+        {
+          "name": "Backend builder",
+          "role": "Developer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Frontend builder",
+          "role": "Developer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Fresh eyes",
+          "role": "Reviewer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        }
+      ],
+      "agents": 3,
+      "taskProviders": {
+        "1:t1 Project setup": {
+          "tool": "claude",
+          "agent": "Backend builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t2 Express API": {
+          "tool": "claude",
+          "agent": "Frontend builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t3 Frontend and README": {
+          "tool": "claude",
+          "agent": "Frontend builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t4 Unit tests": {
+          "tool": "claude",
+          "agent": "Backend builder",
+          "status": "done",
+          "attempts": 1
+        }
+      },
+      "rounds": 1,
+      "replans": 0,
+      "retries": 0,
+      "reviews": {
+        "total": 4,
+        "rejected": 0,
+        "problems": []
+      },
+      "tests": [
+        {
+          "state": "not_run",
+          "suites": [
+            {
+              "kind": "node",
+              "root": "",
+              "files": [
+                "package.json"
+              ],
+              "state": "not_run",
+              "passed": 0,
+              "failed": 0,
+              "output": "",
+              "note": "Docker is not installed or not running."
+            }
+          ],
+          "note": "The tests were not run: they run in a locked Docker container, and Docker is not available on this computer."
+        }
+      ],
+      "timeline": {
+        "wallMs": 96875,
+        "busyMs": 96779,
+        "idleMs": 96,
+        "parallelMs": 36233,
+        "callMs": 146870,
+        "savedMs": 50091,
+        "peak": 3
+      },
+      "calls": 9,
+      "byProvider": {
+        "claude": {
+          "calls": 9,
+          "inputTokens": 42693,
+          "cachedInputTokens": 18131,
+          "outputTokens": 12886,
+          "unreported": 0,
+          "models": [
+            "claude-opus-5-5"
+          ],
+          "costEstimatedUsd": {
+            "low": 0.35959420000000003,
+            "high": 0.45784220000000003
+          }
+        }
+      },
+      "tokensTotal": 37448,
+      "costEstimatedUsd": {
+        "low": 0.35959420000000003,
+        "high": 0.45784220000000003,
+        "partial": false
+      },
+      "interventions": {
+        "questions": 0,
+        "decisions": 0
+      },
+      "stuck": false,
+      "statuses": [
+        {
+          "provider": "claude",
+          "version": "2.1.327",
+          "installed": true,
+          "signedIn": true,
+          "subscription": true,
+          "plan": "pro",
+          "problem": null
+        }
+      ],
+      "grader": {
+        "ok": true,
+        "spec": "hello",
+        "started": true,
+        "install": {
+          "ok": true,
+          "ms": 2753,
+          "by": "grader",
+          "tail": "\nadded 77 packages in 2s\n"
+        },
+        "tests": [
+          {
+            "id": "readme_start",
+            "title": "README says to run npm install and npm start",
+            "pass": true,
+            "ms": 2
+          },
+          {
+            "id": "hello",
+            "title": "GET /api/hello",
+            "pass": true,
+            "ms": 4
+          },
+          {
+            "id": "hello_name",
+            "title": "GET /api/hello?name=Ada",
+            "pass": true,
+            "ms": 2
+          },
+          {
+            "id": "name_validation",
+            "title": "A name over 50 characters is 400",
+            "pass": true,
+            "ms": 1
+          },
+          {
+            "id": "browser_greet",
+            "title": "In a browser: type a name, click, see the greeting",
+            "pass": true,
+            "ms": 1076
+          }
+        ],
+        "passed": 5,
+        "total": 5,
+        "startLog": "\n> hello-api@1.0.0 start\n> node src/server.ts\n\nHello API listening on http://localhost:55955\n"
+      },
+      "checks": {
+        "typecheck": {
+          "defined": true,
+          "ok": true,
+          "ms": 1520,
+          "tail": "\n> hello-api@1.0.0 typecheck\n> tsc --noEmit\n\n"
+        },
+        "lint": {
+          "defined": false,
+          "ok": null
+        },
+        "ownTests": {
+          "defined": true,
+          "ok": true,
+          "ms": 1171,
+          "tail": "\n> hello-api@1.0.0 test\n> node --test \"test/*.test.ts\"\n\n✔ GET /api/hello without a name answers 200 { message: \"hello\" } (45.9954ms)\n✔ GET /api/hello?name=Ada answers 200 { message: \"hello Ada\" } (5.4189ms)\n✔ GET /api/hello with a 51-character name answers 400 { error: string } (3.1288ms)\nℹ tests 3\nℹ suites 0\nℹ pass 3\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 493.8754\n"
+        },
+        "loc": {
+          "files": 7,
+          "lines": 195,
+          "byExt": {
+            ".json": 46,
+            ".html": 48,
+            ".md": 19,
+            ".ts": 82
+          }
+        }
+      }
+    }
+  ]
+}

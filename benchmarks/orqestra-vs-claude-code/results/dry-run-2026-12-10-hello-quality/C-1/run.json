@@ -1,0 +1,215 @@
+{
+  "arm": "C",
+  "n": 1,
+  "spec": "hello",
+  "startedAt": "2026-12-10T21:49:37.930Z",
+  "status": "completed",
+  "cappedBy": null,
+  "limit": null,
+  "exitCode": 0,
+  "wallMs": 98999,
+  "engineWallMs": 96875,
+  "firstFileMs": 43143,
+  "engineFirstFileMs": 41025,
+  "why": "4 of 4 tasks finished. The project's tests were not run (The tests were not run: they run in a locked Docker container, and Docker is not available on this computer).",
+  "tools": [
+    "claude"
+  ],
+  "team": [
+    {
+      "name": "Backend builder",
+      "role": "Developer",
+      "tool": "claude",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "name": "Frontend builder",
+      "role": "Developer",
+      "tool": "claude",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "name": "Fresh eyes",
+      "role": "Reviewer",
+      "tool": "claude",
+      "model": "claude-opus-5-5"
+    }
+  ],
+  "agents": 3,
+  "taskProviders": {
+    "1:t1 Project setup": {
+      "tool": "claude",
+      "agent": "Backend builder",
+      "status": "done",
+      "attempts": 1
+    },
+    "1:t2 Express API": {
+      "tool": "claude",
+      "agent": "Frontend builder",
+      "status": "done",
+      "attempts": 1
+    },
+    "1:t3 Frontend and README": {
+      "tool": "claude",
+      "agent": "Frontend builder",
+      "status": "done",
+      "attempts": 1
+    },
+    "1:t4 Unit tests": {
+      "tool": "claude",
+      "agent": "Backend builder",
+      "status": "done",
+      "attempts": 1
+    }
+  },
+  "rounds": 1,
+  "replans": 0,
+  "retries": 0,
+  "reviews": {
+    "total": 4,
+    "rejected": 0,
+    "problems": []
+  },
+  "tests": [
+    {
+      "state": "not_run",
+      "suites": [
+        {
+          "kind": "node",
+          "root": "",
+          "files": [
+            "package.json"
+          ],
+          "state": "not_run",
+          "passed": 0,
+          "failed": 0,
+          "output": "",
+          "note": "Docker is not installed or not running."
+        }
+      ],
+      "note": "The tests were not run: they run in a locked Docker container, and Docker is not available on this computer."
+    }
+  ],
+  "timeline": {
+    "wallMs": 96875,
+    "busyMs": 96779,
+    "idleMs": 96,
+    "parallelMs": 36233,
+    "callMs": 146870,
+    "savedMs": 50091,
+    "peak": 3
+  },
+  "calls": 9,
+  "byProvider": {
+    "claude": {
+      "calls": 9,
+      "inputTokens": 42693,
+      "cachedInputTokens": 18131,
+      "outputTokens": 12886,
+      "unreported": 0,
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "costEstimatedUsd": {
+        "low": 0.35959420000000003,
+        "high": 0.45784220000000003
+      }
+    }
+  },
+  "tokensTotal": 37448,
+  "costEstimatedUsd": {
+    "low": 0.35959420000000003,
+    "high": 0.45784220000000003,
+    "partial": false
+  },
+  "interventions": {
+    "questions": 0,
+    "decisions": 0
+  },
+  "stuck": false,
+  "statuses": [
+    {
+      "provider": "claude",
+      "version": "2.1.327",
+      "installed": true,
+      "signedIn": true,
+      "subscription": true,
+      "plan": "pro",
+      "problem": null
+    }
+  ],
+  "grader": {
+    "ok": true,
+    "spec": "hello",
+    "started": true,
+    "install": {
+      "ok": true,
+      "ms": 2753,
+      "by": "grader",
+      "tail": "\nadded 77 packages in 2s\n"
+    },
+    "tests": [
+      {
+        "id": "readme_start",
+        "title": "README says to run npm install and npm start",
+        "pass": true,
+        "ms": 2
+      },
+      {
+        "id": "hello",
+        "title": "GET /api/hello",
+        "pass": true,
+        "ms": 4
+      },
+      {
+        "id": "hello_name",
+        "title": "GET /api/hello?name=Ada",
+        "pass": true,
+        "ms": 2
+      },
+      {
+        "id": "name_validation",
+        "title": "A name over 50 characters is 400",
+        "pass": true,
+        "ms": 1
+      },
+      {
+        "id": "browser_greet",
+        "title": "In a browser: type a name, click, see the greeting",
+        "pass": true,
+        "ms": 1076
+      }
+    ],
+    "passed": 5,
+    "total": 5,
+    "startLog": "\n> hello-api@1.0.0 start\n> node src/server.ts\n\nHello API listening on http://localhost:55955\n"
+  },
+  "checks": {
+    "typecheck": {
+      "defined": true,
+      "ok": true,
+      "ms": 1520,
+      "tail": "\n> hello-api@1.0.0 typecheck\n> tsc --noEmit\n\n"
+    },
+    "lint": {
+      "defined": false,
+      "ok": null
+    },
+    "ownTests": {
+      "defined": true,
+      "ok": true,
+      "ms": 1171,
+      "tail": "\n> hello-api@1.0.0 test\n> node --test \"test/*.test.ts\"\n\n✔ GET /api/hello without a name answers 200 { message: \"hello\" } (45.9954ms)\n✔ GET /api/hello?name=Ada answers 200 { message: \"hello Ada\" } (5.4189ms)\n✔ GET /api/hello with a 51-character name answers 400 { error: string } (3.1288ms)\nℹ tests 3\nℹ suites 0\nℹ pass 3\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 493.8754\n"
+    },
+    "loc": {
+      "files": 7,
+      "lines": 195,
+      "byExt": {
+        ".json": 46,
+        ".html": 48,
+        ".md": 19,
+        ".ts": 82
+      }
+    }
+  }
+}

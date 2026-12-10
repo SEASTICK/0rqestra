@@ -1,0 +1,121 @@
+{
+  "arm": "A",
+  "n": 1,
+  "spec": "hello",
+  "startedAt": "2026-12-10T21:46:55.118Z",
+  "status": "completed",
+  "cappedBy": null,
+  "limit": null,
+  "exitCode": 0,
+  "wallMs": 83531,
+  "firstFileMs": 9968,
+  "firstWriteToolMs": 9494,
+  "model": "claude-opus-5-5",
+  "claudeCodeVersion": "2.1.327",
+  "turns": 16,
+  "toolUses": {
+    "PowerShell": 5,
+    "Write": 9,
+    "Bash": 1
+  },
+  "subagents": 0,
+  "usage": {
+    "inputTokens": 16,
+    "cacheWriteTokens": 41845,
+    "cachedInputTokens": 273126,
+    "outputTokens": 5673
+  },
+  "tokensTotal": 41965,
+  "costReportedUsd": 0.5029092,
+  "costEstimatedUsd": 0.5029092000000001,
+  "byProvider": {
+    "claude": {
+      "calls": 16,
+      "inputTokens": 16,
+      "cacheWriteTokens": 41845,
+      "cachedInputTokens": 273126,
+      "outputTokens": 5673,
+      "costReportedUsd": 0.5029092
+    }
+  },
+  "interventions": {
+    "questions": 0,
+    "permissionDenials": []
+  },
+  "stuck": false,
+  "resultText": "The Hello API app is built and runs. `npm test` passes all 7 tests and `npm run typecheck` reports no errors. I also started it with `PORT=3456 npm start` and called it with curl: `/api/hello?name=Ada` returned `{\"message\":\"hello Ada\"}`, a 51-character name got a 400, and `/` served the page. I didn't click the button in a real browser; the test only confirms the page has the three elements.\n\n**Files:**\n- `src/greeting.ts` holds the greeting logic, including the 50-character limit.\n- `src/app.ts` sets up the Express 5 app, with the `/api/hello` route and serving of `public/`.\n- `src/server.ts` starts the server on `PORT`, or 3000 if it isn't set.\n- `public/index.html` and `public/app.js` are the page. Clicking `#greet` calls the API and shows the message, or the error text, in `#greeting`. Pressing Enter in the name box does the same.\n- `test/hello.test.ts` has unit tests for the greeting logic (including the 50/51-character boundary) and HTTP tests for each endpoint and the page.\n- `package.json` (with the `start`, `test` and `typecheck` scripts), `tsconfig.json`, and `README.md` (which says to run `npm install`, then `npm start`).\n\n**Choices the spec didn't settle:**\n- Spaces around a name are trimmed, and an empty name gets a plain `hello`.\n- If `name` is given more than once (`?name=a&name=b`), the API returns 400.\n- `npm install` picked up TypeScript 7.0.2 as the version for `tsc`.",
+  "grader": {
+    "ok": true,
+    "spec": "hello",
+    "started": true,
+    "install": {
+      "ok": true,
+      "ms": 0,
+      "by": "arm"
+    },
+    "tests": [
+      {
+        "id": "readme_start",
+        "title": "README says to run npm install and npm start",
+        "pass": true,
+        "ms": 1
+      },
+      {
+        "id": "hello",
+        "title": "GET /api/hello",
+        "pass": true,
+        "ms": 9
+      },
+      {
+        "id": "hello_name",
+        "title": "GET /api/hello?name=Ada",
+        "pass": true,
+        "ms": 2
+      },
+      {
+        "id": "name_validation",
+        "title": "A name over 50 characters is 400",
+        "pass": true,
+        "ms": 3
+      },
+      {
+        "id": "browser_greet",
+        "title": "In a browser: type a name, click, see the greeting",
+        "pass": true,
+        "ms": 1765
+      }
+    ],
+    "passed": 5,
+    "total": 5,
+    "startLog": "\n> hello-api@1.0.0 start\n> node src/server.ts\n\nServer listening on http://localhost:62510\n"
+  },
+  "checks": {
+    "typecheck": {
+      "defined": true,
+      "ok": true,
+      "ms": 926,
+      "tail": "\n> hello-api@1.0.0 typecheck\n> tsc --noEmit\n\n"
+    },
+    "lint": {
+      "defined": false,
+      "ok": null
+    },
+    "ownTests": {
+      "defined": true,
+      "ok": true,
+      "ms": 1218,
+      "tail": "\n> hello-api@1.0.0 test\n> node --test \"test/**/*.test.ts\"\n\n✔ greet without a name says hello (2.0652ms)\n✔ greet with a name includes it (0.134ms)\n✔ greet accepts exactly 50 characters and rejects 51 (0.156ms)\n✔ GET /api/hello (43.6071ms)\n✔ GET /api/hello?name=Ada (3.6744ms)\n✔ GET /api/hello with a too-long name answers 400 (2.394ms)\n✔ GET / serves the page (7.5489ms)\nℹ tests 7\nℹ suites 0\nℹ pass 7\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 499.0239\n"
+    },
+    "loc": {
+      "files": 9,
+      "lines": 198,
+      "byExt": {
+        ".json": 38,
+        ".js": 25,
+        ".html": 22,
+        ".md": 15,
+        ".ts": 98
+      }
+    }
+  }
+}

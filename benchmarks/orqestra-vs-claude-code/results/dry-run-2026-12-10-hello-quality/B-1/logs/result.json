@@ -1,0 +1,240 @@
+{
+  "status": "done",
+  "why": "3 of 3 tasks finished. The project's tests were not run (The tests were not run: they run in a locked Docker container, and Docker is not available on this computer).",
+  "rounds": 1,
+  "replans": 0,
+  "wallMs": 57947,
+  "firstFileMs": 41256,
+  "team": [
+    {
+      "name": "Server builder",
+      "role": "Developer",
+      "tool": "codex",
+      "model": "gpt-6.2-sol"
+    },
+    {
+      "name": "Test writer",
+      "role": "Tester",
+      "tool": "codex",
+      "model": "gpt-6.2-sol"
+    },
+    {
+      "name": "Fresh eyes",
+      "role": "Reviewer",
+      "tool": "claude",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "name": "Server builder 2",
+      "role": "Developer",
+      "tool": "claude",
+      "model": "claude-opus-5-5"
+    }
+  ],
+  "tasks": [
+    {
+      "round": 1,
+      "id": "t1",
+      "title": "Server and package.json",
+      "role": "Developer",
+      "status": "done",
+      "agent": "Server builder",
+      "tool": "codex",
+      "attempts": 1
+    },
+    {
+      "round": 1,
+      "id": "t2",
+      "title": "Unit tests and tsconfig",
+      "role": "Tester",
+      "status": "done",
+      "agent": "Test writer",
+      "tool": "codex",
+      "attempts": 1
+    },
+    {
+      "round": 1,
+      "id": "t3",
+      "title": "Frontend and README",
+      "role": "Developer",
+      "status": "done",
+      "agent": "Server builder",
+      "tool": "codex",
+      "attempts": 1
+    }
+  ],
+  "reviews": {
+    "total": 3,
+    "rejected": 0,
+    "problems": []
+  },
+  "retries": 0,
+  "questions": 0,
+  "decisions": 0,
+  "calls": [
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "planner",
+      "taskId": "plan",
+      "agent": "The architect",
+      "startMs": 2,
+      "endMs": 25938,
+      "inputTokens": 5207,
+      "cachedInputTokens": 658,
+      "outputTokens": 2142,
+      "outcome": "completed"
+    },
+    {
+      "tool": "codex",
+      "model": "gpt-6.2-sol",
+      "kind": "worker",
+      "taskId": "t1",
+      "agent": "Server builder",
+      "startMs": 26723,
+      "endMs": 41223,
+      "inputTokens": 14916,
+      "cachedInputTokens": 0,
+      "outputTokens": 529,
+      "outcome": "completed"
+    },
+    {
+      "tool": "codex",
+      "model": "gpt-6.2-sol",
+      "kind": "worker",
+      "taskId": "t3",
+      "agent": "Server builder",
+      "startMs": 26740,
+      "endMs": 41800,
+      "inputTokens": 14876,
+      "cachedInputTokens": 11648,
+      "outputTokens": 558,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": null,
+      "kind": "worker",
+      "taskId": "t2",
+      "agent": "Test writer",
+      "startMs": 26734,
+      "endMs": 49457,
+      "inputTokens": 4576,
+      "cachedInputTokens": 658,
+      "outputTokens": 2148,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t3",
+      "agent": "Fresh eyes",
+      "startMs": 41834,
+      "endMs": 51841,
+      "inputTokens": 4743,
+      "cachedInputTokens": 658,
+      "outputTokens": 695,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t1",
+      "agent": "Fresh eyes",
+      "startMs": 41272,
+      "endMs": 57523,
+      "inputTokens": 4958,
+      "cachedInputTokens": 658,
+      "outputTokens": 1316,
+      "outcome": "completed"
+    },
+    {
+      "tool": "codex",
+      "model": null,
+      "kind": "review",
+      "taskId": "t2",
+      "agent": "Fresh eyes",
+      "startMs": 51849,
+      "endMs": 57912,
+      "inputTokens": 14961,
+      "cachedInputTokens": 0,
+      "outputTokens": 79,
+      "outcome": "completed"
+    }
+  ],
+  "byTool": {
+    "claude": {
+      "calls": 4,
+      "inputTokens": 19484,
+      "cachedInputTokens": 2632,
+      "outputTokens": 6301,
+      "unreported": 0
+    },
+    "codex": {
+      "calls": 3,
+      "inputTokens": 44753,
+      "cachedInputTokens": 11648,
+      "outputTokens": 1166,
+      "unreported": 0
+    }
+  },
+  "timeline": {
+    "wallMs": 57947,
+    "busyMs": 57125,
+    "idleMs": 822,
+    "parallelMs": 30781,
+    "callMs": 110540,
+    "savedMs": 53415,
+    "peak": 3
+  },
+  "tests": [
+    {
+      "state": "not_run",
+      "suites": [
+        {
+          "kind": "node",
+          "root": "",
+          "files": [
+            "package.json"
+          ],
+          "state": "not_run",
+          "passed": 0,
+          "failed": 0,
+          "output": "",
+          "note": "Docker is not installed or not running."
+        }
+      ],
+      "note": "The tests were not run: they run in a locked Docker container, and Docker is not available on this computer."
+    }
+  ],
+  "summary": "3 of 3 tasks finished. The project's tests were not run (The tests were not run: they run in a locked Docker container, and Docker is not available on this computer).",
+  "tools": [
+    "claude",
+    "codex"
+  ],
+  "claudeModel": "claude-opus-5-5",
+  "statuses": [
+    {
+      "provider": "claude",
+      "version": "2.1.327",
+      "installed": true,
+      "signedIn": true,
+      "subscription": true,
+      "plan": "pro",
+      "problem": null
+    },
+    {
+      "provider": "codex",
+      "version": "0.170.0",
+      "installed": true,
+      "signedIn": true,
+      "subscription": true,
+      "plan": "plus",
+      "problem": null
+    }
+  ],
+  "tokensTotal": 57424,
+  "limit": null
+}

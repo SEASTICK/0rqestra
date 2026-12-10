@@ -1,0 +1,238 @@
+{
+  "arm": "B",
+  "n": 1,
+  "spec": "hello",
+  "startedAt": "2026-12-10T21:48:25.212Z",
+  "status": "completed",
+  "cappedBy": null,
+  "limit": null,
+  "exitCode": 0,
+  "wallMs": 63831,
+  "engineWallMs": 57947,
+  "firstFileMs": 47596,
+  "engineFirstFileMs": 41256,
+  "why": "3 of 3 tasks finished. The project's tests were not run (The tests were not run: they run in a locked Docker container, and Docker is not available on this computer).",
+  "tools": [
+    "claude",
+    "codex"
+  ],
+  "team": [
+    {
+      "name": "Server builder",
+      "role": "Developer",
+      "tool": "codex",
+      "model": "gpt-6.2-sol"
+    },
+    {
+      "name": "Test writer",
+      "role": "Tester",
+      "tool": "codex",
+      "model": "gpt-6.2-sol"
+    },
+    {
+      "name": "Fresh eyes",
+      "role": "Reviewer",
+      "tool": "claude",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "name": "Server builder 2",
+      "role": "Developer",
+      "tool": "claude",
+      "model": "claude-opus-5-5"
+    }
+  ],
+  "agents": 4,
+  "taskProviders": {
+    "1:t1 Server and package.json": {
+      "tool": "codex",
+      "agent": "Server builder",
+      "status": "done",
+      "attempts": 1
+    },
+    "1:t2 Unit tests and tsconfig": {
+      "tool": "codex",
+      "agent": "Test writer",
+      "status": "done",
+      "attempts": 1
+    },
+    "1:t3 Frontend and README": {
+      "tool": "codex",
+      "agent": "Server builder",
+      "status": "done",
+      "attempts": 1
+    }
+  },
+  "rounds": 1,
+  "replans": 0,
+  "retries": 0,
+  "reviews": {
+    "total": 3,
+    "rejected": 0,
+    "problems": []
+  },
+  "tests": [
+    {
+      "state": "not_run",
+      "suites": [
+        {
+          "kind": "node",
+          "root": "",
+          "files": [
+            "package.json"
+          ],
+          "state": "not_run",
+          "passed": 0,
+          "failed": 0,
+          "output": "",
+          "note": "Docker is not installed or not running."
+        }
+      ],
+      "note": "The tests were not run: they run in a locked Docker container, and Docker is not available on this computer."
+    }
+  ],
+  "timeline": {
+    "wallMs": 57947,
+    "busyMs": 57125,
+    "idleMs": 822,
+    "parallelMs": 30781,
+    "callMs": 110540,
+    "savedMs": 53415,
+    "peak": 3
+  },
+  "calls": 7,
+  "byProvider": {
+    "claude": {
+      "calls": 4,
+      "inputTokens": 19484,
+      "cachedInputTokens": 2632,
+      "outputTokens": 6301,
+      "unreported": 0,
+      "models": [
+        "claude-opus-5-5",
+        "default"
+      ],
+      "costEstimatedUsd": {
+        "low": 0.1939544,
+        "high": 0.2613624
+      }
+    },
+    "codex": {
+      "calls": 3,
+      "inputTokens": 44753,
+      "cachedInputTokens": 11648,
+      "outputTokens": 1166,
+      "unreported": 0,
+      "models": [
+        "gpt-6.2-sol",
+        "default"
+      ],
+      "costEstimatedUsd": null
+    }
+  },
+  "tokensTotal": 57424,
+  "costEstimatedUsd": {
+    "low": 0.1939544,
+    "high": 0.2613624,
+    "partial": true
+  },
+  "interventions": {
+    "questions": 0,
+    "decisions": 0
+  },
+  "stuck": false,
+  "statuses": [
+    {
+      "provider": "claude",
+      "version": "2.1.327",
+      "installed": true,
+      "signedIn": true,
+      "subscription": true,
+      "plan": "pro",
+      "problem": null
+    },
+    {
+      "provider": "codex",
+      "version": "0.170.0",
+      "installed": true,
+      "signedIn": true,
+      "subscription": true,
+      "plan": "plus",
+      "problem": null
+    }
+  ],
+  "grader": {
+    "ok": true,
+    "spec": "hello",
+    "started": true,
+    "install": {
+      "ok": true,
+      "ms": 2908,
+      "by": "grader",
+      "tail": "\nadded 77 packages in 2s\n"
+    },
+    "tests": [
+      {
+        "id": "readme_start",
+        "title": "README says to run npm install and npm start",
+        "pass": true,
+        "ms": 2
+      },
+      {
+        "id": "hello",
+        "title": "GET /api/hello",
+        "pass": true,
+        "ms": 5
+      },
+      {
+        "id": "hello_name",
+        "title": "GET /api/hello?name=Ada",
+        "pass": true,
+        "ms": 1
+      },
+      {
+        "id": "name_validation",
+        "title": "A name over 50 characters is 400",
+        "pass": true,
+        "ms": 2
+      },
+      {
+        "id": "browser_greet",
+        "title": "In a browser: type a name, click, see the greeting",
+        "pass": true,
+        "ms": 1059
+      }
+    ],
+    "passed": 5,
+    "total": 5,
+    "startLog": "\n> start\n> node src/server.ts\n\n"
+  },
+  "checks": {
+    "typecheck": {
+      "defined": true,
+      "ok": true,
+      "ms": 1658,
+      "tail": "\n> typecheck\n> tsc --noEmit\n\n"
+    },
+    "lint": {
+      "defined": false,
+      "ok": null
+    },
+    "ownTests": {
+      "defined": true,
+      "ok": true,
+      "ms": 1049,
+      "tail": "\n> test\n> node --test test/*.test.ts\n\n✔ no name answers 200 with \"hello\" (1.5207ms)\n✔ a name answers 200 with \"hello <name>\" (0.1548ms)\n✔ a name of exactly 50 characters is still accepted (0.1163ms)\n✔ a name over 50 characters answers 400 with an error string (0.1649ms)\nℹ tests 4\nℹ suites 0\nℹ pass 4\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 393.3958\n"
+    },
+    "loc": {
+      "files": 7,
+      "lines": 142,
+      "byExt": {
+        ".json": 33,
+        ".html": 38,
+        ".md": 9,
+        ".ts": 62
+      }
+    }
+  }
+}
