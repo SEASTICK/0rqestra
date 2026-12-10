@@ -29,7 +29,10 @@ contextBridge.exposeInMainWorld("orqestra", {
     send: (payload: unknown) => ipcRenderer.invoke("chat:send", payload),
     stop: (requestId: string) => ipcRenderer.invoke("chat:stop", String(requestId)),
     allowDirect: (projectId: string, needs: { commands?: boolean; browser?: boolean }, scope: "once" | "standing", requestId?: string) => ipcRenderer.invoke("chat:allow-direct", String(projectId), { commands: needs?.commands === true, browser: needs?.browser === true }, scope === "standing" ? "standing" : "once", requestId === undefined ? undefined : String(requestId)),
-    revokeDirect: (projectId: string, what?: { commands?: boolean; browser?: boolean }) => ipcRenderer.invoke("chat:revoke-direct", String(projectId), { commands: what ? what.commands === true : true, browser: what ? what.browser === true : true }),
+    // Without `what`: commands and Chrome (the Deny of the access card). Web search is revoked only by name.
+    revokeDirect: (projectId: string, what?: { commands?: boolean; browser?: boolean; web?: boolean }) => ipcRenderer.invoke("chat:revoke-direct", String(projectId), { commands: what ? what.commands === true : true, browser: what ? what.browser === true : true, web: what?.web === true }),
+    answerPermission: (projectId: string, requestId: string, answer: "once" | "standing" | "deny") => ipcRenderer.invoke("chat:answer-permission", String(projectId), String(requestId), String(answer)),
+    standingAccess: () => ipcRenderer.invoke("chat:standing-access"),
     copy: (text: string) => ipcRenderer.invoke("chat:copy", String(text)),
     projectFiles: (projectId: string) => ipcRenderer.invoke("chat:project-files", String(projectId)),
     paste: () => ipcRenderer.invoke("chat:paste"),

@@ -784,3 +784,88 @@ describe("central web search before the answer", () => {
     expect(r.requests[0]!.webContext).toBeUndefined();
   });
 });
+
+// Regression (Enity, 2026-12): a question needing current facts asks before anything leaves the computer, shows why
+// and what is sent, and continues the same reply after the answer, without the person sending it again.
+describe("web search asks first, in the chat", () => {
+  const ENITY = "Analysera Enity Holding utifrån den senaste publicerade kvartalsrapporten. Beräkna vinsttillväxt, RoTE, P/E och CET1. Använd aktuella och verifierbara källor.";
+  const FOUND = { found: true, notes: "Q3 [1].", sources: [{ url: "https://ir.example-enity.se/q3", title: "Enity Q3", age: null }], queries: ["Enity Holding Q3"], costMicros: 1000, model: "m" };
+  async function run(answer: "once" | "standing" | "deny" | null, approvals?: import("./access/direct-approvals").DirectApprovals, requestId = valid.requestId) {
+    const { DirectApprovals } = await import("./access/direct-approvals.js");
+    const a = approvals ?? new DirectApprovals();
+    const requests: { webContext?: string }[] = [];
+    const agentSearch: boolean[] = [];
+    const searched: string[] = [];
+    const builtIn = { id: "conn_orqestraai", status: async () => ({ provider: "conn_orqestraai", name: "Orqestra AI", installed: true, signedIn: true, subscription: true, billing: "orqestra", models: [{ id: "cloudflare-llama-3.3-70b", abilities: [], efforts: [] }], limits: [], problem: null }), chat: (r: { webContext?: string; webPermit?: (q: string) => Promise<boolean> }) => {
+      requests.push(r);
+      return { events: (async function* () {
+        // An agent the Manager delegated to searches again in the same reply: the same answer holds, no second card.
+        if (r.webPermit) agentSearch.push(await r.webPermit("Enity Holding CET1"));
+        yield { type: "completed", text: "Svar [1](https://ir.example-enity.se/q3).", usage: null, limits: [] };
+      })(), stop() {} };
+    } };
+    const off = (id: string) => ({ id, status: async () => ({ provider: id, installed: false, subscription: false, models: [], limits: [] }), chat: () => { throw Error("off"); } });
+    const connections = { adapter: (id: string) => id === builtIn.id ? builtIn : null, statuses: async () => [await builtIn.status()] };
+    const { ChatService } = await import("./chat-service.js");
+    const service = new ChatService({ claude: off("claude"), codex: off("codex"), connections } as never, () => "/tmp");
+    service.useDirectApprovals(a);
+    service.webSearch = (async (q: string) => { searched.push(q); return FOUND; }) as never;
+    await service.providers(true);
+    const events: import("./providers/types").ChatEvent[] = [];
+    await new Promise<void>((resolve) => service.start({ ...valid, requestId, provider: "conn_orqestraai", model: "cloudflare-llama-3.3-70b", text: ENITY }, (id, e) => {
+      events.push(e);
+      if (e.type === "permission") {
+        if (answer) a.answer(valid.projectId, id, answer);
+        else service.stop(id);
+      }
+      if (e.type === "completed" || e.type === "failed" || e.type === "cancelled") resolve();
+    }));
+    return { events, requests, searched, agentSearch, approvals: a };
+  }
+
+  it("shows why and exactly what would be sent before searching", async () => {
+    const r = await run("once");
+    const ask = r.events.find((e) => e.type === "permission") as Extract<import("./providers/types").ChatEvent, { type: "permission" }>;
+    expect(ask).toMatchObject({ need: "web" });
+    expect(ask.reason).toMatch(/current/);
+    expect(ask.sends[0]).toContain("Enity Holding");
+    expect(ask.to).toMatch(/web search/i);
+    // Nothing was searched before the question.
+    expect(r.events.findIndex((e) => e.type === "permission")).toBeLessThan(r.events.findIndex((e) => e.type === "working" && e.activity === "searching"));
+  });
+  it("Allow: continues the same reply with the sources, and an agent's later search needs no new question", async () => {
+    const r = await run("once");
+    expect(r.searched).toHaveLength(1);
+    expect(r.requests[0]!.webContext).toContain("https://ir.example-enity.se/q3");
+    expect(r.agentSearch).toEqual([true]);
+    expect(r.events.filter((e) => e.type === "permission")).toHaveLength(1);
+    expect(r.events.at(-1)).toMatchObject({ type: "completed" });
+    // The Allow was for that reply only: the next one asks again.
+    const next = await run("deny", r.approvals, "req-next-000002");
+    expect(next.events.some((e) => e.type === "permission")).toBe(true);
+  });
+  it("Deny: nothing is sent, the reply still finishes and says sources were not checked", async () => {
+    const r = await run("deny");
+    expect(r.searched).toEqual([]);
+    expect(r.requests[0]!.webContext).toMatch(/chose not to allow a web search/);
+    expect(r.agentSearch).toEqual([false]);
+    expect(r.events.filter((e) => e.type === "permission")).toHaveLength(1);
+    expect(r.events.at(-1)).toMatchObject({ type: "completed" });
+  });
+  it("Always allow: later replies in the project search without asking, until it is revoked", async () => {
+    const first = await run("standing");
+    expect(first.searched).toHaveLength(1);
+    const second = await run(null, first.approvals, "req-second-00002");
+    expect(second.events.some((e) => e.type === "permission")).toBe(false);
+    expect(second.searched).toHaveLength(1);
+    first.approvals.revoke(valid.projectId, { web: true });
+    const third = await run("deny", first.approvals, "req-third-000003");
+    expect(third.events.some((e) => e.type === "permission")).toBe(true);
+    expect(third.searched).toEqual([]);
+  });
+  it("stopping while the question is open ends the reply without searching", async () => {
+    const r = await run(null);
+    expect(r.searched).toEqual([]);
+    expect(r.events.at(-1)).toMatchObject({ type: "cancelled" });
+  });
+});

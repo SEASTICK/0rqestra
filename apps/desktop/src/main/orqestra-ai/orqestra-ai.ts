@@ -11,7 +11,7 @@ import { ADVISOR_MAX_TOKENS, ADVISOR_TIMEOUT_MS, advisorMessages, advisorModel, 
 import type { ComplexityAdvice } from "../intelligent-routing";
 import { EventQueue, isUpstreamFailure, type UpstreamFailure, type FailureCode, type ChatEvent, type ChatHandle, type ChatRequest, type ConnectionAdapters, type ConnectionId, type FailureReason, type ProviderAdapter, type ProviderStatus, type Usage } from "../providers/types";
 import { systemFetch } from "../net/system-fetch";
-import type { WebResearch } from "../web-research";
+import { withPermit, type WebResearch } from "../web-research";
 
 // Orqestra AI in the customer app: AI paid from the person's Orqestra credits, through Orqestra's gateway (the Edge
 // Function supabase/functions/ai-gateway, docs/orqestra-ai.md). The gateway speaks the OpenAI format; the key is the
@@ -488,7 +488,7 @@ export class OrqestraAI {
         },
       });
       if (stopped) { queue.push({ type: "cancelled", text: "" }); queue.end(); return; }
-      inner = directWork(request, { client, models, approve, projectId: request.sharedProjectId ?? null, qualityFirst: true, engine: { webSearch: (q, c, o) => this.webSearch(q, c, o) } });
+      inner = directWork(request, { client, models, approve, projectId: request.sharedProjectId ?? null, qualityFirst: true, engine: { webSearch: withPermit((q, c, o) => this.webSearch(q, c, o), request.webPermit) } });
       for await (const event of inner.events) queue.push(event);
       queue.end();
     })();
