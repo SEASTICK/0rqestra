@@ -386,7 +386,7 @@ supabase secrets set --project-ref <ref> ANTHROPIC_API_KEY=<nyckeln från 3d> OP
 Tips: börja kommandot med ett mellanslag så att det inte sparas i terminalens historik (fungerar i de flesta skal).
 
 Låt bli att sätta `GATEWAY_MARKUP`. Utan den tar Orqestra exakt vad AI-företaget tar, inget påslag, tills du har
-bestämt priser. `GATEWAY_MAX_OUTPUT_TOKENS` behöver inte heller sättas (standard 8000).
+bestämt priser. `GATEWAY_MAX_OUTPUT_TOKENS` behöver inte heller sättas (standard 8000), inte heller `GATEWAY_MAX_REASONING_OUTPUT_TOKENS` (standard 32000, taket för modeller som resonerar, eftersom deras dolda resonemang räknas mot utdata).
 
 Kontroll: `supabase secrets list --project-ref <ref>` visar namnen (inte värdena) `GATEWAY_RATES`,
 `ANTHROPIC_API_KEY` och `OPENAI_API_KEY`.

@@ -286,6 +286,21 @@ describe("the tool standard", () => {
     const second = seen.find((r) => kindOf(r) === "lead" && r.messages.some((m) => m.role === "tool"))!;
     expect(second.messages.find((m) => m.role === "assistant")).toMatchObject({ carry: [item], carryModel: second.model });
   });
+  // Regression (benchmark baseline 2026-12): Anthropic refused every request ("refused this request as sent"), and an
+  // Orqestra run whose lead was a Claude model ended as failed instead of moving to another company.
+  it("with quality first, a lead whose company refuses every request is taken over by another company's model", async () => {
+    const { ModelError } = await import("./standard.js");
+    const seen: TurnRequest[] = [];
+    const inner = scripted({}, seen);
+    const client: ModelClient = { name: "fake", async turn(r) {
+      if (r.model.startsWith("claude")) throw new ModelError("Anthropic refused this request as sent. Nothing was charged.", "refused", 502, "provider_rejected");
+      return inner.turn(r);
+    } };
+    const engine = new ToolEngine({ folder: dir, goal: "Look at the project and summarize it", currentRequest: "Look at the project and summarize it", qualityFirst: true, client, models: MODELS, commands: false, browse: false, approve: async () => true, sleep: async () => {} });
+    const r = await engine.run();
+    expect(r.status).toBe("done");
+    expect(seen.some((x) => x.model === "gpt-x")).toBe(true);
+  });
   it("tells every agent to write math in LaTeX, which the app draws", async () => {
     const { MATH_FORMAT } = await import("../providers/math-format.js");
     const seen: TurnRequest[] = [];

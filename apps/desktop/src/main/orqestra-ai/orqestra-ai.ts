@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { upstreamFamily } from "../quality-policy";
+import { profileOf } from "../model-profiles";
 import type { Attachment } from "../attachments";
 import { cleanError, MODEL_ID, promptFor, usageOf, type FetchLike } from "../connections/openai-compatible";
 import { openAIClient } from "../tool-engine/clients";
@@ -8,7 +9,7 @@ import { approve } from "../tool-engine/approvals";
 import { customerPlanId } from "./customer-plans";
 import { ADVISOR_MAX_TOKENS, ADVISOR_TIMEOUT_MS, advisorMessages, advisorModel, parseAdvice } from "./complexity-advisor";
 import type { ComplexityAdvice } from "../intelligent-routing";
-import { EventQueue, isUpstreamFailure, type UpstreamFailure, type ChatEvent, type ChatHandle, type ChatRequest, type ConnectionAdapters, type ConnectionId, type FailureReason, type ProviderAdapter, type ProviderStatus, type Usage } from "../providers/types";
+import { EventQueue, isUpstreamFailure, type UpstreamFailure, type FailureCode, type ChatEvent, type ChatHandle, type ChatRequest, type ConnectionAdapters, type ConnectionId, type FailureReason, type ProviderAdapter, type ProviderStatus, type Usage } from "../providers/types";
 import { systemFetch } from "../net/system-fetch";
 import type { WebResearch } from "../web-research";
 
@@ -72,6 +73,8 @@ const REFUSALS: Record<string, { reason: FailureReason; message: string }> = {
   provider_busy: { reason: "provider_error", message: "The AI company is overloaded or rate-limited. Try again in a moment. Nothing was charged." },
   provider_no_balance: { reason: "provider_error", message: "The AI company's account behind Orqestra AI is out of credit. This is not your Orqestra balance; choose another model or Auto. Nothing was charged." },
   provider_config: { reason: "provider_error", message: "Orqestra AI's connection to this AI company is set up wrong. This is not your balance; choose another model or Auto. Nothing was charged." },
+  provider_rejected: { reason: "provider_error", message: "The AI company refused this request as sent. Choose another model or Auto. Nothing was charged." },
+  provider_error: { reason: "provider_error", message: "The AI company could not answer. Try again, or choose another model or Auto. Nothing was charged." },
 };
 
 export function refusalFor(status: number, body: string): { reason: FailureReason; message: string; failureCode?: UpstreamFailure } {
@@ -90,6 +93,17 @@ export function refusalFor(status: number, body: string): { reason: FailureReaso
   if (known) return known;
   if (status === 401) return REFUSALS.not_signed_in!;
   return { reason: "provider_error", message: message || `Orqestra AI answered ${status}. Nothing was charged.` };
+}
+
+// The output limit asked for a reasoning model's chat answer (its reasoning counts against it).
+export const REASONING_OUTPUT_TOKENS = 32_000;
+
+const profileName = (model: string) => profileOf(model)?.name ?? model;
+
+export function emptyAnswerMessage(name: string, finishReason: string | null): string {
+  return finishReason === "length"
+    ? `${name} used its whole output limit on reasoning and wrote no answer.`
+    : `${name} sent an empty answer.`;
 }
 
 export function gatewayUrl(backend: Backend): string {
@@ -491,7 +505,7 @@ export class OrqestraAI {
       queue.push(event);
       queue.end();
     };
-    const fail = (reason: FailureReason, message: string, failureCode?: UpstreamFailure) => finish({ type: "failed", reason, message, text, ...(failureCode ? { failureCode } : {}) });
+    const fail = (reason: FailureReason, message: string, failureCode?: FailureCode) => finish({ type: "failed", reason, message, text, ...(failureCode ? { failureCode } : {}) });
     let timedOut = false;
     const timeout = setTimeout(() => { timedOut = true; abort.abort(); }, 10 * 60_000);
 
@@ -526,7 +540,9 @@ export class OrqestraAI {
       const res = await this.fetchImpl(`${gatewayUrl(backend)}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", accept: "text/event-stream", authorization: `Bearer ${token}`, apikey: backend.publishableKey },
-        body: JSON.stringify({ model, stream: true, messages: [{ role: "user", content }], ...(effort ? { reasoning_effort: effort } : {}), ...(request.sharedProjectId ? { metadata: { project_id: request.sharedProjectId } } : {}) }),
+        // A reasoning model's hidden reasoning counts against the output limit: with the gateway's default (8000) a
+        // long derivation could use all of it and leave no answer. The gateway caps what is asked for at its own limit.
+        body: JSON.stringify({ model, stream: true, messages: [{ role: "user", content }], ...(can.reasoning ? { max_completion_tokens: REASONING_OUTPUT_TOKENS } : {}), ...(effort ? { reasoning_effort: effort } : {}), ...(request.sharedProjectId ? { metadata: { project_id: request.sharedProjectId } } : {}) }),
         signal: abort.signal,
       });
       if (!res.ok) {
@@ -539,6 +555,7 @@ export class OrqestraAI {
       let usage: Usage | null = null;
       let broke: string | null = null;
       let done = false;
+      let finishReason: string | null = null;
       await readEvents(res.body, (data) => {
         if (!data) return;
         if (data === "[DONE]") { done = true; return; }
@@ -549,7 +566,8 @@ export class OrqestraAI {
           broke = typeof e.message === "string" ? cleanError(e.message) : "The answer broke off. Nothing was charged.";
           return;
         }
-        const choice = (Array.isArray(json.choices) ? json.choices[0] : null) as { delta?: { content?: unknown } } | null;
+        const choice = (Array.isArray(json.choices) ? json.choices[0] : null) as { delta?: { content?: unknown }; finish_reason?: unknown } | null;
+        if (typeof choice?.finish_reason === "string") finishReason = choice.finish_reason;
         const delta = typeof choice?.delta?.content === "string" ? choice.delta.content : "";
         if (delta) { text += delta; queue.push({ type: "delta", text: delta }); }
         if (json.usage) {
@@ -561,7 +579,9 @@ export class OrqestraAI {
       // A broken-off answer was not charged, so it is not kept as a finished one.
       if (broke) return fail("provider_error", broke);
       if (!done || !usage) return fail("provider_error", "The answer broke off. Nothing was charged.");
-      if (!text.trim()) return fail("provider_error", "Orqestra AI sent an empty answer.");
+      // No answer, often because the model's reasoning used the whole output limit: Auto tries another model (it was
+      // charged for the tokens it used, so a person's own choice is not retried behind their back).
+      if (!text.trim()) return fail("provider_error", emptyAnswerMessage(profileName(model), finishReason), "empty_answer");
       finish({ type: "completed", text: text.replace(/\s+$/, ""), usage, limits: [] });
     } catch {
       if (control.stopped) return finish({ type: "cancelled", text });

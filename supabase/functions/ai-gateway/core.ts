@@ -64,6 +64,9 @@ export interface GatewayConfig {
   cloudflareAccountId?: string;
   cohereTestUsers?: readonly string[];
   maxOutputTokens: number;
+  // A reasoning model's hidden reasoning counts against its output: its own, higher ceiling, so a long derivation
+  // does not use all of it and leave no answer (DeepSeek V4 Pro used all 8000 tokens on reasoning, 2026-12).
+  maxReasoningOutputTokens: number;
   markup: number;
 }
 
@@ -300,6 +303,7 @@ const CLOUDFLARE_MODELS: Readonly<Record<string, string>> = {
 
 export function configFrom(env: (name: string) => string | undefined, now = Date.now()): GatewayConfig {
   const max = Number(env("GATEWAY_MAX_OUTPUT_TOKENS") ?? 8000);
+  const reasoningMax = Number(env("GATEWAY_MAX_REASONING_OUTPUT_TOKENS") ?? 32000);
   const markup = Number(env("GATEWAY_MARKUP") ?? 1);
   const rates = parseRates(env("GATEWAY_RATES"));
   const google = env("GATEWAY_GEMINI_ENABLED") === "false" ? undefined : env("GEMINI_API_KEY") || undefined;
@@ -385,6 +389,7 @@ export function configFrom(env: (name: string) => string | undefined, now = Date
     ...(cloudflareAccountId ? { cloudflareAccountId } : {}),
     keys: { anthropic: env("ANTHROPIC_API_KEY") || undefined, openai: env("OPENAI_API_KEY") || undefined, google, deepseek, openrouter, xai, groq, cloudflare, kimi, cohere },
     maxOutputTokens: Number.isInteger(max) && max > 0 && max <= 64_000 ? max : 8000,
+    maxReasoningOutputTokens: Number.isInteger(reasoningMax) && reasoningMax > 0 && reasoningMax <= 64_000 ? reasoningMax : 32000,
     markup: Number.isFinite(markup) && markup >= 1 && markup <= 10 ? markup : 1,
   };
 }
@@ -563,7 +568,7 @@ export function parseRequest(body: unknown, config: GatewayConfig): GatewayReque
   const runCapMicros = runId && typeof cap === "number" && Number.isInteger(cap) && cap >= 1 && cap <= 1_000_000_000 ? cap : null;
   return {
     model: v.model, system: system.length ? system.join("\n\n") : null, messages, tools, toolChoice: toolChoice as ToolChoice, reasoning,
-    maxTokens: Math.min(asked, config.maxOutputTokens), stream: v.stream === true, projectId: project && PROJECT.test(project) ? project : null, agent, task,
+    maxTokens: Math.min(asked, rate.reasoning ? Math.max(config.maxOutputTokens, config.maxReasoningOutputTokens ?? 0) : config.maxOutputTokens), stream: v.stream === true, projectId: project && PROJECT.test(project) ? project : null, agent, task,
     runId: runCapMicros !== null ? runId : null, runCapMicros,
   };
 }
@@ -1060,7 +1065,7 @@ const UPSTREAM: Record<UpstreamFailure, { status: number; message: (company: str
 };
 
 // The AI company's error type and code from a refused request's body (at most 4 KB read; only short codes are kept).
-export async function readUpstreamError(body: ReadableStream<Uint8Array>): Promise<{ code?: string; type?: string }> {
+export async function readUpstreamError(body: ReadableStream<Uint8Array>): Promise<{ code?: string; type?: string; credit?: boolean }> {
   try {
     const reader = body.getReader();
     let text = "";
@@ -1071,7 +1076,11 @@ export async function readUpstreamError(body: ReadableStream<Uint8Array>): Promi
     const word = (v: unknown) => (typeof v === "string" && v ? v.replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 60) : typeof v === "number" ? String(v) : undefined);
     const code = word(e?.code) ?? word(e?.type) ?? word(e?.status);
     const type = word(e?.type) ?? word(e?.status);
-    return { ...(code ? { code } : {}), ...(type ? { type } : {}) };
+    // Anthropic reports an empty account as a 400 invalid_request_error; only its message says so. The message itself
+    // is never kept or logged, only whether it says the account is out of credit.
+    const message = typeof e?.message === "string" ? e.message : "";
+    const credit = /credit balance|insufficient (?:funds|balance|credit)|out of credit|billing/i.test(message);
+    return { ...(code ? { code } : {}), ...(type ? { type } : {}), ...(credit ? { credit } : {}) };
   } catch {
     return {};
   }
@@ -1079,9 +1088,9 @@ export async function readUpstreamError(body: ReadableStream<Uint8Array>): Promi
 
 // Status alone is not enough: Moonshot answers 429 both when its account is out of credit
 // (exceeded_current_quota_error) and when it is overloaded (engine_overloaded_error, rate_limit_reached_error).
-export function upstreamFailure(status: number, e: { code?: string; type?: string }): UpstreamFailure {
+export function upstreamFailure(status: number, e: { code?: string; type?: string; credit?: boolean }): UpstreamFailure {
   const words = `${e.code ?? ""} ${e.type ?? ""}`.toLowerCase();
-  if (/insufficient|quota|balance|credit|billing|payment|suspended|exceeded_current/.test(words) || status === 402) return "provider_no_balance";
+  if (e.credit || /insufficient|quota|balance|credit|billing|payment|suspended|exceeded_current/.test(words) || status === 402) return "provider_no_balance";
   if (/auth|api_key|apikey|permission|forbidden|not_found|model_not|invalid_model|no_such_model|unknown_model|resource_not_found/.test(words) || [401, 403, 404, 410].includes(status)) return "provider_config";
   if (/overload|rate_limit|ratelimit|too_many|capacity|unavailable|timeout/.test(words) || [429, 503, 529].includes(status)) return "provider_busy";
   if (status === 400 || status === 413 || status === 422) return "provider_rejected";

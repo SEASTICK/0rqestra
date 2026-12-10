@@ -371,7 +371,7 @@ export class ToolEngine {
         // A broken answer or a busy provider is tried again, twice, after a pause.
         if (isUpstreamFailure(e.code) && this.o.qualityFirst) throw e; // Re-reserve on another upstream in the outer loop.
         // An AI company out of credit or set up wrong does not recover in a few seconds: it is not tried again.
-        if (e.code === "provider_no_balance" || e.code === "provider_config") throw e;
+        if (e.code === "provider_no_balance" || e.code === "provider_config" || e.code === "provider_rejected") throw e;
         if ((e.kind === "broken" || e.kind === "unreachable" || (e.kind === "limit" && e.status === 503)) && tries < 2) {
           tries += 1;
           await (this.o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(1000 * 3 ** tries);
