@@ -62,6 +62,8 @@ const INTRO = [
   "write a plot (or plot3d) block with one param per quantity they want to vary. Never say interactivity is unsupported.",
   "Each block holds data only in the exact form below (JSON with double quotes, no",
   "comments). Math inside a block is plain formula text, not LaTeX. Never write plan tags or other markup around it.",
+  "Label every slider and axis so a reader understands it: the quantity in words or its usual symbol with units",
+  "(\"σx\", \"ρ\", \"Damping γ (1/s)\"), never a bare code name such as \"sx\" or \"rho\".",
 ].join("\n");
 
 const FORMS: Record<VisualKind, string> = {
