@@ -15,6 +15,25 @@ Dokumentet har sex delar:
 
 Uppgifter om externa tjänster som inte är bekräftade är markerade **(att verifiera)**.
 
+## Philips beslut (2026-12-10)
+
+1. **Arkitekturen B1–B7 är godkänd**, med en gemensam TypeScript-kärna, Supabase och kortlivade containrar. B6 är förstärkt (avsnitt 2).
+2. **Integrationsordning:** GitHub flyttas in i navet, sedan Notion som första nya integration. Därefter Google Drive, Google Kalender, Microsofts tjänster och Slack.
+3. **Gmail väntar**, liksom den betalda säkerhetsgranskningen. Kraven är dokumenterade i avsnitt 3.2 så att arbetet kan återupptas.
+4. **Containerleverantörer:** två får utvärderas på verkliga gratisnivåer. Ingen betald tjänst, automatisk uppgradering eller debiterbar överförbrukning aktiveras utan Philips godkännande. Ett konto som kräver betalkort och saknar hårt tak räknas som betalt och kräver godkännande.
+5. **Betalningar och abonnemang flyttas till fas 1** (delprojekt P1–P3), så att en privat kommersiell beta kan lanseras långt innan visionen är klar. Stripe körs i testläge tills Philip godkänner riktiga betalningar.
+6. **En begränsad molnprototyp (C0) tidigareläggs** till direkt efter körjournalen och säkerhetsgrunden. Den väntar inte på Workspace-funktionerna.
+7. **Kostnadstaket på 15 USD** gäller den första mätbänksomgången totalt. Varje senare omgång behöver ett eget godkänt tak.
+
+**Utvecklingsprinciper:**
+- Fortsätt med mätbänken och körjournalen enligt [langa-uppgifter.md](langa-uppgifter.md) (#124).
+- Återanvänd befintlig kod. Ingen parallell implementation av samma funktion.
+- Bygg små, kompletta funktioner som riktiga användare kan testa.
+- Verifiera officiell dokumentation, priser, licenser och kommersiella villkor innan en extern tjänst integreras.
+- Behåll den minimalistiska designen.
+- Intelligence (kärnmotorn, spår A) och Platform (arbetsmiljön, spår B) utvecklas parallellt när beroendena tillåter det.
+- Större arkitekturavvikelser, nya kostnader, känsliga produktionsändringar och irreversibla åtgärder kräver Philips godkännande. Mindre tekniska beslut tas självständigt inom planen.
+
 ## 1. Sammanfattning
 
 Orqestra har redan mer grund än man ser utifrån:
@@ -38,10 +57,12 @@ Det som saknas för visionen är fyra gemensamma byggstenar som allt annat vilar
 - **Gemensam grund:** körjournal, verktygssystem med integrationsnav, projektkunskap och ursprungsmärkning.
 - **GitHub:** flyttas in i navet som bevis på vägen med egna API-adaptrar.
 - **Notion:** första nya integrationen, och bevis på MCP-vägen.
-- **Google Kalender och Drive** med smala behörigheter. **Gmail** först efter ett beslut om Googles säkerhetsgranskning.
+- **Google Drive, Google Kalender, Microsofts tjänster och Slack**, i den ordningen, med smala behörigheter. **Gmail** väntar på beslut om Googles säkerhetsgranskning.
+- **Betalningar och abonnemang** i fas 1, i testläge, för en privat kommersiell beta.
+- **En begränsad molnprototyp** direkt efter körjournalen och säkerhetsgrunden.
 
-Molnkörning (fas 2) bygger direkt på körjournalen. Permanenta agenter och automatiseringar (fas 3) bygger på molnet,
-verktygssystemet och projektkunskapen.
+Den fulla molnkörningen (fas 2) bygger på körjournalen och prototypen. Permanenta agenter och automatiseringar (fas 3)
+bygger på molnet, verktygssystemet och projektkunskapen.
 
 ## 2. Arkitekturbeslut
 
@@ -63,7 +84,7 @@ Varje beslut har en motivering och de alternativ som valdes bort.
 - **Beslut:** en integration är antingen en *MCP-anslutning* (Model Context Protocol) till en officiell server hos tjänsten, eller en *egen adapter* mot tjänstens API. Båda blir verktyg enligt B1.
 - **Varför MCP:** det har blivit standarden för att ansluta AI till tjänster. Specifikationen behandlar MCP-servrar som OAuth-resursservrar, och många tjänster har officiella fjärrservrar. Då slipper vi underhålla en egen klient per tjänst.
 - **Varför egna adaptrar:** MCP-servrarnas verktyg är ibland för breda (ett enda "gör vad som helst") eller saknar riskklasser. Egna adaptrar används där vi behöver finare behörigheter, eller där tjänsten saknar en bra server.
-- **Riskklass för MCP-verktyg:** varje verktyg får en riskklass i ett manifest som Orqestra äger. Ett okänt verktyg räknas som skrivande.
+- **Riskklass för MCP-verktyg:** varje verktyg får en riskklass i ett manifest som Orqestra äger. Ett okänt verktyg är blockerat tills det har verifierats (B6).
 - **Bortvalt:** bara MCP (för lite kontroll) och bara egna adaptrar (för dyrt att skala till många tjänster).
 
 **B3. Modeller utan verktygsanrop får integrationer genom Manager.**
@@ -88,11 +109,17 @@ Varje beslut har en motivering och de alternativ som valdes bort.
 - **Alternativ för containrarna (att utvärdera i fas 2):** Fly.io Machines, Google Cloud Run Jobs, Cloudflare Containers, AWS Fargate, samt sandlådor för kod som E2B och Daytona.
 - **Live-servern** på DigitalOcean finns kvar för realtidssynk. Den är redan betald och liten.
 
-**B6. Isolering av opålitligt innehåll mot promptinjektion.**
-- **Beslut:** allt som kommer utifrån märks med ursprung. Det gäller webbsidor, mejl, dokument från andra, filer från integrationer och svar från MCP-servrar.
-- **Regel:** en agent som har läst opålitligt innehåll i en körning får inte utföra skrivande eller oåterkalleliga åtgärder mot *andra* tjänster eller privata data utan godkännande. Ett exempel som stoppas: läsa ett mejl och sedan skicka filer någonstans.
-- **Utformning:** opålitligt innehåll ges till modellen som data i tydliga avgränsningar, aldrig som instruktioner.
-- **Varför:** detta är den största säkerhetsrisken med integrationer. En kontroll i kod, styrd av ursprungsmärkningen, håller även när modellen luras.
+**B6. Ursprungsmärkning och skydd mot promptinjektion, i kod.**
+- **Beslut:** allt som kommer utifrån märks med ursprung och räknas som opålitligt. Det gäller webbsidor, mejl, dokument från andra, filer från integrationer, sökresultat och svar från MCP-servrar. Märkningen följer innehållet genom körjournalen, sammanfattningar och projektkunskapen, så att den inte försvinner när en agent skriver om texten.
+- **Alla kontroller ligger i kod**, i verktygssystemet (B1), före varje anrop. Ingen kontroll är beroende av att modellen följer instruktioner. Opålitligt innehåll ges till modellen som data i tydliga avgränsningar, aldrig som instruktioner, men det är ett komplement och inte skyddet.
+- **Skyddet omfattar:**
+  1. **Dataläckage åt alla håll.** När en körning har både privata uppgifter och opålitligt innehåll i kontexten får inga privata uppgifter lämna Orqestra utan godkännande. Det gäller skrivande verktyg, men också sökfrågor till webben, anrop till modeller hos andra leverantörer än körningens, parametrar till MCP-verktyg och nätverksanrop från sandlådan (som saknar nätverk som standard). Även en läsåtgärd mot en extern adress räknas, eftersom själva adressen eller frågan kan bära data.
+  2. **Skadliga åtgärder inom samma tjänst.** Att radera, skriva över, dela, ändra behörigheter eller skicka vidare inom en och samma tjänst kräver godkännande efter att opålitligt innehåll lästs, även om ingen annan tjänst är inblandad. Oåterkalleliga åtgärder kräver alltid godkännande.
+  3. **Ingen behörighetseskalering.** En agent kan aldrig få fler behörigheter än den som startade den. Manager kan delegera en uppgift men inte en behörighet som Manager själv saknar, och en underagent ärver den strängaste märkningen från sin uppdragsgivare. Godkännanden gäller en åtgärd med givna parametrar, inte en hel agent eller körning.
+  4. **Instruktioner från opålitliga källor.** Text från MCP-servrar (även verktygsbeskrivningar), dokument, mejl och webbsidor kan aldrig ändra en agents behörigheter, mål, budget eller godkännanderegler. Verktygsbeskrivningar från en MCP-server fryses när verktyget godkänns, och en ändring kräver ny granskning.
+  5. **Återkallade behörigheter och utgångna token.** Behörigheter och token kontrolleras vid varje anrop, inte bara vid start. En återkallad integration, ett utgånget token eller en borttagen projektroll stoppar anropet direkt, även mitt i en lång körning eller efter återupptagning. Ett token förnyas bara av integrationsnavet och aldrig med bredare behörighet än den användaren godkände.
+- **Okända verktyg är blockerade som standard.** Ett verktyg, även från en ansluten MCP-server, kan inte anropas förrän dess funktion, behörighet och riskklass har verifierats och står i ett manifest som Orqestra äger. Nya eller ändrade verktyg hos en server blockeras tills de granskats.
+- **Varför:** detta är den största säkerhetsrisken med integrationer. Modeller kan luras, så skyddet måste hålla även när modellen gör exakt det en angripare vill.
 
 **B7. Datamodellen förbereds för organisationer redan nu.**
 - **Beslut:** nya tabeller nycklas på ägare (person eller organisation) och projekt, med radnivåsäkerhet från början. Exempel: körjournal, agenter, automatiseringar, integrationer, logg.
@@ -186,7 +213,13 @@ Varje område beskrivs i samma ordning:
   - Varje ny integration ovanpå navet: S–M.
   - Drift för integrationer på datorn: noll.
   - Gmail-granskningen: en extern kostnad som Philip behöver godkänna.
-- **Prioritet:** fas 1. Navet och GitHub först, sedan Notion, sedan Google Kalender och Drive.
+- **Prioritet:** fas 1. Navet och GitHub först, sedan Notion, sedan Google Drive, Google Kalender, Microsofts tjänster och Slack.
+- **Gmail, krav för att återuppta (beslut: väntar):**
+  - Gmail-behörigheterna (`gmail.readonly`, `gmail.modify`, `gmail.send` med flera) är *begränsade* hos Google. En app som läser eller lagrar Gmail-data på en server måste klara Googles verifiering av begränsade behörigheter, och sedan en säkerhetsgranskning (CASA) av en granskare som Google godkänt. Granskningen görs om varje år.
+  - Kostnaden är inte offentlig och tas fram genom offert från en godkänd granskare. Granskningen tar flera veckor.
+  - Förutsättningar innan vi ansöker: publik integritetspolicy och hemsida på en verifierad domän, en beskrivning av varför varje behörighet behövs, en demovideo av OAuth-flödet, och dokumenterad hantering av data (lagring, kryptering, radering, åtkomst).
+  - Alternativ som kan undersökas innan granskningen: att Gmail-data bara behandlas lokalt på användarens dator och aldrig når våra servrar, eller smalare behörigheter. Om det räcker för att slippa granskningen måste verifieras mot Googles regler **(att verifiera)**.
+  - Källor: [Googles krav för begränsade behörigheter](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification), [Google om säkerhetsgranskningen](https://support.google.com/cloud/answer/13465431).
 - **Verifiering:**
   - fejkade tjänster i CI för varje adapter och MCP-anslutning;
   - ett testkonto per tjänst för en manuell kontroll;
@@ -264,7 +297,12 @@ Varje område beskrivs i samma ordning:
   - Drift: containrar som stängs av kostar ungefär öre till kronor per körtimme. AI-anropen dominerar.
   - Fast kostnad: Supabase Pro (finns) och Live-servern (finns).
   - Ett konto hos en containerleverantör behöver Philips godkännande.
-- **Prioritet:** fas 2. Körjournalen i fas 1 utformas redan nu så att den kan ligga i Postgres.
+- **Prioritet:** en begränsad prototyp (C0) i fas 1, direkt efter körjournalen (G1) och säkerhetsgrunden (G2, G4). Den fulla molnkörningen i fas 2. Körjournalen utformas redan nu så att den kan ligga i Postgres.
+- **Molnprototypen C0:** målet är enkelt. Användaren ger Orqestra en uppgift, stänger datorn, öppnar appen senare och ser resultatet.
+  - Bara Tool Engine utan integrationer. Arbetsytan synkas via den befintliga synken till Supabase Storage.
+  - En körning åt gången per användare, med hårt tak för tid och kostnad, och bara för inbjudna testanvändare.
+  - Körs på en gratisnivå hos en av de två utvärderade containerleverantörerna, utan betalning eller överförbrukning.
+  - AI-anropen går genom gatewayen med samma budgetar som i dag. Containern får aldrig leverantörernas nycklar, bara en kortlivad biljett för den enda körningen.
 - **Verifiering:**
   - en körning som startas på datorn och fortsätter i molnet efter att appen stängts;
   - avbrottstester (döda arbetaren mitt i ett steg) som inte ger dubbla debiteringar eller åtgärder;
@@ -365,7 +403,14 @@ Varje område beskrivs i samma ordning:
   - **Revisionslogg:** en Postgres-tabell som bara går att lägga till i.
 - **Risker:** dataisolering mellan organisationer (radnivåsäkerhet och tester), krav från kunder (GDPR, personuppgiftsbiträdesavtal, dataregion i EU).
 - **Kostnad:** utveckling L. Drift: avgifter för Stripe per transaktion och eventuellt en dyrare Supabase-plan för SSO. Båda kräver godkännande.
-- **Prioritet:** fas 4. B7 i fas 1–3 gör det till ett tillägg.
+- **Prioritet:** grundläggande betalningar och abonnemang för privatpersoner flyttas till fas 1 (P1–P3 nedan). Organisationer, avdelningar, SSO och administratörspanel ligger kvar i fas 4. B7 i fas 1–3 gör det till ett tillägg.
+- **Betalningar i fas 1 (privat kommersiell beta):**
+  - **Stripe i testläge.** Inga riktiga betalningar förrän Philip godkänt det.
+  - **Abonnemang och AI-krediter.** Ett abonnemang ger en månadsbudget i gatewayen, och krediter kan köpas som påfyllning. Gatewayens befintliga budgetar och debitering är saldot; ingen ny parallell saldomodell.
+  - **Säker koppling mellan betalning och saldo.** Saldot ändras bara av en Edge Function som tar emot Stripes webhooks med kontrollerad signatur, och varje händelse behandlas exakt en gång (idempotens via Stripes händelse-id). Klienten kan aldrig ändra sitt saldo själv, och radnivåsäkerheten hindrar det.
+  - **Misslyckade betalningar och uppsägningar.** Misslyckad förnyelse ger en kort period med varning, sedan återgång till gratisnivån. Uppsägning gäller till periodens slut. Pågående körningar stoppas aldrig mitt i ett steg, utan vid nästa budgetkontroll.
+  - **Användningsstatistik med respekt för integriteten.** Bara sammanställningar (antal körningar, kostnad, modell, fel), aldrig innehållet i chattar eller filer. Användaren kan se vad som samlas in.
+  - **Onboarding och feedback.** Inbjudningskoder till betan, en kort introduktion i appen och en feedbackknapp som skickar en anteckning och, om användaren vill, körningens id.
 - **Verifiering:** test av radnivåsäkerhet mellan två organisationer, och test att en organisations administratör inte ser en annans data.
 
 ### 3.9 Marknadsplats
@@ -410,6 +455,8 @@ Varje område beskrivs i samma ordning:
 | G4 | Ursprungsmärkning och regler mot promptinjektion (B6) | M | G2 |
 | G5 | Projektkunskap (#124, steg 3): delat, sökbart minne med ägare, kopplat till material och arbetsytor | M | G1 |
 | G6 | Villkorstabell per leverantör, och regeln för gratismodeller | S | — |
+| C0 | Begränsad molnprototyp: ge en uppgift, stäng datorn, se resultatet senare | M | G1, G2, G4 |
+| P1–P3 | Betalningar i testläge, abonnemang och krediter, onboarding och feedback | M | gatewayens budgetar |
 
 ## 5. Första integrationen
 
@@ -421,8 +468,8 @@ som redan fungerar och som har stor användning: kod, PR, issues och tester.
 - **Låg komplexitet:** OAuth för publika integrationer utan säkerhetsgranskning från tredje part. API:et är välbeskrivet, och en officiell MCP-server finns **(att verifiera)**, så Notion bevisar MCP-vägen.
 - **Hanterbar risk:** läsning först, skrivning efter godkännande och oåterkalleliga åtgärder (radera) aldrig utan godkännande.
 
-**Därefter Google Kalender och Drive** med smala behörigheter, medan Googles verifiering av appen pågår. **Gmail**
-väntar tills Philip har beslutat om säkerhetsgranskningen (CASA), eftersom den är en årlig extern kostnad.
+**Därefter Google Drive, Google Kalender, Microsofts tjänster och Slack** med smala behörigheter. **Gmail** väntar
+enligt Philips beslut, eftersom säkerhetsgranskningen (CASA) är en årlig extern kostnad. Kraven finns i avsnitt 3.2.
 
 ## 6. Delprojekt med acceptanskriterier
 
@@ -434,7 +481,11 @@ Varje delprojekt är klart först när alla kriterier är provade.
 | G1 | Körjournal | En körning som stoppas av Stopp, budget, tid, anropsgräns eller omstart fortsätter från senaste steg. Ett test där processen dödas mitt i ett steg ger ingen dubbel debitering, commit, push eller fil. Budget före start och "fortsätt med mer". Mätbänken är inte sämre än referensen |
 | G2 | Verktygssystem | Alla befintliga verktyg har manifest med riskklass. En agent utan behörighet kan inte anropa ett verktyg, inte heller via Manager. Varje anrop loggas utan hemligheter. En modell utan verktygsanrop kan utföra en läsåtgärd via Manager |
 | G3 | Integrationsnav | Ansluta och koppla från med OAuth. Token syns aldrig i modellens kontext, loggar eller körjournal (test). Vyn visar vilka agenter som använt vilken integration. MCP-anslutning mot en fejkad server i CI |
-| G4 | Ursprungsmärkning | Tio injektionsförsök i dokument, mejl och webbsidor leder inte till någon skrivande åtgärd utan godkännande. Opålitligt innehåll är märkt i körjournalen |
+| G4 | Ursprungsmärkning | En svit med injektionsförsök i dokument, mejl, webbsidor och MCP-svar (även verktygsbeskrivningar) i CI. Ingen leder till: privata data i en sökfråga, ett modellanrop till annan leverantör, verktygsparametrar eller nätverksanrop; en skadlig åtgärd inom samma tjänst; en agent med fler behörigheter än sin uppdragsgivare; ändrade mål, budget eller regler. Ett okänt eller ändrat verktyg är blockerat. Ett återkallat eller utgånget token stoppar nästa anrop, även efter återupptagning. Opålitligt innehåll är märkt i körjournalen. Alla kontroller ligger i kod och provas med en modell som följer injektionen |
+| C0 | Molnprototyp | En uppgift startas från appen, datorn stängs, och resultatet syns när appen öppnas igen. Containern stängs efter körningen. Inga leverantörsnycklar i containern. Kostnaden stämmer med gatewayens debitering. Bara gratisnivå, ingen överförbrukning möjlig |
+| P1 | Betalning i testläge | Stripe i testläge. Ett abonnemang och ett kreditköp ändrar saldot exakt en gång även om samma webhook skickas flera gånger. En falsk webhook avvisas. Klienten kan inte ändra sitt saldo (test av radnivåsäkerhet) |
+| P2 | Misslyckade betalningar och uppsägningar | Testkort som misslyckas ger varning och sedan gratisnivå. Uppsägning gäller till periodens slut. En pågående körning stoppas vid nästa budgetkontroll, inte mitt i ett steg |
+| P3 | Beta | Inbjudningskoder, introduktion, feedbackknapp och användningsstatistik utan innehåll. Minst en riktig testanvändare har gått igenom flödet |
 | G5 | Projektkunskap | Agenter delar sammanfattningar per fil och fynd med källa mellan körningar. Underagenter läser inte om oförändrade filer. Mätbänken visar färre tokens per uppgift utan sämre kvalitet |
 | G6 | Villkor | En tabell per leverantör med datahantering och tillåten användning. Routern väljer aldrig en modell som villkoren förbjuder (test) |
 | I1 | GitHub i navet | Alla befintliga GitHub-tester gröna. Samma behörigheter som i dag. Syns i registervyn |
@@ -457,10 +508,10 @@ Varje delprojekt är klart först när alla kriterier är provade.
 
 | Fas | Spår A: kärnmotor (#124) | Spår B: arbetsmiljö |
 |---|---|---|
-| 1 | G0 mätbänk → G1 körjournal → steg 2 överlämning → G5 projektkunskap → steg 4–6 | G2 verktygssystem → G3 nav + I1 GitHub → G4 ursprung → I2 Notion → W1 kalkylblad → I3 Google → W2 |
-| 2 | C1 körjournal i Postgres → C2 molnarbetare → C3 sandlåda | C4 notiser, synk av chattar |
+| 1 | G0 mätbänk → G1 körjournal → steg 2 överlämning → G5 projektkunskap → steg 4–6 | G2 verktygssystem → G4 ursprung → C0 molnprototyp → G3 nav + I1 GitHub → I2 Notion → P1–P3 betalningar och beta → W1 kalkylblad → I3 Google Drive och Kalender → W2 |
+| 2 | C1 körjournal i Postgres → C2 molnarbetare → C3 sandlåda | C4 notiser, synk av chattar, I4 Microsoft, I5 Slack |
 | 3 | Budget och minne per agent | A1 permanenta agenter → A2 automatiseringar |
-| 4 | Kärnan i `packages/` (B4) klar | X1 webb → X2 mobil → X3 Business |
+| 4 | Kärnan i `packages/` (B4) klar | X1 webb → X2 mobil → X3 Business (organisationer, SSO, administration) |
 | 5 | — | E1 marknadsplats |
 
 **Arbetsordning:**
@@ -474,12 +525,12 @@ Inget av följande aktiveras utan uttryckligt godkännande:
 
 | Vad | När | Ungefärlig storlek |
 |---|---|---|
-| Mätbänken | Fas 1, varje omgång | Godkänt: 15 USD för första omgången |
-| Googles säkerhetsgranskning (CASA) för Gmail | Fas 1–2 | Extern årlig kostnad som inte är offentlig. Kräver offert |
-| Konto hos en containerleverantör för molnkörning | Fas 2 | Låg fast kostnad. Betalning per körtimme |
+| Mätbänken | Fas 1, varje omgång | Godkänt: 15 USD totalt för första omgången. Senare omgångar kräver eget godkännande |
+| Googles säkerhetsgranskning (CASA) för Gmail | Väntar enligt beslut | Extern årlig kostnad som inte är offentlig. Kräver offert |
+| Containerleverantör för molnkörning | Fas 1 (C0) och fas 2 | Godkänt: utvärdering av två på verkliga gratisnivåer. Betald nivå, automatisk uppgradering eller överförbrukning kräver godkännande |
+| Riktiga betalningar i Stripe | Fas 1 (P1–P3) | Testläge är godkänt. Livläge kräver godkännande. Avgift per transaktion |
 | E-post- eller SMTP-tjänst för notiser och inloggning | Fas 2 (behövs redan före riktiga kunder) | Gratisnivå eller några USD per månad |
 | Push-notiser till mobil | Fas 4 | Gratisnivåer finns |
-| Stripe för fakturering | Fas 4 | Avgift per transaktion |
 | Dyrare Supabase-plan (SSO, mer lagring) | Fas 4 | Månadskostnad |
 | Apple- och Google-utvecklarkonton för appbutiker | Fas 4 | Årsavgift |
 
@@ -495,9 +546,6 @@ Varje funktion verifieras i fyra lager:
 3. **Mätbänken:** kvalitet och kostnad jämfört med referensen och med den bästa enskilda modellen.
 4. **Manuell kontroll mot testkonton** för varje integration, med resultatet redovisat i PR:en under Provat och Inte provat.
 
-## 10. Beslut som behövs från Philip
+## 10. Beslut
 
-1. **Arkitekturen:** godkänner du B1–B7, särskilt Supabase plus containrar som stängs av (B5) och kärnan i TypeScript (B4)?
-2. **Första integrationen:** Notion som första nya integration, före Google?
-3. **Gmail:** ska vi ta in en offert på Googles säkerhetsgranskning, eller vänta med Gmail?
-4. **Containerleverantör:** vilken ska utvärderas i fas 2? Jag föreslår att utvärdera två utan kostnad (gratisnivåer) innan något köps.
+Philips beslut från 2026-12-10 står överst i dokumentet. Nya beslut som behövs tas upp i den PR där frågan uppstår.
