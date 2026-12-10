@@ -74,7 +74,9 @@ export function pendingRuns(cfg, outDir) {
 }
 
 async function oneRun(cfg, arm, n, specText) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "orq-bench-run-"));
+  // The folder's real, long path: with a short (8.3) TEMP path Claude Code sees its own folder under another name and
+  // refuses every write as outside it.
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "orq-bench-run-")));
   const appDir = path.join(root, "app");
   const logDir = path.join(root, "logs");
   fs.mkdirSync(appDir);

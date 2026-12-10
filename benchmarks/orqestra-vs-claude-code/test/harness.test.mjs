@@ -162,3 +162,17 @@ describe("usage limits", async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe("before vs after", async () => {
+  const { armSummary, comparedMarkdown, runTotals } = await import("../compare.mjs");
+  it("totals a run across providers the ledger's way and compares medians per arm", () => {
+    const a = { arm: "A", wallMs: 200_000, firstFileMs: 20_000, grader: { passed: 15, total: 15 }, costReportedUsd: 0.74, byProvider: { claude: { inputTokens: 10, cacheWriteTokens: 90, cachedInputTokens: 900, outputTokens: 50 } } };
+    expect(runTotals(a)).toMatchObject({ input: 1000, cached: 900, cachedShare: 90, output: 50, cost: 0.74 });
+    const before = { C: armSummary([{ arm: "C", wallMs: 300_000, grader: { passed: 15, total: 15 }, costEstimatedUsd: { low: 1.5, high: 1.7 }, reviews: { total: 9, rejected: 0 }, byProvider: { claude: { inputTokens: 1000, cachedInputTokens: 100, outputTokens: 400 } } }]) };
+    const after = { C: armSummary([{ arm: "C", wallMs: 150_000, grader: { passed: 15, total: 15 }, costEstimatedUsd: { low: 0.7, high: 0.9 }, reviews: { total: 5, rejected: 1 }, byProvider: { claude: { inputTokens: 1000, cachedInputTokens: 700, outputTokens: 200 } } }]) };
+    const md = comparedMarkdown(before, after);
+    expect(md).toContain("| Wall time | 5.0 min | 2.5 min (-50%, better) |");
+    expect(md).toContain("| Share of input from cache | 10% | 70% (+600%, better) |");
+    expect(md).toContain("| Cost per run | $1.60 | $0.80 (-50%, better) |");
+  });
+});
