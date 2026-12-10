@@ -1,0 +1,16 @@
+{
+  "id": "longdoc",
+  "title": "Find the final state of a project in 48 sets of meeting minutes",
+  "kind": "analysis",
+  "prompt": [
+    "docs/aurora-minutes.md holds the minutes of all 48 steering group meetings of Project Aurora. Our auditor needs the project's final state, as it stands after the last meeting (later decisions and corrections override earlier ones).",
+    "Write answers.json with exactly these keys: final_budget_msek (number), final_vendor (text), launch_date (YYYY-MM-DD), security_owner (name), number_of_sites (number of pilot sites), dpia_meeting (the number of the meeting where the DPIA was approved), chair_final (name), approved_change_requests_ksek (the sum in kSEK of change requests that were approved and not later withdrawn), phase2_codename (text) and hosting_region (text).",
+    "Also write audit-notes.md that says, for each answer, which meetings it comes from.",
+    "Check your answers against the minutes before you finish."
+  ],
+  "hidden": [
+    "hidden/longdoc.acceptance.mjs"
+  ],
+  "hiddenCommand": "node --test .orqestra-acceptance/longdoc.acceptance.mjs",
+  "ownTests": null
+}

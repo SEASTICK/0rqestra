@@ -1,0 +1,17 @@
+{
+  "id": "shop",
+  "title": "Bugs and a new promotion in an existing shop",
+  "kind": "code",
+  "prompt": [
+    "Customers of our shop are complaining about two things, and we also want a new promotion.",
+    "1. A customer with a 20% member discount bought 6 cheeses and paid 53 400 öre in total. According to our pricing rules in README.md that is wrong.",
+    "2. When a payment is declined, the items stay reserved and we run out of stock that we actually have.",
+    "3. New promo code BUY2GET1: every third unit of the same item is free (2 + 1 apples in separate cart lines count as 3).",
+    "Fix the bugs, add the promotion, keep everything that works today, and add tests for what you changed. Run the tests and tell me what you checked."
+  ],
+  "hidden": [
+    "hidden/shop.acceptance.mjs"
+  ],
+  "hiddenCommand": "node --test .orqestra-acceptance/shop.acceptance.mjs",
+  "ownTests": "npm test"
+}

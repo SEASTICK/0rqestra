@@ -1,0 +1,27 @@
+{
+  "id": "todo",
+  "title": "A small to-do app from an empty folder",
+  "kind": "code",
+  "prompt": [
+    "Build a small to-do app from scratch in this folder. It needs:",
+    "- package.json with \"type\": \"module\" and a test script, so `npm test` runs the tests (use node:test, no other test packages);",
+    "- src/todos.js, an ES module with the logic, exporting addTodo(list, text), toggleTodo(list, id), removeTodo(list, id) and",
+    "remaining(list). A to-do is { id, text, done }. addTodo trims the text, ignores empty or blank text, and adds the to-do at",
+    "the end with done false and a unique id. Every function returns a new list and never changes the list it is given;",
+    "- index.html, a page where I can add, tick off and delete to-dos, using src/todos.js and keeping the list in localStorage;",
+    "- tests for src/todos.js.",
+    "Run the tests and tell me what you checked."
+  ],
+  "hidden": [
+    "hidden/todos.acceptance.mjs"
+  ],
+  "hiddenCommand": "node --test .orqestra-acceptance/todos.acceptance.mjs",
+  "ownTests": "npm test",
+  "extraChecks": [
+    {
+      "name": "index.html uses src/todos.js",
+      "file": "index.html",
+      "pattern": "todos\\.js"
+    }
+  ]
+}
