@@ -15,6 +15,7 @@ import { MODEL_ID } from "./connections/openai-compatible";
 import { modelTier } from "./team/routing";
 import { adviseAssessment, explainChoice, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
 import { needsPeerReview, upstreamFamily } from "./quality-policy";
+import { runEnsemble, wantsEnsemble, type Part, type Pick } from "./chat-ensemble";
 import { profileOf } from "./model-profiles";
 import { DECLINED, DECLINED_SEARCH_RULE, needsWebSearch, NO_SEARCH_RULE, searchQuery, webContext, type WebPermit, type WebSearch } from "./web-research";
 import { hasInlineVisual, inlineVisualRequest, presentationNeed, presentationLabel, visualProblem, withoutVisualPlan } from "./visual-format";
@@ -466,6 +467,7 @@ export class ChatService {
       const unavailableFamilies = new Set<string>();
       const attemptedGatewayModels = new Set<string>();
       let emptyAnswers = 0;
+      let ensembleTried = false;
       let checkCost = 0;
       try {
         // Questions about current or specific facts are searched by Orqestra first, for whichever model answers
@@ -547,12 +549,79 @@ export class ChatService {
                 !["openrouter", "groq", "cloudflare"].includes(upstreamFamily(c.model))))
             : null;
           const peerChoice = peer && peer.expectedQuality >= 3.8 ? peer : null;
-          const firstAttempt = beginModelAttempt(selectedModel);
-          const first = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: selectedModel, effort: selectedEffort });
-          current.handle = first;
-          let answer = await relayUntilPlanNeeded(first, (event) => relay(event, firstAttempt), Boolean(strict && request.coordination), holdIncompleteVisual, Boolean(peerChoice));
-          if (answer) settle(firstAttempt, answer.usage);
-          if (answer && peerChoice && answer.text.trim() !== PLAN_NEEDED && !detailRequest(answer.text)) {
+          // A complex question that asks for a visual: several models at once (chat-ensemble.ts), each on its part,
+          // and any part whose model fails is taken over by another. Once per reply; if it cannot give an answer, one
+          // model answers as usual (below), never one that already failed here.
+          const ensembled = !ensembleTried && tool === builtIn && !strict && (payload.model === AUTO || Boolean(routed)) && routeChoice && selectedModel &&
+            wantsEnsemble(payload.text, needsInlineVisual, needsPeerReview(routeChoice.score, routeChoice.requiredQuality))
+            ? await (async () => {
+              ensembleTried = true;
+              const candidates = () => modelCandidates(tool, statuses()).filter((c) => !unavailableFamilies.has(upstreamFamily(c.model)));
+              const next = (part: Part, avoid: string[]): Pick | null => {
+                const families = new Set(avoid.map(upstreamFamily));
+                const open = candidates().filter((c) => !avoid.includes(c.model) && (part !== "verify" || !["openrouter", "groq", "cloudflare"].includes(upstreamFamily(c.model))));
+                const other = open.filter((c) => !families.has(upstreamFamily(c.model)));
+                const task = { ...answerTask, qualityFirst: true, ...(part === "verify" ? { review: true } : {}) };
+                const chosen = this.router.choose(task, other.length ? other : part === "verify" ? [] : open);
+                return chosen ? { model: chosen.model, effort: chosen.effort ?? null } : null;
+              };
+              const explainer: Pick = { model: selectedModel!, effort: selectedEffort ?? null };
+              const visualizer = next("visualize", [explainer.model]) ?? explainer;
+              const verifier = next("verify", [explainer.model, visualizer.model]);
+              const handles = new Set<ChatHandle>();
+              current.handle = { events: (async function* () { yield* []; })(), stop: () => { for (const h of handles) h.stop(); } };
+              const used: (typeof modelAttempts)[number][] = [];
+              const result = await runEnsemble(payload.text, visualKinds, { explain: explainer, visualize: visualizer, verify: verifier }, {
+                stopped: () => stopped,
+                next,
+                agent: (agent) => emit(payload.requestId, { type: "agent", agent }),
+                run: async (part, pick, prompt) => {
+                  const attempt = beginModelAttempt(pick.model, part === "verify" ? "detail" : "answer", pick.effort);
+                  const handle = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: pick.model, effort: pick.effort, text: prompt, ...(part === "explain" ? { visual: [] } : {}) });
+                  handles.add(handle);
+                  let done: Extract<ChatEvent, { type: "completed" }> | null = null;
+                  let failed: Extract<ChatEvent, { type: "failed" | "cancelled" }> | null = null;
+                  try { for await (const e of handle.events) { if (e.type === "completed") done = e; else if (e.type === "failed" || e.type === "cancelled") failed = e; } }
+                  catch (error) { failed = { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" }; }
+                  handles.delete(handle);
+                  if (done && done.text.trim()) { settle(attempt, done.usage); used.push(attempt); return { ok: true, text: done.text, usage: done.usage }; }
+                  attempt.failed = true; attempt.finishedAt = Date.now();
+                  if (done) { attempt.usage = done.usage; used.push(attempt); emptyAnswers += 1; return { ok: false, reason: "it answered with nothing", retryable: true }; }
+                  if (failed?.type === "failed" && failed.failureCode === "empty_answer") emptyAnswers += 1;
+                  if (!failed || failed.type === "cancelled") { attempt.cancelled = true; return { ok: false, reason: "it was stopped", retryable: false }; }
+                  if (failed.reason === "usage_limit") attempt.limit = true;
+                  return { ok: false, reason: failed.message, retryable: canTryAnotherModel(failed.failureCode) };
+                },
+              });
+              if (!result.ok) {
+                // One model answers instead: not one that already failed here.
+                const fresh = result.stopped ? null : next("explain", result.tried);
+                if (fresh) { selectedModel = fresh.model; selectedEffort = fresh.effort; }
+                return result.stopped ? "stopped" as const : false;
+              }
+              const total = used.reduce<Usage | null>((sum, a) => addUsage(sum, a.usage), null);
+              const last = used.at(-1) ?? null;
+              if (!last) return false;
+              relay({ type: "delta", text: result.text }, last);
+              relay({ type: "completed", text: result.text, usage: total, limits: [] }, last, last.usage);
+              return true;
+            })()
+            : false;
+          if (ensembled === "stopped") { emit(payload.requestId, { type: "cancelled", text: "", calls: callsSoFar() }); break; }
+          // Each empty answer was charged: after too many, no further model is asked.
+          if (ensembleTried && !ensembled && emptyAnswers > MAX_EMPTY_RETRIES) {
+            emit(payload.requestId, { type: "failed", reason: "provider_error", failureCode: "empty_answer", message: `The models answered with nothing. ${new Set(allAttempts.map((a) => a.model)).size} models were tried and none could finish it.`, text: "", calls: callsSoFar() });
+            break;
+          }
+          const firstAttempt = ensembled ? null : beginModelAttempt(selectedModel);
+          let answer: Extract<ChatEvent, { type: "completed" }> | null = null;
+          if (firstAttempt) {
+            const first = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: selectedModel, effort: selectedEffort });
+            current.handle = first;
+            answer = await relayUntilPlanNeeded(first, (event) => relay(event, firstAttempt), Boolean(strict && request.coordination), holdIncompleteVisual, Boolean(peerChoice));
+            if (answer) settle(firstAttempt, answer.usage);
+          }
+          if (answer && firstAttempt && peerChoice && answer.text.trim() !== PLAN_NEEDED && !detailRequest(answer.text)) {
             const draft = answer;
             if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); break; }
             const reviewAttempt = beginModelAttempt(peerChoice.model, "detail", peerChoice.effort);

@@ -636,9 +636,12 @@ describe("Orqestra AI empty answers",()=>{
   const family=(m:string)=>m.split("-")[0];
   it("the damped pendulum: an empty answer from one model is finished by another company's model",async()=>{
     const r=await reply(PENDULUM,["deepseek-v4-pro","deepseek-flash","gpt-6.2-sol","claude-sonnet-5-5"],(_m,call)=>call===1);
-    expect(r.used.length).toBeGreaterThanOrEqual(2);
-    expect(family(r.used[1]!)).not.toBe(family(r.used[0]!));
-    expect(r.events).toContainEqual(expect.objectContaining({type:"routed",restart:true,reason:expect.stringContaining("gave no answer")}));
+    // Several models work on it (chat-ensemble.ts); the part whose model answered with nothing is taken over.
+    const explainers=r.events.flatMap(e=>e.type==="agent"&&e.agent.name==="Explainer"?[e.agent]:[]);
+    const failed=explainers.find(a=>a.status==="failed");
+    const done=explainers.find(a=>a.status==="done");
+    expect(failed&&done).toBeTruthy();
+    expect(family(done!.model)).not.toBe(family(failed!.model));
     expect(r.events.at(-1)).toMatchObject({type:"completed",text:expect.stringContaining("```figure")});
   });
   it("supply and demand with sliders: an empty answer from GPT-OSS 120B does not end the reply",async()=>{
@@ -649,8 +652,9 @@ describe("Orqestra AI empty answers",()=>{
   });
   it("tries at most two other models after empty answers, since each was charged",async()=>{
     const r=await reply(PENDULUM,["deepseek-v4-pro","gpt-6.2-sol","claude-sonnet-5-5","grok-4.7","gemini-3.8-flash"],()=>true);
-    expect(r.used).toHaveLength(3);
-    expect(r.events.at(-1)).toMatchObject({type:"failed",failureCode:"empty_answer",message:expect.stringContaining("2 other models were tried")});
+    // Two parts at once, each tried by two models: four calls, and no fifth after them.
+    expect(r.used).toHaveLength(4);
+    expect(r.events.at(-1)).toMatchObject({type:"failed",failureCode:"empty_answer",message:expect.stringContaining("none could finish it")});
   });
   it("never swaps a model the person chose: they are told and choose",async()=>{
     const r=await reply(PENDULUM,["deepseek-v4-pro","gpt-6.2-sol"],()=>true,"deepseek-v4-pro");
@@ -867,5 +871,103 @@ describe("web search asks first, in the chat", () => {
     const r = await run(null);
     expect(r.searched).toEqual([]);
     expect(r.events.at(-1)).toMatchObject({ type: "cancelled" });
+  });
+});
+
+// Acceptance (damped pendulum, 2026-12): a complex question with a visual is shared by several models at once, each
+// on its part, a part whose model fails is taken over, and a simple question still costs one call.
+describe("several models on one complex answer", () => {
+  const PENDULUM = "Härled differentialekvationen för en dämpad pendel och förklara skillnaden mellan underkritisk, kritisk och överkritisk dämpning. Visualisera samtliga tre fall.";
+  const DERIVATION = "Härledning: θ'' + 2γθ' + ω₀²θ = 0. Underkritisk γ < ω₀, kritisk γ = ω₀, överkritisk γ > ω₀.";
+  const PLOT = "```plot\n{\"x\": [0, 10], \"functions\": [{\"expr\": \"exp(-0.2*x)*cos(2*x)\", \"label\": \"Underkritisk\"}, {\"expr\": \"(1+x)*exp(-x)\", \"label\": \"Kritisk\"}, {\"expr\": \"exp(-0.3*x)\", \"label\": \"Överkritisk\"}]}\n```\nKurvorna visar θ(t).";
+  type Ask = { model: string; text: string; visual?: unknown[] };
+  async function run(text: string, answer: (part: "explain" | "visualize" | "verify" | "single", model: string, n: number) => string | null, opts: { model?: string; stopAt?: number } = {}) {
+    const asks: Ask[] = [];
+    const models = ["claude-sonnet-5-5", "gpt-6.2-sol", "gemini-3.8-flash", "deepseek-v4-pro"];
+    const off = (id: string) => ({ id, status: async () => ({ provider: id, installed: false, subscription: false, models: [], limits: [] }), chat: () => { throw Error("off"); } });
+    const stopper: { stop?: (id: string) => void } = {};
+    const builtIn = { id: "conn_orqestraai", status: async () => ({ provider: "conn_orqestraai", name: "Orqestra AI", installed: true, signedIn: true, subscription: true, billing: "orqestra", models: models.map((id) => ({ id, abilities: ["pdf", "vision"], efforts: ["medium"] })), limits: [], problem: null }), chat: (r: Ask) => {
+      asks.push(r);
+      const n = asks.length;
+      const part = /Your part of a joint answer: the derivation/.test(r.text) ? "explain" : /Your part of a joint answer: only the requested visualization/.test(r.text) ? "visualize" : /Check this joint answer/.test(r.text) ? "verify" : "single";
+      if (opts.stopAt === n) stopper.stop?.(valid.requestId);
+      const out = answer(part, r.model, n);
+      return { events: (async function* () {
+        if (out === null) yield { type: "failed", reason: "provider_error", failureCode: "empty_answer", message: `${r.model} wrote no answer.`, text: "" };
+        else yield { type: "completed", text: out, usage: { inputTokens: 10, outputTokens: 10, chargedMicros: 100 }, limits: [] };
+      })(), stop() {} };
+    } };
+    const connections = { adapter: (id: string) => id === builtIn.id ? builtIn : null, statuses: async () => [await builtIn.status()] };
+    const { ChatService } = await import("./chat-service.js");
+    const service = new ChatService({ claude: off("claude"), codex: off("codex"), connections } as never, () => "/tmp");
+    stopper.stop = (id) => service.stop(id);
+    await service.providers(true);
+    const events: import("./providers/types").ChatEvent[] = [];
+    await new Promise<void>((resolve) => service.start({ ...valid, provider: "conn_orqestraai", model: opts.model ?? "auto", text }, (_id, e) => { events.push(e); if (e.type === "completed" || e.type === "failed" || e.type === "cancelled") resolve(); }));
+    const agents = events.flatMap((e) => (e.type === "agent" ? [e.agent] : []));
+    return { asks, events, agents, last: events.at(-1)! };
+  }
+  const company = (m: string) => m.split("-")[0];
+  const good = (part: string) => (part === "explain" ? DERIVATION : part === "visualize" ? PLOT : part === "verify" ? "VERIFIED" : `${DERIVATION}\n\n${PLOT}`);
+
+  it("the damped pendulum: derivation, visual and an independent check by three models, the answer whole", async () => {
+    const r = await run(PENDULUM, (part) => good(part));
+    const byPart = (name: string) => r.agents.filter((a) => a.name === name);
+    for (const name of ["Explainer", "Visualizer", "Verifier"]) {
+      expect(byPart(name).map((a) => a.status)).toEqual(["working", "done"]);
+    }
+    const [explainer, visualizer, verifier] = ["Explainer", "Visualizer", "Verifier"].map((n) => byPart(n)[0]!.model);
+    expect(new Set([explainer, visualizer, verifier].map((m) => company(m!))).size).toBe(3);
+    // Derivation and visual run at the same time: both were asked before either finished.
+    expect(r.events.findIndex((e) => e.type === "agent" && e.agent.name === "Visualizer" && e.agent.status === "working")).toBeLessThan(r.events.findIndex((e) => e.type === "agent" && e.agent.status === "done"));
+    // The Explainer is not told to draw; the Visualizer is.
+    expect(r.asks.find((a) => /the derivation/.test(a.text))!.visual).toEqual([]);
+    expect(r.last).toMatchObject({ type: "completed" });
+    const text = (r.last as { text: string }).text;
+    expect(text).toContain("θ'' + 2γθ'");
+    expect(text).toContain("```plot");
+    expect(text).not.toMatch(/could not be completed|VERIFIED/);
+    // Every call is in the reply's details and its cost.
+    expect((r.last as { calls: unknown[] }).calls).toHaveLength(3);
+    expect(r.last).toMatchObject({ usage: { chargedMicros: 300 } });
+  });
+  it("a Visualizer that draws nothing usable is taken over by another company's model", async () => {
+    const r = await run(PENDULUM, (part, _m, n) => (part === "visualize" && n <= 2 ? "Jag kan tyvärr inte rita här." : good(part)));
+    const vis = r.agents.filter((a) => a.name === "Visualizer");
+    expect(vis.filter((a) => a.status === "failed")).toHaveLength(1);
+    const taken = vis.find((a) => a.status === "done")!;
+    expect(company(taken.model)).not.toBe(company(vis[0]!.model));
+    expect((r.last as { text: string }).text).toContain("```plot");
+  });
+  it("an Explainer that fails is taken over, and the reply still completes", async () => {
+    const r = await run(PENDULUM, (part, _m, n) => (part === "explain" && n === 1 ? null : good(part)));
+    expect(r.agents.filter((a) => a.name === "Explainer").map((a) => a.status)).toEqual(["working", "failed", "working", "done"]);
+    expect(r.last).toMatchObject({ type: "completed", text: expect.stringContaining("θ''") });
+  });
+  it("the Verifier's correction replaces the explanation, and the visual stays", async () => {
+    const r = await run(PENDULUM, (part) => (part === "verify" ? "CORRECTED\nRättad härledning: θ'' + (b/m)θ' + (g/L)θ = 0." : good(part)));
+    const text = (r.last as { text: string }).text;
+    expect(text).toContain("Rättad härledning");
+    expect(text).not.toContain("2γθ'");
+    expect(text).toContain("```plot");
+  });
+  it("a check that cannot be made is said plainly, never claimed", async () => {
+    const r = await run(PENDULUM, (part) => (part === "verify" ? null : good(part)));
+    expect((r.last as { text: string }).text).toMatch(/cross-check could not be completed/);
+  });
+  it("a simple visual question is one model's job", async () => {
+    const r = await run("Rita en graf av sin(x) från 0 till 2π.", (part) => good(part));
+    expect(r.asks).toHaveLength(1);
+    expect(r.agents).toEqual([]);
+  });
+  it("a model the person chose answers alone", async () => {
+    const r = await run(PENDULUM, (part) => good(part), { model: "gpt-6.2-sol" });
+    expect(new Set(r.asks.map((a) => a.model))).toEqual(new Set(["gpt-6.2-sol"]));
+    expect(r.agents).toEqual([]);
+  });
+  it("stopping while the models work ends the reply and asks no one else", async () => {
+    const r = await run(PENDULUM, (part) => good(part), { stopAt: 2 });
+    expect(r.last).toMatchObject({ type: "cancelled" });
+    expect(r.asks.length).toBeLessThanOrEqual(2);
   });
 });
