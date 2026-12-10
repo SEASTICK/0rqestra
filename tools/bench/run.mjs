@@ -32,7 +32,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
 const dist = path.join(repo, "apps", "desktop", "dist", "main");
 
-const SOLO_MODEL = "claude-opus-5-5";
+// The one strong model that works alone (--solo-model): the strongest the gateway answers for, with tools.
+const SOLO_MODEL = process.argv.includes("--solo-model") ? process.argv[process.argv.indexOf("--solo-model") + 1] : "claude-opus-5-5";
 // The n-th model request of every run is refused as "provider busy" (lib.mjs faultyFetch).
 const FAULT_AT = [4];
 const MAX_MS = 30 * 60_000;
@@ -192,7 +193,22 @@ async function runOne({ task, config }) {
   fs.cpSync(path.join(task.dir, "start"), folder, { recursive: true });
   for (const keep of fs.readdirSync(folder).filter((f) => f === ".keep")) fs.rmSync(path.join(folder, keep));
 
-  const faults = faultyFetch(globalThis.fetch, { failAt: FAULT_AT });
+  // ORQESTRA_BENCH_DEBUG=1: every refused model request is written down with its shape (roles, block types, tool
+  // names, sizes; no headers), next to the run's folder, to find what an AI company refused.
+  const debugFile = process.env.ORQESTRA_BENCH_DEBUG === "1" ? `${folder}.requests.jsonl` : null;
+  const logged = debugFile ? async (u, init) => {
+    const res = await globalThis.fetch(u, init);
+    if (!res.ok && String(u).endsWith("/chat/completions")) {
+      let shape = null;
+      try {
+        const b = JSON.parse(init.body);
+        shape = { model: b.model, effort: b.reasoning_effort ?? null, tools: (b.tools ?? []).map((t) => t.function?.name), messages: b.messages.map((m) => ({ role: m.role, content: typeof m.content === "string" ? m.content.length : Array.isArray(m.content) ? m.content.map((c) => c.type) : m.content, toolCalls: m.tool_calls?.map((c) => c.function?.name), toolCallId: m.tool_call_id ? true : undefined, keys: Object.keys(m) })) };
+      } catch { /* not JSON */ }
+      fs.appendFileSync(debugFile, `${JSON.stringify({ status: res.status, body: (await res.clone().text()).slice(0, 2000), shape })}\n`);
+    }
+    return res;
+  } : globalThis.fetch;
+  const faults = faultyFetch(logged, { failAt: FAULT_AT });
   const recorder = recordingRunner(sandboxedRunner(sandbox));
   const approvals = [];
   const client = openAIClient({
@@ -238,7 +254,7 @@ async function runOne({ task, config }) {
   const s = score(verdict);
   const agents = r.usage.map((l) => ({ name: l.agentName, model: l.model, turns: l.turns, chargedMicros: l.chargedMicros }));
   const result = {
-    round, id, task: task.id, config, gitSha, version, at: new Date().toISOString(),
+    round, id, task: task.id, config, soloModel: solo ? SOLO_MODEL : null, gitSha, version, at: new Date().toISOString(),
     status: r.status, failure: r.failure?.kind ?? null, correct: s.correct, quality: s.quality,
     hidden: verdict.hidden, ownTestsPassed: verdict.ownTestsPassed, extraChecks: verdict.extraChecks,
     chargedMicros: charged, engineChargedMicros: r.totals.chargedMicros ?? 0, billedMicros: billed, capMicros,
