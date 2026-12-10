@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BENCH_DIR, estimateCostRange, redact, runCapped, watchFirstFile } from "./lib/common.mjs";
+import { BENCH_DIR, estimateCostRange, redact, runCapped, subscriptionEnv, watchFirstFile } from "./lib/common.mjs";
 
 // The numbers run-all keeps for a 0rqestra run, from orqestra-bench.mjs's result.json.
 export function summarizeOrqestra(arm, r, run) {
@@ -37,7 +37,7 @@ export async function runOrqestra({ arm, appDir, logDir, tools, claudeModel = "c
   const args = [path.join(BENCH_DIR, "orqestra-bench.mjs"), "--app", appDir, "--logs", logDir, "--tools", tools.join(","), "--claude-model", claudeModel, "--time-cap-min", String(timeCapMs / 60_000), ...(tokenCap ? ["--token-cap", String(tokenCap)] : [])];
   const watch = watchFirstFile(appDir);
   // The engine stops itself at the cap and writes its result; the hard kill a minute later is only for a hang.
-  const run = await runCapped(process.execPath, args, { cwd: BENCH_DIR, env: { ...process.env }, timeCapMs: timeCapMs + 60_000, onLine: (l) => { out.write(`${redact(l)}\n`); }, onStderr: (t) => err.write(redact(t)) });
+  const run = await runCapped(process.execPath, args, { cwd: BENCH_DIR, env: subscriptionEnv(), timeCapMs: timeCapMs + 60_000, onLine: (l) => { out.write(`${redact(l)}\n`); }, onStderr: (t) => err.write(redact(t)) });
   const firstFileMs = watch.stop();
   await new Promise((r) => out.end(r));
   await new Promise((r) => err.end(r));

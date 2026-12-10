@@ -138,6 +138,28 @@ export function estimateCostRange(model, { inputTokens = 0, cachedInputTokens = 
   return { low: (base + uncached * p.input) / 1e6, high: (base + uncached * p.cacheWrite) / 1e6 };
 }
 
+// ---- subscriptions only: no run may reach a pay-per-use API ----
+// The environment every arm's tools get: without API keys, base URLs or cloud-provider switches, the same rule as
+// 0rqestra's own adapters (providers/process.ts providerEnv). A tool then signs in only with its subscription login.
+const PAID_ENV = [/^ANTHROPIC_/, /^CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY)$/, /^OPENAI_/, /^CODEX_API_KEY$/, /^AZURE_OPENAI_/, /^AWS_/, /^GOOGLE_APPLICATION_CREDENTIALS$/, /^GEMINI_API_KEY$/];
+export function subscriptionEnv(source = process.env) {
+  return Object.fromEntries(Object.entries(source).filter(([k, v]) => v !== undefined && !PAID_ENV.some((p) => p.test(k))));
+}
+
+// Checks before any run: Claude Code signed in with a claude.ai subscription and Codex with ChatGPT. Returns the
+// problems (empty when both are fine). tools: which tools the chosen arms use.
+export function subscriptionProblems({ claudeStatus, codexStatus, tools }) {
+  const out = [];
+  if (tools.includes("claude")) {
+    let s = null;
+    try { s = JSON.parse(claudeStatus ?? ""); } catch { /* not JSON */ }
+    if (!s?.loggedIn) out.push("Claude Code is not signed in.");
+    else if (s.authMethod !== "claude.ai" || !s.subscriptionType) out.push(`Claude Code is signed in with ${s.authMethod ?? "an unknown method"}, not a claude.ai subscription.`);
+  }
+  if (tools.includes("codex") && !/logged in using chatgpt/i.test(codexStatus ?? "")) out.push("Codex is not signed in with ChatGPT (it may be using an API key).");
+  return out;
+}
+
 // ---- setup facts for the report ----
 export function cmdOut(cmd, args, opts = {}) {
   const r = spawnSync(cmd, args, { encoding: "utf8", shell: process.platform === "win32", timeout: 30_000, ...opts });

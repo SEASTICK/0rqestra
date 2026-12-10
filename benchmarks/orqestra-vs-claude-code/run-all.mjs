@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BENCH_DIR, REPO_DIR, copyDir, countLoc, parseGraderOutput, redact, setupInfo } from "./lib/common.mjs";
+import { BENCH_DIR, REPO_DIR, copyDir, countLoc, parseGraderOutput, redact, setupInfo, subscriptionEnv, subscriptionProblems } from "./lib/common.mjs";
 import { runClaudeCode } from "./run-claude-code.mjs";
 import { runOrqestra } from "./run-orqestra.mjs";
 import { writeReport } from "./report.mjs";
@@ -93,6 +93,11 @@ async function oneRun(cfg, arm, n, specText) {
 }
 
 export async function runAll(cfg) {
+  // Subscriptions only: refuse to start when a tool would run on an API key (a bill) instead of its subscription.
+  const tools = [...new Set(cfg.arms.flatMap((a) => (a === "B" ? cfg.bTools : ["claude"])))];
+  const env = subscriptionEnv();
+  const problems = subscriptionProblems({ tools, claudeStatus: run("claude", ["auth", "status"], { env, timeout: 30_000 }).stdout, codexStatus: (({ stdout, stderr }) => stdout + stderr)(run("codex", ["login", "status"], { env, timeout: 30_000 })) });
+  if (problems.length) throw new Error(`Not starting: ${problems.join(" ")}`);
   fs.mkdirSync(cfg.out, { recursive: true });
   if (!findBrowser()) console.log("Warning: no Chrome or Edge found; the browser tests will fail.");
   if (!cfg.skipBuild && cfg.arms.some((a) => a !== "A")) {

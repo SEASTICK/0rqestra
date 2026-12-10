@@ -124,3 +124,18 @@ describe("runner", () => {
     expect(redact('token: "abcdefghijklmnop1234" sk-ant-abcdefghijklmnopqrstu')).not.toMatch(/abcdefghijklmnop1234|sk-ant-abc/);
   });
 });
+
+describe("subscriptions only", async () => {
+  const { subscriptionEnv, subscriptionProblems } = await import("../lib/common.mjs");
+  it("never passes API keys or base URLs to a tool", () => {
+    const env = subscriptionEnv({ PATH: "x", ANTHROPIC_API_KEY: "k", ANTHROPIC_BASE_URL: "u", OPENAI_API_KEY: "k", CODEX_API_KEY: "k", CLAUDE_CODE_USE_BEDROCK: "1", HOME: "h" });
+    expect(env).toEqual({ PATH: "x", HOME: "h" });
+  });
+  it("refuses to start unless both tools are on their subscription login", () => {
+    const ok = JSON.stringify({ loggedIn: true, authMethod: "claude.ai", subscriptionType: "pro" });
+    expect(subscriptionProblems({ tools: ["claude", "codex"], claudeStatus: ok, codexStatus: "Logged in using ChatGPT" })).toEqual([]);
+    expect(subscriptionProblems({ tools: ["claude"], claudeStatus: JSON.stringify({ loggedIn: true, authMethod: "api_key" }) })[0]).toMatch(/not a claude.ai subscription/);
+    expect(subscriptionProblems({ tools: ["claude"], claudeStatus: "garbage" })[0]).toMatch(/not signed in/);
+    expect(subscriptionProblems({ tools: ["claude", "codex"], claudeStatus: ok, codexStatus: "Logged in using an API key" })[0]).toMatch(/Codex/);
+  });
+});

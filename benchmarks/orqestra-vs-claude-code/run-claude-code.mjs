@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { estimateCost, redact, runCapped, taskPrompt, watchFirstFile } from "./lib/common.mjs";
+import { estimateCost, redact, runCapped, subscriptionEnv, taskPrompt, watchFirstFile } from "./lib/common.mjs";
 
 export function claudeArgs({ model, costCapUsd }) {
   return [
@@ -79,7 +79,7 @@ export async function runClaudeCode({ appDir, logDir, specText, model = "claude-
   const seen = new Map();
   const watch = watchFirstFile(appDir);
   const run = await runCapped("claude", claudeArgs({ model, costCapUsd }), {
-    cwd: appDir, env: { ...process.env }, timeCapMs, input: taskPrompt(specText),
+    cwd: appDir, env: subscriptionEnv(), timeCapMs, input: taskPrompt(specText),
     onStderr: (t) => stderr.write(redact(t)),
     onLine: (line, ms) => {
       transcript.write(`${JSON.stringify({ ms, line: redact(line) })}\n`);
