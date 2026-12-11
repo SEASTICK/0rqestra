@@ -86,6 +86,9 @@ contextBridge.exposeInMainWorld("orqestra", {
     appSync: (payload: unknown) => ipcRenderer.invoke("team:app-sync", payload),
     appStop: (payload: unknown) => ipcRenderer.invoke("team:app-stop", payload),
     appStopProject: (projectId: string) => ipcRenderer.invoke("team:app-stop-project", String(projectId)),
+    appRoutes: (payload: unknown) => ipcRenderer.invoke("team:app-routes", payload),
+    appRequest: (payload: unknown) => ipcRenderer.invoke("team:app-request", payload),
+    appOpenBrowser: (payload: unknown) => ipcRenderer.invoke("team:app-open-browser", payload),
     onAppEvent: (listener: (message: unknown) => void) => {
       ipcRenderer.removeAllListeners("team:app-event");
       ipcRenderer.on("team:app-event", (_event, message: unknown) => listener(message));
@@ -108,6 +111,18 @@ contextBridge.exposeInMainWorld("orqestra", {
     onPreviewProblem: (listener: (message: unknown) => void) => {
       ipcRenderer.removeAllListeners("team:preview-problem");
       ipcRenderer.on("team:preview-problem", (_event, message: unknown) => listener(message));
+    },
+  },
+  // Getting Docker ready (main/sandbox/docker-setup.ts): on the user's click only.
+  docker: {
+    status: () => ipcRenderer.invoke("docker:status"),
+    start: () => ipcRenderer.invoke("docker:start"),
+    install: () => ipcRenderer.invoke("docker:install"),
+    openPage: (which: string) => ipcRenderer.invoke("docker:open-page", String(which)),
+    subscribe: (listener: (view: unknown) => void) => {
+      const relay = (_event: unknown, view: unknown) => listener(view);
+      ipcRenderer.on("docker:event", relay);
+      return () => { ipcRenderer.removeListener("docker:event", relay); };
     },
   },
   // AI accounts (main/accounts/accounts-ipc.ts): check the tools, run the official installer or

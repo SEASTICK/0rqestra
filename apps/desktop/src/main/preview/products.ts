@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { safeRelativePath } from "../team/plan";
 import { inside, listFiles } from "../team/workspace";
+import { detectKind, type AppKind } from "../sandbox/app-kind";
+import { builtExecutable } from "../sandbox/desktop-launch";
 
 // Products are what the team builds in a project's folder: web pages, apps and reports.
 // The tree shows each product as a
@@ -24,6 +26,9 @@ export interface Product {
   kind: "web" | "app" | "document";
   files: string[];
   updatedAt: number;
+  // For an app: what kind it is (sandbox/app-kind.ts), and why. The window may choose another.
+  appKind?: AppKind;
+  appKindReason?: string;
 }
 
 const depth = (file: string) => file.split("/").length;
@@ -70,6 +75,13 @@ export function findProducts(root: string): Product[] {
     const page = files.find((f) => f === (folder ? `${folder}/index.html` : "index.html"));
     chosen.push({ folder, entry: page ?? pkg, kind: "app", appName: app.name });
     if (chosen.length >= MAX_PRODUCTS) break;
+  }
+  // A program the team built, with no package.json (a desktop app to launch on this computer).
+  const exe = builtExecutable(files, process.platform, true);
+  if (exe && chosen.length < MAX_PRODUCTS && !chosen.some((c) => within(exe, c.folder))) {
+    const parts = exe.split("/");
+    const folder = parts.slice(0, parts.findIndex((p) => /^(dist|release|out|build|bin)$/i.test(p))).join("/");
+    chosen.push({ folder, entry: exe, kind: "app", appName: path.basename(exe, path.extname(exe)) });
   }
   const html = files.filter((f) => /\.html?$/i.test(f)).sort(byDepth);
   let entries = html.filter((f) => /^index\.html?$/i.test(f.split("/").pop()!));
@@ -125,7 +137,17 @@ export function findProducts(root: string): Product[] {
         name = null;
       }
     }
+    let kindInfo: { appKind?: AppKind; appKindReason?: string } = {};
+    if (kind === "app") {
+      const rel = (f: string) => (folder ? f.slice(folder.length + 1) : f);
+      const read = (r: string) => { try { const full = inside(root, folder ? `${folder}/${r}` : r); return fs.statSync(full).size < 400_000 ? fs.readFileSync(full, "utf8") : null; } catch { return null; } };
+      let pkg: unknown;
+      try { pkg = entry.endsWith(".exe") || entry.endsWith(".AppImage") ? null : JSON.parse(read("package.json") ?? "null"); } catch { pkg = null; }
+      const guess = detectKind({ packageJson: pkg, files: own.map(rel), read });
+      kindInfo = { appKind: guess.kind, appKindReason: guess.reason };
+    }
     return {
+      ...kindInfo,
       id: kind === "document" && chosen.some(c => c.folder === folder && c.kind !== "document") ? `${folder || "root"}-document` : folder || "root",
       folder,
       entry,

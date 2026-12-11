@@ -1342,3 +1342,52 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 @keyframes live-status-ring{0%{transform:scale(.6);opacity:.7}100%{transform:scale(1.9);opacity:0}}
 @keyframes live-status-glow{0%,100%{opacity:1;filter:drop-shadow(0 0 0 #7c6cf000)}50%{opacity:.75;filter:drop-shadow(0 0 4px #7c6cf0aa)}}
 @media (prefers-reduced-motion:reduce){.live-status-dot,.live-status-dot::after,.live-status-logo,.live-status-mark{animation:none}}
+
+/* Docker setup card (DockerSetup.jsx): first-time setup, Settings → Docker, and the preview. */
+.docker-card{display:flex;flex-direction:column;gap:12px;text-align:left;width:100%}
+.docker-why{margin:0;font-size:13.5px;line-height:1.55;color:var(--shell-muted)}
+.docker-state{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--shell-line);border-radius:12px;background:light-dark(#fafafa,#262626)}
+.docker-state>div{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}
+.docker-state strong{font-size:14px;color:var(--shell-text)}
+.docker-state small{font-size:12.5px;line-height:1.5;color:var(--shell-muted)}
+.docker-mark{flex:0 0 26px;height:26px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;background:light-dark(#efefef,#333);color:var(--shell-muted)}
+.docker-done .docker-mark{background:light-dark(#e3f4e8,#1f3a28);color:light-dark(#1d7a3d,#7fd69b)}
+.docker-problem .docker-mark{background:light-dark(#fdecea,#45201d);color:light-dark(#b3261e,#ff9b92)}
+.docker-progress{display:block;height:6px;border-radius:3px;background:light-dark(#e8e8e8,#3a3a3a);overflow:hidden;margin-top:4px}
+.docker-progress i{display:block;height:100%;background:var(--accent,#3b6cf6);transition:width .2s}
+.docker-license{margin:0;font-size:12px;line-height:1.5;color:var(--shell-muted)}
+.docker-actions{display:flex;gap:8px;flex-wrap:wrap}
+.docker-compact .docker-state{background:transparent}
+.docker-welcome .eyebrow{font-size:11px;letter-spacing:.08em;color:var(--shell-muted)}
+
+/* Apps in the preview: kind, address, widths, phone frame, API tester. */
+.app-kind-picker{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--shell-muted);margin-right:4px}
+.app-kind-picker select{font:inherit;font-size:12px;padding:3px 6px;border-radius:7px;border:1px solid light-dark(#e0e0e0,#444);background:var(--shell-card);color:var(--shell-text)}
+.preview-address{display:flex;align-items:center;gap:8px;padding:6px 14px;font-size:12px;color:var(--shell-muted);border-bottom:1px solid var(--shell-line);min-width:0}
+.preview-address code{font-size:12px;color:var(--shell-text)}
+.preview-address span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.preview-tablet{padding:18px 0}
+.preview-tablet .preview-frame{border:1px solid light-dark(#dddddd,#444444);border-radius:14px;box-shadow:0 10px 30px #0000001a}
+.preview-phone-frame{padding:18px 0;align-items:center}
+.preview-phone-frame .preview-frame{border:10px solid light-dark(#1d1f23,#0d0e10);border-radius:34px;box-shadow:0 14px 40px #00000026;background:#fff}
+.preview-phone-frame.is-landscape .preview-frame{border-radius:30px}
+.app-steps{margin:0;padding-left:20px;text-align:left;font-size:13.5px;line-height:1.6}
+.api-stage{flex:1;min-height:0;overflow:auto;width:100%;padding:16px 18px;display:flex;flex-direction:column;gap:12px;background:var(--shell-card)}
+.api-head{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--shell-muted)}
+.api-head strong{color:var(--shell-text)}
+.api-tester{display:flex;flex-direction:column;gap:8px}
+.api-row{display:flex;gap:6px;align-items:center}
+.api-row select,.api-row input,.api-tester textarea{font:inherit;font-size:13px;padding:6px 8px;border-radius:8px;border:1px solid light-dark(#e0e0e0,#444);background:var(--shell-card);color:var(--shell-text)}
+.api-row input{flex:1;min-width:0;font-family:ui-monospace,Consolas,monospace}
+.api-tester textarea{font-family:ui-monospace,Consolas,monospace;resize:vertical}
+.api-host{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--shell-muted)}
+.api-routes ul{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.api-route{font:inherit;font-size:12px;font-family:ui-monospace,Consolas,monospace;padding:3px 8px;border-radius:7px;border:1px solid var(--shell-line);background:transparent;color:var(--shell-text);cursor:pointer}
+.api-route b{margin-right:4px}
+.api-answer{border:1px solid var(--shell-line);border-radius:10px;overflow:hidden}
+.api-answer-head{display:flex;gap:12px;padding:8px 12px;font-size:12.5px;color:var(--shell-muted);border-bottom:1px solid var(--shell-line)}
+.api-ok{color:light-dark(#1d7a3d,#7fd69b)}
+.api-bad{color:light-dark(#b3261e,#ff9b92)}
+.api-answer pre{margin:0;padding:10px 12px;max-height:260px;overflow:auto;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.api-stage .app-log{width:auto}
+.preview-panel>.preview-address{margin-top:44px;border-top:1px solid var(--shell-line)}

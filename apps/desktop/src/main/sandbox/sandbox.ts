@@ -72,7 +72,7 @@ function openToContainer(dir: string): void {
 class Stopped extends Error {}
 
 export class Sandbox {
-  private apps = new Map<string, { projectId: string; productId: string; status: AppStatus; generation: number; logs: { stop(): void } | null; timer: NodeJS.Timeout | null }>();
+  private apps = new Map<string, { projectId: string; productId: string; status: AppStatus; generation: number; logs: { stop(): void } | null; timer: NodeJS.Timeout | null; scripts?: string[] }>();
   private readonly probe: (port: number) => Promise<boolean>;
   private readonly now: () => number;
   private readonly wait: (ms: number) => Promise<void>;
@@ -119,9 +119,10 @@ export class Sandbox {
   }
 
   // Copies the product, installs its packages when they changed, starts it, and waits until it answers.
-  async start(projectId: string, product: { id: string; folder: string }, workspace: string): Promise<AppStatus> {
+  async start(projectId: string, product: { id: string; folder: string }, workspace: string, scripts?: string[]): Promise<AppStatus> {
     const e = this.entry(projectId, product.id);
     if (["preparing", "installing", "starting", "running"].includes(e.status.state)) return e.status;
+    if (scripts) e.scripts = scripts;
     const generation = ++e.generation;
     const check = () => { if (e.generation !== generation) throw new Stopped(); };
     const name = containerName(projectId, product.id);
@@ -139,8 +140,8 @@ export class Sandbox {
       } catch {
         throw new Error("package.json is not valid JSON.");
       }
-      const spec = appSpec(pkg, files);
-      if (!spec) throw new Error('package.json has no "dev" or "start" script, so there is nothing to start.');
+      const spec = appSpec(pkg, files, e.scripts);
+      if (!spec) throw new Error(`package.json has no ${(e.scripts ?? ["dev", "start"]).map((n) => `"${n}"`).join(" or ")} script, so there is nothing to start.`);
       const base = this.o.dirFor(projectId, product.id);
       const appDir = path.join(base, "app");
       this.set(e, { message: "Copying the files…" });

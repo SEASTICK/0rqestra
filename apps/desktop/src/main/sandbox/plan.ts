@@ -19,13 +19,14 @@ export interface AppSpec {
   hasLock: boolean;
 }
 
-// The script that starts the app: "dev" first (live reload while the team works), then "start".
-export function appSpec(packageJson: unknown, files: string[]): AppSpec | null {
+// The script that starts the app: "dev" first (live reload while the team works), then "start". A web-capable
+// mobile project tries its "web" script first (app-kind.ts scriptOrder).
+export function appSpec(packageJson: unknown, files: string[], order: string[] = ["dev", "start"]): AppSpec | null {
   if (!packageJson || typeof packageJson !== "object") return null;
   const scripts = (packageJson as { scripts?: unknown }).scripts;
   if (!scripts || typeof scripts !== "object") return null;
   const s = scripts as Record<string, unknown>;
-  const script = ["dev", "start"].find((name) => typeof s[name] === "string" && (s[name] as string).trim());
+  const script = order.find((name) => typeof s[name] === "string" && (s[name] as string).trim());
   if (!script) return null;
   return { script, hasLock: files.includes("package-lock.json") };
 }

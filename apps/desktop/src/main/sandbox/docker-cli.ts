@@ -20,7 +20,9 @@ export function findDocker(env: NodeJS.ProcessEnv = toolEnvironment.env()): stri
   if (override && fs.existsSync(override)) return override;
   const found = findBinary("docker", env);
   if (found && !found.viaCmd) return found.path;
-  return (EXTRA_LOCATIONS[process.platform] ?? []).find((p) => fs.existsSync(p)) ?? null;
+  // Docker Desktop installed for this user only (docs.docker.com: install --user).
+  const own = process.platform === "win32" && env.LOCALAPPDATA ? [path.join(env.LOCALAPPDATA, "Programs", "DockerDesktop", "resources", "bin", "docker.exe")] : [];
+  return [...(EXTRA_LOCATIONS[process.platform] ?? []), ...own].find((p) => fs.existsSync(p)) ?? null;
 }
 
 function lines(onLine: (line: string) => void) {

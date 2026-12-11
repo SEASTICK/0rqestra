@@ -25,3 +25,8 @@ export function commandSandbox(): { sandbox: Sandbox | null; policy: SandboxPoli
   }
   return { sandbox: found.sandbox, policy };
 }
+
+// Docker became ready while the app runs (sandbox/docker-setup.ts): find the sandbox again at the next command.
+export function resetCommandSandbox(): void {
+  found = null;
+}

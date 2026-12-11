@@ -3,6 +3,7 @@
 // shown once after an update has been installed. Updates themselves are run by the main process
 // (main/update/index.ts); this file only shows their state and passes on "check".
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { DockerCard, useDocker } from './DockerSetup.jsx';
 import { AILogo } from './AddAI.jsx';
 import { modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.mjs';
 import { FAMILIES, familyOf } from './project-tree.mjs';
@@ -102,7 +103,13 @@ function AccountSettings({ profile = {} }) {
   </>;
 }
 
-const TABS = [['general', 'General', 'user'], ['account', 'Account', 'user'], ['ai', 'AI', 'spark'], ['billing', 'Alerts & Billing', 'card'], ['appearance', 'Appearance', 'sun'], ['notifications', 'Notifications', 'bell'], ['updates', 'Updates', 'refresh'], ['about', 'About', 'info']];
+const TABS = [['general', 'General', 'user'], ['account', 'Account', 'user'], ['ai', 'AI', 'spark'], ['billing', 'Alerts & Billing', 'card'], ['appearance', 'Appearance', 'sun'], ['notifications', 'Notifications', 'bell'], ['docker', 'Docker', 'monitor'], ['updates', 'Updates', 'refresh'], ['about', 'About', 'info']];
+
+// Settings → Docker: the same status and buttons as the first-time setup step (DockerSetup.jsx).
+function DockerSettings() {
+  const docker = useDocker();
+  return <><h3>Docker</h3><DockerCard docker={docker}/><p className="settings-note">Docker is used to run and preview the apps the team builds and to run their tests. 0rqestra never installs or starts it without your click.</p></>;
+}
 
 function NotificationSettings() {
   const api = window.orqestra?.notifications;
@@ -221,6 +228,7 @@ export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, name, onNa
               
             </>}
             {tab === 'notifications' && <NotificationSettings/>}
+            {tab === 'docker' && <DockerSettings/>}
             {tab === 'updates' && <>
               <h3>Updates</h3>
               <div className="settings-row"><span><strong>Current version</strong><small>{version ? `${appInfo?.flavorName || 'Orqestra Dev'} ${version}` : 'Interface preview (not the installed app)'}</small></span>{status && <span className={`settings-pill ${updates.snapshot?.status === 'ready' ? 'is-ready' : ''}`}>{status}</span>}</div>

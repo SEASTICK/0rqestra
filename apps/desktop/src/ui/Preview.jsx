@@ -2,6 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { pickedLabel, previewUrl, problemLine, readPicked } from './live-chat.mjs';
 import { Markdown, MarkdownImages } from './Markdown.jsx';
 import { OpenAs } from './OpenAs.jsx';
+import { askConfirm } from './Confirm.jsx';
+import { DockerCard, useDocker } from './DockerSetup.jsx';
+import { KINDS, KIND_LABEL, METHODS, frameSize, inContainer, inFrame, nativeHelp, requestProblem, saveKind, savedKind, showBody } from './app-run-ui.mjs';
 
 // A document product's text, read again when its files change, and every few seconds while the team
 // writes it, so the page fills in live.
@@ -84,31 +87,114 @@ function EditBar({ picked, busy, onSend, onCancel }) {
   </form>;
 }
 
-// An app (package.json) runs in a locked container (main/sandbox). Before it runs: what that means and a
-// Start button; while it starts: each step and the log; when it runs: the app itself, through the preview.
-function AppStage({ product, onStart, checkDocker, Icon }) {
+// An app the team built. Its kind (main/sandbox/app-kind.ts, changeable here) decides how it is shown: a
+// website in the frame, an API as its state, log and an endpoint tester, a mobile web app in a phone frame, a
+// phone-only app as how to run it, and a desktop app launched on this computer after a confirmation.
+const RUNNING = ['running', 'preparing', 'installing', 'starting'];
+
+function KindPicker({ kind, reason, onKind }) {
+  return <label className="app-kind-picker" title={reason || undefined}><span>Kind</span>
+    <select aria-label="What kind of app this is" value={kind} onChange={(e) => onKind(e.target.value)}>
+      {KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+    </select>
+  </label>;
+}
+
+function AppStage({ product, kind, onStart, Icon }) {
   const status = product.app?.status || { state: 'stopped', message: null, log: [] };
-  const [docker, setDocker] = useState(null);
-  useEffect(() => { let live = true; checkDocker?.().then((d) => { if (live) setDocker(d); }).catch(() => {}); return () => { live = false; }; }, [status.state]);
+  const docker = useDocker();
   const busy = ['preparing', 'installing', 'starting'].includes(status.state);
-  const blocked = docker && docker.state !== 'ready';
+  const blocked = inContainer(kind) && docker.view && docker.view.state !== 'ready';
+  if (kind === 'mobile-native') {
+    return <div className="app-stage"><div className="app-stage-card">
+      <Icon name="phone" size={22} />
+      <strong>This app runs on a phone, not in the preview</strong>
+      <p>{product.appKindReason || 'It is a native mobile project.'} To try it:</p>
+      <ol className="app-steps">{nativeHelp(product.appKindReason).map((s) => <li key={s}>{s}</li>)}</ol>
+      <p className="settings-note">If it can also run on the web (for example with react-native-web), choose “Mobile app (web)” as its kind.</p>
+    </div></div>;
+  }
+  if (kind === 'unknown') {
+    return <div className="app-stage"><div className="app-stage-card">
+      <Icon name="info" size={22} />
+      <strong>What kind of app is this?</strong>
+      <p>{product.appKindReason || '0rqestra could not tell.'} Choose its kind with “Kind” above: a website, a backend / API, a mobile app or a desktop app.</p>
+    </div></div>;
+  }
+  const isDesktop = kind === 'desktop';
   return <div className="app-stage">
     <div className="app-stage-card">
-      <Icon name="code" size={22} />
-      <strong>{busy ? APP_LABEL[status.state] + '…' : status.state === 'failed' ? 'The app did not start' : 'Run this app'}</strong>
+      <Icon name={isDesktop ? 'desktop' : 'code'} size={22} />
+      <strong>{busy ? APP_LABEL[status.state] + '…' : status.state === 'failed' ? (isDesktop ? 'The app could not be launched' : 'The app did not start') : isDesktop ? 'Launch this desktop app' : 'Run this app'}</strong>
       {busy ? <p>{status.message}</p> : status.state === 'failed' ? <p className="app-error">{status.message}</p>
+        : isDesktop ? <p>Desktop apps can’t show inside the preview, so it opens in its own window on this computer, outside Docker, with your permissions. Before the first launch you see the exact command.</p>
         : <p>It runs in a locked Docker container on this computer: a copy of its files only, no keys, no access to your other files, limited memory and processor, and it stops after an hour. Like any app you run, its server can reach the internet.</p>}
-      {blocked && !busy && <p className="app-error">{docker.message}{docker.state === 'not_installed' ? ' (docker.com → Docker Desktop, then open it once.)' : ''}</p>}
-      {!busy && <button type="button" className="shell-button primary" disabled={Boolean(blocked)} onClick={onStart}>{status.state === 'failed' ? 'Try again' : 'Start app'}</button>}
+      {blocked && !busy && <DockerCard docker={docker} compact heading={false} />}
+      {!busy && !blocked && <button type="button" className="shell-button primary" onClick={onStart}>{status.state === 'failed' ? 'Try again' : isDesktop ? 'Launch app' : 'Start app'}</button>}
     </div>
     {status.log?.length > 0 && <pre className="app-log" aria-label="App log">{status.log.slice(-40).join('\n')}</pre>}
   </div>;
 }
 
-export function ProductPreview({ product, host, version, nameOf, Icon, onTree, onClose, onOpenFolder, onFix, onClearProblems, onEdit, busy, onStartApp, onStopApp, checkDocker }) {
+// A backend: is it running, on which port, what it prints, and a small endpoint tester that only reaches the
+// app's own port (the main process builds the address).
+function ApiStage({ product }) {
+  const status = product.app.status;
+  const team = typeof window !== 'undefined' ? window.orqestra?.team : null;
+  const [routes, setRoutes] = useState([]);
+  const [method, setMethod] = useState('GET');
+  const [path, setPath] = useState('/');
+  const [body, setBody] = useState('');
+  const [answer, setAnswer] = useState(null);
+  const [sending, setSending] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    team?.appRoutes?.({ projectId: product.projectId, productId: product.id }).then((r) => { if (alive && Array.isArray(r)) setRoutes(r); }).catch(() => {});
+    return () => { alive = false; };
+  }, [product.id, product.updatedAt]);
+  const problem = requestProblem({ method, path, body });
+  const send = async (e) => {
+    e.preventDefault();
+    if (problem || sending || !team?.appRequest) return;
+    setSending(true);
+    try { setAnswer(await team.appRequest({ projectId: product.projectId, productId: product.id, method, path, body: method === 'GET' ? '' : body })); }
+    catch (error) { setAnswer({ error: String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') }); }
+    finally { setSending(false); }
+  };
+  return <div className="api-stage">
+    <div className="api-head"><span className="status-dot status-dot-live" /><strong>Running</strong><span>port {status.port ?? '—'}</span>{status.startedAt && <span>since {timeOf(status.startedAt)}</span>}</div>
+    <form className="api-tester" onSubmit={send} aria-label="Endpoint tester">
+      <div className="api-row">
+        <select aria-label="Method" value={method} onChange={(e) => setMethod(e.target.value)}>{METHODS.map((m) => <option key={m}>{m}</option>)}</select>
+        <span className="api-host" aria-hidden="true">localhost:{status.port}</span>
+        <input aria-label="Path" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/api/items" spellCheck={false} />
+        <button type="submit" className="shell-button primary" disabled={Boolean(problem) || sending}>{sending ? 'Sending…' : 'Send'}</button>
+      </div>
+      {method !== 'GET' && <textarea aria-label="JSON body" rows={4} value={body} onChange={(e) => setBody(e.target.value)} placeholder='{"name": "Test"}' spellCheck={false} />}
+      {problem && <p className="settings-note">{problem}</p>}
+    </form>
+    {routes.length > 0 && <div className="api-routes"><span className="eyebrow">ROUTES FOUND IN THE CODE</span><ul>{routes.map((r) => <li key={`${r.method} ${r.path}`}><button type="button" className="api-route" onClick={() => { setMethod(METHODS.includes(r.method) ? r.method : 'GET'); setPath(r.path); }}><b>{r.method}</b> {r.path}</button></li>)}</ul></div>}
+    {answer && (answer.error ? <p className="app-error" role="alert">{answer.error}</p>
+      : <div className="api-answer" aria-live="polite"><div className="api-answer-head"><b className={answer.status < 400 ? 'api-ok' : 'api-bad'}>{answer.status} {answer.statusText}</b><span>{answer.ms} ms</span>{answer.type && <span>{answer.type.split(';')[0]}</span>}{answer.location && <span>→ {answer.location}</span>}</div><pre>{showBody(answer.body, answer.type) || '(empty)'}{answer.truncated ? '\n…' : ''}</pre></div>)}
+    <span className="eyebrow">LOG</span>
+    <pre className="app-log" aria-label="App log">{(status.log || []).slice(-60).join('\n') || 'No output yet.'}</pre>
+  </div>;
+}
+
+// A desktop app while it runs: its own window is on this computer; here are its state and log.
+function DesktopRunning({ product, Icon }) {
+  const status = product.app.status;
+  return <div className="app-stage"><div className="app-stage-card"><Icon name="desktop" size={22} /><strong>Running on this computer</strong><p>The app opened in its own window{status.startedAt ? ` at ${timeOf(status.startedAt)}` : ''}. Stop ends it and everything it started.</p></div>
+    <pre className="app-log" aria-label="App log">{(status.log || []).slice(-60).join('\n') || 'No output yet.'}</pre></div>;
+}
+
+export function ProductPreview({ product, host, version, nameOf, Icon, onTree, onClose, onOpenFolder, onFix, onClearProblems, onEdit, busy, onStartApp, onStopApp }) {
   const [showLog, setShowLog] = useState(false);
   const [device, setDevice] = useState('desktop');
+  const [landscape, setLandscape] = useState(false);
   const [reloads, setReloads] = useState(0);
+  const storage = typeof localStorage !== 'undefined' ? localStorage : null;
+  const [kind, setKind] = useState(() => (product?.kind === 'app' && storage && savedKind(storage, product.projectId, product.id)) || product?.appKind || 'web');
   // Select: the page's own script (main/preview/picker.ts) outlines what the mouse is over and reports a click.
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState(null);
@@ -131,39 +217,60 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
     return <section className="tree-panel preview-panel" aria-label="Preview"><div className="panel-header"><div className="tree-panel-title"><Icon name="globe" size={17} /><strong>Preview</strong></div><div className="inline-actions"><button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button></div></div>
       <div className="preview-empty"><Icon name="globe" size={22} /><strong>This product is gone.</strong><p>Its files are no longer in the project folder.</p><button className="shell-button" onClick={onTree}>Back to the team tree</button></div></section>;
   }
-  const url = productUrl(product, host, `${version}-${reloads}`);
   const isApp = product.kind === 'app';
   const appState = isApp ? product.app?.status?.state || 'stopped' : null;
+  const frameKind = isApp ? inFrame(kind) : true;
+  const url = isApp && !frameKind ? null : productUrl(product, host, `${version}-${reloads}`);
+  const live = isApp && RUNNING.includes(appState);
+  const team = typeof window !== 'undefined' ? window.orqestra?.team : null;
   // A reload starts the page over, so the problems it showed are checked again.
   const reload = () => { onClearProblems?.(); setReloads((n) => n + 1); };
+  const changeKind = (next) => { setKind(next); if (storage) saveKind(storage, product.projectId, product.id, next); if (live) onStopApp?.(); };
+  // Desktop apps launch only after the user confirmed the exact command (asked once per project and command).
+  const start = async () => {
+    const first = await onStartApp?.(kind);
+    if (first?.state === 'needs_confirmation') {
+      const yes = await askConfirm(`Launch ${product.name} on this computer?\n\nIt runs outside Docker, with your permissions, so it can reach your files like any program you start yourself. Only the project’s own start script or program runs:\n\n${first.command}\n\nin ${first.cwd}`, { confirm: 'Launch', danger: true });
+      if (yes) await onStartApp?.(kind, first.command);
+    }
+  };
+  const restart = async () => { await onStopApp?.(); await start(); };
+  const size = frameSize(isApp ? kind : 'web', device, landscape);
+  const stageClass = isApp && kind === 'mobile-web' ? `preview-phone-frame ${landscape ? 'is-landscape' : ''}` : `preview-${device}`;
+  const showFrame = Boolean(url) && (isApp ? appState === 'running' : product.files.length > 0);
   return <section className="tree-panel preview-panel" aria-label={`Preview of ${product.name}`}>
     <div className="panel-header">
-      <div className="tree-panel-title"><Icon name="globe" size={17} /><strong>{product.name}</strong><span className={`count-label ${product.building || appState === 'running' ? 'preview-live' : ''}`}>{isApp ? `App · ${APP_LABEL[appState]}` : product.building ? 'Building · updates live' : product.entry}</span></div>
+      <div className="tree-panel-title"><Icon name={isApp && kind === 'desktop' ? 'desktop' : isApp && kind.startsWith('mobile') ? 'phone' : 'globe'} size={17} /><strong>{product.name}</strong><span className={`count-label ${product.building || appState === 'running' ? 'preview-live' : ''}`}>{isApp ? `${KIND_LABEL[kind]} · ${APP_LABEL[appState]}` : product.building ? 'Building · updates live' : product.entry}</span></div>
       <div className="inline-actions">
-        <div className="preview-devices" role="group" aria-label="Preview size">
-          <button className={`icon-button ${device === 'desktop' ? 'is-active' : ''}`} title="Desktop size" aria-label="Desktop size" aria-pressed={device === 'desktop'} onClick={() => setDevice('desktop')}><Icon name="desktop" size={15} /></button>
-          <button className={`icon-button ${device === 'phone' ? 'is-active' : ''}`} title="Phone size" aria-label="Phone size" aria-pressed={device === 'phone'} onClick={() => setDevice('phone')}><Icon name="phone" size={15} /></button>
-        </div>
-        {isApp && appState === 'running' && <button className={`preview-select ${showLog ? 'is-active' : ''}`} title="Show what the app prints" aria-pressed={showLog} onClick={() => setShowLog(!showLog)}>Log</button>}
-        {isApp && ['running', 'preparing', 'installing', 'starting'].includes(appState) && <button className="preview-select" title="Stop the app and remove its container" onClick={onStopApp}>Stop app</button>}
-        <button className={`preview-select ${picking ? 'is-active' : ''}`} title="Click a part of the page to change it" aria-pressed={picking} disabled={!url} onClick={() => { setPicked(null); setPicking(!picking); }}><Icon name="cursor" size={14} />{picking ? 'Click a part…' : 'Select'}</button>
-        <button className="icon-button" title="Reload" aria-label="Reload the preview" onClick={reload}><Icon name="refresh" size={15} /></button>
+        {isApp && <KindPicker kind={kind} reason={product.appKindReason} onKind={changeKind} />}
+        {frameKind && kind !== 'mobile-web' && <div className="preview-devices" role="group" aria-label="Preview width">
+          {[['desktop', 'Desktop width', 'desktop'], ['tablet', 'Tablet width', 'grid'], ['phone', 'Phone width', 'phone']].map(([id, label, icon]) => <button key={id} className={`icon-button ${device === id ? 'is-active' : ''}`} title={label} aria-label={label} aria-pressed={device === id} onClick={() => setDevice(id)}><Icon name={icon} size={15} /></button>)}
+        </div>}
+        {isApp && kind === 'mobile-web' && <button className="icon-button" title={landscape ? 'Turn to portrait' : 'Turn to landscape'} aria-label="Rotate the phone" aria-pressed={landscape} onClick={() => setLandscape(!landscape)}><Icon name="retry" size={15} /></button>}
+        {isApp && live && kind !== 'api' && <button className={`preview-select ${showLog ? 'is-active' : ''}`} title="Show what the app prints" aria-pressed={showLog} onClick={() => setShowLog(!showLog)}>Log</button>}
+        {isApp && appState === 'running' && inContainer(kind) && <button className="icon-button" title="Open in your browser" aria-label="Open in your browser" onClick={() => team?.appOpenBrowser?.({ projectId: product.projectId, productId: product.id }).catch(() => {})}><Icon name="link" size={15} /></button>}
+        {isApp && live && <button className="preview-select" title="Stop the app and start it again" onClick={restart}>Restart</button>}
+        {isApp && live && <button className="preview-select" title={kind === 'desktop' ? 'End the app and everything it started' : 'Stop the app and remove its container'} onClick={onStopApp}>Stop</button>}
+        {frameKind && <button className={`preview-select ${picking ? 'is-active' : ''}`} title="Click a part of the page to change it" aria-pressed={picking} disabled={!showFrame} onClick={() => { setPicked(null); setPicking(!picking); }}><Icon name="cursor" size={14} />{picking ? 'Click a part…' : 'Select'}</button>}
+        {frameKind && <button className="icon-button" title="Reload" aria-label="Reload the preview" onClick={reload}><Icon name="refresh" size={15} /></button>}
         <button className="icon-button" title="Open project folder" aria-label="Open project folder" onClick={onOpenFolder}><Icon name="folder" size={15} /></button>
         <button className="icon-button" title="Back to the team tree" aria-label="Back to the team tree" onClick={onTree}><Icon name="tree" size={15} /></button>
         <button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button>
       </div>
     </div>
-    <div className={`preview-stage preview-${device}`}>
-      {isApp && !url
-        ? <AppStage product={product} onStart={onStartApp} checkDocker={checkDocker} Icon={Icon} />
-        : product.files.length
-        ? <iframe key={url} ref={frame} className="preview-frame" src={url} title={`Preview of ${product.name}`} sandbox={SANDBOX} referrerPolicy="no-referrer" onLoad={() => tell(picking)} />
+    {isApp && appState === 'running' && inContainer(kind) && <div className="preview-address" aria-label="Address"><span className="status-dot status-dot-live" /><code>localhost:{product.app.status.port ?? ''}</code>{product.appKindReason && <span>{product.appKindReason}</span>}</div>}
+    <div className={`preview-stage ${stageClass}`}>
+      {isApp && appState === 'running' && kind === 'api' ? <ApiStage product={product} />
+        : isApp && appState === 'running' && kind === 'desktop' ? <DesktopRunning product={product} Icon={Icon} />
+        : isApp && !showFrame ? <AppStage product={product} kind={kind} onStart={start} Icon={Icon} />
+        : showFrame
+        ? <iframe key={url} ref={frame} className="preview-frame" style={size ? { width: size.width, maxWidth: 'calc(100% - 32px)', ...(size.height ? { height: size.height, maxHeight: 'calc(100% - 36px)' } : {}) } : undefined} src={url} title={`Preview of ${product.name}`} sandbox={SANDBOX} referrerPolicy="no-referrer" onLoad={() => tell(picking)} />
         : <div className="preview-empty"><Icon name="globe" size={22} /><strong>{product.building ? 'The team is building this.' : 'Nothing to show yet.'}</strong><p>{product.building ? 'The preview appears here as soon as the first files are written, and updates while the team works.' : `The plan names this product, but ${product.entry} has not been written.`}</p></div>}
     </div>
-    {isApp && appState === 'running' && showLog && <pre className="app-log app-log-running" aria-label="App log">{(product.app.status.log || []).slice(-60).join('\n') || 'No output yet.'}</pre>}
+    {isApp && live && showLog && kind !== 'api' && <pre className="app-log app-log-running" aria-label="App log">{(product.app.status.log || []).slice(-60).join('\n') || 'No output yet.'}</pre>}
     {picked && <EditBar key={picked.path + picked.text} picked={picked} busy={busy} onCancel={() => setPicked(null)} onSend={(request) => { onEdit?.(picked, request); setPicked(null); }} />}
     <ProblemsBar problems={product.problems || []} building={product.building} onFix={onFix} onDismiss={onClearProblems} />
-    <div className="tree-footer"><span><span className="status-dot" />{product.agents.length ? `Built by ${product.agents.map(nameOf).join(', ')}` : 'Files in the project folder'}</span><span>{isApp ? 'Locked container · no keys · your files untouched' : 'Runs isolated · no internet · no keys'}</span></div>
+    <div className="tree-footer"><span><span className="status-dot" />{product.agents.length ? `Built by ${product.agents.map(nameOf).join(', ')}` : 'Files in the project folder'}</span><span>{!isApp ? 'Runs isolated · no internet · no keys' : kind === 'desktop' ? 'Runs on this computer · with your permissions' : inContainer(kind) ? 'Locked container · no keys · your files untouched' : 'Not run by 0rqestra'}</span></div>
   </section>;
 }
 
