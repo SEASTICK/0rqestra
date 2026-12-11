@@ -128,3 +128,13 @@ describe("a visual that can actually be drawn", () => {
     expect(withoutVisualPlan(block("plot", good))).toContain("```plot");
   });
 });
+
+describe("motion in time is drawn as curves", () => {
+  it("the damped pendulum's three cases get a plot as well as a figure", async () => {
+    const { presentationNeed } = await import("./visual-format.js");
+    const kinds = presentationNeed("Härled differentialekvationen för en dämpad pendel och förklara skillnaden mellan underkritisk, kritisk och överkritisk dämpning. Visualisera samtliga tre fall.");
+    expect(kinds).toContain("plot");
+    expect(kinds).toContain("figure");
+    expect(presentationNeed("Förklara vad en pendel är")).not.toContain("plot");
+  });
+});

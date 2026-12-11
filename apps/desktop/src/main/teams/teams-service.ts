@@ -643,6 +643,12 @@ export class TeamsService {
     }
   }
 
+  // Account sync (main/sync): the caller's own projects, conversations and messages.
+  syncRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
+    if (fn !== "sync_push" && fn !== "sync_pull") throw new Error("Unknown sync call.");
+    return this.call((api, token) => api.rpc(token, fn, args));
+  }
+
   orchestrationRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
     if (fn !== "shared_orchestration_view" && fn !== "write_shared_orchestration") throw new Error("Unknown orchestration call.");
     return this.call((api, token) => api.rpc(token, fn, args));

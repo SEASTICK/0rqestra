@@ -39,12 +39,53 @@ export const MODEL_PROFILES: Record<string, ModelProfile> = {
     quality: { ...all(3.9), chat: 3.8, writing: 3.6, research: 3.8, analysis: 4.1, code: 4.1, test: 4.0, security: 4.0, data: 4.0, design: 3.4 },
     speed: "medium", agentic: 3.9,
   },
+  // The rest of the GPT family (gateway opt-in GATEWAY_GPT_FAMILY_ENABLED). Estimates from OpenAI's line-up until the
+  // router has verified runs: each older model sits below the newer one at the same or a higher price, so Auto keeps
+  // to the newest of each size and the older ones are there for a person who chooses them.
+  "gpt-6.2-astra": {
+    name: "GPT-6.2 Astra",
+    quality: { ...all(4.7), chat: 4.5, writing: 4.5, research: 4.8, analysis: 4.9, code: 4.9, test: 4.8, security: 4.8, data: 4.7, design: 4.3 },
+    speed: "slow", agentic: 4.9,
+  },
+  "gpt-6.1-terra": {
+    name: "GPT-6.1 Terra",
+    quality: { ...all(4.0), chat: 3.9, writing: 3.7, research: 3.9, analysis: 4.2, code: 4.2, test: 4.1, security: 4.0, data: 4.1, design: 3.5 },
+    speed: "medium", agentic: 4.0,
+  },
+  "gpt-6.1-sol": {
+    name: "GPT-6.1 Sol",
+    quality: { ...all(4.2), chat: 4.1, writing: 3.9, research: 4.1, analysis: 4.5, code: 4.5, test: 4.4, security: 4.3, data: 4.3, design: 3.7 },
+    speed: "medium", agentic: 4.5,
+  },
+  "gpt-6-astra": {
+    name: "GPT-6 Astra",
+    quality: { ...all(4.5), chat: 4.3, writing: 4.3, research: 4.6, analysis: 4.7, code: 4.7, test: 4.6, security: 4.6, data: 4.5, design: 4.1 },
+    speed: "slow", agentic: 4.7,
+  },
+  "gpt-6-sol": {
+    name: "GPT-6 Sol",
+    quality: { ...all(4.1), chat: 4.0, writing: 3.8, research: 4.0, analysis: 4.4, code: 4.4, test: 4.3, security: 4.2, data: 4.2, design: 3.6 },
+    speed: "medium", agentic: 4.4,
+  },
+  "gpt-5.6-luna": {
+    name: "GPT-5.6 Luna",
+    quality: { ...all(2.8), chat: 3.2, writing: 2.9, research: 2.7, analysis: 3.2, code: 3.0, test: 2.9, security: 2.4, data: 2.7, design: 2.5 },
+    speed: "fast", agentic: 2.8,
+  },
   // Anthropic's most capable model at twice Sonnet's price: rated above Sonnet only where depth pays (hard analysis,
   // code, security), so the cheapest-sufficient router takes it for strong work or after Sonnet falls short.
   "claude-opus-5-5": {
     name: "Claude Opus 5.5",
     quality: { ...all(4.6), chat: 4.5, writing: 4.7, research: 4.7, analysis: 4.8, code: 4.8, test: 4.6, security: 4.8, data: 4.6, design: 4.6 },
     speed: "slow", agentic: 4.8,
+  },
+  // Anthropic's most capable model at twice Opus's price (four times Sonnet's). The router offers it only for
+  // exceptionally complex work (FRONTIER_ONLY in intelligent-routing.ts), where it stands above Opus; a person can
+  // always choose it.
+  "claude-fable-5-2": {
+    name: "Claude Fable 5.2",
+    quality: { ...all(4.8), chat: 4.6, writing: 4.8, research: 4.9, analysis: 4.95, code: 4.95, test: 4.8, security: 4.9, data: 4.8, design: 4.7 },
+    speed: "slow", agentic: 4.95,
   },
   "claude-sonnet-5-5": {
     name: "Claude Sonnet 5.5",

@@ -24,6 +24,7 @@ const PATHS = {
   check: <path d="m5 12 5 5 9-10"/>,
   spark: <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>,
   card: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/></>,
+  shield: <><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/></>,
 };
 
 export function ShellIcon({ name, size = 16 }) {
@@ -103,7 +104,7 @@ function AccountSettings({ profile = {} }) {
   </>;
 }
 
-const TABS = [['general', 'General', 'user'], ['account', 'Account', 'user'], ['ai', 'AI', 'spark'], ['billing', 'Alerts & Billing', 'card'], ['appearance', 'Appearance', 'sun'], ['notifications', 'Notifications', 'bell'], ['docker', 'Docker', 'monitor'], ['updates', 'Updates', 'refresh'], ['about', 'About', 'info']];
+const TABS = [['general', 'General', 'user'], ['account', 'Account', 'user'], ['ai', 'AI', 'spark'], ['billing', 'Alerts & Billing', 'card'], ['permissions', 'Permissions', 'shield'], ['appearance', 'Appearance', 'sun'], ['notifications', 'Notifications', 'bell'], ['docker', 'Docker', 'monitor'], ['updates', 'Updates', 'refresh'], ['about', 'About', 'info']];
 
 // Settings → Docker: the same status and buttons as the first-time setup step (DockerSetup.jsx).
 function DockerSettings() {
@@ -132,6 +133,32 @@ function NotificationSettings() {
     {api && !settings && !error && <p className="settings-note" role="status">Loading…</p>}
     {settings && !settings.supported && <p className="settings-note">Desktop notifications are not supported on this system.</p>}
     <p className="settings-note">Your message stays private: notifications only say that a reply is ready. Click a notification to return to 0rqestra. Your computer’s notification and Do Not Disturb settings also apply.</p>
+    {error && <p className="settings-note" role="alert">{error}</p>}
+  </>;
+}
+
+// Settings → Permissions: what was allowed for good, so it can be taken back. Web search ("Always allow" on the card in
+// the chat) holds per project; a revoked project is asked again next time. Commands and Chrome are asked per request.
+function PermissionSettings({ projects = [] }) {
+  const api = window.orqestra?.chat;
+  const [web, setWeb] = useState(null);
+  const [error, setError] = useState('');
+  const load = () => api?.standingAccess?.().then(v => setWeb(Array.isArray(v?.web) ? v.web : [])).catch(() => setError('Could not load your permissions.'));
+  useEffect(() => { load(); }, [api]);
+  const nameOf = id => projects.find(p => p.id === id)?.name || 'A project that no longer exists';
+  const revoke = async id => {
+    setError('');
+    try { await api.revokeDirect(id, { commands: false, browser: false, web: true }); await load(); } catch { setError('Could not turn it off. Try again.'); }
+  };
+  return <>
+    <h3>Permissions</h3>
+    <h4>Web search</h4>
+    <p className="settings-note">When a question needs current facts, Orqestra asks before it searches the web, because the search sends words from your message to a web search service. "Always allow" skips the question in that project only.</p>
+    {!api?.standingAccess && <p className="settings-note">Permissions are available in the installed app.</p>}
+    {web && web.length === 0 && <p className="settings-note">Web search is not always allowed anywhere. Orqestra asks each time.</p>}
+    {web && web.map(id => <div className="settings-row" key={id}><span><strong>{nameOf(id)}</strong><small>Web search always allowed</small></span><button type="button" className="shell-button" onClick={() => revoke(id)}>Turn off</button></div>)}
+    <h4>Commands and Chrome</h4>
+    <p className="settings-note">Running commands and using your Chrome are asked for each request and never kept after the app closes.</p>
     {error && <p className="settings-note" role="alert">{error}</p>}
   </>;
 }
@@ -167,8 +194,8 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts }) {
           <input type="checkbox" role="switch" aria-label={`Use ${g.name} models`} checked={on > 0} disabled={on > 0 && familyLast} onChange={(e) => setFamily(g, e.target.checked)}/>
         </label>
         {g.rows.map((r) => <label key={r.id} className="settings-row ai-model-row">
-          <span><strong>{modelLabel(r.id) || r.id}</strong><small>{r.source}</small></span>
-          <input type="checkbox" role="switch" aria-label={`Use ${modelLabel(r.id) || r.id}`} checked={r.on} disabled={r.on && onCount <= 1} onChange={(e) => setModel(r.id, e.target.checked)}/>
+          <span><strong>{modelLabel(r.id) || r.id}</strong><small>{r.blocked ? `${r.source} · Not allowed by your data rules` : r.source}</small></span>
+          <input type="checkbox" role="switch" aria-label={`Use ${modelLabel(r.id) || r.id}`} checked={r.on} disabled={r.blocked || (r.on && onCount <= 1)} onChange={(e) => setModel(r.id, e.target.checked)}/>
         </label>)}
       </section>;
     })}
@@ -184,11 +211,17 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts }) {
         <select aria-label="Team size for a run" value={aiSettings.teamSize || 'auto'} onChange={(e) => onAISettings?.({ ...aiSettings, teamSize: e.target.value })}>{TEAM_SIZES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
       </label>
     </section>
+    {rows.some((r) => r.retentionDays) && <section className="ai-model-group" aria-label="Data rules">
+      <label className="settings-row ai-model-family">
+        <span><strong>No mandatory data retention</strong><small>Leave out models whose AI company must keep your requests (for 30 days with Claude Fable 5.2).</small></span>
+        <input type="checkbox" role="switch" aria-label="No mandatory data retention" checked={aiSettings.noRetention === true} onChange={(e) => onAISettings?.({ ...aiSettings, noRetention: e.target.checked })}/>
+      </label>
+    </section>}
     {(groups.length > 0 || tools.length > 0) && <p className="settings-note">Only models that are connected and available to you are listed. To add more, open <button type="button" className="settings-link" onClick={onAccounts}>AI accounts</button>.</p>}
   </>;
 }
 
-export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, name, onName, updates, appInfo, profile, usage, onAccounts, statuses = [], aiSettings = { off: [], offModels: [], mode: 'balanced' }, onAISettings }) {
+export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, name, onName, updates, appInfo, profile, usage, onAccounts, statuses = [], aiSettings = { off: [], offModels: [], mode: 'balanced' }, onAISettings, projects = [] }) {
   const ref = useRef(null);
   useEffect(() => {
     // Escape closes only the top window: while the update dialog is open over Settings, it closes that.
@@ -214,6 +247,7 @@ export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, name, onNa
             </>}
             {tab === 'account' && <AccountSettings profile={profile}/>}
             {tab === 'ai' && <AIModelSettings statuses={statuses} aiSettings={aiSettings} onAISettings={onAISettings} onAccounts={() => { onClose(); onAccounts?.(); }}/>}
+            {tab === 'permissions' && <PermissionSettings projects={projects}/>}
             {tab === 'billing' && <><h3>Alerts & Billing</h3><h4>Usage left</h4>{usage}<h4>Budgets and alerts</h4><p className="settings-note">Monthly budgets, project budgets and what each AI has used are on the AI accounts page. Orqestra stops a run when a budget is reached.</p><div className="settings-actions"><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Open budgets and usage</button></div></>}
             {tab === 'appearance' && <>
               <h3>Appearance</h3>

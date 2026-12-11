@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
+import { mathLabel, needsCompactTicks } from './visuals.mjs';
 import { FIGURE_PURIFY, formula, isVisualLang, limitedMath, parseVisual, samplePlot, sampleSurface, svgImage } from './visuals.mjs';
 
 const require = createRequire(import.meta.url);
@@ -81,5 +82,21 @@ describe('the vendored libraries', () => {
     expect(require('../../vendor/mathjs/math.min.js').version).toBe('15.3.0');
     expect(read('mermaid/PROVENANCE.md')).toContain('`12.4.1`');
     expect(read('dompurify/purify.min.js').slice(0, 200)).toContain('3.5.1');
+  });
+});
+
+// Regression (2-D normal distribution, 2026-12): sliders showed "sx", "sy" and "rho" instead of σx, σy and ρ.
+describe('slider labels as maths symbols', () => {
+  it('shows the symbol for a code name, and keeps words', () => {
+    expect(['sx', 'sy', 'rho', 'sigma_x', 'mu2', 'theta', 'Omega'].map(mathLabel)).toEqual(['σx', 'σy', 'ρ', 'σx', 'μ₂', 'θ', 'Ω']);
+    expect(['amplitude', 'a', 'Yearly return (%)', 'k'].map(mathLabel)).toEqual(['amplitude', 'a', 'Yearly return (%)', 'k']);
+  });
+});
+
+describe('y-axis ticks', () => {
+  it('shortens only large numbers, so 0.15 is never written as 150m', () => {
+    expect(needsCompactTicks([0, 0.05, 0.167])).toBe(false);
+    expect(needsCompactTicks([100000, 3823367])).toBe(true);
+    expect(needsCompactTicks([NaN, -25000])).toBe(true);
   });
 });

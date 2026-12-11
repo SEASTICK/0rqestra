@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { FetchLike } from "../connections/openai-compatible";
 import type { ChatEvent, ChatRequest, ConnectionAdapters } from "../providers/types";
-import { ORQESTRA_AI_ID, OrqestraAI, parseBilling, refusalFor, withOrqestraAI } from "./orqestra-ai";
+import { ORQESTRA_AI_ID, OrqestraAI, parseBilling, refusalFor, stripePage, withOrqestraAI } from "./orqestra-ai";
 
 // A fake Orqestra gateway: no network, no real sign-in. The token is a made-up string.
 const BACKEND = { url: "https://shop123.supabase.co", publishableKey: "sb_publishable_test" };
@@ -218,6 +218,22 @@ describe("Orqestra AI chat", () => {
     expect(bodies[1]).not.toHaveProperty("reasoning_effort");
     expect(bodies[2]).not.toHaveProperty("reasoning_effort");
   });
+  // Regression: DeepSeek V4 Pro used all 8000 output tokens on reasoning for the damped pendulum and wrote nothing.
+  it("gives a reasoning model room to reason, and reports an answer that is only reasoning as empty, so Auto can move on", async () => {
+    const listed = { text: JSON.stringify({ object: "list", data: [
+      { id: "deepseek-v4-pro", orqestra: { tools: true, vision: false, pdf: false, reasoning: true, efforts: ["none", "low", "high", "max"], api: "chat", input_per_million: 1, output_per_million: 4 } },
+      { id: "gpt-x", orqestra: { tools: true, vision: true, pdf: true, reasoning: false, api: "chat", input_per_million: 1, output_per_million: 4 } },
+    ] }) };
+    const cut = { object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "length" }], usage: { prompt_tokens: 1623, completion_tokens: 8000 }, orqestra: { charged_micros: 32516, balance_micros: 1 } };
+    const { ai, sent } = make({ "/models": () => listed, "/chat/completions": () => ({ text: sse([cut, "[DONE]"]) }) });
+    await ai.refresh();
+    const got = await events(ai.chat(request({ model: "deepseek-v4-pro", effort: "high" })));
+    expect(got.at(-1)).toMatchObject({ type: "failed", reason: "provider_error", failureCode: "empty_answer", message: expect.stringContaining("used its whole output limit on reasoning") });
+    await events(ai.chat(request({ model: "gpt-x" })));
+    const bodies = sent.filter((x) => x.url.endsWith("/chat/completions")).map((x) => x.body!);
+    expect(bodies[0]!.max_completion_tokens).toBe(32_000);
+    expect(bodies[1]).not.toHaveProperty("max_completion_tokens");
+  });
   it("sends pictures and PDFs inline to a model that reads them, and knows what each model can do", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orqai-"));
     const png = path.join(dir, "a.png");
@@ -247,7 +263,7 @@ describe("Orqestra AI billing", () => {
   const row = { plan: "free", plan_micros: 1_000_000, balance_micros: 958, spent_micros: 999_042, budget_micros: null, period_start: "2026-12-01", payments_mode: "test", models: [{ provider: "openai", model: "gpt-x", requests: 3, input_tokens: 360, output_tokens: 21, charged_micros: 126 }] };
   it("reads the person's own month with their sign-in", async () => {
     const { ai, sent } = make({ "/rest/v1/rpc/my_ai_billing": () => ({ text: JSON.stringify(row) }) });
-    expect(await ai.billing()).toEqual({ ok: true, billing: { plan: "free", planMicros: 1_000_000, balanceMicros: 958, spentMicros: 999_042, budgetMicros: null, periodStart: "2026-12-01", paymentsMode: "test", models: [{ provider: "openai", model: "gpt-x", requests: 3, inputTokens: 360, outputTokens: 21, chargedMicros: 126 }] } });
+    expect(await ai.billing()).toEqual({ ok: true, billing: { plan: "free", planMicros: 1_000_000, balanceMicros: 958, spentMicros: 999_042, budgetMicros: null, periodStart: "2026-12-01", paymentsMode: "test", models: [{ provider: "openai", model: "gpt-x", requests: 3, inputTokens: 360, outputTokens: 21, chargedMicros: 126 }], plans: [], subscription: null } });
     expect(sent[0]).toMatchObject({ url: "https://shop123.supabase.co/rest/v1/rpc/my_ai_billing", method: "POST", headers: { authorization: "Bearer test-token", apikey: "sb_publishable_test" } });
   });
   it("says why it cannot be read, and never makes numbers up", async () => {
@@ -256,6 +272,31 @@ describe("Orqestra AI billing", () => {
     expect(await make({}).ai.billing()).toEqual({ ok: false, state: "not_enabled" }); // the migration is not applied: 404
     expect(await make({ "/rest/v1/rpc/my_ai_billing": () => new Error("offline") }).ai.billing()).toEqual({ ok: false, state: "unreachable" });
     expect(parseBilling({ nope: 1 })).toBeNull();
+  });
+  it("reads the plans on offer and the subscription, and leaves out what it does not know", () => {
+    const b = parseBilling({ ...row, plans: [{ id: "pro", name: "Pro", monthly_micros: 20_000_000, price_month_cents: 2000, price_year_cents: null, currency: "usd", checkout: true }, { id: "gold", name: "Gold" }, { id: "max", currency: "NOPE", price_month_cents: -1 }], subscription: { plan: "pro", interval: "year", status: "past_due", period_end: "2027-01-01T00:00:00Z", cancel_at_period_end: true } });
+    expect(b?.plans).toEqual([
+      { id: "pro", name: "Pro", monthlyMicros: 20_000_000, priceMonthCents: 2000, priceYearCents: null, currency: "usd", checkout: true },
+      { id: "max", name: "max", monthlyMicros: 0, priceMonthCents: null, priceYearCents: null, currency: "usd", checkout: false },
+    ]);
+    expect(b?.subscription).toEqual({ plan: "pro", interval: "year", status: "past_due", periodEnd: "2027-01-01T00:00:00Z", cancelAtPeriodEnd: true });
+  });
+  it("asks the billing function for Checkout or the portal, and opens only Stripe's own pages", async () => {
+    const { ai, sent } = make({ "/functions/v1/billing/checkout": () => ({ text: JSON.stringify({ url: "https://checkout.stripe.com/c/pay/cs_1" }) }), "/functions/v1/billing/portal": () => ({ text: JSON.stringify({ url: "https://evil.example/portal" }) }) });
+    expect(await ai.billingPage("checkout", "pro", "year")).toEqual({ ok: true, url: "https://checkout.stripe.com/c/pay/cs_1" });
+    expect(sent[0]).toMatchObject({ url: "https://shop123.supabase.co/functions/v1/billing/checkout", method: "POST", headers: { authorization: "Bearer test-token" } });
+    expect(sent[0]!.body).toEqual({ plan: "pro", interval: "year" });
+    expect((await ai.billingPage("portal")).ok).toBe(false);
+    expect(stripePage("https://billing.stripe.com/p/session/x")).toBe("https://billing.stripe.com/p/session/x");
+    expect(stripePage("http://checkout.stripe.com/x")).toBeNull();
+    expect(stripePage("https://checkout.stripe.com.evil.example/x")).toBeNull();
+  });
+  it("explains why a plan cannot be bought", async () => {
+    const refusing = (error: string, status = 400) => make({ "/functions/v1/billing/checkout": () => ({ status, text: JSON.stringify({ error }) }) }).ai;
+    expect(await refusing("already_subscribed", 409).billingPage("checkout", "pro")).toEqual({ ok: false, message: "You already have a subscription. Use Manage subscription to change it." });
+    expect(await refusing("email_not_confirmed", 403).billingPage("checkout", "pro")).toEqual({ ok: false, message: "Confirm your email address first, then try again." });
+    expect(await make({}).ai.billingPage("checkout", "pro")).toEqual({ ok: false, message: "Payments are not switched on yet." });
+    expect(await make({}, { token: null }).ai.billingPage("portal")).toEqual({ ok: false, message: "Sign in to Orqestra first." });
   });
 });
 
@@ -330,5 +371,35 @@ describe("Settings → AI: models switched off", () => {
     ai.setOff(["claude-x", "gpt-x"]);
     expect(await events(ai.chat(request({ model: "auto" })))).toEqual([expect.objectContaining({ type: "failed", message: expect.stringContaining("Every Orqestra AI model is switched off") })]);
     expect(sent.filter((s) => s.url.endsWith("/chat/completions")).map((s) => s.body?.model)).toEqual(["gpt-x"]);
+  });
+});
+
+describe("Settings → AI: the customer's data rules", () => {
+  const WITH_FABLE = { text: JSON.stringify({ object: "list", data: [
+    { id: "claude-x", object: "model", orqestra: { tools: true, reasoning: false } },
+    { id: "claude-fable-5-2", object: "model", orqestra: { tools: true, vision: true, pdf: true, reasoning: true, efforts: ["low", "medium", "high", "xhigh", "max"], api: "messages", terms: { retention_days: 30, zero_retention: false } } },
+  ] }) };
+  it("reads what each model's AI company keeps, and offers Fable with its five levels when nothing forbids it", async () => {
+    const { ai } = make({ "/models": () => WITH_FABLE });
+    await ai.refresh(true);
+    expect(ai.abilitiesFor("claude-fable-5-2")).toMatchObject({ reasoning: true, retentionDays: 30, efforts: ["low", "medium", "high", "xhigh", "max"] });
+    expect(ai.abilitiesFor("claude-x").retentionDays).toBeUndefined();
+    expect(ai.status().models.find((m) => m.id === "claude-fable-5-2")).toMatchObject({ retentionDays: 30, efforts: ["low", "medium", "high", "xhigh", "max"] });
+    expect(ai.listed()).toEqual([{ id: "claude-x", allowed: true }, { id: "claude-fable-5-2", allowed: true, retentionDays: 30 }]);
+  });
+  it("with no retention allowed: Fable is never offered, routed to or called, and every request tells the gateway", async () => {
+    const { ai, sent } = make({ "/models": () => WITH_FABLE, "/chat/completions": () => ({ text: sse([chunk("x"), final, "[DONE]"]) }) });
+    await ai.refresh(true);
+    expect(ai.setDataPolicy("no_retention")).toBe("no_retention");
+    expect(ai.status().models.map((m) => m.id)).toEqual(["claude-x"]);
+    expect(ai.listed()).toEqual([{ id: "claude-x", allowed: true }, { id: "claude-fable-5-2", allowed: false, retentionDays: 30, blocked: "data_policy" }]);
+    expect(await events(ai.chat(request({ model: "claude-fable-5-2" })))).toEqual([expect.objectContaining({ type: "failed", message: expect.stringContaining("data rules") })]);
+    await events(ai.chat(request({ model: "auto" })));
+    const calls = sent.filter((s) => s.url.endsWith("/chat/completions"));
+    expect(calls.map((s) => s.body?.model)).toEqual(["claude-x"]);
+    expect(calls[0]!.body?.metadata).toEqual({ data_policy: "no_retention" });
+    // Anything else clears it.
+    expect(ai.setDataPolicy("something")).toBeNull();
+    expect(ai.status().models.map((m) => m.id)).toEqual(["claude-x", "claude-fable-5-2"]);
   });
 });

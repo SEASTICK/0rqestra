@@ -253,6 +253,31 @@ Gemini supports ordinary chat, planning and text-output agent tasks, as well as 
 
 Apply the Google and DeepSeek commercial-only migrations in order before deploying the gateway. Store `DEEPSEEK_API_KEY` as a server secret. Set `GATEWAY_DEEPSEEK_ENABLED=true` only after review of customer data handling and disclosure; the key alone does not activate routing. The default `deepseekRates()` table uses published peak rates as fixed conservative Orqestra billing prices (off-peak upstream invoices may be lower). An operator may separately configure `GATEWAY_DEEPSEEK_RATES` without replacing `GATEWAY_RATES`. See https://api-docs.deepseek.com/quick_start/pricing/. Flash accepts images; Pro is text only; PDFs are not advertised. Text replies support reasoning effort; direct tools run in non-thinking mode to avoid storing and replaying private reasoning. No provider-side web tools are enabled. Verify actual model access, data protection requirements, pricing and live billing before commercial use. Provider credit exhaustion (HTTP 402) and rate limits (429) are eligible for chat failover; Orqestra account caps remain enforced.
 
+## The whole GPT family (December 2026)
+
+`GATEWAY_GPT_FAMILY_ENABLED=true` offers the GPT models that ChatGPT lists, on the existing `OPENAI_API_KEY`, through
+the Responses API. It never replaces a `GATEWAY_RATES` entry, so prices that the operator set for GPT-6.2 Sol, GPT-6 Luna
+and GPT-5.6 Terra stay. The prices are the Standard rates on https://developers.openai.com/api/docs/pricing
+(USD per million tokens, input / cached input / output). Long context above 272K input tokens costs more, as the page
+shows.
+
+| Model | Price | Reasoning levels |
+|---|---|---|
+| gpt-6.2-astra | 8 / 0.40 / 40 | low to max (model page) |
+| gpt-6.2-sol | 2 / 0.10 / 10 | low to max (model page) |
+| gpt-6.1-terra | 1 / 0.05 / 5 | none to max (model page) |
+| gpt-6.1-sol | 2 / 0.10 / 10 | low, medium, high |
+| gpt-6-astra | 10 / 1 / 50 | low, medium, high |
+| gpt-6-sol | 2 / 0.20 / 10 | low, medium, high |
+| gpt-6-luna | 0.10 / 0.01 / 0.50 | none to max (model page) |
+| gpt-5.6-luna | 0.20 / 0.02 / 1.20 | low, medium, high |
+| gpt-5.6-terra | 2 / 0.20 / 12 | low, medium, high |
+
+OpenAI's model catalog has its own pages only for 6.2 Astra, 6.2 Sol, 6.1 Terra and 6 Luna. The other five get the
+three levels that every reasoning model takes. Picture input is on every model page. PDFs are sent as `input_file`, as
+for GPT-6.2 Sol. Until each model has answered a real request, it is not tested. Auto keeps to the newest model of each
+size, because an older one costs the same or more. The older models are there for a person who chooses them.
+
 ## OpenRouter free router
 
 Apply all three commercial provider migrations in timestamp order, then deploy the gateway. Store `OPENROUTER_API_KEY` server-side. After review of the provider's data terms, set `GATEWAY_OPENROUTER_ENABLED=true`. The only initial option, `openrouter-free`, maps to upstream `openrouter/free`, with zero token prices, text-only input/output, no tool calls, and conservative quality estimates. Requests require data_collection=deny, zdr=true and a zero prompt/completion max_price; these filters can reduce availability, and do not replace the operator's data-protection review. No paid OpenRouter models or automatic paid OpenRouter fallback are enabled. Existing account/request limits still apply. Verify actual free-route availability and usage with a non-sensitive test prompt. See https://openrouter.ai/collections/free-models and https://openrouter.ai/docs/guides/routing/provider-selection.

@@ -8,7 +8,7 @@ import { anthropicClient, errorFor, openAIClient } from "./clients";
 import { compact, deliverNotes, spreadChoice, ToolEngine, type EngineEvent } from "./engine";
 import { WorkspaceGuard, isSecretPath } from "./guard";
 import { classifyCommand, commandEnv, type ApprovalRequest, type CommandRunner } from "./permissions";
-import { chooseModel, type OfferedModel } from "./router";
+import { chooseModel, type Need, type OfferedModel } from "./router";
 import { anthropicMessages, AnthropicStream, OpenAIStream, type EngineMessage, type ModelClient, type ModelTurn, type ToolCall, type TurnRequest } from "./standard";
 import { detectTests, testSummary } from "./tools";
 import { IntelligentRouter } from "../intelligent-routing";
@@ -285,6 +285,21 @@ describe("the tool standard", () => {
     await engine.run();
     const second = seen.find((r) => kindOf(r) === "lead" && r.messages.some((m) => m.role === "tool"))!;
     expect(second.messages.find((m) => m.role === "assistant")).toMatchObject({ carry: [item], carryModel: second.model });
+  });
+  // Regression (benchmark baseline 2026-12): Anthropic refused every request ("refused this request as sent"), and an
+  // Orqestra run whose lead was a Claude model ended as failed instead of moving to another company.
+  it("with quality first, a lead whose company refuses every request is taken over by another company's model", async () => {
+    const { ModelError } = await import("./standard.js");
+    const seen: TurnRequest[] = [];
+    const inner = scripted({}, seen);
+    const client: ModelClient = { name: "fake", async turn(r) {
+      if (r.model.startsWith("claude")) throw new ModelError("Anthropic refused this request as sent. Nothing was charged.", "refused", 502, "provider_rejected");
+      return inner.turn(r);
+    } };
+    const engine = new ToolEngine({ folder: dir, goal: "Look at the project and summarize it", currentRequest: "Look at the project and summarize it", qualityFirst: true, client, models: MODELS, commands: false, browse: false, approve: async () => true, sleep: async () => {} });
+    const r = await engine.run();
+    expect(r.status).toBe("done");
+    expect(seen.some((x) => x.model === "gpt-x")).toBe(true);
   });
   it("tells every agent to write math in LaTeX, which the app draws", async () => {
     const { MATH_FORMAT } = await import("../providers/math-format.js");
@@ -614,6 +629,31 @@ describe("Claude Opus 5.5 in Auto", () => {
   });
   it("can be chosen by hand", () => {
     expect(chooseModel(claude.filter((m) => m.id === "claude-opus-5-5"), "light")?.model).toBe("claude-opus-5-5");
+  });
+});
+
+describe("the whole GPT family in Auto", () => {
+  const gpt = (id: string, inputPrice: number, outputPrice: number): OfferedModel => ({ id, abilities: ABLE, inputPrice, outputPrice });
+  const family: OfferedModel[] = [
+    gpt("gpt-6.2-sol", 2, 10), gpt("gpt-6.2-astra", 8, 40), gpt("gpt-6.1-terra", 1, 5), gpt("gpt-6.1-sol", 2, 10),
+    gpt("gpt-6-astra", 10, 50), gpt("gpt-6-sol", 2, 10), gpt("gpt-6-luna", 0.1, 0.5), gpt("gpt-5.6-luna", 0.2, 1.2), gpt("gpt-5.6-terra", 2, 12),
+  ];
+  const older = ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-5.6-luna", "gpt-5.6-terra"];
+  it("keeps to the newest model of each size and never pays for Astra on ordinary work", () => {
+    const tasks: [Need, Parameters<typeof chooseModel>[2]][] = [
+      ["light", { task: { surface: "chat", text: "Hej, hur mår du?" } }],
+      ["standard", { task: { surface: "tool-engine", text: "Rename a variable in utils.ts", agentic: true } }],
+      ["strong", { qualityFirst: true, task: { surface: "tool-engine", text: "Audit the payment service for security holes and fix the race condition in settlement", agentic: true } }],
+      ["strong", { qualityFirst: true, task: { surface: "tool-engine", text: "Implement OAuth sign-in with database migrations and audit logging", agentic: true, deliverables: 3, dependencies: 2, review: true } }],
+    ];
+    for (const [need, o] of tasks) {
+      const pick = chooseModel(family, need, o)?.model;
+      expect(older).not.toContain(pick);
+      if (need !== "strong") expect(pick).not.toMatch(/astra/);
+    }
+  });
+  it("lets a person choose any of them by hand", () => {
+    for (const m of family) expect(chooseModel([m], "light")?.model).toBe(m.id);
   });
 });
 

@@ -10,6 +10,23 @@ contextBridge.exposeInMainWorld("orqestra", {
     settings: () => ipcRenderer.invoke("notifications:settings"),
     save: (replies: boolean) => ipcRenderer.invoke("notifications:save", replies),
   },
+  // Account sync (main/sync/sync-ipc.ts): the window reports its projects for the account its storage belongs to,
+  // and receives what other devices of that account changed.
+  sync: {
+    attach: (userId: string | null) => ipcRenderer.invoke("sync:attach", typeof userId === "string" ? userId : null),
+    local: (userId: string, gen: number, projects: unknown) => ipcRenderer.invoke("sync:local", { userId: String(userId), gen: Number(gen), projects }),
+    now: () => ipcRenderer.invoke("sync:now"),
+    onRemote: (listener: (message: unknown) => void) => {
+      const relay = (_event: unknown, message: unknown) => listener(message);
+      ipcRenderer.on("sync:remote", relay);
+      return () => { ipcRenderer.removeListener("sync:remote", relay); };
+    },
+    onStatus: (listener: (message: unknown) => void) => {
+      const relay = (_event: unknown, message: unknown) => listener(message);
+      ipcRenderer.on("sync:status", relay);
+      return () => { ipcRenderer.removeListener("sync:status", relay); };
+    },
+  },
   // App updates (main/update/index.ts). The page receives state messages and can only ask for a
   // check or answer the "Restart now / Later" question; the main process decides everything else.
   updates: {
@@ -29,7 +46,10 @@ contextBridge.exposeInMainWorld("orqestra", {
     send: (payload: unknown) => ipcRenderer.invoke("chat:send", payload),
     stop: (requestId: string) => ipcRenderer.invoke("chat:stop", String(requestId)),
     allowDirect: (projectId: string, needs: { commands?: boolean; browser?: boolean }, scope: "once" | "standing", requestId?: string) => ipcRenderer.invoke("chat:allow-direct", String(projectId), { commands: needs?.commands === true, browser: needs?.browser === true }, scope === "standing" ? "standing" : "once", requestId === undefined ? undefined : String(requestId)),
-    revokeDirect: (projectId: string, what?: { commands?: boolean; browser?: boolean }) => ipcRenderer.invoke("chat:revoke-direct", String(projectId), { commands: what ? what.commands === true : true, browser: what ? what.browser === true : true }),
+    // Without `what`: commands and Chrome (the Deny of the access card). Web search is revoked only by name.
+    revokeDirect: (projectId: string, what?: { commands?: boolean; browser?: boolean; web?: boolean }) => ipcRenderer.invoke("chat:revoke-direct", String(projectId), { commands: what ? what.commands === true : true, browser: what ? what.browser === true : true, web: what?.web === true }),
+    answerPermission: (projectId: string, requestId: string, answer: "once" | "standing" | "deny") => ipcRenderer.invoke("chat:answer-permission", String(projectId), String(requestId), String(answer)),
+    standingAccess: () => ipcRenderer.invoke("chat:standing-access"),
     copy: (text: string) => ipcRenderer.invoke("chat:copy", String(text)),
     projectFiles: (projectId: string) => ipcRenderer.invoke("chat:project-files", String(projectId)),
     paste: () => ipcRenderer.invoke("chat:paste"),
@@ -404,6 +424,9 @@ contextBridge.exposeInMainWorld("orqestra", {
       projectUsage: (project: string) => ipcRenderer.invoke("orqestra-ai:project-usage", String(project)),
       setProjectBudget: (project: string, micros: number | null) => ipcRenderer.invoke("orqestra-ai:set-project-budget", String(project), micros === null ? null : Number(micros)),
       setOffModels: (ids: string[]) => ipcRenderer.invoke("orqestra-ai:set-off-models", Array.isArray(ids) ? ids.map(String).slice(0, 200) : []),
+      setDataPolicy: (policy: string | null) => ipcRenderer.invoke("orqestra-ai:set-data-policy", policy === "no_retention" ? "no_retention" : null),
+      checkout: (plan: string, interval?: string) => ipcRenderer.invoke("orqestra-ai:checkout", String(plan), interval === "year" ? "year" : "month"),
+      portal: () => ipcRenderer.invoke("orqestra-ai:portal"),
     },
   },
 });

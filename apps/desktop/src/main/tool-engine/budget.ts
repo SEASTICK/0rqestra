@@ -127,6 +127,20 @@ export class RunBudget {
     this.micros += usage?.chargedMicros ?? 0;
   }
 
+  // For the run journal: what the run has used so far.
+  snapshot(): { turns: number; tokens: number; micros: number; elapsedMs: number } {
+    return { turns: this.turns, tokens: this.tokens, micros: this.micros, elapsedMs: this.now() - this.startedAt };
+  }
+
+  // A resumed run goes on with what it had used: its money, tokens and turns count against the limits again. Its time
+  // limit starts over, since the time it stood still is not work.
+  restore(used: { turns: number; tokens: number; micros: number }, lines: UsageLine[]): void {
+    this.turns = used.turns;
+    this.tokens = used.tokens;
+    this.micros = used.micros;
+    for (const l of lines) this.lines.set(`${l.agentId}\n${l.taskId}\n${l.model}`, { ...l });
+  }
+
   usage(): UsageLine[] {
     return [...this.lines.values()];
   }

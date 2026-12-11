@@ -86,6 +86,8 @@ export interface RoutingCandidate {
   inputPrice?: number | null;
   outputPrice?: number | null;
   quotaRemaining?: number | null;
+  // Days the AI company must keep the requests (Claude Fable 5.2: 30). null or absent: no such requirement stated.
+  retentionDays?: number | null;
   speedMs?: number | null;
   activeRequests?: number;
   requestsUsed?: number;
@@ -162,6 +164,12 @@ const SMALL_TALK = /^\s*(?:hej|hejsan|hallå|tja|tjena|god (?:morgon|kväll|dag)
 // Strength by name, for models without a profile (a subscription's own model names).
 // Trial integrations run only when the person picks them: Auto, fallbacks and teams never choose them on their own.
 export const EXPLICIT_ONLY: ReadonlySet<string> = new Set(["command-a-plus-05-2026"]);
+// Frontier models, dearer than everything else: Auto, the team and fallbacks offer them only for exceptionally complex
+// work (complexity 5 of 5, which repeated failures also reach, or a task the advisor judged very hard), and only within
+// the budget. A person can always choose
+// one, and a role (Lead, specialist, reviewer) gets one when its own task is that hard.
+export const FRONTIER_ONLY: ReadonlySet<string> = new Set(["claude-fable-5-2"]);
+export const FRONTIER_SCORE = 3.5;
 
 export function modelTier(model: string): RoutingNeed {
   const profile = profileOf(model);
@@ -480,6 +488,8 @@ export interface ChooseOptions {
   requiredAbilities?: string[];
   // Never pick a reasoning level below this one (an escalation keeps the level it reached).
   minEffort?: string | null;
+  // The customer's data rules forbid retention: models whose AI company must keep requests are left out.
+  noRetention?: boolean;
 }
 
 export class IntelligentRouter {
@@ -491,16 +501,20 @@ export class IntelligentRouter {
   rank(task: RoutingTask, candidates: RoutingCandidate[], options: ChooseOptions = {}): (RoutingChoice & { rank: number })[] {
     const raw = options.assessment ?? assessTask(task);
     const routine = task.surface === "chat" && routineArithmetic(task.message ?? task.text ?? "") && raw.score < 2;
+    // Exceptional: complexity 5 by the rules (repeated failures reach it), or the advisor judged it very hard (5 of 5).
+    // The rules alone rate an easy proof as high as a hard one, so they never let a frontier model in on a first try.
+    const frontier = raw.score >= FRONTIER_SCORE || raw.advice?.level === 5;
     const assessment = task.qualityFirst ? {
       ...raw,
-      requiredQuality: Math.max(raw.requiredQuality, raw.score <= 0 || routine ? 3.1 : raw.score < 2 ? 3.7 : raw.score < 2.5 ? 4.3 : 4.55),
+      // Exceptional work asks for the best there is (4.9): a cheaper model still wins if it is expected to reach it.
+      requiredQuality: Math.max(raw.requiredQuality, raw.score <= 0 || routine ? 3.1 : raw.score < 2 ? 3.7 : raw.score < 2.5 ? 4.3 : frontier ? 4.9 : 4.55),
     } : raw;
     const avoid = new Set(options.avoid ?? []);
     const required = new Set([...(task.requiredAbilities ?? []), ...(options.requiredAbilities ?? [])]);
     const reasoned = assessment.reasons.includes("proof or derivation requires full reasoning") || assessment.reasons.includes("a visual explanation helps");
     const minAt = Math.max(options.minEffort ? EFFORT_ORDER.indexOf(options.minEffort) : -1, reasoned ? EFFORT_ORDER.indexOf("medium") : -1,
       task.qualityFirst && assessment.score >= 2.5 ? EFFORT_ORDER.indexOf("high") : task.qualityFirst && assessment.score >= 2 ? EFFORT_ORDER.indexOf("medium") : -1);
-    const viable = candidates.filter((candidate) => !avoid.has(candidate.model) && !EXPLICIT_ONLY.has(candidate.model) && [...required].every((ability) => (candidate.abilities ?? []).includes(ability)) && (candidate.quotaRemaining === undefined || candidate.quotaRemaining === null || candidate.quotaRemaining > 0));
+    const viable = candidates.filter((candidate) => !avoid.has(candidate.model) && !EXPLICIT_ONLY.has(candidate.model) && (frontier || !FRONTIER_ONLY.has(candidate.model)) && !(options.noRetention && candidate.retentionDays) && [...required].every((ability) => (candidate.abilities ?? []).includes(ability)) && (candidate.quotaRemaining === undefined || candidate.quotaRemaining === null || candidate.quotaRemaining > 0));
     const options2: (RoutingChoice & { relative: number })[] = [];
     for (const candidate of viable) {
       const stats = this.telemetry.profile(candidate.provider, candidate.model, assessment.taskType);

@@ -13,12 +13,12 @@ describe('migration environments', () => {
     expect(checkManifest(files, manifest)).toEqual([]);
   });
 
-  it('keeps gateway migrations Commercial-only and the Phase 7 prototype Dev-only', () => {
+  it('keeps gateway, account sync and billing migrations Commercial-only and the Phase 7 prototype Dev-only', () => {
     const { migrations } = JSON.parse(readFileSync(join(dir, '..', 'migration-environments.json'), 'utf8'));
     for (const [file, entry] of Object.entries(migrations)) {
       const expected = file === '20261206171811_shared_orchestration_resources.sql'
         ? ['dev']
-        : file.includes('_ai_gateway_') ? ['commercial'] : ['dev', 'commercial'];
+        : file.includes('_ai_gateway_') || ['20261211120000_account_sync.sql', '20261212100000_billing_stripe.sql'].includes(file) ? ['commercial'] : ['dev', 'commercial'];
       expect(entry.environments, file).toEqual(expected);
     }
   });

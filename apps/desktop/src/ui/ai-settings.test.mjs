@@ -1,20 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { AI_SETTINGS_KEY, cleanAISettings, dollars, forTeam, orqestraAIView, readAISettings, saveAISettings, toggleAI, usageSummary } from './ai-settings.mjs';
+import { AI_SETTINGS_KEY, cleanAISettings, dollars, forTeam, orqestraAIView, planOffers, readAISettings, saveAISettings, subscriptionNote, toggleAI, usageSummary } from './ai-settings.mjs';
+import { modelLabel } from './reply-facts.mjs';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; };
 
 describe('AI settings', () => {
   it('defaults to every AI on and Balanced, and keeps only known values', () => {
-    expect(readAISettings(memory())).toEqual({ off: [], offModels: [], mode: 'balanced', teamSize: 'auto' });
-    expect(cleanAISettings({ off: ['kimi', 'kimi', 'evil', 3], mode: 'turbo' })).toEqual({ off: ['kimi'], offModels: [], mode: 'balanced', teamSize: 'auto' });
+    expect(readAISettings(memory())).toEqual({ off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false });
+    expect(cleanAISettings({ off: ['kimi', 'kimi', 'evil', 3], mode: 'turbo' })).toEqual({ off: ['kimi'], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false });
   });
   it('saves and reads back, and survives storage that throws', () => {
     const s = memory();
-    expect(saveAISettings(s, { off: ['copilot'], mode: 'economy', teamSize: 'auto' })).toBe(true);
-    expect(JSON.parse(s.getItem(AI_SETTINGS_KEY))).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', teamSize: 'auto' });
-    expect(readAISettings(s)).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', teamSize: 'auto' });
+    expect(saveAISettings(s, { off: ['copilot'], mode: 'economy', teamSize: 'auto', noRetention: false })).toBe(true);
+    expect(JSON.parse(s.getItem(AI_SETTINGS_KEY))).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', teamSize: 'auto', noRetention: false });
+    expect(readAISettings(s)).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', teamSize: 'auto', noRetention: false });
     const broken = { getItem: () => { throw new Error('no'); }, setItem: () => { throw new Error('no'); } };
-    expect(readAISettings(broken)).toEqual({ off: [], offModels: [], mode: 'balanced', teamSize: 'auto' });
+    expect(readAISettings(broken)).toEqual({ off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false });
     expect(saveAISettings(broken, {})).toBe(false);
   });
   it('switches an AI off and on for the team only', () => {
@@ -124,5 +125,46 @@ describe("team size for a run (step 4)", () => {
     expect(cleanAISettings({ teamSize: 'solo' }).teamSize).toBe('solo');
     expect(cleanAISettings({ teamSize: 'team' }).teamSize).toBe('team');
     expect(cleanAISettings({ teamSize: 'huge' }).teamSize).toBe('auto');
+  });
+});
+
+describe('data rules: no mandatory retention', () => {
+  it('is kept as a plain yes or no, off by default', () => {
+    expect(cleanAISettings({}).noRetention).toBe(false);
+    expect(cleanAISettings({ noRetention: true }).noRetention).toBe(true);
+    expect(cleanAISettings({ noRetention: 'yes' }).noRetention).toBe(false);
+  });
+  it('shows what a model keeps, and turns it off with the reason when the rules forbid it', () => {
+    const listed = [{ id: 'claude-sonnet-5-5', allowed: true }, { id: 'claude-fable-5-2', allowed: true, retentionDays: 30 }];
+    const open = modelChoices([], listed, cleanAISettings({}), familyOf);
+    expect(open.map((r) => [r.id, r.family, r.on, r.source])).toEqual([['claude-sonnet-5-5', 'claude', true, 'Orqestra AI'], ['claude-fable-5-2', 'claude', true, 'Orqestra AI · Keeps requests 30 days']]);
+    const ruled = modelChoices([], listed, cleanAISettings({ noRetention: true }), familyOf);
+    expect(ruled.find((r) => r.id === 'claude-fable-5-2')).toMatchObject({ on: false, blocked: true });
+    expect(ruled.find((r) => r.id === 'claude-sonnet-5-5')).toMatchObject({ on: true });
+    expect(modelLabel('claude-fable-5-2')).toBe('Claude Fable 5.2');
+  });
+});
+
+describe('plans and subscription (Stripe test mode)', () => {
+  const plans = [
+    { id: 'free', name: 'Free', monthlyMicros: 1_000_000, priceMonthCents: 0, priceYearCents: 0, currency: 'usd', checkout: false },
+    { id: 'pro', name: 'Pro', monthlyMicros: 20_000_000, priceMonthCents: 2000, priceYearCents: 20000, currency: 'usd', checkout: true },
+    { id: 'max', name: 'Max', monthlyMicros: 100_000_000, priceMonthCents: 10000, priceYearCents: null, currency: 'usd', checkout: false },
+  ];
+  it('offers Upgrade without a subscription, and the portal with one', () => {
+    const free = planOffers({ plan: 'free', plans, subscription: null });
+    expect(free.map((p) => [p.id, p.action, p.label, p.price])).toEqual([['free', null, 'Current plan', 'Free'], ['pro', 'checkout', 'Upgrade to Pro', '$20'], ['max', null, 'Not available yet', '$100']]);
+    expect(free[1].credits).toBe('$20.00 of AI credits a month');
+    expect(planOffers({ plan: 'free', plans }, 'year')[1]).toMatchObject({ price: '$200', per: 'a year' });
+    const pro = planOffers({ plan: 'pro', plans, subscription: { plan: 'pro', status: 'active' } });
+    expect(pro.map((p) => [p.id, p.action, p.label])).toEqual([['free', 'portal', 'Cancel in Manage subscription'], ['pro', null, 'Current plan'], ['max', 'portal', 'Change plan']]);
+    expect(planOffers(null)).toEqual([]);
+  });
+  it('says what is happening with the subscription', () => {
+    expect(subscriptionNote({ subscription: { plan: 'pro', status: 'past_due' } }).text).toMatch(/payment did not go through/);
+    expect(subscriptionNote({ subscription: { plan: 'pro', status: 'active', cancelAtPeriodEnd: true, periodEnd: '2027-01-11T00:00:00Z' } }).text).toMatch(/^Pro ends on January 1[01], 2027/);
+    expect(subscriptionNote({ subscription: { plan: 'max', status: 'active', interval: 'year', periodEnd: '' } }).text).toBe('Max, paid yearly.');
+    expect(subscriptionNote({ subscription: { plan: 'pro', status: 'canceled' } }).text).toMatch(/ended/);
+    expect(subscriptionNote({})).toBeNull();
   });
 });

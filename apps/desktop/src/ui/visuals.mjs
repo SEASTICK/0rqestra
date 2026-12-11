@@ -38,6 +38,29 @@ function readJson(body) {
   }
 }
 
+// Short ticks (12.4k, 3.82M) only for large numbers: for small ones "~s" writes 0.15 as "150m" (milli).
+export function needsCompactTicks(values) {
+  let max = 0;
+  for (const v of values) if (Number.isFinite(v)) max = Math.max(max, Math.abs(v));
+  return max >= 10_000;
+}
+
+// A slider named like a maths symbol shows the symbol: "rho" → ρ, "sx" or "sigma_x" → σx, "mu2" → μ₂. A label the
+// model wrote in words is kept as it is.
+const GREEK = { alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', phi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω' };
+const SUB = { 0: '₀', 1: '₁', 2: '₂', 3: '₃', 4: '₄', 5: '₅', 6: '₆', 7: '₇', 8: '₈', 9: '₉' };
+export function mathLabel(label) {
+  const raw = String(label ?? '').trim();
+  const short = /^s([xyz]{1,2})$/.exec(raw);
+  if (short) return `σ${short[1]}`;
+  const m = /^([A-Za-z]+?)_?([xyz]{1,2}|\d{1,2})?$/.exec(raw);
+  const base = m && GREEK[m[1].toLowerCase()];
+  if (!base) return raw;
+  const upper = m[1][0] === m[1][0].toUpperCase() && m[1].toLowerCase() !== m[1] ? base.toUpperCase() : base;
+  const rest = m[2] ?? '';
+  return upper + (/^\d+$/.test(rest) ? [...rest].map((d) => SUB[d]).join('') : rest);
+}
+
 function readParams(list, reserved) {
   if (list === undefined) return { params: [] };
   if (!Array.isArray(list) || list.length > 4) return { error: 'Its sliders could not be read.' };
@@ -50,7 +73,7 @@ function readParams(list, reserved) {
     if (min === null || max === null || !(max > min)) return { error: `The slider "${name}" has no usable range.` };
     const step = num(p?.step);
     const value = num(p?.value);
-    params.push({ name, min, max, step: step && step > 0 && step <= max - min ? step : (max - min) / 100, value: value !== null && value >= min && value <= max ? value : min, label: text(p?.label, 40) || name });
+    params.push({ name, min, max, step: step && step > 0 && step <= max - min ? step : (max - min) / 100, value: value !== null && value >= min && value <= max ? value : min, label: mathLabel(text(p?.label, 40) || name) });
   }
   return { params };
 }

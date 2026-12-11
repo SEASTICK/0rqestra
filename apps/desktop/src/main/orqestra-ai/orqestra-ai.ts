@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { upstreamFamily } from "../quality-policy";
+import { profileOf } from "../model-profiles";
 import type { Attachment } from "../attachments";
 import { cleanError, MODEL_ID, promptFor, usageOf, type FetchLike } from "../connections/openai-compatible";
 import { openAIClient } from "../tool-engine/clients";
@@ -8,9 +9,9 @@ import { approve } from "../tool-engine/approvals";
 import { customerPlanId } from "./customer-plans";
 import { ADVISOR_MAX_TOKENS, ADVISOR_TIMEOUT_MS, advisorMessages, advisorModel, parseAdvice } from "./complexity-advisor";
 import type { ComplexityAdvice } from "../intelligent-routing";
-import { EventQueue, isUpstreamFailure, type UpstreamFailure, type ChatEvent, type ChatHandle, type ChatRequest, type ConnectionAdapters, type ConnectionId, type FailureReason, type ProviderAdapter, type ProviderStatus, type Usage } from "../providers/types";
+import { EventQueue, isUpstreamFailure, type UpstreamFailure, type FailureCode, type ChatEvent, type ChatHandle, type ChatRequest, type ConnectionAdapters, type ConnectionId, type FailureReason, type ProviderAdapter, type ProviderStatus, type Usage } from "../providers/types";
 import { systemFetch } from "../net/system-fetch";
-import type { WebResearch } from "../web-research";
+import { withPermit, type WebResearch } from "../web-research";
 
 // Orqestra AI in the customer app: AI paid from the person's Orqestra credits, through Orqestra's gateway (the Edge
 // Function supabase/functions/ai-gateway, docs/orqestra-ai.md). The gateway speaks the OpenAI format; the key is the
@@ -67,11 +68,15 @@ const REFUSALS: Record<string, { reason: FailureReason; message: string }> = {
   model_cannot_see: { reason: "provider_error", message: "This model cannot read pictures. Choose another Orqestra AI model." },
   model_cannot_read_pdf: { reason: "provider_error", message: "This model cannot read PDFs. Choose another Orqestra AI model." },
   model_without_tools: { reason: "provider_error", message: "This model cannot use tools. Choose another Orqestra AI model." },
+  model_cannot_force_tool: { reason: "provider_error", message: "This model cannot be made to call a particular tool. Choose another Orqestra AI model." },
+  model_not_allowed_by_data_policy: { reason: "provider_error", message: "Your data rules do not allow this model: its AI company keeps requests for 30 days. Choose another model." },
   too_many_files: { reason: "provider_error", message: "Too many pictures or files in one message for Orqestra AI." },
   file_too_large: { reason: "provider_error", message: "A picture or file is too large for Orqestra AI." },
   provider_busy: { reason: "provider_error", message: "The AI company is overloaded or rate-limited. Try again in a moment. Nothing was charged." },
   provider_no_balance: { reason: "provider_error", message: "The AI company's account behind Orqestra AI is out of credit. This is not your Orqestra balance; choose another model or Auto. Nothing was charged." },
   provider_config: { reason: "provider_error", message: "Orqestra AI's connection to this AI company is set up wrong. This is not your balance; choose another model or Auto. Nothing was charged." },
+  provider_rejected: { reason: "provider_error", message: "The AI company refused this request as sent. Choose another model or Auto. Nothing was charged." },
+  provider_error: { reason: "provider_error", message: "The AI company could not answer. Try again, or choose another model or Auto. Nothing was charged." },
 };
 
 export function refusalFor(status: number, body: string): { reason: FailureReason; message: string; failureCode?: UpstreamFailure } {
@@ -92,6 +97,17 @@ export function refusalFor(status: number, body: string): { reason: FailureReaso
   return { reason: "provider_error", message: message || `Orqestra AI answered ${status}. Nothing was charged.` };
 }
 
+// The output limit asked for a reasoning model's chat answer (its reasoning counts against it).
+export const REASONING_OUTPUT_TOKENS = 32_000;
+
+const profileName = (model: string) => profileOf(model)?.name ?? model;
+
+export function emptyAnswerMessage(name: string, finishReason: string | null): string {
+  return finishReason === "length"
+    ? `${name} used its whole output limit on reasoning and wrote no answer.`
+    : `${name} sent an empty answer.`;
+}
+
 export function gatewayUrl(backend: Backend): string {
   return `${backend.url.replace(/\/+$/, "")}/functions/v1/ai-gateway`;
 }
@@ -106,6 +122,10 @@ export interface AIBilling {
   periodStart: string;
   paymentsMode: string;
   models: { provider: string; model: string; requests: number; inputTokens: number; outputTokens: number; chargedMicros: number }[];
+  // The plans on offer (prices in cents of `currency`); `checkout`: it can be bought now.
+  plans: { id: string; name: string; monthlyMicros: number; priceMonthCents: number | null; priceYearCents: number | null; currency: string; checkout: boolean }[];
+  // The Stripe subscription, when there is one.
+  subscription: { plan: string; interval: string; status: string; periodEnd: string; cancelAtPeriodEnd: boolean } | null;
 }
 
 const n = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -128,8 +148,40 @@ export function parseBilling(raw: unknown): AIBilling | null {
       const x = (m ?? {}) as Record<string, unknown>;
       return { provider: String(x.provider ?? ""), model: String(x.model ?? ""), requests: n(x.requests), inputTokens: n(x.input_tokens), outputTokens: n(x.output_tokens), chargedMicros: n(x.charged_micros) };
     }),
+    plans: (Array.isArray(v.plans) ? v.plans : []).slice(0, 10).flatMap((p) => {
+      const x = (p ?? {}) as Record<string, unknown>;
+      const id = customerPlanId(x.id);
+      if (!id) return [];
+      const cents = (c: unknown) => (typeof c === "number" && Number.isFinite(c) && c >= 0 ? c : null);
+      return [{ id, name: String(x.name ?? id).slice(0, 40), monthlyMicros: n(x.monthly_micros), priceMonthCents: cents(x.price_month_cents), priceYearCents: cents(x.price_year_cents), currency: /^[a-z]{3}$/.test(String(x.currency)) ? String(x.currency) : "usd", checkout: x.checkout === true }];
+    }),
+    subscription: (() => {
+      const x = v.subscription && typeof v.subscription === "object" ? (v.subscription as Record<string, unknown>) : null;
+      if (!x || typeof x.plan !== "string" || typeof x.status !== "string") return null;
+      return { plan: x.plan, interval: x.interval === "year" ? "year" : "month", status: x.status, periodEnd: typeof x.period_end === "string" ? x.period_end : "", cancelAtPeriodEnd: x.cancel_at_period_end === true };
+    })(),
   };
 }
+
+// Stripe's own pages: Checkout and the Customer Portal. Nothing else is opened from a billing answer.
+export function stripePage(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" && (url.hostname === "checkout.stripe.com" || url.hostname === "billing.stripe.com") ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+const BILLING_REFUSALS: Record<string, string> = {
+  not_enabled: "Payments are not switched on yet.",
+  invalid_plan: "That plan cannot be bought.",
+  already_subscribed: "You already have a subscription. Use Manage subscription to change it.",
+  no_subscription: "There is no subscription to manage yet.",
+  email_not_confirmed: "Confirm your email address first, then try again.",
+  not_signed_in: "Sign in to Orqestra first.",
+};
 
 // A shared project's Orqestra AI this month (project_ai_usage in the migration), in micro-dollars.
 export interface ProjectUsage {
@@ -188,6 +240,8 @@ export interface ModelAbilities {
   efforts?: string[];
   // Which provider API the gateway calls for it: "messages", "chat" or "responses".
   api?: string;
+  // Days its AI company must keep the requests (the gateway's `terms`; Claude Fable 5.2: 30). Absent: none stated.
+  retentionDays?: number;
 }
 const TEXT_ONLY: ModelAbilities = { tools: false, vision: false, pdf: false, reasoning: false };
 const EFFORT = /^[a-z]{2,12}$/;
@@ -197,7 +251,9 @@ export function abilitiesOf(raw: unknown): ModelAbilities {
   const reasoning = o.reasoning === true;
   const efforts = reasoning && Array.isArray(o.efforts) ? [...new Set(o.efforts.filter((e): e is string => typeof e === "string" && EFFORT.test(e)))].slice(0, 10) : [];
   const api = typeof o.api === "string" && ["messages", "chat", "responses"].includes(o.api) ? o.api : undefined;
-  return { tools: o.tools === true, vision: o.vision === true, pdf: o.pdf === true, reasoning, ...(efforts.length ? { efforts } : {}), ...(api ? { api } : {}) };
+  const days = ((o.terms ?? {}) as Record<string, unknown>).retention_days;
+  const retentionDays = typeof days === "number" && Number.isInteger(days) && days > 0 && days <= 3650 ? days : undefined;
+  return { tools: o.tools === true, vision: o.vision === true, pdf: o.pdf === true, reasoning, ...(efforts.length ? { efforts } : {}), ...(api ? { api } : {}), ...(retentionDays ? { retentionDays } : {}) };
 }
 
 // The levels a model takes: its own list, or the three every reasoning model takes when the gateway lists none.
@@ -219,6 +275,9 @@ export class OrqestraAI {
   private models: string[] = [];
   // Models the person switched off under Settings → AI: never offered, routed to or called.
   private off = new Set<string>();
+  // The customer's data rules: "no_retention" leaves out every model whose AI company must keep requests, and the
+  // gateway is told too, so it refuses one if a request names it anyway.
+  private dataPolicy: "no_retention" | null = null;
   private abilities = new Map<string, ModelAbilities>();
   private prices = new Map<string, number>();
   private inputPrices = new Map<string, number>();
@@ -309,13 +368,32 @@ export class OrqestraAI {
     return [...this.off];
   }
 
-  // Every model the gateway lists, switched on or off (Settings → AI shows them all).
-  listed(): { id: string; allowed: boolean }[] {
-    return this.models.map((id) => ({ id, allowed: !this.off.has(id) }));
+  setDataPolicy(policy: unknown): "no_retention" | null {
+    this.dataPolicy = policy === "no_retention" ? "no_retention" : null;
+    return this.dataPolicy;
+  }
+
+  // A model the data rules leave out: its AI company must keep the requests.
+  private forbidden(id: string): boolean {
+    return this.dataPolicy === "no_retention" && Boolean(this.abilitiesFor(id).retentionDays);
+  }
+
+  // Every model the gateway lists, switched on or off (Settings → AI shows them all), with what its AI company keeps.
+  listed(): { id: string; allowed: boolean; retentionDays?: number; blocked?: "data_policy" }[] {
+    return this.models.map((id) => {
+      const days = this.abilitiesFor(id).retentionDays;
+      return { id, allowed: !this.off.has(id) && !this.forbidden(id), ...(days ? { retentionDays: days } : {}), ...(this.forbidden(id) ? { blocked: "data_policy" as const } : {}) };
+    });
   }
 
   private allowedModels(): string[] {
-    return this.models.filter((id) => !this.off.has(id));
+    return this.models.filter((id) => !this.off.has(id) && !this.forbidden(id));
+  }
+
+  // The request metadata every call carries: the shared project, and the data rules for the gateway to enforce.
+  private meta(projectId?: string | null): { metadata?: Record<string, string> } {
+    const m: Record<string, string> = { ...(projectId ? { project_id: projectId } : {}), ...(this.dataPolicy ? { data_policy: this.dataPolicy } : {}) };
+    return Object.keys(m).length ? { metadata: m } : {};
   }
 
   // The models offered with what each can do, for the router: only the ones the person allows.
@@ -340,7 +418,7 @@ export class OrqestraAI {
       const res = await this.fetchImpl(`${gatewayUrl(backend)}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${token}`, apikey: backend.publishableKey },
-        body: JSON.stringify({ model, stream: false, max_tokens: ADVISOR_MAX_TOKENS, ...(pick.effort ? { reasoning_effort: pick.effort } : {}), messages: advisorMessages(message), ...(opts.sharedProjectId ? { metadata: { project_id: opts.sharedProjectId } } : {}) }),
+        body: JSON.stringify({ model, stream: false, max_tokens: ADVISOR_MAX_TOKENS, ...(pick.effort ? { reasoning_effort: pick.effort } : {}), messages: advisorMessages(message), ...this.meta(opts.sharedProjectId) }),
         signal: abort.signal,
       });
       if (!res.ok) return null;
@@ -413,7 +491,7 @@ export class OrqestraAI {
       models: this.offered().map((m, i) => ({
         id: m.id, label: m.id, efforts: effortsFor(m.abilities), isDefault: i === 0,
         abilities: [...(m.abilities.tools ? ["tools"] : []), ...(m.abilities.vision ? ["vision"] : []), ...(m.abilities.pdf ? ["pdf"] : [])],
-        inputPrice: m.inputPrice, outputPrice: m.outputPrice,
+        inputPrice: m.inputPrice, outputPrice: m.outputPrice, ...(m.abilities.retentionDays ? { retentionDays: m.abilities.retentionDays } : {}),
       })),
       limits: [],
       problem: PROBLEMS[this.state] || null,
@@ -474,7 +552,7 @@ export class OrqestraAI {
         },
       });
       if (stopped) { queue.push({ type: "cancelled", text: "" }); queue.end(); return; }
-      inner = directWork(request, { client, models, approve, projectId: request.sharedProjectId ?? null, qualityFirst: true, engine: { webSearch: (q, c, o) => this.webSearch(q, c, o) } });
+      inner = directWork(request, { client, models, approve, projectId: request.sharedProjectId ?? null, qualityFirst: true, engine: { webSearch: withPermit((q, c, o) => this.webSearch(q, c, o), request.webPermit) } });
       for await (const event of inner.events) queue.push(event);
       queue.end();
     })();
@@ -491,7 +569,7 @@ export class OrqestraAI {
       queue.push(event);
       queue.end();
     };
-    const fail = (reason: FailureReason, message: string, failureCode?: UpstreamFailure) => finish({ type: "failed", reason, message, text, ...(failureCode ? { failureCode } : {}) });
+    const fail = (reason: FailureReason, message: string, failureCode?: FailureCode) => finish({ type: "failed", reason, message, text, ...(failureCode ? { failureCode } : {}) });
     let timedOut = false;
     const timeout = setTimeout(() => { timedOut = true; abort.abort(); }, 10 * 60_000);
 
@@ -508,6 +586,7 @@ export class OrqestraAI {
     if (!allowed.length) return fail("provider_error", "Every Orqestra AI model is switched off. Switch one on under Settings → AI.");
     const model = request.model && request.model !== "auto" && request.model !== "default" ? request.model : (allowed.find((id) => needs(this.abilitiesFor(id))) ?? allowed[0]!);
     if (this.off.has(model)) return fail("provider_error", `${model} is switched off under Settings → AI.`);
+    if (this.forbidden(model)) return fail("provider_error", REFUSALS.model_not_allowed_by_data_policy!.message);
     if (!this.models.includes(model)) return fail("provider_error", REFUSALS.model_not_offered!.message);
     const files = request.attachments ?? [];
     const can = this.abilitiesFor(model);
@@ -526,7 +605,9 @@ export class OrqestraAI {
       const res = await this.fetchImpl(`${gatewayUrl(backend)}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", accept: "text/event-stream", authorization: `Bearer ${token}`, apikey: backend.publishableKey },
-        body: JSON.stringify({ model, stream: true, messages: [{ role: "user", content }], ...(effort ? { reasoning_effort: effort } : {}), ...(request.sharedProjectId ? { metadata: { project_id: request.sharedProjectId } } : {}) }),
+        // A reasoning model's hidden reasoning counts against the output limit: with the gateway's default (8000) a
+        // long derivation could use all of it and leave no answer. The gateway caps what is asked for at its own limit.
+        body: JSON.stringify({ model, stream: true, messages: [{ role: "user", content }], ...(can.reasoning ? { max_completion_tokens: REASONING_OUTPUT_TOKENS } : {}), ...(effort ? { reasoning_effort: effort } : {}), ...this.meta(request.sharedProjectId) }),
         signal: abort.signal,
       });
       if (!res.ok) {
@@ -539,6 +620,7 @@ export class OrqestraAI {
       let usage: Usage | null = null;
       let broke: string | null = null;
       let done = false;
+      let finishReason: string | null = null;
       await readEvents(res.body, (data) => {
         if (!data) return;
         if (data === "[DONE]") { done = true; return; }
@@ -549,7 +631,8 @@ export class OrqestraAI {
           broke = typeof e.message === "string" ? cleanError(e.message) : "The answer broke off. Nothing was charged.";
           return;
         }
-        const choice = (Array.isArray(json.choices) ? json.choices[0] : null) as { delta?: { content?: unknown } } | null;
+        const choice = (Array.isArray(json.choices) ? json.choices[0] : null) as { delta?: { content?: unknown }; finish_reason?: unknown } | null;
+        if (typeof choice?.finish_reason === "string") finishReason = choice.finish_reason;
         const delta = typeof choice?.delta?.content === "string" ? choice.delta.content : "";
         if (delta) { text += delta; queue.push({ type: "delta", text: delta }); }
         if (json.usage) {
@@ -561,7 +644,9 @@ export class OrqestraAI {
       // A broken-off answer was not charged, so it is not kept as a finished one.
       if (broke) return fail("provider_error", broke);
       if (!done || !usage) return fail("provider_error", "The answer broke off. Nothing was charged.");
-      if (!text.trim()) return fail("provider_error", "Orqestra AI sent an empty answer.");
+      // No answer, often because the model's reasoning used the whole output limit: Auto tries another model (it was
+      // charged for the tokens it used, so a person's own choice is not retried behind their back).
+      if (!text.trim()) return fail("provider_error", emptyAnswerMessage(profileName(model), finishReason), "empty_answer");
       finish({ type: "completed", text: text.replace(/\s+$/, ""), usage, limits: [] });
     } catch {
       if (control.stopped) return finish({ type: "cancelled", text });
@@ -613,6 +698,29 @@ export class OrqestraAI {
     if (micros !== null && (!Number.isInteger(micros) || micros < 0 || micros > MAX_BUDGET_MICROS)) return { ok: false, message: RPC_REFUSALS.invalid_budget! };
     const r = await this.rpc("set_project_ai_budget", { p_project: project, p_micros: micros });
     return r.ok ? { ok: true } : r;
+  }
+
+  // A Stripe Checkout page for a plan, or the Customer Portal: the billing function makes it for the signed-in person.
+  async billingPage(kind: "checkout" | "portal", plan?: string, interval?: string): Promise<{ ok: true; url: string } | { ok: false; message: string }> {
+    const backend = this.deps.backend();
+    const token = backend ? await this.deps.token() : null;
+    if (!backend || !token) return { ok: false, message: BILLING_REFUSALS.not_signed_in! };
+    const body = kind === "checkout" ? { plan: customerPlanId(plan) ?? "", interval: interval === "year" ? "year" : "month" } : {};
+    try {
+      const res = await this.fetchImpl(`${backend.url.replace(/\/+$/, "")}/functions/v1/billing/${kind}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}`, apikey: backend.publishableKey }, body: JSON.stringify(body) });
+      let data: Record<string, unknown> = {};
+      try {
+        data = JSON.parse(await res.text()) as Record<string, unknown>;
+      } catch {
+        /* not JSON */
+      }
+      const url = res.ok ? stripePage(data.url) : null;
+      if (url) return { ok: true, url };
+      const code = typeof data.error === "string" ? data.error : res.status === 404 ? "not_enabled" : "";
+      return { ok: false, message: BILLING_REFUSALS[code] ?? "Payments could not be reached. Try again." };
+    } catch {
+      return { ok: false, message: "Payments could not be reached. Try again." };
+    }
   }
 
   // The person's Orqestra AI this month, or why it cannot be read.

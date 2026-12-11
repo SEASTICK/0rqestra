@@ -10,13 +10,14 @@ import { MAX_PER_MESSAGE, type Attachment } from "./attachments";
 import { EFFORT_NAME, MODEL_NAME, providerEnv } from "./providers/process";
 import { parseTeamMembers } from "./team/team-service";
 import { instructionsFor, loadSkill, parseSkillRefs, profileStore, skillsFor } from "./capabilities/registry";
-import { adapterOf, isUpstreamFailure, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type ReplyCall, type RouteDetails, type TeamMember, type ToolId, type Usage } from "./providers/types";
+import { adapterOf, canTryAnotherModel, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type ReplyCall, type RouteDetails, type TeamMember, type ToolId, type Usage } from "./providers/types";
 import { MODEL_ID } from "./connections/openai-compatible";
 import { modelTier } from "./team/routing";
-import { adviseAssessment, explainChoice, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
+import { adviseAssessment, explainChoice, FRONTIER_ONLY, FRONTIER_SCORE, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
 import { needsPeerReview, upstreamFamily } from "./quality-policy";
+import { runEnsemble, wantsEnsemble, type Part, type Pick } from "./chat-ensemble";
 import { profileOf } from "./model-profiles";
-import { needsWebSearch, NO_SEARCH_RULE, searchQuery, webContext, type WebSearch } from "./web-research";
+import { DECLINED, DECLINED_SEARCH_RULE, needsWebSearch, NO_SEARCH_RULE, searchQuery, webContext, type WebPermit, type WebSearch } from "./web-research";
 import { hasInlineVisual, inlineVisualRequest, presentationNeed, presentationLabel, visualProblem, withoutVisualPlan } from "./visual-format";
 import { chooseLead, readLead, type Lead, type LeadDecision } from "./lead";
 import type { Advisor } from "./orqestra-ai/complexity-advisor";
@@ -28,6 +29,8 @@ import { ASK_ANYTHING_BLOCKER, canCoordinateOnly, CoordinatorFilter, directSpeci
 
 export const MAX_HISTORY_ITEMS = 200;
 export const MAX_RUNNING = 3;
+// How many other models Auto may try after empty answers in one reply (each empty answer was charged).
+export const MAX_EMPTY_RETRIES = 2;
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const PROJECT_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
@@ -179,6 +182,7 @@ export function modelCandidates(provider: ToolId, statuses: ProviderStatus[]): R
     ...(provider === "claude" ? { preferredAbilities: ["pdf", "vision"] } : {}),
     ...(model.inputPrice !== undefined ? { inputPrice: model.inputPrice } : {}),
     ...(model.outputPrice !== undefined ? { outputPrice: model.outputPrice } : {}),
+    ...(model.retentionDays ? { retentionDays: model.retentionDays } : {}),
     quotaRemaining: status?.limits?.length ? Math.max(0, 100 - Math.max(...status.limits.map((limit) => limit.usedPercent))) : null,
   }));
 }
@@ -404,7 +408,10 @@ export class ChatService {
     // unsure (chatAssessment's certainty). The answer waits for it, at most a few seconds.
     const paidByOrqestra = statuses().find((s) => s.provider === provider)?.billing === "orqestra";
     const rules = automaticChoice?.choice && this.advisor && paidByOrqestra ? this.router.assess(answerTask) : null;
-    const checkFirst = rules?.certainty === "uncertain" ? rules : null;
+    // A frontier model (Claude Fable) is offered and the rules see hard work: the quick check decides whether it is
+    // exceptional (very hard, 5 of 5). Only that verdict is used: the rules' own level stays as it was otherwise.
+    const frontierCheck = Boolean(rules && rules.certainty !== "uncertain" && rules.score >= 3 && rules.score < FRONTIER_SCORE && modelCandidates(provider, statuses()).some((c) => FRONTIER_ONLY.has(c.model)));
+    const checkFirst = rules?.certainty === "uncertain" || frontierCheck ? rules : null;
     if (routed || chatFallback) emit(payload.requestId, { type: "routed", provider, model, reason: [chatFallback, routed?.reason].filter(Boolean).join(" ") });
     const request = {
       provider, model, effort: selectedEffort, history: payload.history, text: payload.text, cwd: this.cwd(), ...(payload.team ? { team: payload.team } : {}),
@@ -419,6 +426,7 @@ export class ChatService {
       ...(strict && payload.coordination ? { coordination: payload.coordination } : {}),
       // What the person asked to see: the prompt explains just those visual blocks (visual-format.ts).
       ...(visualKinds.length ? { visual: visualKinds } : {}),
+      webPermit: this.webPermit(payload, emit),
     };
     // With a team, code in the Manager's reply is left out as it streams and in the finished text.
     let filter = strict ? new CoordinatorFilter() : null;
@@ -462,16 +470,23 @@ export class ChatService {
       let selectedModel = model;
       const unavailableFamilies = new Set<string>();
       const attemptedGatewayModels = new Set<string>();
+      let emptyAnswers = 0;
+      let ensembleTried = false;
       let checkCost = 0;
       try {
         // Questions about current or specific facts are searched by Orqestra first, for whichever model answers
         // (web-research.ts): the model gets the real sources, or is told no search could be made.
         if (needsWebSearch(payload.text) && !needsInlineVisual && (this.webSearch || tool === builtIn)) {
-          emit(payload.requestId, { type: "working", activity: "searching", provider, model: null, effort: null });
-          const found = this.webSearch ? await this.webSearch(searchQuery(payload.text), payload.text.slice(0, 2000), payload.sharedProjectId ? { projectId: payload.sharedProjectId } : {}).catch(() => null) : null;
+          // The search sends the message's words outside this computer: the person is asked first (Allow, Always
+          // allow for this project, Deny), and the reply continues by itself with or without sources.
+          const query = searchQuery(payload.text);
+          const allowed = this.webSearch ? await request.webPermit(query) : false;
+          if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); return; }
+          if (allowed) emit(payload.requestId, { type: "working", activity: "searching", provider, model: null, effort: null });
+          const found = this.webSearch ? allowed ? await this.webSearch(query, payload.text.slice(0, 2000), payload.sharedProjectId ? { projectId: payload.sharedProjectId } : {}).catch(() => null) : { ...DECLINED } : null;
           if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); return; }
           if (found && !("error" in found)) { Object.assign(request, { webContext: webContext(found) }); checkCost += found.costMicros ?? 0; }
-          else Object.assign(request, { webContext: NO_SEARCH_RULE });
+          else Object.assign(request, { webContext: found && "error" in found && found.code === "declined" ? DECLINED_SEARCH_RULE : NO_SEARCH_RULE });
         }
         let routeChoice = automaticChoice?.choice ?? null;
         if (checkFirst && this.advisor) {
@@ -479,7 +494,7 @@ export class ChatService {
           const advice = await this.advisor(payload.text, payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}).catch(() => null);
           checkCost += advice?.costMicros ?? 0;
           if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); return; }
-          const advised = adviseAssessment(checkFirst, advice);
+          const advised = frontierCheck ? (advice?.level === 5 ? { ...checkFirst, advice } : checkFirst) : adviseAssessment(checkFirst, advice);
           const nextLead = leadDecision ? decideLead({ ...advised, taskType: leadDecision.choice.taskType }) : null;
           // The quick check may change the Lead's level and who answers, never the tool the reply was sent to.
           if (nextLead && nextLead.lead.provider === provider) leadDecision = nextLead;
@@ -515,7 +530,7 @@ export class ChatService {
             if (event.type === "failed") {
               modelAttempt.failed = true;
               modelAttempt.finishedAt = Date.now();
-              if (tool === builtIn && isUpstreamFailure(event.failureCode)) {
+              if (tool === builtIn && canTryAnotherModel(event.failureCode)) {
                 limitFailure = event;
                 busyModel = modelAttempt.model;
               } else if (event.reason === "usage_limit") { limitFailure = event; modelAttempt.limit = true; }
@@ -538,12 +553,79 @@ export class ChatService {
                 !["openrouter", "groq", "cloudflare"].includes(upstreamFamily(c.model))))
             : null;
           const peerChoice = peer && peer.expectedQuality >= 3.8 ? peer : null;
-          const firstAttempt = beginModelAttempt(selectedModel);
-          const first = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: selectedModel, effort: selectedEffort });
-          current.handle = first;
-          let answer = await relayUntilPlanNeeded(first, (event) => relay(event, firstAttempt), Boolean(strict && request.coordination), holdIncompleteVisual, Boolean(peerChoice));
-          if (answer) settle(firstAttempt, answer.usage);
-          if (answer && peerChoice && answer.text.trim() !== PLAN_NEEDED && !detailRequest(answer.text)) {
+          // A complex question that asks for a visual: several models at once (chat-ensemble.ts), each on its part,
+          // and any part whose model fails is taken over by another. Once per reply; if it cannot give an answer, one
+          // model answers as usual (below), never one that already failed here.
+          const ensembled = !ensembleTried && tool === builtIn && !strict && (payload.model === AUTO || Boolean(routed)) && routeChoice && selectedModel &&
+            wantsEnsemble(payload.text, needsInlineVisual, needsPeerReview(routeChoice.score, routeChoice.requiredQuality))
+            ? await (async () => {
+              ensembleTried = true;
+              const candidates = () => modelCandidates(tool, statuses()).filter((c) => !unavailableFamilies.has(upstreamFamily(c.model)));
+              const next = (part: Part, avoid: string[]): Pick | null => {
+                const families = new Set(avoid.map(upstreamFamily));
+                const open = candidates().filter((c) => !avoid.includes(c.model) && (part !== "verify" || !["openrouter", "groq", "cloudflare"].includes(upstreamFamily(c.model))));
+                const other = open.filter((c) => !families.has(upstreamFamily(c.model)));
+                const task = { ...answerTask, qualityFirst: true, ...(part === "verify" ? { review: true } : {}) };
+                const chosen = this.router.choose(task, other.length ? other : part === "verify" ? [] : open);
+                return chosen ? { model: chosen.model, effort: chosen.effort ?? null } : null;
+              };
+              const explainer: Pick = { model: selectedModel!, effort: selectedEffort ?? null };
+              const visualizer = next("visualize", [explainer.model]) ?? explainer;
+              const verifier = next("verify", [explainer.model, visualizer.model]);
+              const handles = new Set<ChatHandle>();
+              current.handle = { events: (async function* () { yield* []; })(), stop: () => { for (const h of handles) h.stop(); } };
+              const used: (typeof modelAttempts)[number][] = [];
+              const result = await runEnsemble(payload.text, visualKinds, { explain: explainer, visualize: visualizer, verify: verifier }, {
+                stopped: () => stopped,
+                next,
+                agent: (agent) => emit(payload.requestId, { type: "agent", agent }),
+                run: async (part, pick, prompt) => {
+                  const attempt = beginModelAttempt(pick.model, part === "verify" ? "detail" : "answer", pick.effort);
+                  const handle = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: pick.model, effort: pick.effort, text: prompt, ...(part === "explain" ? { visual: [] } : {}) });
+                  handles.add(handle);
+                  let done: Extract<ChatEvent, { type: "completed" }> | null = null;
+                  let failed: Extract<ChatEvent, { type: "failed" | "cancelled" }> | null = null;
+                  try { for await (const e of handle.events) { if (e.type === "completed") done = e; else if (e.type === "failed" || e.type === "cancelled") failed = e; } }
+                  catch (error) { failed = { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" }; }
+                  handles.delete(handle);
+                  if (done && done.text.trim()) { settle(attempt, done.usage); used.push(attempt); return { ok: true, text: done.text, usage: done.usage }; }
+                  attempt.failed = true; attempt.finishedAt = Date.now();
+                  if (done) { attempt.usage = done.usage; used.push(attempt); emptyAnswers += 1; return { ok: false, reason: "it answered with nothing", retryable: true }; }
+                  if (failed?.type === "failed" && failed.failureCode === "empty_answer") emptyAnswers += 1;
+                  if (!failed || failed.type === "cancelled") { attempt.cancelled = true; return { ok: false, reason: "it was stopped", retryable: false }; }
+                  if (failed.reason === "usage_limit") attempt.limit = true;
+                  return { ok: false, reason: failed.message, retryable: canTryAnotherModel(failed.failureCode) };
+                },
+              });
+              if (!result.ok) {
+                // One model answers instead: not one that already failed here.
+                const fresh = result.stopped ? null : next("explain", result.tried);
+                if (fresh) { selectedModel = fresh.model; selectedEffort = fresh.effort; }
+                return result.stopped ? "stopped" as const : false;
+              }
+              const total = used.reduce<Usage | null>((sum, a) => addUsage(sum, a.usage), null);
+              const last = used.at(-1) ?? null;
+              if (!last) return false;
+              relay({ type: "delta", text: result.text }, last);
+              relay({ type: "completed", text: result.text, usage: total, limits: [] }, last, last.usage);
+              return true;
+            })()
+            : false;
+          if (ensembled === "stopped") { emit(payload.requestId, { type: "cancelled", text: "", calls: callsSoFar() }); break; }
+          // Each empty answer was charged: after too many, no further model is asked.
+          if (ensembleTried && !ensembled && emptyAnswers > MAX_EMPTY_RETRIES) {
+            emit(payload.requestId, { type: "failed", reason: "provider_error", failureCode: "empty_answer", message: `The models answered with nothing. ${new Set(allAttempts.map((a) => a.model)).size} models were tried and none could finish it.`, text: "", calls: callsSoFar() });
+            break;
+          }
+          const firstAttempt = ensembled ? null : beginModelAttempt(selectedModel);
+          let answer: Extract<ChatEvent, { type: "completed" }> | null = null;
+          if (firstAttempt) {
+            const first = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: selectedModel, effort: selectedEffort });
+            current.handle = first;
+            answer = await relayUntilPlanNeeded(first, (event) => relay(event, firstAttempt), Boolean(strict && request.coordination), holdIncompleteVisual, Boolean(peerChoice));
+            if (answer) settle(firstAttempt, answer.usage);
+          }
+          if (answer && firstAttempt && peerChoice && answer.text.trim() !== PLAN_NEEDED && !detailRequest(answer.text)) {
             const draft = answer;
             if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); break; }
             const reviewAttempt = beginModelAttempt(peerChoice.model, "detail", peerChoice.effort);
@@ -634,24 +716,37 @@ export class ChatService {
           if (tool === builtIn) {
             // A real account, project, service or concurrency limit is not a model failure.
             // Do not bypass these limits by trying a different model or charging a different connection.
-            if (!isUpstreamFailure(failure.failureCode)) {
+            if (!canTryAnotherModel(failure.failureCode)) {
               emit(payload.requestId, { ...failure, calls: callsSoFar() });
               break;
             }
+            const empty = failure.failureCode === "empty_answer";
+            // An empty answer was charged: Auto tries other models a limited number of times, never endlessly.
+            if (empty) emptyAnswers += 1;
             // A model the person chose themselves is never swapped for another: they are told, and choose.
             if (payload.model !== AUTO && !routed && !automaticChoice) {
               const name = profileOf(busyModel ?? selectedModel ?? "")?.name ?? busyModel ?? selectedModel ?? "The selected model";
               // Only a busy company is "temporarily unavailable"; no credit or a wrong setup keeps the gateway's words.
-              const message = failure.failureCode === "provider_busy"
+              const message = empty
+                ? `${failure.message} Try again, or choose another model or Auto.`
+                : failure.failureCode === "provider_busy"
                 ? `${name} is temporarily unavailable. Try again in a moment, or choose another model or Auto. This is not a limit on your Orqestra AI balance.`
                 : `${name} cannot answer right now. ${failure.message}`;
               emit(payload.requestId, { ...failure, message, calls: callsSoFar() });
               break;
             }
+            if (empty && emptyAnswers > MAX_EMPTY_RETRIES) {
+              emit(payload.requestId, { ...failure, message: `${failure.message} ${MAX_EMPTY_RETRIES} other models were tried and none could finish it.`, calls: callsSoFar() });
+              break;
+            }
+            // A company that refused is avoided for the rest of the reply; after an empty answer only that model is
+            // (another model of the same company may still answer, and the next pick prefers another company anyway).
             const failedFamily = gatewayModelFamily(busyModel ?? selectedModel);
-            if (failedFamily) unavailableFamilies.add(failedFamily);
-            const candidates = modelCandidates(tool, statuses()).filter(c =>
+            if (failedFamily && !empty) unavailableFamilies.add(failedFamily);
+            const fresh = modelCandidates(tool, statuses()).filter(c =>
               !attemptedGatewayModels.has(c.model) && !unavailableFamilies.has(gatewayModelFamily(c.model)));
+            const otherCompany = fresh.filter((c) => gatewayModelFamily(c.model) !== failedFamily);
+            const candidates = otherCompany.length ? otherCompany : fresh;
             const required = [...new Set(attachments.flatMap(a => a.kind === "pdf" ? ["pdf"] : a.kind === "image" ? ["vision"] : []))];
             const next = this.router.choose({ ...answerTask, requiredAbilities: required }, candidates, routeChoice ? { assessment: routeChoice } : {});
             if (!next) {
@@ -667,7 +762,7 @@ export class ChatService {
             // Do not reuse the previous Lead's failed model for a subsequent planning call.
             leadDecision = null;
             answering = null;
-            emit(payload.requestId, { type: "routed", provider: tool, model: selectedModel, reason: `${busyModel ?? "The previous AI"} is temporarily unavailable; switching to ${selectedModel}.`, restart: true });
+            emit(payload.requestId, { type: "routed", provider: tool, model: selectedModel, reason: empty ? `${profileOf(busyModel ?? "")?.name ?? busyModel ?? "The previous AI"} gave no answer; ${profileOf(selectedModel ?? "")?.name ?? selectedModel} takes over.` : `${busyModel ?? "The previous AI"} is temporarily unavailable; switching to ${selectedModel}.`, restart: true });
             emit(payload.requestId, { type: "route", route: { ...routeDetails(tool, next), ...(presentation ? { presentation } : {}) } });
             continue;
           }
@@ -687,6 +782,7 @@ export class ChatService {
         emit(payload.requestId, { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" });
       } finally {
         this.running.delete(payload.requestId);
+        this.directApprovals?.finish(payload.requestId);
         // Limits and sign-in can change with every reply; read them fresh next time.
         this.statusCache = null;
       }
@@ -728,6 +824,7 @@ export class ChatService {
         emit(payload.requestId, { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" });
       } finally {
         this.running.delete(payload.requestId);
+        this.directApprovals?.finish(payload.requestId);
         this.statusCache = null;
       }
     })();
@@ -755,6 +852,7 @@ export class ChatService {
     const request = {
       provider: tool, model, effort: payload.provider === tool ? payload.effort : null, history: payload.history, text: payload.text, cwd: this.cwd(), workFolder: folder, ...(payload.directCommands ? { workCommands: true } : {}), ...(payload.directBrowser && tool === "claude" ? { workBrowser: true } : {}),
       ...(attachments.length ? { attachments } : {}), ...(payload.memory?.length ? { memory: payload.memory } : {}),
+      webPermit: this.webPermit(payload, emit),
     };
     let current = adapterOf(this.adapters, tool).chat(request);
     let stopped = false;
@@ -792,6 +890,7 @@ export class ChatService {
         emit(payload.requestId, { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" });
       } finally {
         this.running.delete(payload.requestId);
+        this.directApprovals?.finish(payload.requestId);
         this.statusCache = null;
       }
     })();
@@ -871,6 +970,7 @@ export class ChatService {
         emit(payload.requestId, { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" });
       } finally {
         this.running.delete(payload.requestId);
+        this.directApprovals?.finish(payload.requestId);
         this.statusCache = null;
       }
     })();
@@ -885,16 +985,33 @@ export class ChatService {
     }
   }
 
+  // Web search sends words from the message to a search service outside this computer (Orqestra AI's /search). It is
+  // asked once per reply in the chat, for Orqestra's own search and for any model or agent that searches while the
+  // reply runs; "Always allow" holds for the project until it is revoked in Settings. Without the approvals (tests
+  // that build a service by hand) nothing is asked.
+  private webPermit(payload: SendPayload, emit: Emit): WebPermit {
+    return (query) => this.directApprovals
+      ? this.directApprovals.ask(payload.projectId, payload.requestId, { commands: false, browser: false, web: true }, () => emit(payload.requestId, {
+        type: "permission", need: "web",
+        reason: "This needs current, verifiable facts from the web, which the AI cannot know reliably on its own.",
+        sends: [query.replace(/\s+/g, " ").trim().slice(0, 300)],
+        to: "Orqestra web search, which sends the search to a web search service",
+      }))
+      : Promise.resolve(true);
+  }
+
   stop(requestId: unknown): boolean {
     if (typeof requestId !== "string") return false;
     const run = this.running.get(requestId);
     if (!run) return false;
     run.handle.stop();
+    // A question the reply waits on (web search) is answered no, so the reply can end.
+    this.directApprovals?.finish(requestId);
     return true;
   }
 
   stopAll(): void {
-    for (const run of this.running.values()) run.handle.stop();
+    for (const [requestId, run] of this.running) { run.handle.stop(); this.directApprovals?.finish(requestId); }
   }
 
   get runningCount(): number {

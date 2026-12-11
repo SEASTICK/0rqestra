@@ -3,7 +3,7 @@
 // the formulas, Mermaid for flowcharts and DOMPurify for SVG figures. Figures and diagrams are shown as images, which
 // cannot run scripts or load anything. A block that cannot be drawn says so in one line, never as raw JSON or SVG.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FIGURE_PURIFY, SANS, limitedMath, parseVisual, samplePlot, sampleSurface, svgImage, visualNoun } from './visuals.mjs';
+import { FIGURE_PURIFY, SANS, limitedMath, needsCompactTicks, parseVisual, samplePlot, sampleSurface, svgImage, visualNoun } from './visuals.mjs';
 
 const LIBS = {
   plotly: ['plotly-strict.min.js', 'Plotly'],
@@ -47,16 +47,16 @@ const PALETTE = ['#6d5efc', '#e8590c', '#0ca678', '#1c7ed6', '#d6336c', '#f59f00
 // The theme's colours for every kind of plot: ink for values, a quieter tone for axes, a faint grid.
 export function plotColors(dark) {
   return dark
-    ? { ink: '#ececec', muted: '#a3a3a3', grid: 'rgba(255,255,255,0.08)', axis: 'rgba(255,255,255,0.28)', zero: 'rgba(255,255,255,0.35)', hover: '#262626', pane: '#232326', grid3d: '#3a3a3e', ink3d: '#b8b8bc' }
-    : { ink: '#1f1f1f', muted: '#6b6b6b', grid: 'rgba(0,0,0,0.07)', axis: 'rgba(0,0,0,0.25)', zero: 'rgba(0,0,0,0.3)', hover: '#ffffff', pane: '#f7f7f9', grid3d: '#e2e2e6', ink3d: '#55555a' };
+    ? { ink: '#ececec', muted: '#a3a3a3', ticks: '#c4c4c4', grid: 'rgba(255,255,255,0.08)', axis: 'rgba(255,255,255,0.28)', zero: 'rgba(255,255,255,0.35)', hover: '#262626', pane: '#232326', grid3d: '#3a3a3e', ink3d: '#b8b8bc' }
+    : { ink: '#1f1f1f', muted: '#6b6b6b', ticks: '#4a4a4f', grid: 'rgba(0,0,0,0.07)', axis: 'rgba(0,0,0,0.25)', zero: 'rgba(0,0,0,0.3)', hover: '#ffffff', pane: '#f7f7f9', grid3d: '#e2e2e6', ink3d: '#55555a' };
 }
 // One axis: readable ticks (12 400 → 12.4k, 3 823 367 → 3.82M), a line along the plot, its unit as the title.
 export function plotAxis(dark, title, { compact = false } = {}) {
   const c = plotColors(dark);
   return {
-    title: { text: title || '', font: { size: 12, color: c.muted }, standoff: 8 },
+    title: { text: title || '', font: { size: 13, color: c.ink }, standoff: 10 },
     gridcolor: c.grid, zerolinecolor: c.zero, linecolor: c.axis, showline: true, ticks: 'outside', ticklen: 4, tickcolor: c.axis,
-    tickfont: { size: 11, color: c.muted }, automargin: true, separatethousands: true, nticks: 7,
+    tickfont: { size: 12, color: c.ticks }, automargin: true, separatethousands: true, nticks: 7,
     ...(compact ? { tickformat: '~s' } : {}),
   };
 }
@@ -126,6 +126,7 @@ function PlotView({ spec }) {
     layout.xaxis.range = spec.x;
     if (spec.y) layout.yaxis.range = spec.y;
     layout.showlegend = s.lines.length > 1;
+    if (!needsCompactTicks(s.lines.flatMap((l) => l.y))) delete layout.yaxis.tickformat;
     // Moving a slider keeps the person's zoom and pan.
     layout.uirevision = 'plot';
     layout.hovermode = s.lines.length > 1 ? 'x unified' : 'closest';
@@ -162,6 +163,7 @@ function ChartView({ spec }) {
   const { ref, error } = usePlotly(() => {
     const layout = plotLayout(dark, spec);
     layout.showlegend = spec.kind === 'pie' || spec.series.length > 1;
+    if (!needsCompactTicks(spec.series.flatMap((x) => x.y))) delete layout.yaxis.tickformat;
     const data = spec.kind === 'pie'
       ? [{ type: 'pie', labels: spec.x, values: spec.series[0].y, hole: 0.35, sort: false, marker: { colors: PALETTE } }]
       : spec.series.map((s) => ({ type: spec.kind === 'bar' ? 'bar' : 'scatter', mode: spec.kind === 'line' ? 'lines+markers' : spec.kind === 'scatter' ? 'markers' : undefined, x: spec.x, y: s.y, name: s.name || spec.yLabel || 'Value' }));

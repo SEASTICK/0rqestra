@@ -1,0 +1,18 @@
+{
+  "id": "refactor",
+  "title": "Move a whole codebase from callbacks to async/await",
+  "kind": "code",
+  "prompt": [
+    "Our member service in this folder still uses Node-style callbacks everywhere. Move the whole codebase to promises and async/await:",
+    "- src/db.js: get(table, id), put(table, row), all(table) and send(message) return promises instead of taking a callback; errors become rejections with the same messages.",
+    "- Every exported function in the other modules drops its callback parameter and returns a promise (the same arguments otherwise, the same results, the same error messages as rejections).",
+    "- The behaviour must stay exactly the same, including the order in which deactivateUser cancels orders and what it sends.",
+    "- Update the tests to the new API and add tests where something is not covered.",
+    "Run the tests and tell me what you checked."
+  ],
+  "hidden": [
+    "hidden/refactor.acceptance.mjs"
+  ],
+  "hiddenCommand": "node --test .orqestra-acceptance/refactor.acceptance.mjs",
+  "ownTests": "npm test"
+}

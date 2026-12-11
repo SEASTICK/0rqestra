@@ -62,6 +62,9 @@ export interface ChatRequest {
   workBrowser?: boolean;
   // A shared (Teams) project's id: Orqestra AI records the use against its shared budget.
   sharedProjectId?: string;
+  // Asks the person before a web search leaves this computer (chat-service webPermit, access/direct-approvals.ts).
+  // Every search made for this request, by Orqestra or by an agent, goes through it.
+  webPermit?: (query: string) => Promise<boolean>;
   // The Manager's own skills (Capabilities), read from the skill store for this message: names and
   // short descriptions, plus the full instructions of a skill the user invoked by name (/id).
   manager?: ManagerSkills;
@@ -155,19 +158,33 @@ export type ChatEvent =
   // Working directly: one of the Tool Engine's agents started, changed status or ended (the project tree shows each
   // as its own box, under the agent that started it).
   | { type: "agent"; agent: ChatAgent }
+  // The reply waits for the person: it needs access it was not given (web search sends words from the message to a
+  // search service outside this computer). reason: why; sends: what would leave the computer; to: where it goes. The
+  // reply continues by itself after Allow, Always allow (this project) or Deny (chat:answer-permission).
+  | { type: "permission"; need: "web"; reason: string; sends: string[]; to: string }
   // elapsedMs: from the message being sent to the finished reply, the quick check included.
   // calls: every model call the reply made, as reported (chat replies only): who wrote it, and any switch on the way.
   | { type: "completed"; text: string; usage: Usage | null; limits: RateLimit[]; elapsedMs?: number; calls?: ReplyCall[] }
   | { type: "cancelled"; text: string; calls?: ReplyCall[] }
   // resetsAt: when a usage limit resets (seconds since the epoch), only when the provider reported it.
-  | { type: "failed"; reason: FailureReason; message: string; text: string; resetsAt?: number | null; calls?: ReplyCall[]; failureCode?: UpstreamFailure };
+  | { type: "failed"; reason: FailureReason; message: string; text: string; resetsAt?: number | null; calls?: ReplyCall[]; failureCode?: FailureCode };
 
 // An AI company behind Orqestra AI refused a call (supabase/functions/ai-gateway/core.ts): out of credit, set up
-// wrong, or busy. None of these is the person's own limit, so Auto may try another company's model.
-export type UpstreamFailure = "provider_busy" | "provider_no_balance" | "provider_config";
-export const UPSTREAM_FAILURES: readonly string[] = ["provider_busy", "provider_no_balance", "provider_config"];
+// wrong, busy, refused the request as sent, or failed. None of these is the person's own limit and none was charged,
+// so Auto may try another company's model. (Rejected: a request one company refuses, another may take; an empty
+// company account has also looked like this, since some companies report it as an invalid request.)
+export type UpstreamFailure = "provider_busy" | "provider_no_balance" | "provider_config" | "provider_rejected" | "provider_error";
+export const UPSTREAM_FAILURES: readonly string[] = ["provider_busy", "provider_no_balance", "provider_config", "provider_rejected", "provider_error"];
 export function isUpstreamFailure(code: unknown): code is UpstreamFailure {
   return typeof code === "string" && UPSTREAM_FAILURES.includes(code);
+}
+
+// empty_answer: the model answered with nothing (often its reasoning used the whole output limit). Unlike an
+// upstream refusal it was charged, so Auto tries another model only a limited number of times.
+export type FailureCode = UpstreamFailure | "empty_answer";
+// A failure that says nothing about the person's own limits: Auto may finish the task with another model.
+export function canTryAnotherModel(code: unknown): code is FailureCode {
+  return isUpstreamFailure(code) || code === "empty_answer";
 }
 
 export interface ChatAgent {
@@ -236,6 +253,8 @@ export interface ModelOption {
   abilities?: string[];
   inputPrice?: number | null;
   outputPrice?: number | null;
+  // Days the AI company must keep the requests (Claude Fable 5.2: 30), when the gateway says so.
+  retentionDays?: number;
 }
 
 export interface ProviderStatus {

@@ -1,0 +1,16 @@
+{
+  "name": "@0rqestra/web",
+  "version": "0.2.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Orqestra in the browser: the desktop app's interface and logic, with browser versions of Electron and Node.",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.main.json --noEmit",
+    "build:web": "node scripts/build.mjs",
+    "serve": "node server.mjs"
+  },
+  "devDependencies": {
+    "@noble/hashes": "1.8.0",
+    "vite": "8.3.8"
+  }
+}

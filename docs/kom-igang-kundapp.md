@@ -287,6 +287,7 @@ dem på `https://claude.com/pricing` innan du skriver in dem, eftersom det är d
 | Modell | Id | In | Ut | Läsa cache | Skriva cache (5 min) |
 |---|---|---|---|---|---|
 | Claude Opus 5.5 | `claude-opus-5-5` | 4 | 20 | 0,20 | 5 |
+| Claude Fable 5.2 | `claude-fable-5-2` | 8 | 40 | 0,20 | 10 |
 | Claude Sonnet 5.5 | `claude-sonnet-5-5` | 2 | 10 | 0,10 | 2,50 |
 | Claude Haiku 5.5 | `claude-haiku-5-5` | 0,10 | 0,50 | se prislistan | se prislistan |
 
@@ -386,7 +387,7 @@ supabase secrets set --project-ref <ref> ANTHROPIC_API_KEY=<nyckeln från 3d> OP
 Tips: börja kommandot med ett mellanslag så att det inte sparas i terminalens historik (fungerar i de flesta skal).
 
 Låt bli att sätta `GATEWAY_MARKUP`. Utan den tar Orqestra exakt vad AI-företaget tar, inget påslag, tills du har
-bestämt priser. `GATEWAY_MAX_OUTPUT_TOKENS` behöver inte heller sättas (standard 8000).
+bestämt priser. `GATEWAY_MAX_OUTPUT_TOKENS` behöver inte heller sättas (standard 8000), inte heller `GATEWAY_MAX_REASONING_OUTPUT_TOKENS` (standard 32000, taket för modeller som resonerar, eftersom deras dolda resonemang räknas mot utdata).
 
 Kontroll: `supabase secrets list --project-ref <ref>` visar namnen (inte värdena) `GATEWAY_RATES`,
 `ANTHROPIC_API_KEY` och `OPENAI_API_KEY`.

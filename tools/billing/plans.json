@@ -1,0 +1,10 @@
+{
+  "$comment": "Orqestra's plans. TEST VALUES until Philip sets the real ones. Prices in cents of `currency`; credits in US dollars of AI use a month (what the gateway charges, markup included). Run tools/billing/stripe-setup.mjs to create the matching products and prices in Stripe (test mode) and print the SQL that stores them in billing_plans.",
+  "currency": "usd",
+  "plans": [
+    { "id": "free", "name": "Free", "credits_usd": 1, "requests_per_minute": 10, "max_open_requests": 4, "price_month_cents": 0, "price_year_cents": 0 },
+    { "id": "pro", "name": "Pro", "credits_usd": 20, "requests_per_minute": 60, "max_open_requests": 20, "price_month_cents": 2000, "price_year_cents": 20000 },
+    { "id": "max", "name": "Max", "credits_usd": 100, "requests_per_minute": 120, "max_open_requests": 40, "price_month_cents": 10000, "price_year_cents": 100000 },
+    { "id": "business", "name": "Business", "credits_usd": 300, "requests_per_minute": 240, "max_open_requests": 80, "price_month_cents": 30000, "price_year_cents": 300000 }
+  ]
+}

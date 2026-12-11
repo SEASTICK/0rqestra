@@ -27,6 +27,9 @@ const asksToSee = (text: string) => ASK_TO_SEE.test(text) || (MAKE.test(text) &&
   (MAKE.test(text) && SURFACE.test(text) && /\b(3d|3-d|yta|ytan|surface|z\s*=)/i.test(text));
 // A quantity over a span of time or another variable: a curve, not bars of made-up data.
 const GROWTH = /\b(ränta på ränta|compound\w*|tillväxt\w*|growth|växer|grows?|avkastning|return|ränta|interest|sparande|saving\w*|inflation|avskrivning\w*|depreciation|halveringstid|half-life|förfall\w*|decay|befolkning\w*|population|under \d+ (år|månader|dagar)|over \d+ (years|months|days)|över tid|over time)\b/i;
+// Something that moves or changes in time (a damped pendulum, an oscillation, a differential equation's solution):
+// its cases are curves over time, so a plot, besides any figure of the situation.
+const DYNAMICS = /\b(differentialekvation\w*|differential equations?|svängning\w*|oscillat\w*|dämpad\w*|dämpning\w*|damped|damping|harmonisk\w*|harmonic|rörelseekvation\w*|equations? of motion|tidsförlopp\w*|som funktion av tiden|as a function of time)\b/i;
 // Work on the project or by the team is never an inline answer, whatever it also asks to see.
 const PROJECT_WORK = /\b(med teamet|with the team|teamet ska|agenterna|the agents|(?:uppdatera|ändra|update|change|edit|bygg|build) .{0,30}(?:projekt|project)\w*)\b/i;
 export function inlineVisualRequest(message: string): boolean {
@@ -43,6 +46,7 @@ export function presentationNeed(message: string): VisualKind[] {
   // Sliders or "interactive" make it a plot of x with parameters (only plot and plot3d have sliders), with or without
   // a named graph or formula; so does a quantity that grows or changes over time (x is then the time).
   if (!kinds.has("plot3d") && asks && (PARAMETER.test(text) || INTERACTIVE.test(text) || GROWTH.test(text) || SHOW_HOW.test(text))) kinds.add("plot");
+  if (!kinds.has("plot3d") && asks && DYNAMICS.test(text)) kinds.add("plot");
   if ((DATA.test(text) || (asks && NUMBERS.test(text))) && !(kinds.has("plot") && INTERACTIVE.test(text))) kinds.add("chart");
   if (PROCESS.test(text) && (asks || /\b(förklara|explain|beskriv|describe|hur går|how does)\b/i.test(text))) kinds.add("diagram");
   if (SITUATION.test(text) && (asks || /\b(förklara|explain|beräkna|calculate|bestäm|determine)\b/i.test(text))) kinds.add("figure");
@@ -62,6 +66,8 @@ const INTRO = [
   "write a plot (or plot3d) block with one param per quantity they want to vary. Never say interactivity is unsupported.",
   "Each block holds data only in the exact form below (JSON with double quotes, no",
   "comments). Math inside a block is plain formula text, not LaTeX. Never write plan tags or other markup around it.",
+  "Label every slider and axis so a reader understands it: the quantity in words or its usual symbol with units",
+  "(\"σx\", \"ρ\", \"Damping γ (1/s)\"), never a bare code name such as \"sx\" or \"rho\".",
 ].join("\n");
 
 const FORMS: Record<VisualKind, string> = {

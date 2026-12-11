@@ -1,6 +1,6 @@
-// Customer-facing plan ids. This is only a contract for the upcoming plan selector: it contains
-// no prices or allowances and cannot upgrade an account or start a payment.
-export const CUSTOMER_PLAN_IDS = ["free", "plus", "pro"] as const;
+// Customer-facing plan ids (billing_plans in supabase/migrations/20261212100000_billing_stripe.sql). Prices, credits
+// and limits come from the server; this file only knows which ids are plans.
+export const CUSTOMER_PLAN_IDS = ["free", "pro", "max", "business"] as const;
 export type CustomerPlanId = typeof CUSTOMER_PLAN_IDS[number];
 
 export function customerPlanId(value: unknown): CustomerPlanId | null {

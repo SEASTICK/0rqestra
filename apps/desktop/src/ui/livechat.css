@@ -1440,3 +1440,5 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .new-project-wizard .folder-option input[type=radio],.new-project-wizard .folder-option input[type=checkbox]{width:auto;height:auto;margin:2px 0 0;flex:0 0 auto}
 .new-project-wizard .folder-option>span{display:flex;flex-direction:column;gap:2px}
 .wizard-folder .button{flex:0 0 auto;width:auto}
+/* Web search card: what would be sent, quoted on its own line. */
+.web-search-sends{display:flex;flex-direction:column;gap:4px}.web-search-sends q{display:block;padding:6px 9px;border-radius:8px;background:var(--shell-hover);color:var(--shell-text);font-size:12.5px;overflow-wrap:anywhere;max-height:72px;overflow:auto}.web-search-sends q::before,.web-search-sends q::after{content:none}

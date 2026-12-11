@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { autoModelChoice } from "../chat-service";
+import { adviseAssessment, assessTask } from "../intelligent-routing";
 import type { ProviderStatus } from "../providers/types";
 import { ORQESTRA_AI_ID } from "./orqestra-ai";
 
@@ -29,5 +30,35 @@ describe("automatic model choice for Orqestra AI", () => {
   it("never picks a model that cannot read the attached PDF, and never assumes the dearest is best", () => {
     expect(pick("Sammanfatta dokumentet.", [{ kind: "pdf" }]).model).not.toBe("gpt-5.6-terra");
     for (const text of ["Hej", "Skriv ett kort mejl", "Fixa buggen i inloggningen", "Analysera säkerheten i databasen"]) expect(pick(text).model).not.toBe("gpt-5.6-terra");
+  });
+});
+
+describe("Claude Fable 5.2 in automatic routing", () => {
+  const FABLE = { id: "claude-fable-5-2", label: "claude-fable-5-2", isDefault: false, efforts: ["low", "medium", "high", "xhigh", "max"], abilities: all, inputPrice: 8, outputPrice: 40, retentionDays: 30 };
+  const OPUS = { id: "claude-opus-5-5", label: "claude-opus-5-5", isDefault: false, efforts: [], abilities: all, inputPrice: 4, outputPrice: 20 };
+  const withFable = (models = [...MODELS, OPUS, FABLE]) => ({ ...STATUS, models }) as unknown as ProviderStatus;
+  const choose = (text: string, models?: typeof MODELS) => autoModelChoice(ORQESTRA_AI_ID as never, { text, history: [] }, [], [withFable(models)]);
+  const EVERYDAY = [
+    "Hej!",
+    "Vad är 7 · 8?",
+    "Skriv ett kort mejl till Anna om mötet i morgon.",
+    "Fixa buggen i inloggningen",
+    "Bevisa steg för steg att summan av två udda tal alltid är jämn.",
+    "Analysera säkerheten i vår autentisering och databasmigrering, och föreslå en åtgärdsplan med prioriteringar.",
+  ];
+  it("is never chosen for ordinary questions or ordinary work, even hard ordinary work", () => {
+    for (const text of EVERYDAY) expect(choose(text).model).not.toBe("claude-fable-5-2");
+  });
+  it("is offered for exceptionally complex work: judged very hard, or after attempts fell short", () => {
+    const exceptional = "Härled och bevisa steg för steg korrektheten i vår distribuerade konsensusalgoritm, analysera säkerheten i autentiseringen och databasmigreringen, implementera en ny applikation med flera agenter parallellt och verifiera alla tester.";
+    const rules = assessTask({ surface: "chat", text: exceptional, message: exceptional, qualityFirst: true });
+    // The rules alone never let it in, however hard the words sound.
+    expect(choose(exceptional, [...MODELS.filter((m) => m.id === "gpt-6-luna"), FABLE]).model).toBe("gpt-6-luna");
+    const veryHard = adviseAssessment(rules, { level: 5, why: "multi-part expert reasoning" });
+    const judged = autoModelChoice(ORQESTRA_AI_ID as never, { text: exceptional, history: [] }, [], [withFable([...MODELS.filter((m) => m.id === "gpt-6-luna"), FABLE])], undefined, "reply", veryHard);
+    expect(judged.model).toBe("claude-fable-5-2");
+    // An ordinary task judged moderate keeps it out.
+    const moderate = adviseAssessment(rules, { level: 3, why: "moderate" });
+    expect(autoModelChoice(ORQESTRA_AI_ID as never, { text: exceptional, history: [] }, [], [withFable([...MODELS.filter((m) => m.id === "gpt-6-luna"), FABLE])], undefined, "reply", moderate).model).toBe("gpt-6-luna");
   });
 });

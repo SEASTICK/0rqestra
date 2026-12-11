@@ -40,6 +40,7 @@ export function chooseModel(
     abilities: ["tools", ...(model.abilities.vision ? ["vision"] : []), ...(model.abilities.pdf ? ["pdf"] : [])],
     efforts: effortsOf(model),
     inputPrice: model.inputPrice ?? null, outputPrice: model.outputPrice ?? null,
+    ...(model.abilities.retentionDays ? { retentionDays: model.abilities.retentionDays } : {}),
   }));
   // With a task, the task decides, but never below the need the caller asked for; without one, the need alone.
   const retryLevel = opts.retryLevel ?? opts.task?.retryLevel ?? 0;

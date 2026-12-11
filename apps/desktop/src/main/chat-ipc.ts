@@ -41,8 +41,9 @@ export function createAdapters(): AdapterSet & { claude: ClaudeCodeAdapter; code
   };
 }
 
-// Commands and Chrome for working directly, as the person allowed them (kept only in memory: a restart asks again).
-const directApprovals = new DirectApprovals();
+// Commands and Chrome for working directly, and web search, as the person allowed them. Commands and Chrome are
+// kept only in memory (a restart asks again); "Always allow" web search is kept per project until revoked in Settings.
+let directApprovals = new DirectApprovals();
 
 // Work directly: which folder of a project allows changes (main/access), set in main.ts once access is wired.
 let workFolder: (projectId: string) => string | null = () => null;
@@ -61,6 +62,11 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
   const store = new AttachmentStore(path.join(app.getPath("userData"), "attachments"));
   store.prune();
   service = new ChatService(adapters, cwd, Date.now, teamNow, (id) => store.get(id), (id) => workFolder(id), router, advisor ?? null, projectDecisions, loadOrchestration);
+  const standingFile = path.join(app.getPath("userData"), "web-search-approvals.json");
+  directApprovals = new DirectApprovals(Date.now, {
+    load: () => { try { const v = JSON.parse(fs.readFileSync(standingFile, "utf8")) as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []; } catch { return []; } },
+    save: (ids) => fs.writeFileSync(standingFile, JSON.stringify(ids), { mode: 0o600 }),
+  });
   service.useDirectApprovals(directApprovals);
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
@@ -259,7 +265,7 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
     return true;
   });
   // Allow / Deny for commands and Chrome (direct-approvals.ts): the window asks, main keeps and checks the answer.
-  const readNeeds = (v: unknown) => ({ commands: (v as { commands?: unknown } | null)?.commands === true, browser: (v as { browser?: unknown } | null)?.browser === true });
+  const readNeeds = (v: unknown) => ({ commands: (v as { commands?: unknown } | null)?.commands === true, browser: (v as { browser?: unknown } | null)?.browser === true, web: (v as { web?: unknown } | null)?.web === true });
   const projectOk = (id: unknown): id is string => typeof id === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(id);
   ipcMain.handle("chat:allow-direct", (event, projectId: unknown, needs: unknown, scope: unknown, requestId: unknown) => {
     guard(event);
@@ -273,6 +279,18 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
     if (!projectOk(projectId)) return false;
     directApprovals.revoke(projectId, readNeeds(what));
     return true;
+  });
+  // The answer to a question a running reply waits on (web search): Allow, Always allow (this project) or Deny.
+  ipcMain.handle("chat:answer-permission", (event, projectId: unknown, requestId: unknown, answer: unknown) => {
+    guard(event);
+    if (!projectOk(projectId) || typeof requestId !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(requestId)) return false;
+    if (answer !== "once" && answer !== "standing" && answer !== "deny") return false;
+    return directApprovals.answer(projectId, requestId, answer);
+  });
+  // Settings: the projects where web search is always allowed, so each can be revoked.
+  ipcMain.handle("chat:standing-access", (event) => {
+    guard(event);
+    return { web: directApprovals.standingWeb() };
   });
   ipcMain.handle("chat:stop", (event, requestId: unknown) => {
     guard(event);
