@@ -68,6 +68,8 @@ const REFUSALS: Record<string, { reason: FailureReason; message: string }> = {
   model_cannot_see: { reason: "provider_error", message: "This model cannot read pictures. Choose another Orqestra AI model." },
   model_cannot_read_pdf: { reason: "provider_error", message: "This model cannot read PDFs. Choose another Orqestra AI model." },
   model_without_tools: { reason: "provider_error", message: "This model cannot use tools. Choose another Orqestra AI model." },
+  model_cannot_force_tool: { reason: "provider_error", message: "This model cannot be made to call a particular tool. Choose another Orqestra AI model." },
+  model_not_allowed_by_data_policy: { reason: "provider_error", message: "Your data rules do not allow this model: its AI company keeps requests for 30 days. Choose another model." },
   too_many_files: { reason: "provider_error", message: "Too many pictures or files in one message for Orqestra AI." },
   file_too_large: { reason: "provider_error", message: "A picture or file is too large for Orqestra AI." },
   provider_busy: { reason: "provider_error", message: "The AI company is overloaded or rate-limited. Try again in a moment. Nothing was charged." },
@@ -202,6 +204,8 @@ export interface ModelAbilities {
   efforts?: string[];
   // Which provider API the gateway calls for it: "messages", "chat" or "responses".
   api?: string;
+  // Days its AI company must keep the requests (the gateway's `terms`; Claude Fable 5.2: 30). Absent: none stated.
+  retentionDays?: number;
 }
 const TEXT_ONLY: ModelAbilities = { tools: false, vision: false, pdf: false, reasoning: false };
 const EFFORT = /^[a-z]{2,12}$/;
@@ -211,7 +215,9 @@ export function abilitiesOf(raw: unknown): ModelAbilities {
   const reasoning = o.reasoning === true;
   const efforts = reasoning && Array.isArray(o.efforts) ? [...new Set(o.efforts.filter((e): e is string => typeof e === "string" && EFFORT.test(e)))].slice(0, 10) : [];
   const api = typeof o.api === "string" && ["messages", "chat", "responses"].includes(o.api) ? o.api : undefined;
-  return { tools: o.tools === true, vision: o.vision === true, pdf: o.pdf === true, reasoning, ...(efforts.length ? { efforts } : {}), ...(api ? { api } : {}) };
+  const days = ((o.terms ?? {}) as Record<string, unknown>).retention_days;
+  const retentionDays = typeof days === "number" && Number.isInteger(days) && days > 0 && days <= 3650 ? days : undefined;
+  return { tools: o.tools === true, vision: o.vision === true, pdf: o.pdf === true, reasoning, ...(efforts.length ? { efforts } : {}), ...(api ? { api } : {}), ...(retentionDays ? { retentionDays } : {}) };
 }
 
 // The levels a model takes: its own list, or the three every reasoning model takes when the gateway lists none.
@@ -233,6 +239,9 @@ export class OrqestraAI {
   private models: string[] = [];
   // Models the person switched off under Settings → AI: never offered, routed to or called.
   private off = new Set<string>();
+  // The customer's data rules: "no_retention" leaves out every model whose AI company must keep requests, and the
+  // gateway is told too, so it refuses one if a request names it anyway.
+  private dataPolicy: "no_retention" | null = null;
   private abilities = new Map<string, ModelAbilities>();
   private prices = new Map<string, number>();
   private inputPrices = new Map<string, number>();
@@ -323,13 +332,32 @@ export class OrqestraAI {
     return [...this.off];
   }
 
-  // Every model the gateway lists, switched on or off (Settings → AI shows them all).
-  listed(): { id: string; allowed: boolean }[] {
-    return this.models.map((id) => ({ id, allowed: !this.off.has(id) }));
+  setDataPolicy(policy: unknown): "no_retention" | null {
+    this.dataPolicy = policy === "no_retention" ? "no_retention" : null;
+    return this.dataPolicy;
+  }
+
+  // A model the data rules leave out: its AI company must keep the requests.
+  private forbidden(id: string): boolean {
+    return this.dataPolicy === "no_retention" && Boolean(this.abilitiesFor(id).retentionDays);
+  }
+
+  // Every model the gateway lists, switched on or off (Settings → AI shows them all), with what its AI company keeps.
+  listed(): { id: string; allowed: boolean; retentionDays?: number; blocked?: "data_policy" }[] {
+    return this.models.map((id) => {
+      const days = this.abilitiesFor(id).retentionDays;
+      return { id, allowed: !this.off.has(id) && !this.forbidden(id), ...(days ? { retentionDays: days } : {}), ...(this.forbidden(id) ? { blocked: "data_policy" as const } : {}) };
+    });
   }
 
   private allowedModels(): string[] {
-    return this.models.filter((id) => !this.off.has(id));
+    return this.models.filter((id) => !this.off.has(id) && !this.forbidden(id));
+  }
+
+  // The request metadata every call carries: the shared project, and the data rules for the gateway to enforce.
+  private meta(projectId?: string | null): { metadata?: Record<string, string> } {
+    const m: Record<string, string> = { ...(projectId ? { project_id: projectId } : {}), ...(this.dataPolicy ? { data_policy: this.dataPolicy } : {}) };
+    return Object.keys(m).length ? { metadata: m } : {};
   }
 
   // The models offered with what each can do, for the router: only the ones the person allows.
@@ -354,7 +382,7 @@ export class OrqestraAI {
       const res = await this.fetchImpl(`${gatewayUrl(backend)}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${token}`, apikey: backend.publishableKey },
-        body: JSON.stringify({ model, stream: false, max_tokens: ADVISOR_MAX_TOKENS, ...(pick.effort ? { reasoning_effort: pick.effort } : {}), messages: advisorMessages(message), ...(opts.sharedProjectId ? { metadata: { project_id: opts.sharedProjectId } } : {}) }),
+        body: JSON.stringify({ model, stream: false, max_tokens: ADVISOR_MAX_TOKENS, ...(pick.effort ? { reasoning_effort: pick.effort } : {}), messages: advisorMessages(message), ...this.meta(opts.sharedProjectId) }),
         signal: abort.signal,
       });
       if (!res.ok) return null;
@@ -427,7 +455,7 @@ export class OrqestraAI {
       models: this.offered().map((m, i) => ({
         id: m.id, label: m.id, efforts: effortsFor(m.abilities), isDefault: i === 0,
         abilities: [...(m.abilities.tools ? ["tools"] : []), ...(m.abilities.vision ? ["vision"] : []), ...(m.abilities.pdf ? ["pdf"] : [])],
-        inputPrice: m.inputPrice, outputPrice: m.outputPrice,
+        inputPrice: m.inputPrice, outputPrice: m.outputPrice, ...(m.abilities.retentionDays ? { retentionDays: m.abilities.retentionDays } : {}),
       })),
       limits: [],
       problem: PROBLEMS[this.state] || null,
@@ -522,6 +550,7 @@ export class OrqestraAI {
     if (!allowed.length) return fail("provider_error", "Every Orqestra AI model is switched off. Switch one on under Settings → AI.");
     const model = request.model && request.model !== "auto" && request.model !== "default" ? request.model : (allowed.find((id) => needs(this.abilitiesFor(id))) ?? allowed[0]!);
     if (this.off.has(model)) return fail("provider_error", `${model} is switched off under Settings → AI.`);
+    if (this.forbidden(model)) return fail("provider_error", REFUSALS.model_not_allowed_by_data_policy!.message);
     if (!this.models.includes(model)) return fail("provider_error", REFUSALS.model_not_offered!.message);
     const files = request.attachments ?? [];
     const can = this.abilitiesFor(model);
@@ -542,7 +571,7 @@ export class OrqestraAI {
         headers: { "content-type": "application/json", accept: "text/event-stream", authorization: `Bearer ${token}`, apikey: backend.publishableKey },
         // A reasoning model's hidden reasoning counts against the output limit: with the gateway's default (8000) a
         // long derivation could use all of it and leave no answer. The gateway caps what is asked for at its own limit.
-        body: JSON.stringify({ model, stream: true, messages: [{ role: "user", content }], ...(can.reasoning ? { max_completion_tokens: REASONING_OUTPUT_TOKENS } : {}), ...(effort ? { reasoning_effort: effort } : {}), ...(request.sharedProjectId ? { metadata: { project_id: request.sharedProjectId } } : {}) }),
+        body: JSON.stringify({ model, stream: true, messages: [{ role: "user", content }], ...(can.reasoning ? { max_completion_tokens: REASONING_OUTPUT_TOKENS } : {}), ...(effort ? { reasoning_effort: effort } : {}), ...this.meta(request.sharedProjectId) }),
         signal: abort.signal,
       });
       if (!res.ok) {

@@ -1,20 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { AI_SETTINGS_KEY, cleanAISettings, dollars, forTeam, orqestraAIView, readAISettings, saveAISettings, toggleAI, usageSummary } from './ai-settings.mjs';
+import { modelLabel } from './reply-facts.mjs';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; };
 
 describe('AI settings', () => {
   it('defaults to every AI on and Balanced, and keeps only known values', () => {
-    expect(readAISettings(memory())).toEqual({ off: [], offModels: [], mode: 'balanced' });
-    expect(cleanAISettings({ off: ['kimi', 'kimi', 'evil', 3], mode: 'turbo' })).toEqual({ off: ['kimi'], offModels: [], mode: 'balanced' });
+    expect(readAISettings(memory())).toEqual({ off: [], offModels: [], mode: 'balanced', noRetention: false });
+    expect(cleanAISettings({ off: ['kimi', 'kimi', 'evil', 3], mode: 'turbo' })).toEqual({ off: ['kimi'], offModels: [], mode: 'balanced', noRetention: false });
   });
   it('saves and reads back, and survives storage that throws', () => {
     const s = memory();
-    expect(saveAISettings(s, { off: ['copilot'], mode: 'economy' })).toBe(true);
-    expect(JSON.parse(s.getItem(AI_SETTINGS_KEY))).toEqual({ off: ['copilot'], offModels: [], mode: 'economy' });
-    expect(readAISettings(s)).toEqual({ off: ['copilot'], offModels: [], mode: 'economy' });
+    expect(saveAISettings(s, { off: ['copilot'], mode: 'economy', noRetention: false })).toBe(true);
+    expect(JSON.parse(s.getItem(AI_SETTINGS_KEY))).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', noRetention: false });
+    expect(readAISettings(s)).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', noRetention: false });
     const broken = { getItem: () => { throw new Error('no'); }, setItem: () => { throw new Error('no'); } };
-    expect(readAISettings(broken)).toEqual({ off: [], offModels: [], mode: 'balanced' });
+    expect(readAISettings(broken)).toEqual({ off: [], offModels: [], mode: 'balanced', noRetention: false });
     expect(saveAISettings(broken, {})).toBe(false);
   });
   it('switches an AI off and on for the team only', () => {
@@ -116,5 +117,22 @@ describe('Settings → AI: models switched on and off', () => {
     // Signed-out tools and tools switched off are not listed.
     expect(modelChoices(statuses, [], base, familyOf).map((r) => r.id)).toEqual(['claude-sonnet-5-5', 'gpt-6.2-sol']);
     expect(modelChoices(statuses, null, cleanAISettings({ off: ['kimi'] }), familyOf).some((r) => r.id === 'kimi-k3')).toBe(false);
+  });
+});
+
+describe('data rules: no mandatory retention', () => {
+  it('is kept as a plain yes or no, off by default', () => {
+    expect(cleanAISettings({}).noRetention).toBe(false);
+    expect(cleanAISettings({ noRetention: true }).noRetention).toBe(true);
+    expect(cleanAISettings({ noRetention: 'yes' }).noRetention).toBe(false);
+  });
+  it('shows what a model keeps, and turns it off with the reason when the rules forbid it', () => {
+    const listed = [{ id: 'claude-sonnet-5-5', allowed: true }, { id: 'claude-fable-5-2', allowed: true, retentionDays: 30 }];
+    const open = modelChoices([], listed, cleanAISettings({}), familyOf);
+    expect(open.map((r) => [r.id, r.family, r.on, r.source])).toEqual([['claude-sonnet-5-5', 'claude', true, 'Orqestra AI'], ['claude-fable-5-2', 'claude', true, 'Orqestra AI · Keeps requests 30 days']]);
+    const ruled = modelChoices([], listed, cleanAISettings({ noRetention: true }), familyOf);
+    expect(ruled.find((r) => r.id === 'claude-fable-5-2')).toMatchObject({ on: false, blocked: true });
+    expect(ruled.find((r) => r.id === 'claude-sonnet-5-5')).toMatchObject({ on: true });
+    expect(modelLabel('claude-fable-5-2')).toBe('Claude Fable 5.2');
   });
 });

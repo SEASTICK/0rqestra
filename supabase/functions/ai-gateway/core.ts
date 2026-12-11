@@ -51,6 +51,12 @@ export interface Rate {
   efforts: Effort[];
   // Listed in GET /models, where the app's router picks from. false: answered when asked for by name, not offered.
   listed: boolean;
+  // Anthropic models that always think (Claude Fable 5.2): the level goes in output_config.effort, the thinking blocks
+  // are handed back unchanged between tool calls, and a forced tool choice is refused (Anthropic answers it with 400).
+  adaptive: boolean;
+  // Days the AI company must keep the requests (Claude Fable 5.2: 30, a "Covered Model" that cannot run under zero
+  // data retention). null: no such requirement is stated. A customer whose rules forbid retention never reaches it.
+  retentionDays: number | null;
 }
 
 export type Effort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -226,8 +232,12 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
         ? (Array.isArray(x.efforts) ? EFFORT_LIST.filter(e => ["minimal", "low", "medium", "high"].includes(e) && (x.efforts as unknown[]).includes(e)) : ["low", "high"])
         : x.provider === "openai" && x.api === "responses"
         ? (Array.isArray(x.efforts) ? EFFORT_LIST.filter((e) => (x.efforts as unknown[]).includes(e)) : ["none", "low", "medium", "high", "xhigh"])
+        : anthropic && x.adaptive === true
+        ? (Array.isArray(x.efforts) ? EFFORT_LIST.filter(e => ["low", "medium", "high", "xhigh", "max"].includes(e) && (x.efforts as unknown[]).includes(e)) : ["low", "medium", "high", "xhigh", "max"])
         : ["low", "medium", "high"],
       listed: flag(x.listed, true),
+      adaptive: anthropic && x.adaptive === true,
+      retentionDays: typeof x.retention_days === "number" && Number.isInteger(x.retention_days) && x.retention_days > 0 && x.retention_days <= 3650 ? x.retention_days : null,
     };
   }
   return out;
@@ -260,6 +270,15 @@ export function deepseekRates(): string {
 // Separate opt-in (GATEWAY_OPUS_ENABLED) on the existing ANTHROPIC_API_KEY and Messages API; never replaces GATEWAY_RATES.
 export function opusRates(): string {
   return JSON.stringify({ "claude-opus-5-5": { provider: "anthropic", input: 4, output: 20, cache_read: 0.20, cache_write: 5, tools: true, vision: true, pdf: true, reasoning: false } });
+}
+
+// Claude Fable 5.2 at Anthropic's published standard rates (USD per million tokens; cache write is the 5-minute price;
+// 1M context, 128K output, which the gateway's own output ceiling keeps far below). It always thinks: the five levels
+// go in output_config.effort (default high). Anthropic requires 30 days' retention for it (a Covered Model), so a
+// customer whose rules forbid retention never reaches it. Separate opt-in (GATEWAY_FABLE_ENABLED) on the existing
+// ANTHROPIC_API_KEY; never replaces GATEWAY_RATES.
+export function fableRates(): string {
+  return JSON.stringify({ "claude-fable-5-2": { provider: "anthropic", input: 8, output: 40, cache_read: 0.20, cache_write: 10, tools: true, vision: true, pdf: true, reasoning: true, adaptive: true, efforts: ["low", "medium", "high", "xhigh", "max"], retention_days: 30 } });
 }
 
 // The rest of OpenAI's GPT family, at the Standard prices on developers.openai.com/api/docs/pricing (USD per million
@@ -322,6 +341,12 @@ export function configFrom(env: (name: string) => string | undefined, now = Date
   // Claude Opus costs twice Sonnet: offered only when the operator turns it on, and only with an Anthropic key.
   if (env("GATEWAY_OPUS_ENABLED") === "true" && env("ANTHROPIC_API_KEY")) {
     for (const [id, rate] of Object.entries(parseRates(opusRates()))) {
+      if (rate.provider === "anthropic" && !Object.hasOwn(rates, id)) rates[id] = rate;
+    }
+  }
+  // Claude Fable costs twice Opus: offered only when the operator turns it on, and only with an Anthropic key.
+  if (env("GATEWAY_FABLE_ENABLED") === "true" && env("ANTHROPIC_API_KEY")) {
+    for (const [id, rate] of Object.entries(parseRates(fableRates()))) {
       if (rate.provider === "anthropic" && !Object.hasOwn(rates, id)) rates[id] = rate;
     }
   }
@@ -404,7 +429,7 @@ export function modelList(config: GatewayConfig, user?: string): Record<string, 
   const data = config.enabled
     ? Object.entries(config.rates).filter(([, r]) => r.listed && config.keys[r.provider] && (r.provider !== "cohere" || cohereAllowed(config, user))).map(([id, r]) => ({
         id, object: "model", owned_by: r.provider,
-        orqestra: { tools: r.tools, vision: r.vision, pdf: r.pdf, reasoning: r.reasoning, ...(r.reasoning ? { efforts: r.efforts } : {}), api: r.provider === "anthropic" ? "messages" : r.api, input_per_million: round6(r.input * config.markup), output_per_million: round6(r.output * config.markup) },
+        orqestra: { tools: r.tools, vision: r.vision, pdf: r.pdf, reasoning: r.reasoning, ...(r.reasoning ? { efforts: r.efforts } : {}), api: r.provider === "anthropic" ? "messages" : r.api, ...(r.retentionDays ? { terms: { retention_days: r.retentionDays, zero_retention: false } } : {}), input_per_million: round6(r.input * config.markup), output_per_million: round6(r.output * config.markup) },
       }))
     : [];
   return { object: "list", data };
@@ -528,7 +553,8 @@ export function parseRequest(body: unknown, config: GatewayConfig): GatewayReque
       const text = typeof x.content === "string" ? x.content : "";
       const carried = reasoningOf(x.orqestra_reasoning);
       if (typeof carried === "string") return { error: carried };
-      const reasoning = rate.api === "responses" ? carried : [];
+      // Handed back only where the AI company reads it: OpenAI's Responses API, and Anthropic's always-thinking models.
+      const reasoning = rate.api === "responses" || rate.adaptive ? carried : [];
       if (!text && !calls.length && !reasoning.length) return { error: "invalid_messages" };
       size += text.length + calls.reduce((n, c) => n + c.arguments.length, 0);
       reasoningItems += reasoning.length;
@@ -555,11 +581,15 @@ export function parseRequest(body: unknown, config: GatewayConfig): GatewayReque
   if (usesTools && !rate.tools) return { error: "model_without_tools" };
   const toolChoice = toolChoiceOf(v.tool_choice, tools);
   if (typeof toolChoice === "string" && toolChoice.startsWith("invalid")) return { error: toolChoice };
+  // Anthropic refuses a forced tool call (any, or one named tool) on its always-thinking models: said before paying.
+  if (rate.adaptive && toolChoice !== "auto" && toolChoice !== "none") return { error: "model_cannot_force_tool" };
   const asked = v.max_completion_tokens ?? v.max_tokens ?? config.maxOutputTokens;
   if (typeof asked !== "number" || !Number.isInteger(asked) || asked < 1) return { error: "invalid_max_tokens" };
   const effort = v.reasoning_effort;
   const reasoning = rate.reasoning && rate.efforts.includes(effort as Effort) ? (effort as Effort) : null;
   const meta = (v.metadata ?? {}) as Record<string, unknown>;
+  // The customer's data rules: "no_retention" forbids a model whose AI company must keep the requests (see Rate).
+  if (meta.data_policy === "no_retention" && rate.retentionDays) return { error: "model_not_allowed_by_data_policy" };
   const project = typeof v.project_id === "string" ? v.project_id : typeof meta.project_id === "string" ? meta.project_id : null;
   const agent = typeof meta.agent === "string" && AGENT.test(meta.agent) ? meta.agent : null;
   const task = typeof meta.task === "string" && TASK.test(meta.task) ? meta.task : null;
@@ -685,7 +715,48 @@ const INCOMPLETE: Record<string, string> = { max_output_tokens: "length", conten
 export type Wire = Provider | "responses";
 export const wireOf = (rate: Rate): Wire => (rate.provider === "openai" && rate.api === "responses" ? "responses" : rate.provider);
 
-export async function* providerPieces(wire: Wire, body: ReadableStream<Uint8Array>): AsyncGenerator<Piece> {
+// An always-thinking Anthropic answer, kept whole for the app to hand back: its content blocks in order (thinking,
+// redacted thinking, text and tool calls), exactly as they came. Anthropic needs them back unchanged between tool
+// calls; the text and tool calls the app sees are not enough to rebuild them (thinking can sit between them).
+const CARRIED_CONTENT = "anthropic-content:";
+const MAX_CARRIED_BLOCKS = 200;
+
+export function carriedContent(blocks: Block[]): ReasoningItem | null {
+  const kept = blocks.filter(Boolean);
+  if (!kept.some((b) => b.type === "thinking" || b.type === "redacted_thinking")) return null;
+  const json = JSON.stringify(kept);
+  const bytes = new TextEncoder().encode(json);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return { id: null, encrypted: CARRIED_CONTENT + btoa(binary) };
+}
+
+// The blocks back from what the app handed back, only of the four kinds and fields the gateway made (anything else
+// would let a request slip past the gateway's own checks, a picture or a link say). null: not one of these.
+export function contentOfCarried(r: ReasoningItem): Block[] | null {
+  if (!r.encrypted.startsWith(CARRIED_CONTENT)) return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(r.encrypted.slice(CARRIED_CONTENT.length)), (c) => c.charCodeAt(0))));
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(raw) || !raw.length || raw.length > MAX_CARRIED_BLOCKS) return null;
+  const out: Block[] = [];
+  for (const b of raw as Record<string, unknown>[]) {
+    if (b?.type === "thinking" && typeof b.thinking === "string" && typeof b.signature === "string") out.push({ type: "thinking", thinking: b.thinking, signature: b.signature });
+    else if (b?.type === "redacted_thinking" && typeof b.data === "string") out.push({ type: "redacted_thinking", data: b.data });
+    else if (b?.type === "text" && typeof b.text === "string") out.push({ type: "text", text: b.text });
+    else if (b?.type === "tool_use" && typeof b.id === "string" && CALL_ID.test(b.id) && typeof b.name === "string" && TOOL_NAME.test(b.name) && b.input && typeof b.input === "object" && !Array.isArray(b.input)) out.push({ type: "tool_use", id: b.id, name: b.name, input: b.input });
+    else return null;
+  }
+  return out;
+}
+
+export async function* providerPieces(wire: Wire, body: ReadableStream<Uint8Array>, opts: { keepThinking?: boolean } = {}): AsyncGenerator<Piece> {
+  // Anthropic: the answer's content blocks by index, kept when its thinking must go back (see carriedContent).
+  const blocks: Block[] = [];
+  const toolJson = new Map<number, string>();
   // Responses: function calls by output index, and whether the answer called any.
   let called = false;
   // The end of the text so far, to put back the space a number token loses (see below).
@@ -764,14 +835,41 @@ export async function* providerPieces(wire: Wire, body: ReadableStream<Uint8Arra
         yield { usage: { input: num(u.input_tokens), cacheRead: num(u.cache_read_input_tokens), cacheWrite: num(u.cache_creation_input_tokens) } };
       } else if (json.type === "content_block_start") {
         const b = (json.content_block ?? {}) as Record<string, unknown>;
-        if (b.type === "tool_use" && typeof b.id === "string" && typeof b.name === "string") yield { toolStart: { key: num(json.index), id: b.id, name: b.name } };
+        const at = num(json.index);
+        if (opts.keepThinking && at < MAX_CARRIED_BLOCKS) {
+          if (b.type === "thinking") blocks[at] = { type: "thinking", thinking: typeof b.thinking === "string" ? b.thinking : "", signature: typeof b.signature === "string" ? b.signature : "" };
+          else if (b.type === "redacted_thinking" && typeof b.data === "string") blocks[at] = { type: "redacted_thinking", data: b.data };
+          else if (b.type === "text") blocks[at] = { type: "text", text: typeof b.text === "string" ? b.text : "" };
+          else if (b.type === "tool_use" && typeof b.id === "string" && typeof b.name === "string") blocks[at] = { type: "tool_use", id: b.id, name: b.name, input: {} };
+        }
+        if (b.type === "tool_use" && typeof b.id === "string" && typeof b.name === "string") yield { toolStart: { key: at, id: b.id, name: b.name } };
       } else if (json.type === "content_block_delta") {
         const d = (json.delta ?? {}) as Record<string, unknown>;
-        if (d.type === "text_delta" && typeof d.text === "string" && d.text) yield { text: d.text };
-        else if (d.type === "input_json_delta" && typeof d.partial_json === "string" && d.partial_json) yield { toolArgs: { key: num(json.index), text: d.partial_json } };
+        const at = num(json.index);
+        const kept = opts.keepThinking ? blocks[at] : undefined;
+        if (d.type === "text_delta" && typeof d.text === "string" && d.text) {
+          if (kept?.type === "text") kept.text = String(kept.text) + d.text;
+          yield { text: d.text };
+        } else if (d.type === "input_json_delta" && typeof d.partial_json === "string" && d.partial_json) {
+          if (kept) toolJson.set(at, (toolJson.get(at) ?? "") + d.partial_json);
+          yield { toolArgs: { key: at, text: d.partial_json } };
+        } else if (d.type === "thinking_delta" && typeof d.thinking === "string" && kept?.type === "thinking") kept.thinking = String(kept.thinking) + d.thinking;
+        else if (d.type === "signature_delta" && typeof d.signature === "string" && kept?.type === "thinking") kept.signature = String(kept.signature) + d.signature;
       } else if (json.type === "message_delta") {
         const u = (json.usage ?? {}) as Record<string, unknown>;
         if (typeof u.output_tokens === "number") yield { usage: { output: num(u.output_tokens) } };
+        if (opts.keepThinking) {
+          for (const [at, text] of toolJson) {
+            const b = blocks[at];
+            if (b?.type !== "tool_use") continue;
+            try {
+              const input = JSON.parse(text || "{}");
+              b.input = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+            } catch { /* left as {}: the app's own copy of the arguments says the same */ }
+          }
+          const carried = carriedContent(blocks);
+          if (carried) yield { reasoning: carried };
+        }
         const stop = (json.delta as Record<string, unknown> | undefined)?.stop_reason;
         if (typeof stop === "string") yield { stop: STOPS[stop] ?? "stop" };
       } else if (json.type === "error") yield { error: "provider_error", code: codeOf(json.error) };
@@ -824,6 +922,13 @@ export function anthropicMessages(messages: ChatMessage[]): { role: "user" | "as
     if (m.role === "user") {
       push("user", m.content.map((p) => (p.type === "text" ? { type: "text", text: p.text } : p.type === "image" ? { type: "image", source: { type: "base64", media_type: p.mediaType, data: p.data } } : { type: "document", source: { type: "base64", media_type: "application/pdf", data: p.data }, title: p.name })));
     } else if (m.role === "assistant") {
+      // The answer exactly as Anthropic sent it, when the app handed it back and it holds the same tool calls.
+      const whole = m.reasoning.map(contentOfCarried).find((c) => c !== null) ?? null;
+      const ids = (whole ?? []).filter((b) => b.type === "tool_use").map((b) => b.id);
+      if (whole && ids.length === m.toolCalls.length && ids.every((id, i) => id === m.toolCalls[i]!.id)) {
+        push("assistant", whole);
+        continue;
+      }
       const blocks: Block[] = m.content ? [{ type: "text", text: m.content }] : [];
       for (const c of m.toolCalls) {
         let input: unknown;
@@ -975,9 +1080,14 @@ export function providerRequest(rate: Rate, key: string, req: GatewayRequest, ex
     const choice = req.toolChoice === "auto" ? { type: "auto" } : req.toolChoice === "none" ? { type: "none" } : req.toolChoice === "required" ? { type: "any" } : { type: "tool", name: req.toolChoice.name };
     return {
       url: "https://api.anthropic.com/v1/messages",
-      headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+      // An always-thinking model: its thinking blocks are bound to the conversation they came from. If an earlier turn
+      // was changed (the app shortened an old tool result, say), the blocks that no longer match are dropped and the
+      // model thinks again, instead of the whole request failing with 400 (beta thinking-binding-controls).
+      headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01", ...(rate.adaptive ? { "anthropic-beta": "thinking-binding-controls-2026-08-01" } : {}) },
       body: JSON.stringify({
         model: req.model, max_tokens: req.maxTokens, stream: true, ...(req.system ? { system: req.system } : {}), messages: anthropicMessages(req.messages),
+        // Thinking is always on for these (no budget, no sampling parameters); the level is the effort, default high.
+        ...(rate.adaptive ? { thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } }, ...(req.reasoning ? { output_config: { effort: req.reasoning } } : {}) } : {}),
         // Automatic prompt caching: an agent resends the same growing conversation each step, and a cached prefix is
         // read back at a tenth of the input price. Writes cost a quarter more, which the rate's cache_write covers.
         cache_control: { type: "ephemeral" },
@@ -1037,6 +1147,8 @@ const BAD_REQUEST: Record<string, string> = {
   model_cannot_see: "This model cannot read pictures. Choose another model.",
   model_cannot_read_pdf: "This model cannot read PDFs. Choose another model.",
   model_without_tools: "This model cannot use tools. Choose another model.",
+  model_cannot_force_tool: "This model cannot be made to call a particular tool. Let it choose (tool_choice auto).",
+  model_not_allowed_by_data_policy: "Your data rules do not allow this model: its AI company keeps requests for 30 days. Choose another model.",
   too_long: "The request is too long.",
   too_many_files: "Too many pictures or files in one request.",
   file_too_large: "A picture or file is too large.",
@@ -1191,7 +1303,7 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
   type On = { text(t: string): void; toolStart(index: number, id: string, name: string): void; toolArgs(index: number, t: string): void };
   const read = async (on: On): Promise<Outcome> => {
     try {
-      for await (const p of providerPieces(wire, res.body!)) {
+      for await (const p of providerPieces(wire, res.body!, { keepThinking: rate.adaptive })) {
         if ("text" in p) { text += p.text; pieces++; on.text(p.text); }
         else if ("reasoning" in p) reasoning.push(p.reasoning);
         else if ("toolStart" in p) {

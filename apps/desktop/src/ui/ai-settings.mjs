@@ -8,7 +8,7 @@ export const ROUTING_MODES = [
   { id: 'balanced', name: 'Balanced', text: 'A light model for simple tasks, a strong one for planning, hard code and the final review.' },
   { id: 'performance', name: 'Performance', text: 'The strongest model for every task that writes or decides. Uses your limits faster.' },
 ];
-export const DEFAULT_AI_SETTINGS = { off: [], offModels: [], mode: 'balanced' };
+export const DEFAULT_AI_SETTINGS = { off: [], offModels: [], mode: 'balanced', noRetention: false };
 // Commercial plans use automatic routing; no pricing, credit allowance or capacity is activated here.
 export const CUSTOMER_PLAN_PREVIEW = [
   { id: 'free', name: 'Free', subtitle: 'Discover Orqestra', features: ['Automatic AI routing', 'Basic AI allowance', 'Shared projects', 'Limited agent capacity'] },
@@ -24,7 +24,9 @@ export function cleanAISettings(raw) {
   const mode = v.mode === 'automatic' || ROUTING_MODES.some((m) => m.id === v.mode) ? v.mode : DEFAULT_AI_SETTINGS.mode;
   // Models switched off under Settings → AI (by id, so one the server lists again later stays off).
   const offModels = Array.isArray(v.offModels) ? [...new Set(v.offModels.filter((m) => typeof m === 'string' && MODEL_ID.test(m)))].slice(0, 200) : [];
-  return { off, offModels, mode };
+  // Data rules: only models whose AI company keeps no requests on its own terms (leaves out Claude Fable 5.2).
+  const noRetention = v.noRetention === true;
+  return { off, offModels, mode, noRetention };
 }
 
 export function readAISettings(storage) {
@@ -54,12 +56,15 @@ export function modelChoices(statuses, listed, settings, familyOf) {
   const offModels = settings?.offModels || [];
   const rows = [];
   const seen = new Set();
-  const push = (id, provider, source) => {
+  const push = (id, provider, source, retentionDays) => {
     if (typeof id !== 'string' || !MODEL_ID.test(id) || id === 'auto' || id === 'default' || seen.has(id)) return;
     seen.add(id);
-    rows.push({ id, provider, source, family: familyOf(id, provider) || 'open', on: !offModels.includes(id) });
+    const keeps = Number.isInteger(retentionDays) && retentionDays > 0 ? retentionDays : null;
+    // A model the data rules leave out is off whatever its switch says, and says why.
+    const blocked = Boolean(settings?.noRetention && keeps);
+    rows.push({ id, provider, source: keeps ? `${source} · Keeps requests ${keeps} days` : source, family: familyOf(id, provider) || 'open', on: !offModels.includes(id) && !blocked, ...(keeps ? { retentionDays: keeps } : {}), ...(blocked ? { blocked: true } : {}) });
   };
-  for (const m of Array.isArray(listed) ? listed : []) push(m?.id, 'orqestra-ai', 'Orqestra AI');
+  for (const m of Array.isArray(listed) ? listed : []) push(m?.id, 'orqestra-ai', 'Orqestra AI', m?.retentionDays);
   for (const s of Array.isArray(statuses) ? statuses : []) {
     if (!s?.signedIn || settings?.off?.includes(s.provider)) continue;
     for (const m of s.models || []) push(m?.id, s.provider, s.name || s.provider);

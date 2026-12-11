@@ -85,7 +85,8 @@ export interface ModelAbilities {
   // The reasoning levels it takes, when the service lists them (Orqestra AI's /models).
   efforts?: string[];
   // The AI company's API behind it, when known: "messages", "chat" or "responses".
-  api?: string;
+  api?: string;  // Days its AI company must keep the requests (Claude Fable 5.2: 30), when the gateway says so.
+  retentionDays?: number;
 }
 
 export const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;

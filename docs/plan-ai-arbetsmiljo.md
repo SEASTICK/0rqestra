@@ -449,6 +449,7 @@ Varje område beskrivs i samma ordning:
   - en policy för datalagring och radering;
   - en säkerhetsgranskning av varje ny integration.
 - **Åtgärd i fas 1:** en villkorstabell per leverantör i `docs/`, med fält i gatewayens modellbeskrivning (`orqestra.terms`) som routern respekterar. Ett exempel är att en gratismodell aldrig används för data i en organisation.
+  - Påbörjat med Claude Fable 5.2 (2026-12): `orqestra.terms.retention_days` (30 dagar), inställningen "No mandatory data retention" och gatewayens kontroll `data_policy: "no_retention"`. Se [fable.md](fable.md).
 
 ## 4. Den gemensamma grunden (fas 1, i ordning)
 

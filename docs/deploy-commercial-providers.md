@@ -21,6 +21,7 @@ The desktop release and Supabase gateway deployment are separate. A green GitHub
 | OpenRouter Free | GATEWAY_OPENROUTER_ENABLED |
 | Cloudflare Workers Free | GATEWAY_CLOUDFLARE_FREE_ENABLED |
 | Kimi | GATEWAY_KIMI_ENABLED |
+| Claude Fable 5.2 (on the existing Anthropic key; requires 30-day retention, see [fable.md](fable.md)) | GATEWAY_FABLE_ENABLED |
 
 Keep unreviewed integrations disabled. Do not alter the master gateway setting or existing OpenAI/Anthropic rate table unless separately required. Do not add credit or change any provider's billing plan.
 

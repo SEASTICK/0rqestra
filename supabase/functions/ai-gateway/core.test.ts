@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anthropicMessages, chargeFor, providerPieces, configFrom, deepseekRates, opusRates, gptFamilyRates, geminiRates, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, readUpstreamError, responsesInput, upstreamFailure, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
+import { anthropicMessages, carriedContent, contentOfCarried, fableRates, chargeFor, providerPieces, configFrom, deepseekRates, opusRates, gptFamilyRates, geminiRates, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, readUpstreamError, responsesInput, upstreamFailure, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
 
 // A fake AI company and a fake database: no real requests, no real keys. Rates are made-up test numbers, in USD per
 // million tokens.
@@ -1168,5 +1168,139 @@ describe("Claude Opus opt-in", () => {
     const own = config({}, { ...ON, GATEWAY_RATES: JSON.stringify({ "claude-opus-5-5": { provider: "anthropic", input: 5, output: 25 } }) });
     expect(own.rates["claude-opus-5-5"]?.input).toBe(5);
     expect(parseRates(opusRates())["claude-opus-5-5"]?.output).toBe(20);
+  });
+});
+
+describe("Claude Fable 5.2 opt-in", () => {
+  const ON = { ANTHROPIC_API_KEY: "test-a", GATEWAY_FABLE_ENABLED: "true" };
+  const fable = { model: "claude-fable-5-2", messages: [{ role: "user", content: "Hej" }] };
+  // An always-thinking answer: a thinking block (empty text, as Anthropic sends it by default), text, then a tool call.
+  const thinkingStream = (stop = "tool_use") => [
+    { type: "message_start", message: { usage: { input_tokens: 1000, cache_read_input_tokens: 2000, cache_creation_input_tokens: 500, output_tokens: 1 } } },
+    { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "", signature: "" } },
+    { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig/AB+c=" } },
+    { type: "content_block_stop", index: 0 },
+    { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } },
+    { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Jag läser." } },
+    { type: "content_block_stop", index: 1 },
+    { type: "content_block_start", index: 2, content_block: { type: "tool_use", id: "toolu_1", name: "read_file", input: {} } },
+    { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: "{\"path\":" } },
+    { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: "\"a.txt\"}" } },
+    { type: "content_block_stop", index: 2 },
+    { type: "message_delta", delta: { stop_reason: stop }, usage: { output_tokens: 3000 } },
+    { type: "message_stop" },
+  ];
+
+  it("is offered only when turned on and an Anthropic key exists, at the published rates, with its five levels", () => {
+    expect(config().rates["claude-fable-5-2"]).toBeUndefined();
+    expect(config({}, { ANTHROPIC_API_KEY: "test-a" }).rates["claude-fable-5-2"]).toBeUndefined();
+    expect(config({}, { GATEWAY_FABLE_ENABLED: "true", ANTHROPIC_API_KEY: "" }).rates["claude-fable-5-2"]).toBeUndefined();
+    expect(config({}, { GATEWAY_OPUS_ENABLED: "true", ANTHROPIC_API_KEY: "test-a" }).rates["claude-fable-5-2"]).toBeUndefined();
+    expect(config({}, ON).rates["claude-fable-5-2"]).toMatchObject({ provider: "anthropic", input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10, tools: true, vision: true, pdf: true, reasoning: true, adaptive: true, efforts: ["low", "medium", "high", "xhigh", "max"], retentionDays: 30, long: null });
+    const listed = (modelList(config({}, ON)).data as { id: string; owned_by: string; orqestra: Record<string, unknown> }[]).find((m) => m.id === "claude-fable-5-2");
+    expect(listed).toMatchObject({ owned_by: "anthropic", orqestra: { reasoning: true, efforts: ["low", "medium", "high", "xhigh", "max"], api: "messages", terms: { retention_days: 30, zero_retention: false }, input_per_million: 8, output_per_million: 40 } });
+  });
+  it("keeps every GATEWAY_RATES entry, never replaces an operator's own Fable price, and leaves Opus and Sonnet as they were", () => {
+    expect(config({}, ON).rates["claude-x"]).toEqual(config().rates["claude-x"]);
+    const own = config({}, { ...ON, GATEWAY_RATES: JSON.stringify({ "claude-fable-5-2": { provider: "anthropic", input: 9, output: 45 } }) });
+    expect(own.rates["claude-fable-5-2"]?.input).toBe(9);
+    expect(parseRates(fableRates())["claude-fable-5-2"]?.output).toBe(40);
+    expect(config({}, { ...ON, GATEWAY_OPUS_ENABLED: "true" }).rates["claude-opus-5-5"]).toMatchObject({ adaptive: false, retentionDays: null, reasoning: false });
+    expect(config().rates["claude-x"]).toMatchObject({ adaptive: false, retentionDays: null });
+  });
+  it("sends adaptive thinking with the level as effort, no sampling or budget, and the beta that drops a mismatched block", async () => {
+    const ai = fakeAI({ events: anthropicStream(["Hej"], { input: 10, output: 10 }) });
+    await handle("u1", { ...fable, reasoning_effort: "xhigh", max_completion_tokens: 32000 }, { config: config({}, ON), db: fakeDb(100_000_000).db, fetch: ai.fetch, sleep: noSleep });
+    const sent = ai.sent[0]!;
+    expect(sent.url).toBe("https://api.anthropic.com/v1/messages");
+    expect(sent.headers["anthropic-beta"]).toBe("thinking-binding-controls-2026-08-01");
+    expect(sent.body).toMatchObject({ model: "claude-fable-5-2", max_tokens: 32000, thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } }, output_config: { effort: "xhigh" } });
+    for (const k of ["temperature", "top_p", "top_k"]) expect(sent.body).not.toHaveProperty(k);
+    expect(JSON.stringify(sent.body)).not.toContain("budget_tokens");
+    // No level asked: none sent, and Anthropic uses its default (high).
+    const plain = fakeAI({ events: anthropicStream(["Hej"], { input: 10, output: 10 }) });
+    await handle("u1", fable, { config: config({}, ON), db: fakeDb(100_000_000).db, fetch: plain.fetch, sleep: noSleep });
+    expect(plain.sent[0]!.body).not.toHaveProperty("output_config");
+    // Other Claude models are sent as before.
+    const sonnet = fakeAI({ events: anthropicStream(["Hej"], { input: 10, output: 10 }) });
+    await handle("u1", { ...fable, model: "claude-x" }, { config: config({}, ON), db: fakeDb().db, fetch: sonnet.fetch, sleep: noSleep });
+    expect(sonnet.sent[0]!.body).not.toHaveProperty("thinking");
+    expect(sonnet.sent[0]!.headers).not.toHaveProperty("anthropic-beta");
+  });
+  it("refuses a forced tool call before paying, and lets the model choose", () => {
+    const c = config({}, ON);
+    expect(parseRequest({ ...fable, tools: TOOLS, tool_choice: "required" }, c)).toEqual({ error: "model_cannot_force_tool" });
+    expect(parseRequest({ ...fable, tools: TOOLS, tool_choice: { type: "function", function: { name: "read_file" } } }, c)).toEqual({ error: "model_cannot_force_tool" });
+    expect(parseRequest({ ...fable, tools: TOOLS, tool_choice: "auto" }, c)).not.toHaveProperty("error");
+    expect(parseRequest({ ...fable, tools: TOOLS }, c)).not.toHaveProperty("error");
+    expect(parseRequest({ ...fable, model: "claude-x", tools: TOOLS, tool_choice: "required" }, c)).not.toHaveProperty("error");
+  });
+  it("is refused where the customer's data rules forbid retention; other models are not", async () => {
+    const c = config({}, ON);
+    expect(parseRequest({ ...fable, metadata: { data_policy: "no_retention" } }, c)).toEqual({ error: "model_not_allowed_by_data_policy" });
+    expect(parseRequest({ ...fable, model: "claude-x", metadata: { data_policy: "no_retention" } }, c)).not.toHaveProperty("error");
+    const ai = fakeAI({ events: anthropicStream(["Hej"], { input: 10, output: 10 }) });
+    const { db, reserved } = fakeDb(100_000_000);
+    const r = await handle("u1", { ...fable, metadata: { data_policy: "no_retention" } }, { config: c, db, fetch: ai.fetch, sleep: noSleep });
+    expect(r.status).toBe(400);
+    expect(bodyOf(r).error.code).toBe("model_not_allowed_by_data_policy");
+    expect(ai.sent).toHaveLength(0);
+    expect(reserved).toHaveLength(0);
+  });
+  it("streams text and tool calls, hands its thinking back whole, and charges thinking as output at Fable's rates", async () => {
+    const { db, settled } = fakeDb(100_000_000);
+    const got = await chunks(await handle("u1", { ...fable, tools: TOOLS, stream: true }, { config: config({}, ON), db, fetch: fakeAI({ events: thinkingStream() }).fetch, sleep: noSleep }));
+    const deltas = got.map((c) => (c.choices as { delta: Record<string, unknown> }[] | undefined)?.[0]?.delta ?? {});
+    expect(deltas.some((d) => d.content === "Jag läser.")).toBe(true);
+    expect(deltas.some((d) => JSON.stringify(d.tool_calls ?? "").includes("toolu_1"))).toBe(true);
+    const carried = deltas.find((d) => d.orqestra_reasoning)?.orqestra_reasoning as { type: string; encrypted_content: string }[];
+    expect(carried).toHaveLength(1);
+    expect(contentOfCarried({ id: null, encrypted: carried[0]!.encrypted_content })).toEqual([
+      { type: "thinking", thinking: "", signature: "sig/AB+c=" },
+      { type: "text", text: "Jag läser." },
+      { type: "tool_use", id: "toolu_1", name: "read_file", input: { path: "a.txt" } },
+    ]);
+    expect(got.at(-1)).toMatchObject({ choices: [{ finish_reason: "tool_calls" }] });
+    // 1000 input at 8, 2000 cache reads at 0.20, 500 cache writes at 10, 3000 output (thinking included) at 40.
+    const cost = Math.ceil(1000 * 8 + 2000 * 0.2 + 500 * 10 + 3000 * 40);
+    expect(settled[0]).toMatchObject({ outcome: "ok", usage: { input: 1000, cacheRead: 2000, cacheWrite: 500, output: 3000 }, cost });
+  });
+  it("sends the thinking back unchanged and in order on the next turn, and refuses one that was tampered with", async () => {
+    const first = await handle("u1", { ...fable, tools: TOOLS }, { config: config({}, ON), db: fakeDb(100_000_000).db, fetch: fakeAI({ events: thinkingStream() }).fetch, sleep: noSleep });
+    const message = bodyOf(first).choices[0].message;
+    expect(message.orqestra_reasoning).toHaveLength(1);
+    const next = { ...fable, tools: TOOLS, messages: [{ role: "user", content: "Läs a.txt" }, message, { role: "tool", tool_call_id: "toolu_1", content: "innehåll" }] };
+    const ai = fakeAI({ events: anthropicStream(["Klar"], { input: 10, output: 10 }) });
+    await handle("u1", next, { config: config({}, ON), db: fakeDb(100_000_000).db, fetch: ai.fetch, sleep: noSleep });
+    const sentMessages = ai.sent[0]!.body.messages as { role: string; content: Record<string, unknown>[] }[];
+    expect(sentMessages[1]).toEqual({ role: "assistant", content: [
+      { type: "thinking", thinking: "", signature: "sig/AB+c=" },
+      { type: "text", text: "Jag läser." },
+      { type: "tool_use", id: "toolu_1", name: "read_file", input: { path: "a.txt" } },
+    ] });
+    expect(sentMessages[2]!.content[0]).toMatchObject({ type: "tool_result", tool_use_id: "toolu_1" });
+    // A block the gateway did not make (a picture fetched from a link) is never passed on; the turn is rebuilt instead.
+    const sneaky = carriedContent([{ type: "thinking", thinking: "", signature: "s" }, { type: "image", source: { type: "url", url: "https://example.com/x.png" } }])!;
+    const r = parseRequest({ ...next, messages: [next.messages[0], { ...message, orqestra_reasoning: [{ type: "reasoning", encrypted_content: sneaky.encrypted }] }, next.messages[2]] }, config({}, ON));
+    if ("error" in r) throw new Error(r.error);
+    expect(JSON.stringify(anthropicMessages(r.messages))).not.toContain("example.com");
+    // Other models never get it back (they could not read it).
+    const sonnet = parseRequest({ ...next, model: "claude-x" }, config({}, ON));
+    if ("error" in sonnet) throw new Error(sonnet.error);
+    expect(sonnet.messages[1]).toMatchObject({ role: "assistant", reasoning: [] });
+  });
+  it("a refusal ends as content_filter and is charged for what was used", async () => {
+    const { db, settled } = fakeDb(100_000_000);
+    const r = await handle("u1", fable, { config: config({}, ON), db, fetch: fakeAI({ events: anthropicStream([], { input: 50, output: 0 }, "refusal") }).fetch, sleep: noSleep });
+    expect(bodyOf(r).choices[0].finish_reason).toBe("content_filter");
+    expect(settled[0]).toMatchObject({ outcome: "ok", usage: { input: 50, output: 0 } });
+  });
+  it("its hold covers the whole answer at Fable's price, so the budget guards stop it before any call", async () => {
+    const { db, reserved } = fakeDb(100);
+    const ai = fakeAI({ events: anthropicStream(["Hej"], { input: 10, output: 10 }) });
+    const r = await handle("u1", { ...fable, max_completion_tokens: 32000 }, { config: config({}, ON), db, fetch: ai.fetch, sleep: noSleep });
+    expect(r.status).toBe(402);
+    expect(ai.sent).toHaveLength(0);
+    expect(reserved[0]!.providerMicros).toBeGreaterThanOrEqual(32000 * 40);
   });
 });

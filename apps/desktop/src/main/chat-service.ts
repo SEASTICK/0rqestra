@@ -13,7 +13,7 @@ import { instructionsFor, loadSkill, parseSkillRefs, profileStore, skillsFor } f
 import { adapterOf, canTryAnotherModel, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type ReplyCall, type RouteDetails, type TeamMember, type ToolId, type Usage } from "./providers/types";
 import { MODEL_ID } from "./connections/openai-compatible";
 import { modelTier } from "./team/routing";
-import { adviseAssessment, explainChoice, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
+import { adviseAssessment, explainChoice, FRONTIER_ONLY, FRONTIER_SCORE, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
 import { needsPeerReview, upstreamFamily } from "./quality-policy";
 import { runEnsemble, wantsEnsemble, type Part, type Pick } from "./chat-ensemble";
 import { profileOf } from "./model-profiles";
@@ -182,6 +182,7 @@ export function modelCandidates(provider: ToolId, statuses: ProviderStatus[]): R
     ...(provider === "claude" ? { preferredAbilities: ["pdf", "vision"] } : {}),
     ...(model.inputPrice !== undefined ? { inputPrice: model.inputPrice } : {}),
     ...(model.outputPrice !== undefined ? { outputPrice: model.outputPrice } : {}),
+    ...(model.retentionDays ? { retentionDays: model.retentionDays } : {}),
     quotaRemaining: status?.limits?.length ? Math.max(0, 100 - Math.max(...status.limits.map((limit) => limit.usedPercent))) : null,
   }));
 }
@@ -407,7 +408,10 @@ export class ChatService {
     // unsure (chatAssessment's certainty). The answer waits for it, at most a few seconds.
     const paidByOrqestra = statuses().find((s) => s.provider === provider)?.billing === "orqestra";
     const rules = automaticChoice?.choice && this.advisor && paidByOrqestra ? this.router.assess(answerTask) : null;
-    const checkFirst = rules?.certainty === "uncertain" ? rules : null;
+    // A frontier model (Claude Fable) is offered and the rules see hard work: the quick check decides whether it is
+    // exceptional (very hard, 5 of 5). Only that verdict is used: the rules' own level stays as it was otherwise.
+    const frontierCheck = Boolean(rules && rules.certainty !== "uncertain" && rules.score >= 3 && rules.score < FRONTIER_SCORE && modelCandidates(provider, statuses()).some((c) => FRONTIER_ONLY.has(c.model)));
+    const checkFirst = rules?.certainty === "uncertain" || frontierCheck ? rules : null;
     if (routed || chatFallback) emit(payload.requestId, { type: "routed", provider, model, reason: [chatFallback, routed?.reason].filter(Boolean).join(" ") });
     const request = {
       provider, model, effort: selectedEffort, history: payload.history, text: payload.text, cwd: this.cwd(), ...(payload.team ? { team: payload.team } : {}),
@@ -490,7 +494,7 @@ export class ChatService {
           const advice = await this.advisor(payload.text, payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}).catch(() => null);
           checkCost += advice?.costMicros ?? 0;
           if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); return; }
-          const advised = adviseAssessment(checkFirst, advice);
+          const advised = frontierCheck ? (advice?.level === 5 ? { ...checkFirst, advice } : checkFirst) : adviseAssessment(checkFirst, advice);
           const nextLead = leadDecision ? decideLead({ ...advised, taskType: leadDecision.choice.taskType }) : null;
           // The quick check may change the Lead's level and who answers, never the tool the reply was sent to.
           if (nextLead && nextLead.lead.provider === provider) leadDecision = nextLead;

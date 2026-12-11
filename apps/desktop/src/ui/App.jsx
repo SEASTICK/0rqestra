@@ -291,6 +291,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   // and sends it at start and after each change, then reads the AIs again so the chat, the team and the tree follow.
   const offModelsKey=JSON.stringify(aiSettings.offModels||[]);
   useEffect(()=>{const set=window.orqestra?.capabilities?.orqestraAI?.setOffModels;if(!set)return;void Promise.resolve(set(aiSettings.offModels||[])).then(()=>refreshProviders(false)).catch(()=>{});},[offModelsKey]);
+  useEffect(()=>{const set=window.orqestra?.capabilities?.orqestraAI?.setDataPolicy;if(!set)return;void Promise.resolve(set(aiSettings.noRetention?'no_retention':null)).then(()=>refreshProviders(false)).catch(()=>{});},[aiSettings.noRetention]);
   // Signing in or out changes which AIs are ready (Orqestra AI needs the account): check again at once, so the models
   // and the chat are there without reloading the window.
   const accountKey=teamsView?.status==='signed_in'?`in:${teamsView.userId||''}`:teamsView?.status||null;
