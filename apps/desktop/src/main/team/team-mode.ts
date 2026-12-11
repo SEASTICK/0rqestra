@@ -15,15 +15,20 @@ export const TEAM_MIN_PARTS = 3;
 // Glue: docs and project config (README, package.json, tsconfig), which tie every part together without being one.
 const GLUE = /(^|\/)(readme|license|changelog|contributing)(\.[a-z]+)?$|\.(md|markdown|txt)$|(^|\/)(package(-lock)?\.json|tsconfig(\.[\w-]+)?\.json|\.gitignore|\.env\.example)$/i;
 const isGlue = (t: PlanTask) => t.deliverables.length > 0 && t.deliverables.every((d) => GLUE.test(d));
+// Tests check another part; they are not a part of the product of their own (a padel test task that only follows the
+// spec's API runs alongside, but it does not make the job one part bigger).
+const TEST = /(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)test_[^/]*\.py$|_test\.(py|go)$/i;
+const isTestOnly = (t: PlanTask) => t.deliverables.length > 0 && t.deliverables.every((d) => TEST.test(d) || GLUE.test(d));
 
 export function isModeChoice(value: unknown): value is ModeChoice {
   return value === "auto" || value === "solo" || value === "team";
 }
 
-// Parts: groups of tasks that depend on each other (directly or through others), leaving out the glue tasks.
+// Parts: groups of tasks that depend on each other (directly or through others), leaving out the glue tasks and the
+// tasks that only write tests.
 // Cross-dependencies: dependencies between two non-glue tasks.
 export function jobShape(plan: Plan): JobShape {
-  const work = plan.tasks.filter((t) => !isGlue(t));
+  const work = plan.tasks.filter((t) => !isGlue(t) && !isTestOnly(t));
   const ids = new Set(work.map((t) => t.id));
   const parent = new Map(work.map((t) => [t.id, t.id]));
   const find = (id: string): string => { let p = id; while (parent.get(p) !== p) p = parent.get(p)!; parent.set(id, p); return p; };

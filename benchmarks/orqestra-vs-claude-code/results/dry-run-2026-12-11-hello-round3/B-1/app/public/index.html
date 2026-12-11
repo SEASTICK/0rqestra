@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hello API</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 32rem; margin: 3rem auto; padding: 0 1rem; }
+    input, button { font-size: 1rem; padding: 0.4rem 0.6rem; }
+    #greeting { margin-top: 1rem; font-size: 1.25rem; min-height: 1.5em; }
+    #greeting.error { color: #b00020; }
+  </style>
+</head>
+<body>
+  <h1>Hello API</h1>
+  <label for="name">Name</label>
+  <input id="name" type="text" autocomplete="off">
+  <button id="greet" type="button">Greet</button>
+  <p id="greeting" role="status" aria-live="polite"></p>
+
+  <script>
+    const nameInput = document.getElementById('name');
+    const greetButton = document.getElementById('greet');
+    const greeting = document.getElementById('greeting');
+
+    async function greet() {
+      const name = nameInput.value;
+      const url = name ? 'api/hello?name=' + encodeURIComponent(name) : 'api/hello';
+      greeting.classList.remove('error');
+      try {
+        const response = await fetch(url);
+        const data = await response.json();
+        if (response.ok) {
+          greeting.textContent = data.message;
+        } else {
+          greeting.classList.add('error');
+          greeting.textContent = data.error || 'Request failed (' + response.status + ')';
+        }
+      } catch (err) {
+        greeting.classList.add('error');
+        greeting.textContent = 'Could not reach the server.';
+      }
+    }
+
+    greetButton.addEventListener('click', greet);
+    nameInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') greet();
+    });
+  </script>
+</body>
+</html>

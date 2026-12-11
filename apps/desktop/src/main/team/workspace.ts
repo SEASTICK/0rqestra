@@ -98,6 +98,10 @@ export function readFiles(root: string, paths: string[], maxChars: number): { pa
 // The files in the project folder, as plain relative paths (links are skipped).
 // options.skip leaves out folders by name (the resource index skips node_modules, .git, build output);
 // options.depth is how many folder levels deep to go (6 by default).
+// Installed packages and git's own folder are never the project's files: skipped always (with the project's checks on,
+// step 1, the workspace has a node_modules folder whose thousands of files would fill the list before the project's own).
+const ALWAYS_SKIP = new Set(["node_modules", ".git"]);
+
 export function listFiles(root: string, max = 200, options: { skip?: ReadonlySet<string>; depth?: number } = {}): string[] {
   const out: string[] = [];
   const maxDepth = options.depth ?? 6;
@@ -113,7 +117,7 @@ export function listFiles(root: string, max = 200, options: { skip?: ReadonlySet
       // graphify-out: the code graph and its cache (graph.ts), tool output rather than project files.
       if (out.length >= max || e.isSymbolicLink() || e.name.endsWith(".orqestra-tmp") || (e.name === "graphify-out" && e.isDirectory())) continue;
       const rel = prefix ? `${prefix}/${e.name}` : e.name;
-      if (e.isDirectory()) { if (!options.skip?.has(e.name)) walk(path.join(dir, e.name), rel, depth + 1); }
+      if (e.isDirectory()) { if (!options.skip?.has(e.name) && !ALWAYS_SKIP.has(e.name)) walk(path.join(dir, e.name), rel, depth + 1); }
       else if (e.isFile() && safeRelativePath(rel)) out.push(rel);
     }
   };

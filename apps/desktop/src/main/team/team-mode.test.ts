@@ -28,8 +28,15 @@ const library = parsePlan({ goal: "Library", tasks: [
 
 describe("solo or team, from the plan's shape", () => {
   it("chooses one builder for a small, connected job", () => {
-    expect(jobShape(padel)).toEqual({ tasks: 6, parts: 1, crossDependencies: 3, files: 10 });
+    expect(jobShape(padel)).toEqual({ tasks: 6, parts: 1, crossDependencies: 2, files: 10 });
     expect(chooseMode(padel)).toMatchObject({ mode: "solo", why: "Small, connected job: one builder.", source: "auto" });
+  });
+
+  it("does not count a test task or a page that only follow the spec as parts of their own beyond the page", () => {
+    // Spec-first: the page and the tests start at once next to the server (no dependencies). Still one builder.
+    const specFirst = parsePlan({ goal: "Padel booking", tasks: [t("server", ["src/server.ts", "src/db.ts"]), t("page", ["public/index.html", "public/app.js"]), t("tests", ["test/api.test.ts"], [], "Tester"), t("readme", ["README.md", "package.json"])] }, roles);
+    expect(jobShape(specFirst).parts).toBe(2);
+    expect(chooseMode(specFirst).mode).toBe("solo");
   });
 
   it("chooses a team for three or more largely independent parts, leaving docs and config out of the count", () => {
@@ -124,5 +131,17 @@ describe("solo mode in a run", () => {
     const { events, calls } = await run("team");
     expect(events).toContainEqual(expect.objectContaining({ type: "mode", mode: "team", source: "you" }));
     expect(calls.filter((c) => c.review).length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("the project's file list ignores installed packages", () => {
+  it("lists the project's own files even when node_modules holds thousands", async () => {
+    const { listFiles } = await import("./workspace.js");
+    fs.mkdirSync(path.join(dir, "node_modules", "pkg"), { recursive: true });
+    for (let i = 0; i < 300; i++) fs.writeFileSync(path.join(dir, "node_modules", "pkg", `f${i}.js`), "x");
+    fs.mkdirSync(path.join(dir, "src"));
+    fs.writeFileSync(path.join(dir, "SPEC.md"), "spec");
+    fs.writeFileSync(path.join(dir, "src", "server.ts"), "x");
+    expect(listFiles(dir, 200).sort()).toEqual(["SPEC.md", "src/server.ts"]);
   });
 });
