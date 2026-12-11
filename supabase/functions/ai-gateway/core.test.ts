@@ -1205,7 +1205,7 @@ describe("Claude Fable 5.2 opt-in", () => {
     const own = config({}, { ...ON, GATEWAY_RATES: JSON.stringify({ "claude-fable-5-2": { provider: "anthropic", input: 9, output: 45 } }) });
     expect(own.rates["claude-fable-5-2"]?.input).toBe(9);
     expect(parseRates(fableRates())["claude-fable-5-2"]?.output).toBe(40);
-    expect(config({}, { ...ON, GATEWAY_OPUS_ENABLED: "true" }).rates["claude-opus-5-5"]).toMatchObject({ adaptive: false, retentionDays: null, reasoning: false });
+    expect(config({}, { ...ON, GATEWAY_OPUS_ENABLED: "true" }).rates["claude-opus-5-5"]).toMatchObject({ adaptive: true, retentionDays: null, reasoning: false });
     expect(config().rates["claude-x"]).toMatchObject({ adaptive: false, retentionDays: null });
   });
   it("sends adaptive thinking with the level as effort, no sampling or budget, and the beta that drops a mismatched block", async () => {
@@ -1302,5 +1302,65 @@ describe("Claude Fable 5.2 opt-in", () => {
     expect(r.status).toBe(402);
     expect(ai.sent).toHaveLength(0);
     expect(reserved[0]!.providerMicros).toBeGreaterThanOrEqual(32000 * 40);
+  });
+  it("its hold also covers all input at the dearest input price (a cache write) and the thinking handed back", () => {
+    const c = config({}, ON);
+    const long = "a".repeat(400_000);
+    const r = parseRequest({ ...fable, max_completion_tokens: 32000, messages: [{ role: "user", content: long }] }, c);
+    if ("error" in r) throw new Error(r.error);
+    const rate = c.rates["claude-fable-5-2"]!;
+    // 400 000 characters are at most 400 000 tokens; each at 10 (cache write, dearer than 8), plus 32 000 at 40.
+    expect(maxProviderMicros(rate, r)).toBeGreaterThanOrEqual(400_000 * 10 + 32_000 * 40);
+    // Thinking handed back counts as input too.
+    const carried = carriedContent([{ type: "thinking", thinking: "", signature: "s".repeat(50_000) }, { type: "text", text: "x" }])!;
+    const withThinking = parseRequest({ ...fable, max_completion_tokens: 32000, messages: [{ role: "user", content: "Hej" }, { role: "assistant", content: "x", orqestra_reasoning: [{ type: "reasoning", encrypted_content: carried.encrypted }] }, { role: "user", content: "Mer" }] }, c);
+    if ("error" in withThinking) throw new Error(withThinking.error);
+    expect(maxProviderMicros(rate, withThinking)).toBeGreaterThanOrEqual(50_000 * 10 + 32_000 * 40);
+  });
+
+  describe("Opus, Sonnet and Haiku 5.5 always think too", () => {
+    const RATES5 = JSON.stringify({
+      "claude-sonnet-5-5": { provider: "anthropic", input: 2, output: 10, cache_read: 0.1, cache_write: 2.5, tools: true },
+      "claude-haiku-5-5": { provider: "anthropic", input: 0.5, output: 2.5, tools: true },
+      "claude-sonnet-4-6": { provider: "anthropic", input: 3, output: 15, tools: true },
+    });
+    const c5 = () => config({}, { ANTHROPIC_API_KEY: "test-a", GATEWAY_OPUS_ENABLED: "true", GATEWAY_RATES: RATES5 });
+    it("are marked as always thinking, from the operator's own rates as well; older Claude models are not", () => {
+      const c = c5();
+      for (const m of ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]) expect(c.rates[m]).toMatchObject({ adaptive: true, retentionDays: null });
+      expect(c.rates["claude-sonnet-4-6"]).toMatchObject({ adaptive: false });
+      expect(c.rates["claude-sonnet-5-5"]).toMatchObject({ input: 2, output: 10 });
+    });
+    it("hand their thinking and the notes between tool calls back unchanged on the next turn", async () => {
+      for (const model of ["claude-opus-5-5", "claude-sonnet-5-5"]) {
+        const first = await handle("u1", { model, tools: TOOLS, messages: [{ role: "user", content: "Läs a.txt" }] }, { config: c5(), db: fakeDb(100_000_000).db, fetch: fakeAI({ events: thinkingStream() }).fetch, sleep: noSleep });
+        const message = bodyOf(first).choices[0].message;
+        expect(message.orqestra_reasoning).toHaveLength(1);
+        const ai = fakeAI({ events: anthropicStream(["Klar"], { input: 10, output: 10 }) });
+        await handle("u1", { model, tools: TOOLS, messages: [{ role: "user", content: "Läs a.txt" }, message, { role: "tool", tool_call_id: "toolu_1", content: "innehåll" }] }, { config: c5(), db: fakeDb(100_000_000).db, fetch: ai.fetch, sleep: noSleep });
+        const sent = ai.sent[0]!;
+        expect(sent.headers["anthropic-beta"]).toBe("thinking-binding-controls-2026-08-01");
+        expect(sent.body).toMatchObject({ thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } } });
+        expect(JSON.stringify(sent.body)).not.toContain("budget_tokens");
+        expect((sent.body.messages as { content: unknown }[])[1]).toEqual({ role: "assistant", content: [
+          { type: "thinking", thinking: "", signature: "sig/AB+c=" },
+          { type: "text", text: "Jag läser." },
+          { type: "tool_use", id: "toolu_1", name: "read_file", input: { path: "a.txt" } },
+        ] });
+      }
+    });
+    it("refuse a forced tool call before paying", () => {
+      const c = c5();
+      for (const model of ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]) {
+        expect(parseRequest({ model, messages: [{ role: "user", content: "Hej" }], tools: TOOLS, tool_choice: "required" }, c)).toEqual({ error: "model_cannot_force_tool" });
+        expect(parseRequest({ model, messages: [{ role: "user", content: "Hej" }], tools: TOOLS, tool_choice: "auto" }, c)).not.toHaveProperty("error");
+      }
+      expect(parseRequest({ model: "claude-sonnet-4-6", messages: [{ role: "user", content: "Hej" }], tools: TOOLS, tool_choice: "required" }, c)).not.toHaveProperty("error");
+    });
+    it("send no effort when the rate offers no levels, so Anthropic's default applies", async () => {
+      const ai = fakeAI({ events: anthropicStream(["Hej"], { input: 10, output: 10 }) });
+      await handle("u1", { model: "claude-opus-5-5", reasoning_effort: "high", messages: [{ role: "user", content: "Hej" }] }, { config: c5(), db: fakeDb(100_000_000).db, fetch: ai.fetch, sleep: noSleep });
+      expect(ai.sent[0]!.body).not.toHaveProperty("output_config");
+    });
   });
 });
