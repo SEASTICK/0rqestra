@@ -53,7 +53,28 @@ export const SLOW_FIRST_OUTPUT_MS = 60_000;
 // The plan may raise the level (a planned security review), never lower it below what the files say. One function, so the
 // rule can be tuned; the delivery check and the integration check run whatever the level.
 export type ReviewLevel = 0 | 1 | 2;
-export interface ReviewRisk { level: ReviewLevel; why: string }
+// recheck (step 3): a fix after a rejection, re-checked only by the reviewer(s) who rejected it, from the diff.
+export interface ReviewRisk { level: ReviewLevel; why: string; recheck?: boolean }
+// A follow-up of at most this many changed lines (lining names up with another task's, or tests with the real code)
+// gets no review of its own: the project's checks and the final integration check cover it.
+export const SMALL_FOLLOW_UP_LINES = 40;
+
+// Lines that differ between two versions of the files (added, removed or changed), counted simply by line text.
+export function changedLines(before: { path: string; content: string }[], after: { path: string; content: string }[]): number {
+  let n = 0;
+  for (const f of after) {
+    const old = before.find((b) => b.path.toLowerCase() === f.path.toLowerCase());
+    const a = old ? old.content.split(/\r?\n/) : [];
+    const b = f.content.split(/\r?\n/);
+    const count = (xs: string[]) => xs.reduce((m, x) => m.set(x, (m.get(x) ?? 0) + 1), new Map<string, number>());
+    const ca = count(a), cb = count(b);
+    let removed = 0, added = 0;
+    for (const [x, k] of ca) removed += Math.max(0, k - (cb.get(x) ?? 0));
+    for (const [x, k] of cb) added += Math.max(0, k - (ca.get(x) ?? 0));
+    n += Math.max(removed, added);
+  }
+  return n;
+}
 
 const DOCS = /\.(md|markdown|txt|rst)$|(^|\/)(readme|license|changelog|contributing)(\.[a-z]+)?$/i;
 const STYLE = /\.(css|scss|sass|less)$/i;
@@ -95,8 +116,24 @@ function fileRisk(path: string, content: string): ReviewRisk {
   return { level: 1, why: "code" };
 }
 
-export function reviewLevel(o: { files: { path: string; content: string }[]; planned?: string[]; rejectedBefore?: boolean; risk?: "high" | null }): ReviewRisk {
-  if (o.rejectedBefore) return { level: 2, why: "an earlier review rejected this task" };
+// previous: the version last reviewed (for a fix or a follow-up); followUp: the app sent this task back to line its
+// files up with the project (the integration check or the test check), not a reviewer.
+export function reviewLevel(o: { files: { path: string; content: string }[]; planned?: string[]; rejectedBefore?: boolean; risk?: "high" | null; previous?: { path: string; content: string }[]; followUp?: boolean }): ReviewRisk {
+  // A change that reaches a high-risk area the reviewed version did not have (a new server, database, secrets or files
+  // part) is reviewed in full, by two reviewers.
+  const newHigh = o.previous ? o.files.some((f) => {
+    if (fileRisk(f.path, f.content).level < 2) return false;
+    const old = o.previous!.find((p) => p.path.toLowerCase() === f.path.toLowerCase());
+    return !old || fileRisk(old.path, old.content).level < 2;
+  }) : false;
+  if (o.rejectedBefore) {
+    if (newHigh) return { level: 2, why: "the fix reaches a high-risk area the reviewed version did not have" };
+    if (o.previous) return { level: 1, why: "a fix, re-checked by the reviewer who rejected it", recheck: true };
+    return { level: 2, why: "an earlier review rejected this task" };
+  }
+  if (o.followUp && o.previous && !newHigh && changedLines(o.previous, o.files) <= SMALL_FOLLOW_UP_LINES) {
+    return { level: 0, why: "a small follow-up to line up with the project; the checks and the integration check cover it" };
+  }
   if (o.planned?.includes("security-review") || o.risk === "high") return { level: 2, why: "the plan asks for a security review" };
   let worst: ReviewRisk = { level: 0, why: "docs, styling or config" };
   for (const f of o.files) {

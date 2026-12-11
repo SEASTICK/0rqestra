@@ -441,6 +441,12 @@ export class TeamRun {
   private integration: IntegrationResult | null = null;
   private readonly integrationRedone = new Set<string>();
   private readonly clashNote = new Map<string, string>();
+  // Step 3: who rejected a task's last reviewed version (and for which kinds of review), that version, and the tasks the
+  // app itself sent back to line up with the project (a small follow-up).
+  private readonly rejectedBy = new Map<string, string[]>();
+  private readonly rejectedKinds = new Map<string, Capability[]>();
+  private readonly reviewedFiles = new Map<string, { path: string; content: string }[]>();
+  private readonly followUpRedo = new Set<string>();
   // Step 2: the agents' conversations (sessionFor) and the shared documents (sharedDocs).
   private readonly sessions = new Map<string, { id: string; tool: ToolId; turns: number; chars: number; busy: boolean }>();
   private shared: { path: string; content: string }[] | null = null;
@@ -1497,7 +1503,11 @@ The user answered: ${q.answer}`);
       this.markStaleDependents(task, saved.map((f) => f.path), problems);
       // Review matched to risk (fix 5): how many reviewers this version needs, from its files, the plan and earlier
       // rejections. A direct request and a panel task keep their reviews.
-      const risk = task.open || task.panel || !this.o.reviewByRisk ? null : reviewLevel({ files: outgoing, planned: task.review ?? [], rejectedBefore: (this.reviewNotes.get(task.id)?.length ?? 0) > 0 });
+      const lastReviewed = this.reviewedFiles.get(task.id);
+      const followUp = this.followUpRedo.has(task.id);
+      this.followUpRedo.delete(task.id);
+      const rejectedBefore = (this.rejectedBy.get(task.id)?.length ?? 0) > 0 || (this.reviewNotes.get(task.id)?.length ?? 0) > 0;
+      const risk = task.open || task.panel || !this.o.reviewByRisk ? null : reviewLevel({ files: outgoing, planned: task.review ?? [], rejectedBefore, ...(lastReviewed ? { previous: lastReviewed } : {}), followUp });
       if (risk?.level === 0) {
         this.finishWorkerRouting(task.id, attempt, true);
         this.keepBrief(task, brief);
@@ -1512,7 +1522,11 @@ The user answered: ${q.answer}`);
       }
       // A panel has one reviewer per AI; the usual reviewer takes a free AI from the pool other than the author's.
       // A review's author is never its own reviewer.
-      const chosen = this.reviewersFor(task, worker, risk?.level ?? null);
+      // Step 3: a fix goes back only to the reviewer(s) who rejected it, when they can still review; else as usual.
+      const rechecking = risk?.recheck ? (this.rejectedBy.get(task.id) ?? []).map((id) => this.team().find((a) => a.id === id && a.ready !== false && !this.exhausted.has(a.tool) && a.id !== worker.id)).filter((a): a is TeamAgent => Boolean(a)) : [];
+      const chosen = rechecking.length
+        ? { reviewers: rechecking, kinds: new Map(rechecking.map((r) => [r.id, this.rejectedKinds.get(`${task.id}:${r.id}`) ?? (["review"] as Capability[])])), missing: [] as string[], options: new Map<string, TeamAgent[]>() }
+        : this.reviewersFor(task, worker, risk?.level ?? null);
       // Phase 7.1: the planned reviewer per kind of review; the agent that actually reviews is the first free one among
       // the qualified reviewers for that kind (chosen.options), picked when the review starts.
       const panel = chosen.reviewers;
@@ -1622,7 +1636,7 @@ The user answered: ${q.answer}`);
           verifyReviewSources();
           const reviewSkills = this.skills(task, reviewer, "review");
           const reviewContext = this.indexHandoff(reviewer, reviewResolved, reviewSkills);
-          const reviewParts = reviewPromptParts(plan, task, reviewer, worker, changes, { ...reviewContext, shared: this.sharedDocs() }, checks, brief, reviewSkills, slotKinds, this.reviewNotes.get(task.id) ?? [], this.checksRun.get(task.id) ?? []);
+          const reviewParts = reviewPromptParts(plan, task, reviewer, worker, changes, { ...reviewContext, shared: this.sharedDocs() }, checks, brief, reviewSkills, slotKinds, this.reviewNotes.get(task.id) ?? [], this.checksRun.get(task.id) ?? [], rechecking.length > 0);
           const reviewBase = withComputer(reviewParts.text, this.o.computer?.describe(reviewer.agentKey));
           const reviewerHints = [this.resourceHint(task, reviewer, reviewContext, true),
             this.capabilityHint(task, reviewer),
@@ -1708,7 +1722,8 @@ The user answered: ${q.answer}`);
       const approvedBy = answered.filter((r) => r.review!.approved).map((r) => r.reviewer);
       // Phase 7: every kind of review the task needs must have an answer. A security review whose reviewer did not
       // answer is not covered by an approving code review: the task is approved but not verified (the check is blocked).
-      const wantedKinds = (task.review?.length ? task.review : (["review"] as Capability[])).filter((k) => !chosen.missing.includes(k === "security-review" ? "security review" : "code review"));
+      // A re-check covers the kinds of review that rejected the last version; the others approved it already.
+      const wantedKinds = (rechecking.length ? [...new Set([...chosen.kinds.values()].flat())] : task.review?.length ? task.review : (["review"] as Capability[])).filter((k) => !chosen.missing.includes(k === "security-review" ? "security review" : "code review"));
       const covered = new Set(answered.flatMap((r) => r.kinds));
       const uncovered = wantedKinds.filter((k) => !covered.has(k));
       if (approvedBy.length === answered.length && uncovered.length) {
@@ -1733,6 +1748,8 @@ The user answered: ${q.answer}`);
         const one = approvedBy[0]!;
         this.approvedBy.set(task.id, approvedBy.map((r) => r.name));
         this.rejected.delete(task.id);
+        this.rejectedBy.delete(task.id);
+        this.reviewedFiles.set(task.id, outgoing.map((f) => ({ path: f.path, content: f.content })));
         if (chosen.missing.length) {
           this.set(task, "unverified", worker.id, attempt, `Approved by ${names}, but no agent in the team can do the ${chosen.missing.join(" and ")} this task needs.`);
           return;
@@ -1749,6 +1766,10 @@ The user answered: ${q.answer}`);
       this.finishWorkerRouting(task.id, attempt, false);
       problems = against.flatMap((r) => (r.review!.problems.length ? r.review!.problems : ["Not approved."]).map((p) => (panel.length > 1 ? `${r.reviewer.name}: ${p}` : p)));
       this.rejected.set(task.id, problems);
+      // Step 3: who rejected this version, and the version they saw, so the fix is re-checked by them from the diff.
+      this.rejectedBy.set(task.id, against.map((r) => r.reviewer.id));
+      for (const r of against) this.rejectedKinds.set(`${task.id}:${r.reviewer.id}`, chosen.kinds.get(r.reviewer.id) ?? ["review"]);
+      this.reviewedFiles.set(task.id, outgoing.map((f) => ({ path: f.path, content: f.content })));
       this.reviewNotes.set(task.id, [...(this.reviewNotes.get(task.id) ?? []), ...problems.map((p) => `Attempt ${attempt} (${against.map((r) => r.reviewer.name).join(", ")}): ${p}`)].slice(-12));
       this.checkpoint(task, { findings: problems, pending: ["Fix the review findings", "Pass review"] });
       const who = against.map((r) => r.reviewer.name).join(", ");
@@ -1976,6 +1997,8 @@ The user answered: ${q.answer}`);
       this.failedChecks.set(id, problems.slice(0, 1));
       if (this.active_ && !this.testsRedone.has(id) && !this.outOfBudget() && !this.stopped) {
         this.testsRedone.add(id);
+        this.followUpRedo.add(id);
+        if (!this.reviewedFiles.has(id)) this.reviewedFiles.set(id, readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content })));
         const files = readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
         this.carry.set(id, { problems, files });
         this.set(t, "waiting", null, 0, `The project's tests fail: ${result.note}`.slice(0, 300));
@@ -2025,6 +2048,8 @@ The user answered: ${q.answer}`);
       const problems = mine.map((m) => `The app's integration check: ${m}`);
       if (this.active_ && !this.integrationRedone.has(id) && !this.outOfBudget() && !this.stopped) {
         this.integrationRedone.add(id);
+        this.followUpRedo.add(id);
+        if (!this.reviewedFiles.has(id)) this.reviewedFiles.set(id, readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content })));
         this.integrationPending.add(id);
         this.stats.integrationRedos += 1;
         const files = readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));

@@ -109,3 +109,63 @@ describe("review matched to risk, in a run", () => {
     expect(events.some((e) => e.type === "task" && /Review queued/.test(e.note ?? ""))).toBe(false);
   });
 });
+
+describe("a redo is re-checked only where it changed (step 3)", () => {
+  const server = 'import http from "node:http";\nexport const start = (port) => http.createServer().listen(port);\n';
+  it("sends a fix only to the reviewer who rejected it, unless it reaches a new high-risk area", () => {
+    const previous = [{ path: "src/format.js", content: "export const money = (n) => n.toFixed(2);" }];
+    const fixed = [{ path: "src/format.js", content: "export const money = (n) => Number(n).toFixed(2);" }];
+    expect(reviewLevel({ files: fixed, rejectedBefore: true, previous })).toEqual({ level: 1, why: "a fix, re-checked by the reviewer who rejected it", recheck: true });
+    // The fix adds a server: reviewed in full again, by two reviewers.
+    expect(reviewLevel({ files: [...fixed, { path: "src/server.js", content: server }], rejectedBefore: true, previous }).level).toBe(2);
+    // A server file that was already high-risk is still only re-checked.
+    expect(reviewLevel({ files: [{ path: "src/server.js", content: `${server}// fixed\n` }], rejectedBefore: true, previous: [{ path: "src/server.js", content: server }] }).recheck).toBe(true);
+  });
+
+  it("gives a small follow-up no review of its own, and a large one or one reaching a new risk area the usual review", () => {
+    const previous = [{ path: "test/money.test.js", content: "import { book } from '../src/api.js';\ntest('books', () => book());\n" }];
+    const renamed = [{ path: "test/money.test.js", content: "import { createBooking } from '../src/api.js';\ntest('books', () => createBooking());\n" }];
+    expect(reviewLevel({ files: renamed, followUp: true, previous })).toEqual({ level: 0, why: "a small follow-up to line up with the project; the checks and the integration check cover it" });
+    const big = [{ path: "test/money.test.js", content: Array.from({ length: 60 }, (_, i) => `test('t${i}', () => {});`).join("\n") }];
+    expect(reviewLevel({ files: big, followUp: true, previous }).level).toBe(1);
+    expect(reviewLevel({ files: [...renamed, { path: "src/server.js", content: server }], followUp: true, previous }).level).toBe(2);
+    // Not a follow-up the app asked for: the usual level.
+    expect(reviewLevel({ files: renamed, previous }).level).toBe(1);
+  });
+
+  it("in a run: only the rejecting reviewer re-reviews the fix, from the diff and its own earlier problem", async () => {
+    const plan = parsePlan({ goal: "Padel", tasks: [{ id: "api", title: "api", role: "Developer", goal: "Build it.", dependsOn: [], deliverables: ["src/server.js"] }] }, roles);
+    const prompts: { who: string; text: string }[] = [];
+    let attempts = 0;
+    class Reviewing implements ProviderAdapter {
+      constructor(readonly id: ProviderId) {}
+      async status(): Promise<ProviderStatus> { throw new Error("not used"); }
+      chat(request: ChatRequest) {
+        const all = `${request.stable ?? ""}\n${request.text}`;
+        const who = /Your name in the team: (.+?)\./.exec(request.text)?.[1] ?? "?";
+        const review = all.includes("Review another agent's work");
+        if (review) prompts.push({ who, text: request.text });
+        let text: string;
+        if (!review) { attempts += 1; text = `Done.\n<orqestra-file path="src/server.js">\n${attempts === 1 ? server : `${server}export const PORT = 3000;\n`}\n</orqestra-file>`; }
+        else if (who === "Fresh eyes" && prompts.filter((p) => p.who === "Fresh eyes").length === 1) text = '<orqestra-review>{"approved": false, "problems": ["The port has no default."]}</orqestra-review>';
+        else text = '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>';
+        const queue = new EventQueue<ChatEvent>();
+        setTimeout(() => { queue.push({ type: "completed", text, usage: { inputTokens: 10, outputTokens: 5 }, limits: [] }); queue.end(); }, 10);
+        return { events: queue, stop: () => { queue.push({ type: "cancelled", text: "" }); queue.end(); } };
+      }
+    }
+    const events: TeamEvent[] = [];
+    await new TeamRun({ plan, agents: [dev("d1", "codex"), codeReviewer, securityReviewer], adapters: { claude: new Reviewing("claude"), codex: new Reviewing("codex") }, workspace: dir, cwd: dir, emit: (e) => void events.push(e), reviewByRisk: true }).start();
+    // First version: two reviewers (server code). The fix: only Fresh eyes, who rejected it.
+    expect(prompts.map((p) => p.who)).toEqual(expect.arrayContaining(["Fresh eyes", "Server guard"]));
+    expect(prompts).toHaveLength(3);
+    const recheck = prompts[2]!;
+    expect(recheck.who).toBe("Fresh eyes");
+    expect(recheck.text).toContain("This is a re-check of a fix");
+    expect(recheck.text).toContain("The port has no default.");
+    expect(recheck.text).toContain("What changed since the version you reviewed:");
+    expect(recheck.text).toContain("+export const PORT = 3000;");
+    expect(recheck.text).not.toContain("(whole file after the change)");
+    expect((events.at(-1) as { status: string }).status).toBe("done");
+  });
+});
