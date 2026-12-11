@@ -64,6 +64,8 @@ Deno.serve(async (req) => {
     syncSubscription: (user, sub) => rpc("billing_sync_subscription", { p_user: user, p_sub: sub }),
     invoicePaid: (user, invoice, plan, start) => rpc("billing_invoice_paid", { p_user: user, p_invoice: invoice, p_plan: plan, p_period_start: start }),
     refund: (user, source, plan, share) => rpc("billing_refund", { p_user: user, p_refund: source, p_plan: plan, p_share: share }),
+    isTester: (user) => rpc("billing_is_tester", { p_user: user }),
+    recordPayment: (user, payment) => rpc("billing_record_payment", { p_user: user, p_payment: payment }),
   };
   const stripe = new Stripe(config, fetch);
 

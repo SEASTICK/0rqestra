@@ -18,7 +18,7 @@ describe('migration environments', () => {
     for (const [file, entry] of Object.entries(migrations)) {
       const expected = file === '20261206171811_shared_orchestration_resources.sql'
         ? ['dev']
-        : file.includes('_ai_gateway_') || ['20261211120000_account_sync.sql', '20261212100000_billing_stripe.sql'].includes(file) ? ['commercial'] : ['dev', 'commercial'];
+        : file.includes('_ai_gateway_') || ['20261211120000_account_sync.sql', '20261212100000_billing_stripe.sql', '20261213100000_beta_guard.sql'].includes(file) ? ['commercial'] : ['dev', 'commercial'];
       expect(entry.environments, file).toEqual(expected);
     }
   });

@@ -22,3 +22,14 @@ describe("a saved sign-in", () => {
     expect(store.load("https://new-customer-project.supabase.co")).toBeNull();
   });
 });
+
+describe("the web app's saved sign-in", () => {
+  it("keeps who is signed in but no token: the refresh token is in the server's HttpOnly cookie", () => {
+    const store = new SessionStore(path.join(dir, "session.bin"), box, { tokensOnServer: true });
+    store.save("https://pcvfhmoedimxzpvsybkh.supabase.co", { ...session, accessToken: "eyJ.secret.token", refreshToken: "httponly", expiresAt: Date.now() + 3_600_000 });
+    const raw = fs.readFileSync(path.join(dir, "session.bin"), "utf8");
+    expect(raw).not.toContain("eyJ.secret.token");
+    // Loaded at the next start: expired at once, so the first request refreshes through the cookie.
+    expect(store.load("https://pcvfhmoedimxzpvsybkh.supabase.co")).toEqual({ accessToken: "", refreshToken: "httponly", expiresAt: 0, user: session.user });
+  });
+});

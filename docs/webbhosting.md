@@ -56,39 +56,30 @@ Filerna finns i `apps/web/deploy/`:
 
 Ingen av dem är provad på dropleten ännu, och Caddy-filen är inte kontrollerad med `caddy validate`.
 
-På en dator med repot (main):
+**Enklast:** på en dator med repot (main) bygger man paketet. Sedan kör man ett skript på dropleten. Skriptet
+kontrollerar först att det finns plats, frågar efter den publika nyckeln och de två lösenorden första gången,
+behåller föregående version och kontrollerar att servern svarar.
 
 ```bash
 apps/web/deploy/bundle.sh
 ```
 
-Kopiera `orqestra-web.tar.gz` till dropleten. Kör sedan som root:
+Kopiera `orqestra-web.tar.gz` till dropleten, till exempel med `scp orqestra-web.tar.gz root@201.79.3.175:`. Kör sedan som root:
 
 ```bash
-mkdir -p /opt/orqestra-web /etc/orqestra-web && tar -xzf orqestra-web.tar.gz -C /opt/orqestra-web && chmod -R a+rX /opt/orqestra-web
+mkdir -p orqestra-web && tar -xzf orqestra-web.tar.gz -C orqestra-web && bash orqestra-web/deploy/install.sh --check
 ```
 
 ```bash
-printf 'ORQESTRA_SUPABASE_URL=https://pcvfhmoedimxzpvsybkh.supabase.co\nORQESTRA_SUPABASE_PUBLISHABLE_KEY=%s\n' "$(read -rp 'Publishable key: ' k; echo "$k")" > /etc/orqestra-web/env && chmod 600 /etc/orqestra-web/env
+bash orqestra-web/deploy/install.sh
 ```
 
-```bash
-caddy hash-password
-```
+- Vid en uppdatering kör man samma två kommandon med ett nytt paket. Inställningarna och lösenorden behålls.
+- Om något går fel: `bash orqestra-web/deploy/install.sh --rollback`.
+- Skriptet är provat i en container där Docker, Caddy och systemd var utbytta mot stubbar: installation,
+  uppdatering, återställning och hälsokontroll. **Det är inte provat på dropleten.** Det gäller också
+  `caddy hash-password` från standard in.
 
-Kör den två gånger, en för Philip och en för Edwin. Klistra in de två hasharna i `orqestra-web.caddy` i stället för `REPLACE_WITH_...`.
-
-```bash
-cp orqestra-web.caddy /etc/caddy/ && grep -q orqestra-web.caddy /etc/caddy/Caddyfile || echo 'import /etc/caddy/orqestra-web.caddy' >> /etc/caddy/Caddyfile
-```
-
-```bash
-caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
-```
-
-```bash
-cp orqestra-web.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now orqestra-web
-```
-
-Öppna sedan `https://web.201-79-3-175.sslip.io`. Webbläsaren frågar efter lösenordet. Hemsidan visas på `/`, och **Start Orqestra** öppnar appen på `/app/`, där visas
-Orqestras inloggning.
+Öppna sedan `https://web.201-79-3-175.sslip.io`. Webbläsaren frågar efter lösenordet. Hemsidan visas på `/`, och
+**Start Orqestra** öppnar appen på `/app/`, där Orqestras inloggning visas. Adminsidan finns på `/admin/` bara om
+`ORQESTRA_WEB_ADMIN=1` står i `/etc/orqestra-web/env`. Den bör hellre köras lokalt, se `docs/beta-skydd.md`.

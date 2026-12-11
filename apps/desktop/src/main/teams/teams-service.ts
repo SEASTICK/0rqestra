@@ -1424,6 +1424,9 @@ export class TeamsService {
       this.refreshing = this.api()
         .refresh(s.refreshToken)
         .then((next) => {
+          // The web app's cookie can hold another account's session (signed in in another tab): never switch
+          // accounts silently, end this one instead.
+          if (next.user.id !== s.user.id) throw new SupabaseError("Signed in as another account.", 401, "session_not_found");
           const kept = next.user.displayName ? next : { ...next, user: { ...next.user, displayName: s.user.displayName } };
           this.setSession(kept);
           return kept;

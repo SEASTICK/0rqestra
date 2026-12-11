@@ -263,7 +263,7 @@ describe("Orqestra AI billing", () => {
   const row = { plan: "free", plan_micros: 1_000_000, balance_micros: 958, spent_micros: 999_042, budget_micros: null, period_start: "2026-12-01", payments_mode: "test", models: [{ provider: "openai", model: "gpt-x", requests: 3, input_tokens: 360, output_tokens: 21, charged_micros: 126 }] };
   it("reads the person's own month with their sign-in", async () => {
     const { ai, sent } = make({ "/rest/v1/rpc/my_ai_billing": () => ({ text: JSON.stringify(row) }) });
-    expect(await ai.billing()).toEqual({ ok: true, billing: { plan: "free", planMicros: 1_000_000, balanceMicros: 958, spentMicros: 999_042, budgetMicros: null, periodStart: "2026-12-01", paymentsMode: "test", models: [{ provider: "openai", model: "gpt-x", requests: 3, inputTokens: 360, outputTokens: 21, chargedMicros: 126 }], plans: [], subscription: null } });
+    expect(await ai.billing()).toEqual({ ok: true, billing: { plan: "free", planMicros: 1_000_000, balanceMicros: 958, spentMicros: 999_042, budgetMicros: null, periodStart: "2026-12-01", paymentsMode: "test", models: [{ provider: "openai", model: "gpt-x", requests: 3, inputTokens: 360, outputTokens: 21, chargedMicros: 126 }], plans: [], subscription: null, freeHold: null, pricesFinal: false } });
     expect(sent[0]).toMatchObject({ url: "https://shop123.supabase.co/rest/v1/rpc/my_ai_billing", method: "POST", headers: { authorization: "Bearer test-token", apikey: "sb_publishable_test" } });
   });
   it("says why it cannot be read, and never makes numbers up", async () => {
@@ -280,6 +280,10 @@ describe("Orqestra AI billing", () => {
       { id: "max", name: "max", monthlyMicros: 0, priceMonthCents: null, priceYearCents: null, currency: "usd", checkout: false },
     ]);
     expect(b?.subscription).toEqual({ plan: "pro", interval: "year", status: "past_due", periodEnd: "2027-01-01T00:00:00Z", cancelAtPeriodEnd: true });
+    expect(b?.freeHold).toBeNull();
+    expect(b?.pricesFinal).toBe(false);
+    expect(parseBilling({ ...row, free_hold: "duplicate", prices_final: true })).toMatchObject({ freeHold: "duplicate", pricesFinal: true });
+    expect(parseBilling({ ...row, free_hold: "<script>" })?.freeHold).toBeNull();
   });
   it("asks the billing function for Checkout or the portal, and opens only Stripe's own pages", async () => {
     const { ai, sent } = make({ "/functions/v1/billing/checkout": () => ({ text: JSON.stringify({ url: "https://checkout.stripe.com/c/pay/cs_1" }) }), "/functions/v1/billing/portal": () => ({ text: JSON.stringify({ url: "https://evil.example/portal" }) }) });
