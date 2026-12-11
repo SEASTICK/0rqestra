@@ -1,0 +1,399 @@
+{
+  "status": "done",
+  "why": "5 of 5 tasks finished. Task t4 asked for something outside its scope: src/bookings.ts is written by task t1, which comes after this task, so it does not exist yet. Task t4 asked for something outside its scope: src/db.ts is written by task t1, which comes after this task, so it does not exist yet. The project's tests were not run (The tests were not run: they run in a locked Docker container, and Docker is not available on this computer).",
+  "rounds": 1,
+  "replans": 0,
+  "wallMs": 239128,
+  "firstFileMs": 77143,
+  "team": [
+    {
+      "name": "Backend builder",
+      "role": "Developer",
+      "tool": "claude",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "name": "Frontend builder",
+      "role": "Developer",
+      "tool": "claude",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "name": "Test writer",
+      "role": "Tester",
+      "tool": "claude",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "name": "Fresh eyes",
+      "role": "Reviewer",
+      "tool": "claude",
+      "model": "claude-opus-5-5"
+    }
+  ],
+  "tasks": [
+    {
+      "round": 1,
+      "id": "t1",
+      "title": "Database and booking rules module",
+      "role": "Developer",
+      "status": "done",
+      "agent": "Backend builder",
+      "tool": "claude",
+      "attempts": 1
+    },
+    {
+      "round": 1,
+      "id": "t2",
+      "title": "Express server and project config",
+      "role": "Developer",
+      "status": "done",
+      "agent": "Backend builder",
+      "tool": "claude",
+      "attempts": 1
+    },
+    {
+      "round": 1,
+      "id": "t3",
+      "title": "Booking page",
+      "role": "Developer",
+      "status": "done",
+      "agent": "Frontend builder",
+      "tool": "claude",
+      "attempts": 1
+    },
+    {
+      "round": 1,
+      "id": "t4",
+      "title": "Unit tests for booking rules",
+      "role": "Tester",
+      "status": "done",
+      "agent": "Test writer",
+      "tool": "claude",
+      "attempts": 1
+    },
+    {
+      "round": 1,
+      "id": "t5",
+      "title": "README",
+      "role": "Developer",
+      "status": "done",
+      "agent": "Backend builder",
+      "tool": "claude",
+      "attempts": 1
+    }
+  ],
+  "reviews": {
+    "total": 8,
+    "rejected": 0,
+    "problems": []
+  },
+  "retries": 0,
+  "questions": 0,
+  "decisions": 1,
+  "calls": [
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "planner",
+      "taskId": "plan",
+      "agent": "The architect",
+      "startMs": 2,
+      "endMs": 37075,
+      "inputTokens": 6213,
+      "cachedInputTokens": 5521,
+      "outputTokens": 3906,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "worker",
+      "taskId": "t4",
+      "agent": "Test writer",
+      "startMs": 37159,
+      "endMs": 47949,
+      "inputTokens": 5576,
+      "cachedInputTokens": 658,
+      "outputTokens": 699,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "worker",
+      "taskId": "t2",
+      "agent": "Frontend builder",
+      "startMs": 37147,
+      "endMs": 77109,
+      "inputTokens": 5947,
+      "cachedInputTokens": 658,
+      "outputTokens": 4536,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "worker",
+      "taskId": "t1",
+      "agent": "Backend builder",
+      "startMs": 37136,
+      "endMs": 84019,
+      "inputTokens": 6014,
+      "cachedInputTokens": 658,
+      "outputTokens": 5993,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "worker",
+      "taskId": "t4",
+      "agent": "Test writer",
+      "startMs": 47965,
+      "endMs": 94232,
+      "inputTokens": 5684,
+      "cachedInputTokens": 2415,
+      "outputTokens": 5747,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t2",
+      "agent": "Fresh eyes",
+      "startMs": 77175,
+      "endMs": 108536,
+      "inputTokens": 7952,
+      "cachedInputTokens": 658,
+      "outputTokens": 2861,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "worker",
+      "taskId": "t3",
+      "agent": "Frontend builder",
+      "startMs": 77210,
+      "endMs": 112631,
+      "inputTokens": 5623,
+      "cachedInputTokens": 2415,
+      "outputTokens": 4218,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t1",
+      "agent": "Fresh eyes",
+      "startMs": 108550,
+      "endMs": 125239,
+      "inputTokens": 9578,
+      "cachedInputTokens": 2238,
+      "outputTokens": 1613,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "worker",
+      "taskId": "t5",
+      "agent": "Backend builder",
+      "startMs": 108595,
+      "endMs": 125637,
+      "inputTokens": 5570,
+      "cachedInputTokens": 2415,
+      "outputTokens": 1631,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t4",
+      "agent": "Fresh eyes",
+      "startMs": 125251,
+      "endMs": 146822,
+      "inputTokens": 9166,
+      "cachedInputTokens": 2238,
+      "outputTokens": 1960,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "worker",
+      "taskId": "t2",
+      "agent": "Frontend builder",
+      "startMs": 125302,
+      "endMs": 147557,
+      "inputTokens": 9254,
+      "cachedInputTokens": 2415,
+      "outputTokens": 2148,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "worker",
+      "taskId": "t1",
+      "agent": "Backend builder",
+      "startMs": 147621,
+      "endMs": 160317,
+      "inputTokens": 10869,
+      "cachedInputTokens": 2415,
+      "outputTokens": 1138,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t3",
+      "agent": "Fresh eyes",
+      "startMs": 146845,
+      "endMs": 161625,
+      "inputTokens": 8802,
+      "cachedInputTokens": 2238,
+      "outputTokens": 1172,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t2",
+      "agent": "Fresh eyes",
+      "startMs": 161635,
+      "endMs": 176518,
+      "inputTokens": 7601,
+      "cachedInputTokens": 2238,
+      "outputTokens": 1280,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t1",
+      "agent": "Fresh eyes",
+      "startMs": 176532,
+      "endMs": 187070,
+      "inputTokens": 7414,
+      "cachedInputTokens": 2238,
+      "outputTokens": 781,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "worker",
+      "taskId": "t4",
+      "agent": "Test writer",
+      "startMs": 187095,
+      "endMs": 203755,
+      "inputTokens": 10198,
+      "cachedInputTokens": 2415,
+      "outputTokens": 1603,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t4",
+      "agent": "Fresh eyes",
+      "startMs": 203786,
+      "endMs": 218314,
+      "inputTokens": 6903,
+      "cachedInputTokens": 2238,
+      "outputTokens": 1127,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "worker",
+      "taskId": "t2",
+      "agent": "Backend builder",
+      "startMs": 218385,
+      "endMs": 227413,
+      "inputTokens": 8903,
+      "cachedInputTokens": 2415,
+      "outputTokens": 679,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t2",
+      "agent": "Fresh eyes",
+      "startMs": 227449,
+      "endMs": 239088,
+      "inputTokens": 6895,
+      "cachedInputTokens": 2238,
+      "outputTokens": 951,
+      "outcome": "completed"
+    }
+  ],
+  "byTool": {
+    "claude": {
+      "calls": 19,
+      "inputTokens": 144162,
+      "cachedInputTokens": 40724,
+      "outputTokens": 44043,
+      "unreported": 0
+    }
+  },
+  "timeline": {
+    "wallMs": 239128,
+    "busyMs": 238838,
+    "idleMs": 290,
+    "parallelMs": 123057,
+    "callMs": 430066,
+    "savedMs": 191228,
+    "peak": 4
+  },
+  "tests": [
+    {
+      "state": "not_run",
+      "suites": [
+        {
+          "kind": "node",
+          "root": "",
+          "files": [
+            "package.json"
+          ],
+          "state": "not_run",
+          "passed": 0,
+          "failed": 0,
+          "output": "",
+          "note": "Docker is not installed or not running."
+        }
+      ],
+      "note": "The tests were not run: they run in a locked Docker container, and Docker is not available on this computer."
+    }
+  ],
+  "summary": "5 of 5 tasks finished. Task t4 asked for something outside its scope: src/bookings.ts is written by task t1, which comes after this task, so it does not exist yet. Task t4 asked for something outside its scope: src/db.ts is written by task t1, which comes after this task, so it does not exist yet. The project's tests were not run (The tests were not run: they run in a locked Docker container, and Docker is not available on this computer).",
+  "tools": [
+    "claude"
+  ],
+  "claudeModel": "claude-opus-5-5",
+  "statuses": [
+    {
+      "provider": "claude",
+      "version": "2.1.327",
+      "installed": true,
+      "signedIn": true,
+      "subscription": true,
+      "plan": "pro",
+      "problem": null
+    }
+  ],
+  "tokensTotal": 147481,
+  "limit": null
+}

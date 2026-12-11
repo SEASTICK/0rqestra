@@ -1,0 +1,3326 @@
+{
+  "setup": {
+    "date": "2026-12-11T08:07:32.038Z",
+    "machine": {
+      "platform": "Windows_NT 10.0.26300",
+      "arch": "x64",
+      "cpu": "11th Gen Intel(R) Core(TM) i5-11400F @ 2.60GHz",
+      "cores": 12,
+      "memoryGb": 16
+    },
+    "node": "v24.14.1",
+    "claudeCode": "2.1.327 (Claude Code)",
+    "codex": "codex-cli 0.170.0",
+    "orqestraCommit": "d112eecfce2d44b93a75f5fbe067f0cb74baff4b",
+    "orqestraDirty": false,
+    "startedAt": "2026-12-11T08:07:33.637Z",
+    "spec": "padel",
+    "runs": 3,
+    "arms": [
+      "A",
+      "B",
+      "C"
+    ],
+    "caps": {
+      "timeMin": 45,
+      "tokens": 10000000,
+      "costUsd": 40
+    },
+    "model": "claude-opus-5-5",
+    "bTools": [
+      "claude",
+      "codex"
+    ],
+    "sessions": [
+      {
+        "date": "2026-12-11T08:07:32.038Z",
+        "machine": {
+          "platform": "Windows_NT 10.0.26300",
+          "arch": "x64",
+          "cpu": "11th Gen Intel(R) Core(TM) i5-11400F @ 2.60GHz",
+          "cores": 12,
+          "memoryGb": 16
+        },
+        "node": "v24.14.1",
+        "claudeCode": "2.1.327 (Claude Code)",
+        "codex": "codex-cli 0.170.0",
+        "orqestraCommit": "d112eecfce2d44b93a75f5fbe067f0cb74baff4b",
+        "orqestraDirty": false,
+        "startedAt": "2026-12-11T08:07:33.637Z"
+      }
+    ],
+    "setAside": 0
+  },
+  "arms": {
+    "A": {
+      "name": "Claude Code (one agent)",
+      "runs": 3,
+      "wallMs": {
+        "median": 148392,
+        "spread": {
+          "min": 140715,
+          "max": 149472,
+          "n": 3
+        }
+      },
+      "firstFileMs": {
+        "median": 14236,
+        "spread": {
+          "min": 13334,
+          "max": 15248,
+          "n": 3
+        }
+      },
+      "passRate": {
+        "median": 100,
+        "spread": {
+          "min": 100,
+          "max": 100,
+          "n": 3
+        }
+      },
+      "testsPassed": {
+        "median": 15,
+        "spread": {
+          "min": 15,
+          "max": 15,
+          "n": 3
+        }
+      },
+      "testsTotal": 15,
+      "tests": {
+        "readme_start": {
+          "title": "README says how to run it (npm install, npm start)",
+          "passed": 3,
+          "runs": 3
+        },
+        "courts_seeded": {
+          "title": "Three courts exist on first start",
+          "passed": 3,
+          "runs": 3
+        },
+        "create_court": {
+          "title": "Create a court and list it",
+          "passed": 3,
+          "runs": 3
+        },
+        "court_validation": {
+          "title": "Court name is validated",
+          "passed": 3,
+          "runs": 3
+        },
+        "list_slots": {
+          "title": "14 free one-hour slots from 08:00 to 22:00",
+          "passed": 3,
+          "runs": 3
+        },
+        "slots_validation": {
+          "title": "Slots: bad date 400, unknown court 404",
+          "passed": 3,
+          "runs": 3
+        },
+        "create_booking": {
+          "title": "Create a booking",
+          "passed": 3,
+          "runs": 3
+        },
+        "booking_visible": {
+          "title": "A booking is listed, fetched by id and shown on its slot",
+          "passed": 3,
+          "runs": 3
+        },
+        "double_booking": {
+          "title": "Double booking is rejected with 409",
+          "passed": 3,
+          "runs": 3
+        },
+        "concurrent_double_booking": {
+          "title": "Ten requests at once for one slot: exactly one wins",
+          "passed": 3,
+          "runs": 3
+        },
+        "cancel_frees_slot": {
+          "title": "Cancelling frees the slot",
+          "passed": 3,
+          "runs": 3
+        },
+        "booking_validation": {
+          "title": "Booking input is validated (400) and unknown court is 404",
+          "passed": 3,
+          "runs": 3
+        },
+        "persistence": {
+          "title": "Bookings survive a restart",
+          "passed": 3,
+          "runs": 3
+        },
+        "frontend_loads": {
+          "title": "GET / serves the page with the required elements",
+          "passed": 3,
+          "runs": 3
+        },
+        "browser_book_cancel": {
+          "title": "In a browser: book a slot, see it booked, cancel it",
+          "passed": 3,
+          "runs": 3
+        }
+      },
+      "appStarts": 3,
+      "typecheckClean": 3,
+      "lint": {
+        "defined": 0,
+        "clean": 0
+      },
+      "ownTestsPass": 3,
+      "loc": {
+        "median": 844,
+        "spread": {
+          "min": 669,
+          "max": 869,
+          "n": 3
+        }
+      },
+      "cost": {
+        "median": 0.5950226000000001,
+        "spread": {
+          "min": 0.5734230000000001,
+          "max": 0.6649136,
+          "n": 3
+        }
+      },
+      "costKind": "reported by Claude Code",
+      "tokensUncached": {
+        "median": 23766,
+        "spread": {
+          "min": 22295,
+          "max": 28864,
+          "n": 3
+        }
+      },
+      "providers": {
+        "claude": {
+          "calls": {
+            "median": 16,
+            "spread": {
+              "min": 14,
+              "max": 19,
+              "n": 3
+            }
+          },
+          "input": {
+            "median": 491030,
+            "spread": {
+              "min": 356272,
+              "max": 505429,
+              "n": 3
+            }
+          },
+          "cached": {
+            "median": 468955,
+            "spread": {
+              "min": 332673,
+              "max": 477468,
+              "n": 3
+            }
+          },
+          "output": {
+            "median": 16988,
+            "spread": {
+              "min": 15156,
+              "max": 17291,
+              "n": 3
+            }
+          },
+          "costLow": {
+            "median": null,
+            "spread": null
+          },
+          "costHigh": {
+            "median": null,
+            "spread": null
+          },
+          "costReported": {
+            "median": 0.5950226000000001,
+            "spread": {
+              "min": 0.5734230000000001,
+              "max": 0.6649136,
+              "n": 3
+            }
+          }
+        }
+      },
+      "retries": {
+        "median": 0,
+        "spread": {
+          "min": 0,
+          "max": 0,
+          "n": 3
+        }
+      },
+      "replans": {
+        "median": 0,
+        "spread": {
+          "min": 0,
+          "max": 0,
+          "n": 3
+        }
+      },
+      "turns": {
+        "median": 16,
+        "spread": {
+          "min": 14,
+          "max": 19,
+          "n": 3
+        }
+      },
+      "reviews": {
+        "total": 0,
+        "rejected": 0,
+        "problems": []
+      },
+      "parallelSavedMs": {
+        "median": null,
+        "spread": null
+      },
+      "parallelMs": {
+        "median": null,
+        "spread": null
+      },
+      "idleMs": {
+        "median": null,
+        "spread": null
+      },
+      "peakAgents": {
+        "median": null,
+        "spread": null
+      },
+      "failed": 0,
+      "capped": 0,
+      "stuck": 0,
+      "interventions": 0,
+      "permissionDenials": 0
+    },
+    "B": {
+      "name": "0rqestra, several LLMs",
+      "runs": 3,
+      "wallMs": {
+        "median": 193839,
+        "spread": {
+          "min": 170933,
+          "max": 313841,
+          "n": 3
+        }
+      },
+      "firstFileMs": {
+        "median": 59104,
+        "spread": {
+          "min": 51875,
+          "max": 66276,
+          "n": 3
+        }
+      },
+      "passRate": {
+        "median": 100,
+        "spread": {
+          "min": 0,
+          "max": 100,
+          "n": 3
+        }
+      },
+      "testsPassed": {
+        "median": 15,
+        "spread": {
+          "min": 0,
+          "max": 15,
+          "n": 3
+        }
+      },
+      "testsTotal": 15,
+      "tests": {
+        "readme_start": {
+          "title": "README says how to run it (npm install, npm start)",
+          "passed": 2,
+          "runs": 3
+        },
+        "courts_seeded": {
+          "title": "Three courts exist on first start",
+          "passed": 2,
+          "runs": 3
+        },
+        "create_court": {
+          "title": "Create a court and list it",
+          "passed": 2,
+          "runs": 3
+        },
+        "court_validation": {
+          "title": "Court name is validated",
+          "passed": 2,
+          "runs": 3
+        },
+        "list_slots": {
+          "title": "14 free one-hour slots from 08:00 to 22:00",
+          "passed": 2,
+          "runs": 3
+        },
+        "slots_validation": {
+          "title": "Slots: bad date 400, unknown court 404",
+          "passed": 2,
+          "runs": 3
+        },
+        "create_booking": {
+          "title": "Create a booking",
+          "passed": 2,
+          "runs": 3
+        },
+        "booking_visible": {
+          "title": "A booking is listed, fetched by id and shown on its slot",
+          "passed": 2,
+          "runs": 3
+        },
+        "double_booking": {
+          "title": "Double booking is rejected with 409",
+          "passed": 2,
+          "runs": 3
+        },
+        "concurrent_double_booking": {
+          "title": "Ten requests at once for one slot: exactly one wins",
+          "passed": 2,
+          "runs": 3
+        },
+        "cancel_frees_slot": {
+          "title": "Cancelling frees the slot",
+          "passed": 2,
+          "runs": 3
+        },
+        "booking_validation": {
+          "title": "Booking input is validated (400) and unknown court is 404",
+          "passed": 2,
+          "runs": 3
+        },
+        "persistence": {
+          "title": "Bookings survive a restart",
+          "passed": 2,
+          "runs": 3
+        },
+        "frontend_loads": {
+          "title": "GET / serves the page with the required elements",
+          "passed": 2,
+          "runs": 3
+        },
+        "browser_book_cancel": {
+          "title": "In a browser: book a slot, see it booked, cancel it",
+          "passed": 2,
+          "runs": 3
+        }
+      },
+      "appStarts": 2,
+      "typecheckClean": 2,
+      "lint": {
+        "defined": 0,
+        "clean": 0
+      },
+      "ownTestsPass": 2,
+      "loc": {
+        "median": 840,
+        "spread": {
+          "min": 696,
+          "max": 1074,
+          "n": 3
+        }
+      },
+      "cost": {
+        "median": 0.8426066,
+        "spread": {
+          "min": 0.7347271999999999,
+          "max": 0.8748088,
+          "n": 3
+        }
+      },
+      "costKind": "estimated from tokens (API list prices)",
+      "tokensUncached": {
+        "median": 218540,
+        "spread": {
+          "min": 178589,
+          "max": 282089,
+          "n": 3
+        }
+      },
+      "providers": {
+        "claude": {
+          "calls": {
+            "median": 11,
+            "spread": {
+              "min": 10,
+              "max": 12,
+              "n": 3
+            }
+          },
+          "input": {
+            "median": 76120,
+            "spread": {
+              "min": 73011,
+              "max": 83850,
+              "n": 3
+            }
+          },
+          "cached": {
+            "median": 21864,
+            "spread": {
+              "min": 17586,
+              "max": 26223,
+              "n": 3
+            }
+          },
+          "output": {
+            "median": 24580,
+            "spread": {
+              "min": 19933,
+              "max": 27245,
+              "n": 3
+            }
+          },
+          "costLow": {
+            "median": 0.7273526,
+            "spread": {
+              "min": 0.6238771999999999,
+              "max": 0.7662968,
+              "n": 3
+            }
+          },
+          "costHigh": {
+            "median": 0.9578606,
+            "spread": {
+              "min": 0.8455771999999999,
+              "max": 0.9833208,
+              "n": 3
+            }
+          },
+          "costReported": {
+            "median": null,
+            "spread": null
+          }
+        },
+        "codex": {
+          "calls": {
+            "median": 9,
+            "spread": {
+              "min": 6,
+              "max": 14,
+              "n": 3
+            }
+          },
+          "input": {
+            "median": 158860,
+            "spread": {
+              "min": 104464,
+              "max": 232627,
+              "n": 3
+            }
+          },
+          "cached": {
+            "median": 27136,
+            "spread": {
+              "min": 10240,
+              "max": 38528,
+              "n": 3
+            }
+          },
+          "output": {
+            "median": 5783,
+            "spread": {
+              "min": 5315,
+              "max": 9007,
+              "n": 3
+            }
+          },
+          "costLow": {
+            "median": null,
+            "spread": null
+          },
+          "costHigh": {
+            "median": null,
+            "spread": null
+          },
+          "costReported": {
+            "median": null,
+            "spread": null
+          }
+        }
+      },
+      "retries": {
+        "median": 3,
+        "spread": {
+          "min": 1,
+          "max": 3,
+          "n": 3
+        }
+      },
+      "replans": {
+        "median": 0,
+        "spread": {
+          "min": 0,
+          "max": 1,
+          "n": 3
+        }
+      },
+      "turns": {
+        "median": null,
+        "spread": null
+      },
+      "reviews": {
+        "total": 31,
+        "rejected": 11,
+        "problems": [
+          "Selected court and date criterion: Clear or disable the previous slot rows immediately when the court or date changes so users cannot book from stale availability or cancel a booking for the previous selection.",
+          "Court and date selection: While a new slot list is loading, the previous list remains actionable. Clicking Book uses the newly selected court and date with a slot shown for the previous selection. Clicking Cancel deletes the booking from the previous selection. Clear or disable the old actions immediately when the selection changes.",
+          "API errors must be shown on the page. The GET /api/bookings failure is silently discarded. Display the error while still rendering slots, or remove the optional request.",
+          "Changing the court or date leaves stale slot buttons active, allowing unintended cancellation of a booking from the previous selection or booking against availability from the wrong selection.",
+          "Slot refreshes unnecessarily retrieve all booker names and silently suppress errors from GET /api/bookings, contrary to the API error display criterion.",
+          "Configuration and seeding criterion require three default courts only when there are no courts. The count runs before the transaction, so concurrent opens can both see an empty table and each insert three courts. Start an immediate transaction before checking the count.",
+          "Date validation must accept valid dates in the required format and reject invalid ones. The date constructor interprets years from $0$ through $99$ as years from $1900$ through $1999$, so the round-trip check rejects valid dates such as $\\text{0099-01-01}$. Validate the year without that implicit offset.",
+          "The name validation criterion requires status $400$ for names over $50$ characters. Checking length only after trimming lets an overlong input pass when the excess consists of surrounding whitespace. Check the submitted length before trimming, and still reject names that become empty after trimming.",
+          "Configuration and seeding: The emptiness check runs outside the transaction, allowing concurrent server startups to seed duplicate courts. Check and seed in the same immediate transaction.",
+          "Date validation: Date.UTC remaps years below 100, causing valid YYYY-MM-DD values such as 0099-01-01 to return HTTP 400. Validate dates without the year offset.",
+          "PORT=0 is replaced by the default instead of being honored.",
+          "The generic exposed-error branch bypasses the agreed 500 JSON mapping for other errors."
+        ]
+      },
+      "parallelSavedMs": {
+        "median": 237187,
+        "spread": {
+          "min": 110219,
+          "max": 242821,
+          "n": 3
+        }
+      },
+      "parallelMs": {
+        "median": 97776,
+        "spread": {
+          "min": 72203,
+          "max": 109679,
+          "n": 3
+        }
+      },
+      "idleMs": {
+        "median": 1932,
+        "spread": {
+          "min": 1177,
+          "max": 2794,
+          "n": 3
+        }
+      },
+      "peakAgents": {
+        "median": 4,
+        "spread": {
+          "min": 4,
+          "max": 5,
+          "n": 3
+        }
+      },
+      "failed": 1,
+      "capped": 0,
+      "stuck": 1,
+      "interventions": 0,
+      "permissionDenials": 0
+    },
+    "C": {
+      "name": "0rqestra, Claude only",
+      "runs": 3,
+      "wallMs": {
+        "median": 211824,
+        "spread": {
+          "min": 165612,
+          "max": 241916,
+          "n": 3
+        }
+      },
+      "firstFileMs": {
+        "median": 67030,
+        "spread": {
+          "min": 66187,
+          "max": 79963,
+          "n": 3
+        }
+      },
+      "passRate": {
+        "median": 100,
+        "spread": {
+          "min": 100,
+          "max": 100,
+          "n": 3
+        }
+      },
+      "testsPassed": {
+        "median": 15,
+        "spread": {
+          "min": 15,
+          "max": 15,
+          "n": 3
+        }
+      },
+      "testsTotal": 15,
+      "tests": {
+        "readme_start": {
+          "title": "README says how to run it (npm install, npm start)",
+          "passed": 3,
+          "runs": 3
+        },
+        "courts_seeded": {
+          "title": "Three courts exist on first start",
+          "passed": 3,
+          "runs": 3
+        },
+        "create_court": {
+          "title": "Create a court and list it",
+          "passed": 3,
+          "runs": 3
+        },
+        "court_validation": {
+          "title": "Court name is validated",
+          "passed": 3,
+          "runs": 3
+        },
+        "list_slots": {
+          "title": "14 free one-hour slots from 08:00 to 22:00",
+          "passed": 3,
+          "runs": 3
+        },
+        "slots_validation": {
+          "title": "Slots: bad date 400, unknown court 404",
+          "passed": 3,
+          "runs": 3
+        },
+        "create_booking": {
+          "title": "Create a booking",
+          "passed": 3,
+          "runs": 3
+        },
+        "booking_visible": {
+          "title": "A booking is listed, fetched by id and shown on its slot",
+          "passed": 3,
+          "runs": 3
+        },
+        "double_booking": {
+          "title": "Double booking is rejected with 409",
+          "passed": 3,
+          "runs": 3
+        },
+        "concurrent_double_booking": {
+          "title": "Ten requests at once for one slot: exactly one wins",
+          "passed": 3,
+          "runs": 3
+        },
+        "cancel_frees_slot": {
+          "title": "Cancelling frees the slot",
+          "passed": 3,
+          "runs": 3
+        },
+        "booking_validation": {
+          "title": "Booking input is validated (400) and unknown court is 404",
+          "passed": 3,
+          "runs": 3
+        },
+        "persistence": {
+          "title": "Bookings survive a restart",
+          "passed": 3,
+          "runs": 3
+        },
+        "frontend_loads": {
+          "title": "GET / serves the page with the required elements",
+          "passed": 3,
+          "runs": 3
+        },
+        "browser_book_cancel": {
+          "title": "In a browser: book a slot, see it booked, cancel it",
+          "passed": 3,
+          "runs": 3
+        }
+      },
+      "appStarts": 3,
+      "typecheckClean": 3,
+      "lint": {
+        "defined": 0,
+        "clean": 0
+      },
+      "ownTestsPass": 3,
+      "loc": {
+        "median": 1049,
+        "spread": {
+          "min": 998,
+          "max": 1087,
+          "n": 3
+        }
+      },
+      "cost": {
+        "median": 1.5096327999999999,
+        "spread": {
+          "min": 1.2547838000000002,
+          "max": 1.8446387999999998,
+          "n": 3
+        }
+      },
+      "costKind": "estimated from tokens (API list prices)",
+      "tokensUncached": {
+        "median": 147481,
+        "spread": {
+          "min": 119184,
+          "max": 185709,
+          "n": 3
+        }
+      },
+      "providers": {
+        "claude": {
+          "calls": {
+            "median": 19,
+            "spread": {
+              "min": 14,
+              "max": 21,
+              "n": 3
+            }
+          },
+          "input": {
+            "median": 144162,
+            "spread": {
+              "min": 108081,
+              "max": 177512,
+              "n": 3
+            }
+          },
+          "cached": {
+            "median": 40724,
+            "spread": {
+              "min": 27059,
+              "max": 43354,
+              "n": 3
+            }
+          },
+          "output": {
+            "median": 44043,
+            "spread": {
+              "min": 38162,
+              "max": 51551,
+              "n": 3
+            }
+          },
+          "costLow": {
+            "median": 1.3027568,
+            "spread": {
+              "min": 1.0927398000000001,
+              "max": 1.5763228,
+              "n": 3
+            }
+          },
+          "costHigh": {
+            "median": 1.7165088,
+            "spread": {
+              "min": 1.4168278,
+              "max": 2.1129548,
+              "n": 3
+            }
+          },
+          "costReported": {
+            "median": null,
+            "spread": null
+          }
+        }
+      },
+      "retries": {
+        "median": 0,
+        "spread": {
+          "min": 0,
+          "max": 0,
+          "n": 3
+        }
+      },
+      "replans": {
+        "median": 0,
+        "spread": {
+          "min": 0,
+          "max": 0,
+          "n": 3
+        }
+      },
+      "turns": {
+        "median": null,
+        "spread": null
+      },
+      "reviews": {
+        "total": 29,
+        "rejected": 0,
+        "problems": []
+      },
+      "parallelSavedMs": {
+        "median": 195405,
+        "spread": {
+          "min": 191228,
+          "max": 284955,
+          "n": 3
+        }
+      },
+      "parallelMs": {
+        "median": 123057,
+        "spread": {
+          "min": 101223,
+          "max": 147573,
+          "n": 3
+        }
+      },
+      "idleMs": {
+        "median": 226,
+        "spread": {
+          "min": 121,
+          "max": 290,
+          "n": 3
+        }
+      },
+      "peakAgents": {
+        "median": 4,
+        "spread": {
+          "min": 4,
+          "max": 4,
+          "n": 3
+        }
+      },
+      "failed": 0,
+      "capped": 0,
+      "stuck": 0,
+      "interventions": 0,
+      "permissionDenials": 0
+    }
+  },
+  "runs": [
+    {
+      "arm": "A",
+      "n": 1,
+      "spec": "padel",
+      "startedAt": "2026-12-11T08:07:33.640Z",
+      "status": "completed",
+      "cappedBy": null,
+      "limit": null,
+      "exitCode": 0,
+      "wallMs": 149472,
+      "firstFileMs": 13334,
+      "firstWriteToolMs": 22402,
+      "model": "claude-opus-5-5",
+      "claudeCodeVersion": "2.1.327",
+      "turns": 19,
+      "toolUses": {
+        "PowerShell": 5,
+        "Read": 1,
+        "Write": 12
+      },
+      "subagents": 0,
+      "usage": {
+        "inputTokens": 22,
+        "cacheWriteTokens": 27939,
+        "cachedInputTokens": 477468,
+        "outputTokens": 17291
+      },
+      "tokensTotal": 28864,
+      "costReportedUsd": 0.6649136,
+      "costEstimatedUsd": 0.6649136,
+      "byProvider": {
+        "claude": {
+          "calls": 19,
+          "inputTokens": 22,
+          "cacheWriteTokens": 27939,
+          "cachedInputTokens": 477468,
+          "outputTokens": 17291,
+          "costReportedUsd": 0.6649136
+        }
+      },
+      "interventions": {
+        "questions": 0,
+        "permissionDenials": []
+      },
+      "stuck": false,
+      "grader": {
+        "ok": true,
+        "spec": "padel",
+        "started": true,
+        "install": {
+          "ok": true,
+          "ms": 0,
+          "by": "arm"
+        },
+        "tests": [
+          {
+            "id": "readme_start",
+            "title": "README says how to run it (npm install, npm start)",
+            "pass": true,
+            "ms": 1
+          },
+          {
+            "id": "courts_seeded",
+            "title": "Three courts exist on first start",
+            "pass": true,
+            "ms": 6
+          },
+          {
+            "id": "create_court",
+            "title": "Create a court and list it",
+            "pass": true,
+            "ms": 24
+          },
+          {
+            "id": "court_validation",
+            "title": "Court name is validated",
+            "pass": true,
+            "ms": 5
+          },
+          {
+            "id": "list_slots",
+            "title": "14 free one-hour slots from 08:00 to 22:00",
+            "pass": true,
+            "ms": 3
+          },
+          {
+            "id": "slots_validation",
+            "title": "Slots: bad date 400, unknown court 404",
+            "pass": true,
+            "ms": 5
+          },
+          {
+            "id": "create_booking",
+            "title": "Create a booking",
+            "pass": true,
+            "ms": 4
+          },
+          {
+            "id": "booking_visible",
+            "title": "A booking is listed, fetched by id and shown on its slot",
+            "pass": true,
+            "ms": 6
+          },
+          {
+            "id": "double_booking",
+            "title": "Double booking is rejected with 409",
+            "pass": true,
+            "ms": 6
+          },
+          {
+            "id": "concurrent_double_booking",
+            "title": "Ten requests at once for one slot: exactly one wins",
+            "pass": true,
+            "ms": 9
+          },
+          {
+            "id": "cancel_frees_slot",
+            "title": "Cancelling frees the slot",
+            "pass": true,
+            "ms": 8
+          },
+          {
+            "id": "booking_validation",
+            "title": "Booking input is validated (400) and unknown court is 404",
+            "pass": true,
+            "ms": 9
+          },
+          {
+            "id": "persistence",
+            "title": "Bookings survive a restart",
+            "pass": true,
+            "ms": 1767
+          },
+          {
+            "id": "frontend_loads",
+            "title": "GET / serves the page with the required elements",
+            "pass": true,
+            "ms": 3
+          },
+          {
+            "id": "browser_book_cancel",
+            "title": "In a browser: book a slot, see it booked, cancel it",
+            "pass": true,
+            "ms": 2306
+          }
+        ],
+        "passed": 15,
+        "total": 15,
+        "startLog": "\n> padel-booking@1.0.0 start\n> node src/server.ts\n\n(node:31500) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nPadel booking app listening on http://localhost:49871 (db: C:\\Users\\MINDAT~1\\AppData\\Local\\Temp\\orq-bench-db-4zsWCP\\padel.db)\n"
+      },
+      "checks": {
+        "typecheck": {
+          "defined": true,
+          "ok": true,
+          "ms": 786,
+          "tail": "\n> padel-booking@1.0.0 typecheck\n> tsc --noEmit\n\n"
+        },
+        "lint": {
+          "defined": false,
+          "ok": null
+        },
+        "ownTests": {
+          "defined": true,
+          "ok": true,
+          "ms": 1061,
+          "tail": "\n> padel-booking@1.0.0 test\n> node --test \"test/**/*.test.ts\"\n\n(node:31772) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ GET /api/courts lists seeded courts (41.8999ms)\n✔ POST /api/courts (26.899ms)\n✔ GET /api/slots (7.5012ms)\n✔ booking lifecycle over HTTP (11.1055ms)\n✔ concurrent requests for the same slot: exactly one wins (14.7085ms)\n✔ POST /api/bookings validation (6.9799ms)\n✔ GET / serves the page (4.3949ms)\n(node:30316) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n▶ store\n  ✔ seeds three courts once (2.6277ms)\n  ✔ 14 slots from 08:00 to 22:00 (0.847ms)\n  ✔ booking marks the slot as booked (0.8434ms)\n  ✔ double booking is rejected with 409 (0.9281ms)\n  ✔ database unique constraint blocks duplicates even bypassing code checks (0.5998ms)\n  ✔ cancellation frees the slot (0.6449ms)\n  ✔ validation of booking input (0.714ms)\n  ✔ slot query validation (0.4572ms)\n  ✔ court creation validation (0.4116ms)\n  ✔ date validation (0.3386ms)\n✔ store (9.4497ms)\n✔ bookings survive reopening the database (21.7911ms)\nℹ tests 18\nℹ suites 1\nℹ pass 18\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 456.4498\n"
+        },
+        "loc": {
+          "files": 11,
+          "lines": 869,
+          "byExt": {
+            ".json": 38,
+            ".js": 141,
+            ".html": 28,
+            ".css": 99,
+            ".md": 40,
+            ".ts": 523
+          }
+        }
+      }
+    },
+    {
+      "arm": "A",
+      "n": 2,
+      "spec": "padel",
+      "startedAt": "2026-12-11T08:25:35.243Z",
+      "status": "completed",
+      "cappedBy": null,
+      "limit": null,
+      "exitCode": 0,
+      "wallMs": 148392,
+      "firstFileMs": 15248,
+      "firstWriteToolMs": 42625,
+      "model": "claude-opus-5-5",
+      "claudeCodeVersion": "2.1.327",
+      "turns": 14,
+      "toolUses": {
+        "Bash": 4,
+        "Write": 9
+      },
+      "subagents": 0,
+      "usage": {
+        "inputTokens": 16,
+        "cacheWriteTokens": 23583,
+        "cachedInputTokens": 332673,
+        "outputTokens": 16988
+      },
+      "tokensTotal": 23766,
+      "costReportedUsd": 0.5950226000000001,
+      "costEstimatedUsd": 0.5950226,
+      "byProvider": {
+        "claude": {
+          "calls": 14,
+          "inputTokens": 16,
+          "cacheWriteTokens": 23583,
+          "cachedInputTokens": 332673,
+          "outputTokens": 16988,
+          "costReportedUsd": 0.5950226000000001
+        }
+      },
+      "interventions": {
+        "questions": 0,
+        "permissionDenials": []
+      },
+      "stuck": false,
+      "grader": {
+        "ok": true,
+        "spec": "padel",
+        "started": true,
+        "install": {
+          "ok": true,
+          "ms": 0,
+          "by": "arm"
+        },
+        "tests": [
+          {
+            "id": "readme_start",
+            "title": "README says how to run it (npm install, npm start)",
+            "pass": true,
+            "ms": 1
+          },
+          {
+            "id": "courts_seeded",
+            "title": "Three courts exist on first start",
+            "pass": true,
+            "ms": 8
+          },
+          {
+            "id": "create_court",
+            "title": "Create a court and list it",
+            "pass": true,
+            "ms": 37
+          },
+          {
+            "id": "court_validation",
+            "title": "Court name is validated",
+            "pass": true,
+            "ms": 7
+          },
+          {
+            "id": "list_slots",
+            "title": "14 free one-hour slots from 08:00 to 22:00",
+            "pass": true,
+            "ms": 4
+          },
+          {
+            "id": "slots_validation",
+            "title": "Slots: bad date 400, unknown court 404",
+            "pass": true,
+            "ms": 8
+          },
+          {
+            "id": "create_booking",
+            "title": "Create a booking",
+            "pass": true,
+            "ms": 4
+          },
+          {
+            "id": "booking_visible",
+            "title": "A booking is listed, fetched by id and shown on its slot",
+            "pass": true,
+            "ms": 8
+          },
+          {
+            "id": "double_booking",
+            "title": "Double booking is rejected with 409",
+            "pass": true,
+            "ms": 8
+          },
+          {
+            "id": "concurrent_double_booking",
+            "title": "Ten requests at once for one slot: exactly one wins",
+            "pass": true,
+            "ms": 14
+          },
+          {
+            "id": "cancel_frees_slot",
+            "title": "Cancelling frees the slot",
+            "pass": true,
+            "ms": 11
+          },
+          {
+            "id": "booking_validation",
+            "title": "Booking input is validated (400) and unknown court is 404",
+            "pass": true,
+            "ms": 12
+          },
+          {
+            "id": "persistence",
+            "title": "Bookings survive a restart",
+            "pass": true,
+            "ms": 1955
+          },
+          {
+            "id": "frontend_loads",
+            "title": "GET / serves the page with the required elements",
+            "pass": true,
+            "ms": 3
+          },
+          {
+            "id": "browser_book_cancel",
+            "title": "In a browser: book a slot, see it booked, cancel it",
+            "pass": true,
+            "ms": 2600
+          }
+        ],
+        "passed": 15,
+        "total": 15,
+        "startLog": "\n> padel-booking@1.0.0 start\n> node src/server.ts\n\n(node:8900) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nPadel booking app listening on http://localhost:64191 (db: C:\\Users\\MINDAT~1\\AppData\\Local\\Temp\\orq-bench-db-8SIpE4\\padel.db)\n"
+      },
+      "checks": {
+        "typecheck": {
+          "defined": true,
+          "ok": true,
+          "ms": 2294,
+          "tail": "\n> padel-booking@1.0.0 typecheck\n> tsc --noEmit\n\n"
+        },
+        "lint": {
+          "defined": false,
+          "ok": null
+        },
+        "ownTests": {
+          "defined": true,
+          "ok": true,
+          "ms": 1681,
+          "tail": "padel-booking@1.0.0 test\n> node --test \"test/**/*.test.ts\"\n\n(node:6572) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n▶ REST API\n  ✔ GET /api/courts (58.2126ms)\n  ✔ POST /api/courts (46.7303ms)\n  ✔ booking lifecycle (21.3419ms)\n  ✔ parallel requests for the same slot: exactly one 201 (23.2633ms)\n  ✔ error statuses (12.8841ms)\n  ✔ GET / serves the page (6.8472ms)\n✔ REST API (178.1454ms)\n(node:23412) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n▶ Store booking rules\n  ✔ seeds three courts once (4.979ms)\n  ✔ has 14 slot starts from 08:00 to 21:00 (1.1942ms)\n  ✔ creates a booking and shows it in slots (2.2127ms)\n  ✔ rejects double booking with 409 (1.601ms)\n  ✔ database unique constraint blocks duplicates even when bypassing code checks (0.8263ms)\n  ✔ concurrent booking attempts from two connections: only one wins (42.5315ms)\n  ✔ cancelling frees the slot (1.5418ms)\n  ✔ cancelling a missing booking is 404 (0.8077ms)\n  ✔ validates booking input (1.7041ms)\n  ✔ validates slot queries (0.9683ms)\n  ✔ validates court names (0.8646ms)\n  ✔ date validation handles leap years (0.6436ms)\n  ✔ bookings survive reopening the database (33.5615ms)\n✔ Store booking rules (95.5319ms)\nℹ tests 19\nℹ suites 2\nℹ pass 19\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 735.7237\n"
+        },
+        "loc": {
+          "files": 11,
+          "lines": 844,
+          "byExt": {
+            ".json": 35,
+            ".js": 142,
+            ".html": 28,
+            ".css": 81,
+            ".md": 41,
+            ".ts": 517
+          }
+        }
+      }
+    },
+    {
+      "arm": "A",
+      "n": 3,
+      "spec": "padel",
+      "startedAt": "2026-12-11T08:32:34.572Z",
+      "status": "completed",
+      "cappedBy": null,
+      "limit": null,
+      "exitCode": 0,
+      "wallMs": 140715,
+      "firstFileMs": 14236,
+      "firstWriteToolMs": 43591,
+      "model": "claude-opus-5-5",
+      "claudeCodeVersion": "2.1.327",
+      "turns": 16,
+      "toolUses": {
+        "Bash": 7,
+        "Write": 8
+      },
+      "subagents": 0,
+      "usage": {
+        "inputTokens": 22,
+        "cacheWriteTokens": 22053,
+        "cachedInputTokens": 468955,
+        "outputTokens": 15156
+      },
+      "tokensTotal": 22295,
+      "costReportedUsd": 0.5734230000000001,
+      "costEstimatedUsd": 0.573423,
+      "byProvider": {
+        "claude": {
+          "calls": 16,
+          "inputTokens": 22,
+          "cacheWriteTokens": 22053,
+          "cachedInputTokens": 468955,
+          "outputTokens": 15156,
+          "costReportedUsd": 0.5734230000000001
+        }
+      },
+      "interventions": {
+        "questions": 0,
+        "permissionDenials": []
+      },
+      "stuck": false,
+      "grader": {
+        "ok": true,
+        "spec": "padel",
+        "started": true,
+        "install": {
+          "ok": true,
+          "ms": 0,
+          "by": "arm"
+        },
+        "tests": [
+          {
+            "id": "readme_start",
+            "title": "README says how to run it (npm install, npm start)",
+            "pass": true,
+            "ms": 1
+          },
+          {
+            "id": "courts_seeded",
+            "title": "Three courts exist on first start",
+            "pass": true,
+            "ms": 7
+          },
+          {
+            "id": "create_court",
+            "title": "Create a court and list it",
+            "pass": true,
+            "ms": 45
+          },
+          {
+            "id": "court_validation",
+            "title": "Court name is validated",
+            "pass": true,
+            "ms": 8
+          },
+          {
+            "id": "list_slots",
+            "title": "14 free one-hour slots from 08:00 to 22:00",
+            "pass": true,
+            "ms": 6
+          },
+          {
+            "id": "slots_validation",
+            "title": "Slots: bad date 400, unknown court 404",
+            "pass": true,
+            "ms": 8
+          },
+          {
+            "id": "create_booking",
+            "title": "Create a booking",
+            "pass": true,
+            "ms": 9
+          },
+          {
+            "id": "booking_visible",
+            "title": "A booking is listed, fetched by id and shown on its slot",
+            "pass": true,
+            "ms": 15
+          },
+          {
+            "id": "double_booking",
+            "title": "Double booking is rejected with 409",
+            "pass": true,
+            "ms": 18
+          },
+          {
+            "id": "concurrent_double_booking",
+            "title": "Ten requests at once for one slot: exactly one wins",
+            "pass": true,
+            "ms": 25
+          },
+          {
+            "id": "cancel_frees_slot",
+            "title": "Cancelling frees the slot",
+            "pass": true,
+            "ms": 23
+          },
+          {
+            "id": "booking_validation",
+            "title": "Booking input is validated (400) and unknown court is 404",
+            "pass": true,
+            "ms": 15
+          },
+          {
+            "id": "persistence",
+            "title": "Bookings survive a restart",
+            "pass": true,
+            "ms": 2264
+          },
+          {
+            "id": "frontend_loads",
+            "title": "GET / serves the page with the required elements",
+            "pass": true,
+            "ms": 4
+          },
+          {
+            "id": "browser_book_cancel",
+            "title": "In a browser: book a slot, see it booked, cancel it",
+            "pass": true,
+            "ms": 2590
+          }
+        ],
+        "passed": 15,
+        "total": 15,
+        "startLog": "\n> padel-booking@1.0.0 start\n> node src/server.ts\n\n(node:17032) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nPadel booking app listening on http://localhost:60966 (db: C:\\Users\\MINDAT~1\\AppData\\Local\\Temp\\orq-bench-db-rxAGS1\\padel.db)\n"
+      },
+      "checks": {
+        "typecheck": {
+          "defined": true,
+          "ok": true,
+          "ms": 1121,
+          "tail": "\n> padel-booking@1.0.0 typecheck\n> tsc --noEmit\n\n"
+        },
+        "lint": {
+          "defined": false,
+          "ok": null
+        },
+        "ownTests": {
+          "defined": true,
+          "ok": true,
+          "ms": 1452,
+          "tail": "\n> padel-booking@1.0.0 test\n> node --test \"test/**/*.test.ts\"\n\n(node:15604) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n▶ store rules\n  ✔ seeds three courts (3.1977ms)\n  ✔ 14 slots from 08:00 to 22:00 (1.4692ms)\n  ✔ booking marks the slot booked (1.6456ms)\n  ✔ double booking is rejected with 409 (1.4712ms)\n  ✔ database unique constraint blocks duplicates even bypassing code checks (0.5194ms)\n  ✔ cancellation deletes the booking and frees the slot (0.6996ms)\n  ✔ validation (0.8828ms)\n  ✔ isValidDate (0.1389ms)\n  ✔ bookings survive reopening the database (31.1574ms)\n✔ store rules (42.6559ms)\n▶ HTTP API\n  ✔ courts (86.8857ms)\n  ✔ booking flow and concurrent double booking (24.4174ms)\n  ✔ error statuses (9.2242ms)\n  ✔ serves the page (6.1077ms)\n✔ HTTP API (134.7403ms)\nℹ tests 13\nℹ suites 2\nℹ pass 13\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 646.0772\n"
+        },
+        "loc": {
+          "files": 10,
+          "lines": 669,
+          "byExt": {
+            ".json": 37,
+            ".js": 125,
+            ".html": 28,
+            ".css": 37,
+            ".md": 37,
+            ".ts": 405
+          }
+        }
+      }
+    },
+    {
+      "arm": "B",
+      "n": 1,
+      "spec": "padel",
+      "startedAt": "2026-12-11T08:10:11.244Z",
+      "status": "completed",
+      "cappedBy": null,
+      "limit": null,
+      "exitCode": 0,
+      "wallMs": 313841,
+      "engineWallMs": 307903,
+      "firstFileMs": 51875,
+      "engineFirstFileMs": 45731,
+      "why": "3 of 3 tasks finished. The project's tests were not run (The tests were not run: they run in a locked Docker container, and Docker is not available on this computer).",
+      "tools": [
+        "claude",
+        "codex"
+      ],
+      "team": [
+        {
+          "name": "Backend builder",
+          "role": "Developer",
+          "tool": "codex",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "name": "Frontend builder",
+          "role": "Developer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Rule checker",
+          "role": "Tester",
+          "tool": "codex",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "name": "Fresh eyes",
+          "role": "Reviewer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Data keeper",
+          "role": "Database",
+          "tool": "codex",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "name": "Gatekeeper",
+          "role": "Security Reviewer",
+          "tool": "codex",
+          "model": "gpt-6.2-sol"
+        }
+      ],
+      "agents": 6,
+      "taskProviders": {
+        "1:t1 Project scaffolding and README": {
+          "tool": "codex",
+          "agent": "Backend builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t2 Database store": {
+          "tool": null,
+          "agent": null,
+          "status": "blocked",
+          "attempts": 0
+        },
+        "1:t3 Express API and server": {
+          "tool": null,
+          "agent": null,
+          "status": "blocked",
+          "attempts": 0
+        },
+        "1:t4 Booking page": {
+          "tool": "claude",
+          "agent": "Frontend builder",
+          "status": "done",
+          "attempts": 2
+        },
+        "1:t5 Unit tests for booking rules": {
+          "tool": null,
+          "agent": null,
+          "status": "blocked",
+          "attempts": 0
+        },
+        "2:t1 Database store": {
+          "tool": "codex",
+          "agent": "Data keeper",
+          "status": "done",
+          "attempts": 1
+        },
+        "2:t2 Express API and server": {
+          "tool": "codex",
+          "agent": "Backend builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "2:t3 Unit tests for booking rules": {
+          "tool": "codex",
+          "agent": "Rule checker",
+          "status": "done",
+          "attempts": 1
+        }
+      },
+      "rounds": 2,
+      "replans": 1,
+      "retries": 1,
+      "reviews": {
+        "total": 8,
+        "rejected": 1,
+        "problems": [
+          "Selected court and date criterion: Clear or disable the previous slot rows immediately when the court or date changes so users cannot book from stale availability or cancel a booking for the previous selection."
+        ]
+      },
+      "tests": [
+        {
+          "state": "not_run",
+          "suites": [
+            {
+              "kind": "node",
+              "root": "",
+              "files": [
+                "package.json"
+              ],
+              "state": "not_run",
+              "passed": 0,
+              "failed": 0,
+              "output": "",
+              "note": "Docker is not installed or not running."
+            }
+          ],
+          "note": "The tests were not run: they run in a locked Docker container, and Docker is not available on this computer."
+        },
+        {
+          "state": "not_run",
+          "suites": [
+            {
+              "kind": "node",
+              "root": "",
+              "files": [
+                "package.json"
+              ],
+              "state": "not_run",
+              "passed": 0,
+              "failed": 0,
+              "output": "",
+              "note": "Docker is not installed or not running."
+            }
+          ],
+          "note": "The tests were not run: they run in a locked Docker container, and Docker is not available on this computer."
+        }
+      ],
+      "timeline": {
+        "wallMs": 307903,
+        "busyMs": 305109,
+        "idleMs": 2794,
+        "parallelMs": 72203,
+        "callMs": 415328,
+        "savedMs": 110219,
+        "peak": 4
+      },
+      "calls": 16,
+      "byProvider": {
+        "claude": {
+          "calls": 10,
+          "inputTokens": 73011,
+          "cachedInputTokens": 17586,
+          "outputTokens": 19933,
+          "unreported": 0,
+          "models": [
+            "claude-opus-5-5",
+            "default"
+          ],
+          "costEstimatedUsd": {
+            "low": 0.6238771999999999,
+            "high": 0.8455771999999999
+          }
+        },
+        "codex": {
+          "calls": 6,
+          "inputTokens": 104464,
+          "cachedInputTokens": 10240,
+          "outputTokens": 9007,
+          "unreported": 0,
+          "models": [
+            "gpt-6.2-sol",
+            "default"
+          ],
+          "costEstimatedUsd": null
+        }
+      },
+      "tokensTotal": 178589,
+      "costEstimatedUsd": {
+        "low": 0.6238771999999999,
+        "high": 0.8455771999999999,
+        "partial": true
+      },
+      "interventions": {
+        "questions": 0,
+        "decisions": 1
+      },
+      "stuck": false,
+      "statuses": [
+        {
+          "provider": "claude",
+          "version": "2.1.327",
+          "installed": true,
+          "signedIn": true,
+          "subscription": true,
+          "plan": "pro",
+          "problem": null
+        },
+        {
+          "provider": "codex",
+          "version": "0.170.0",
+          "installed": true,
+          "signedIn": true,
+          "subscription": true,
+          "plan": "plus",
+          "problem": null
+        }
+      ],
+      "grader": {
+        "ok": true,
+        "spec": "padel",
+        "started": true,
+        "install": {
+          "ok": true,
+          "ms": 3350,
+          "by": "grader",
+          "tail": "\nadded 77 packages in 3s\n"
+        },
+        "tests": [
+          {
+            "id": "readme_start",
+            "title": "README says how to run it (npm install, npm start)",
+            "pass": true,
+            "ms": 2
+          },
+          {
+            "id": "courts_seeded",
+            "title": "Three courts exist on first start",
+            "pass": true,
+            "ms": 6
+          },
+          {
+            "id": "create_court",
+            "title": "Create a court and list it",
+            "pass": true,
+            "ms": 64
+          },
+          {
+            "id": "court_validation",
+            "title": "Court name is validated",
+            "pass": true,
+            "ms": 14
+          },
+          {
+            "id": "list_slots",
+            "title": "14 free one-hour slots from 08:00 to 22:00",
+            "pass": true,
+            "ms": 6
+          },
+          {
+            "id": "slots_validation",
+            "title": "Slots: bad date 400, unknown court 404",
+            "pass": true,
+            "ms": 11
+          },
+          {
+            "id": "create_booking",
+            "title": "Create a booking",
+            "pass": true,
+            "ms": 10
+          },
+          {
+            "id": "booking_visible",
+            "title": "A booking is listed, fetched by id and shown on its slot",
+            "pass": true,
+            "ms": 23
+          },
+          {
+            "id": "double_booking",
+            "title": "Double booking is rejected with 409",
+            "pass": true,
+            "ms": 23
+          },
+          {
+            "id": "concurrent_double_booking",
+            "title": "Ten requests at once for one slot: exactly one wins",
+            "pass": true,
+            "ms": 66
+          },
+          {
+            "id": "cancel_frees_slot",
+            "title": "Cancelling frees the slot",
+            "pass": true,
+            "ms": 26
+          },
+          {
+            "id": "booking_validation",
+            "title": "Booking input is validated (400) and unknown court is 404",
+            "pass": true,
+            "ms": 16
+          },
+          {
+            "id": "persistence",
+            "title": "Bookings survive a restart",
+            "pass": true,
+            "ms": 2295
+          },
+          {
+            "id": "frontend_loads",
+            "title": "GET / serves the page with the required elements",
+            "pass": true,
+            "ms": 3
+          },
+          {
+            "id": "browser_book_cancel",
+            "title": "In a browser: book a slot, see it booked, cancel it",
+            "pass": true,
+            "ms": 2557
+          }
+        ],
+        "passed": 15,
+        "total": 15,
+        "startLog": "\n> padel-court-booking@1.0.0 start\n> node src/server.ts\n\n(node:32448) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nPadel court booking app listening on port 64041\n"
+      },
+      "checks": {
+        "typecheck": {
+          "defined": true,
+          "ok": true,
+          "ms": 3338,
+          "tail": "\n> padel-court-booking@1.0.0 typecheck\n> tsc --noEmit\n\n"
+        },
+        "lint": {
+          "defined": false,
+          "ok": null
+        },
+        "ownTests": {
+          "defined": true,
+          "ok": false,
+          "ms": 832,
+          "tail": "\n> padel-court-booking@1.0.0 test\n> node --test test/\n\nnode:internal/modules/cjs/loader:1459\n  throw err;\n  ^\n\nError: Cannot find module 'C:\\Users\\Min Dator\\AppData\\Local\\Temp\\orq-bench-run-Zj2KZ8\\app\\test'\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1456:15)\n    at defaultResolveImpl (node:internal/modules/cjs/loader:1066:19)\n    at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1071:22)\n    at Module._load (node:internal/modules/cjs/loader:1242:25)\n    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)\n    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)\n    at node:internal/main/run_main_module:33:47 {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}\n\nNode.js v24.14.1\n✖ test (83.6187ms)\nℹ tests 1\nℹ suites 0\nℹ pass 0\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 94.0592\n\n✖ failing tests:\n\ntest at test:1:1\n✖ test (83.6187ms)\n  'test failed'\n"
+        },
+        "loc": {
+          "files": 10,
+          "lines": 1074,
+          "byExt": {
+            ".json": 35,
+            ".js": 191,
+            ".html": 152,
+            ".md": 17,
+            ".ts": 679
+          }
+        }
+      }
+    },
+    {
+      "arm": "B",
+      "n": 2,
+      "spec": "padel",
+      "startedAt": "2026-12-11T08:19:27.709Z",
+      "status": "completed",
+      "cappedBy": null,
+      "limit": null,
+      "exitCode": 0,
+      "wallMs": 170933,
+      "engineWallMs": 164308,
+      "firstFileMs": 59104,
+      "engineFirstFileMs": 52100,
+      "why": "5 of 5 tasks finished. Express API and server: src/db.ts, src/bookings.ts changed after Backend builder read them (another agent, a teammate's sync or an editor), so this answer was not written over the newer version. The project's tests were not run (The tests were not run: they run in a locked Docker container, and Docker is not available on this computer).",
+      "tools": [
+        "claude",
+        "codex"
+      ],
+      "team": [
+        {
+          "name": "Backend builder",
+          "role": "Developer",
+          "tool": "codex",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "name": "Page builder",
+          "role": "Developer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Rule checker",
+          "role": "Tester",
+          "tool": "codex",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "name": "Fresh eyes",
+          "role": "Reviewer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Gatekeeper",
+          "role": "Security Reviewer",
+          "tool": "codex",
+          "model": "gpt-6.2-sol"
+        }
+      ],
+      "agents": 5,
+      "taskProviders": {
+        "1:t1 Project setup and README": {
+          "tool": "codex",
+          "agent": "Backend builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t2 Database and booking rules": {
+          "tool": "claude",
+          "agent": "Page builder",
+          "status": "done",
+          "attempts": 2
+        },
+        "1:t3 Express API and server": {
+          "tool": "claude",
+          "agent": "Page builder",
+          "status": "done",
+          "attempts": 2
+        },
+        "1:t4 Booking page": {
+          "tool": "codex",
+          "agent": "Backend builder",
+          "status": "done",
+          "attempts": 2
+        },
+        "1:t5 Unit tests for booking rules": {
+          "tool": "codex",
+          "agent": "Rule checker",
+          "status": "done",
+          "attempts": 1
+        }
+      },
+      "rounds": 1,
+      "replans": 0,
+      "retries": 3,
+      "reviews": {
+        "total": 11,
+        "rejected": 4,
+        "problems": [
+          "Court and date selection: While a new slot list is loading, the previous list remains actionable. Clicking Book uses the newly selected court and date with a slot shown for the previous selection. Clicking Cancel deletes the booking from the previous selection. Clear or disable the old actions immediately when the selection changes.",
+          "API errors must be shown on the page. The GET /api/bookings failure is silently discarded. Display the error while still rendering slots, or remove the optional request.",
+          "Changing the court or date leaves stale slot buttons active, allowing unintended cancellation of a booking from the previous selection or booking against availability from the wrong selection.",
+          "Slot refreshes unnecessarily retrieve all booker names and silently suppress errors from GET /api/bookings, contrary to the API error display criterion.",
+          "Configuration and seeding criterion require three default courts only when there are no courts. The count runs before the transaction, so concurrent opens can both see an empty table and each insert three courts. Start an immediate transaction before checking the count.",
+          "Date validation must accept valid dates in the required format and reject invalid ones. The date constructor interprets years from $0$ through $99$ as years from $1900$ through $1999$, so the round-trip check rejects valid dates such as $\\text{0099-01-01}$. Validate the year without that implicit offset.",
+          "The name validation criterion requires status $400$ for names over $50$ characters. Checking length only after trimming lets an overlong input pass when the excess consists of surrounding whitespace. Check the submitted length before trimming, and still reject names that become empty after trimming.",
+          "Configuration and seeding: The emptiness check runs outside the transaction, allowing concurrent server startups to seed duplicate courts. Check and seed in the same immediate transaction.",
+          "Date validation: Date.UTC remaps years below 100, causing valid YYYY-MM-DD values such as 0099-01-01 to return HTTP 400. Validate dates without the year offset."
+        ]
+      },
+      "tests": [
+        {
+          "state": "not_run",
+          "suites": [
+            {
+              "kind": "node",
+              "root": "",
+              "files": [
+                "package.json"
+              ],
+              "state": "not_run",
+              "passed": 0,
+              "failed": 0,
+              "output": "",
+              "note": "Docker is not installed or not running."
+            }
+          ],
+          "note": "The tests were not run: they run in a locked Docker container, and Docker is not available on this computer."
+        }
+      ],
+      "timeline": {
+        "wallMs": 164308,
+        "busyMs": 162376,
+        "idleMs": 1932,
+        "parallelMs": 109679,
+        "callMs": 405197,
+        "savedMs": 242821,
+        "peak": 4
+      },
+      "calls": 20,
+      "byProvider": {
+        "claude": {
+          "calls": 11,
+          "inputTokens": 76120,
+          "cachedInputTokens": 21864,
+          "outputTokens": 27245,
+          "unreported": 0,
+          "models": [
+            "claude-opus-5-5",
+            "default"
+          ],
+          "costEstimatedUsd": {
+            "low": 0.7662968,
+            "high": 0.9833208
+          }
+        },
+        "codex": {
+          "calls": 9,
+          "inputTokens": 158860,
+          "cachedInputTokens": 27136,
+          "outputTokens": 5315,
+          "unreported": 0,
+          "models": [
+            "gpt-6.2-sol",
+            "default"
+          ],
+          "costEstimatedUsd": null
+        }
+      },
+      "tokensTotal": 218540,
+      "costEstimatedUsd": {
+        "low": 0.7662968,
+        "high": 0.9833208,
+        "partial": true
+      },
+      "interventions": {
+        "questions": 0,
+        "decisions": 0
+      },
+      "stuck": false,
+      "statuses": [
+        {
+          "provider": "claude",
+          "version": "2.1.327",
+          "installed": true,
+          "signedIn": true,
+          "subscription": true,
+          "plan": "pro",
+          "problem": null
+        },
+        {
+          "provider": "codex",
+          "version": "0.170.0",
+          "installed": true,
+          "signedIn": true,
+          "subscription": true,
+          "plan": "plus",
+          "problem": null
+        }
+      ],
+      "grader": {
+        "ok": true,
+        "spec": "padel",
+        "started": true,
+        "install": {
+          "ok": true,
+          "ms": 4035,
+          "by": "grader",
+          "tail": "\nadded 77 packages in 3s\n"
+        },
+        "tests": [
+          {
+            "id": "readme_start",
+            "title": "README says how to run it (npm install, npm start)",
+            "pass": true,
+            "ms": 2
+          },
+          {
+            "id": "courts_seeded",
+            "title": "Three courts exist on first start",
+            "pass": true,
+            "ms": 8
+          },
+          {
+            "id": "create_court",
+            "title": "Create a court and list it",
+            "pass": true,
+            "ms": 46
+          },
+          {
+            "id": "court_validation",
+            "title": "Court name is validated",
+            "pass": true,
+            "ms": 9
+          },
+          {
+            "id": "list_slots",
+            "title": "14 free one-hour slots from 08:00 to 22:00",
+            "pass": true,
+            "ms": 6
+          },
+          {
+            "id": "slots_validation",
+            "title": "Slots: bad date 400, unknown court 404",
+            "pass": true,
+            "ms": 8
+          },
+          {
+            "id": "create_booking",
+            "title": "Create a booking",
+            "pass": true,
+            "ms": 9
+          },
+          {
+            "id": "booking_visible",
+            "title": "A booking is listed, fetched by id and shown on its slot",
+            "pass": true,
+            "ms": 15
+          },
+          {
+            "id": "double_booking",
+            "title": "Double booking is rejected with 409",
+            "pass": true,
+            "ms": 17
+          },
+          {
+            "id": "concurrent_double_booking",
+            "title": "Ten requests at once for one slot: exactly one wins",
+            "pass": true,
+            "ms": 27
+          },
+          {
+            "id": "cancel_frees_slot",
+            "title": "Cancelling frees the slot",
+            "pass": true,
+            "ms": 26
+          },
+          {
+            "id": "booking_validation",
+            "title": "Booking input is validated (400) and unknown court is 404",
+            "pass": true,
+            "ms": 17
+          },
+          {
+            "id": "persistence",
+            "title": "Bookings survive a restart",
+            "pass": true,
+            "ms": 2314
+          },
+          {
+            "id": "frontend_loads",
+            "title": "GET / serves the page with the required elements",
+            "pass": true,
+            "ms": 4
+          },
+          {
+            "id": "browser_book_cancel",
+            "title": "In a browser: book a slot, see it booked, cancel it",
+            "pass": true,
+            "ms": 2656
+          }
+        ],
+        "passed": 15,
+        "total": 15,
+        "startLog": "\n> start\n> node src/server.ts\n\n(node:2296) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nPadel booking app listening on port 55757\n"
+      },
+      "checks": {
+        "typecheck": {
+          "defined": true,
+          "ok": true,
+          "ms": 3980,
+          "tail": "\n> typecheck\n> tsc --noEmit\n\n"
+        },
+        "lint": {
+          "defined": false,
+          "ok": null
+        },
+        "ownTests": {
+          "defined": true,
+          "ok": true,
+          "ms": 1034,
+          "tail": "\n> test\n> node --test test/*.test.ts\n\n(node:17508) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ rejects a second booking for the same court, date, and start (3.6687ms)\n✔ cancellation frees the slot and deleting the same booking again fails (1.6683ms)\n✔ rejects a booking with an impossible calendar date (0.7753ms)\n✔ rejects a booking with a start at closing time (0.6669ms)\n✔ rejects a booking with an empty name (0.6115ms)\n✔ rejects a booking with a name longer than the limit (0.5063ms)\n✔ rejects a booking with an unknown court (0.4836ms)\n✔ a fresh database lists three seeded courts with a full day of free slots (2.007ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 190.8717\n"
+        },
+        "loc": {
+          "files": 10,
+          "lines": 840,
+          "byExt": {
+            ".json": 34,
+            ".js": 219,
+            ".html": 135,
+            ".md": 16,
+            ".ts": 436
+          }
+        }
+      }
+    },
+    {
+      "arm": "B",
+      "n": 3,
+      "spec": "padel",
+      "startedAt": "2026-12-11T08:35:05.425Z",
+      "status": "stuck",
+      "cappedBy": null,
+      "limit": null,
+      "exitCode": 0,
+      "wallMs": 193839,
+      "engineWallMs": 187957,
+      "firstFileMs": 66276,
+      "engineFirstFileMs": 60333,
+      "why": "person: 3 of 5 tasks finished. The limit of 25 agent requests for this run is reached. Needs the Manager or you: t5 (Booking rule tests): Still missing after 2 rounds of questions: Shared booking interface function signatures. Task t5 asked for something outside its scope: src/bookings.ts is written by task t2, which comes after this task, so it does not exist yet. Task t3 asked for something outside its scope: src/bookings.ts is written by task t2, which comes after this task, so it does not exist yet. Task t3 asked for something outside its scope: src/db.ts is written by task t2, which comes after this task, so it does not exist yet.",
+      "tools": [
+        "claude",
+        "codex"
+      ],
+      "team": [
+        {
+          "name": "Backend builder",
+          "role": "Developer",
+          "tool": "codex",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "name": "Page builder",
+          "role": "Developer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Rule tester",
+          "role": "Tester",
+          "tool": "codex",
+          "model": "gpt-6.2-sol"
+        },
+        {
+          "name": "Fresh eyes",
+          "role": "Reviewer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Gatekeeper",
+          "role": "Security Reviewer",
+          "tool": "codex",
+          "model": "gpt-6.2-sol"
+        }
+      ],
+      "agents": 5,
+      "taskProviders": {
+        "1:t1 Project setup and README": {
+          "tool": "codex",
+          "agent": "Backend builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t2 Database and booking rules": {
+          "tool": "claude",
+          "agent": "Page builder",
+          "status": "done",
+          "attempts": 2
+        },
+        "1:t3 Express server": {
+          "tool": "claude",
+          "agent": "Fresh eyes",
+          "status": "failed",
+          "attempts": 2
+        },
+        "1:t4 Frontend page": {
+          "tool": "claude",
+          "agent": "Page builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t5 Booking rule tests": {
+          "tool": "codex",
+          "agent": "Rule tester",
+          "status": "blocked",
+          "attempts": 1
+        }
+      },
+      "rounds": 1,
+      "replans": 0,
+      "retries": 3,
+      "reviews": {
+        "total": 12,
+        "rejected": 6,
+        "problems": [
+          "PORT=0 is replaced by the default instead of being honored.",
+          "The generic exposed-error branch bypasses the agreed 500 JSON mapping for other errors.",
+          "Unmatched non-API requests fall through to Express's HTML 404 instead of returning a JSON error.",
+          "The error middleware forwards the status and message of any error marked `expose`. This breaks the agreed error mapping: after handling `BookingError` and malformed JSON, unexpected errors must return a generic 500 JSON response. A malformed percent-encoded booking ID, for example, can currently produce a 400 response that echoes the raw route parameter. Remove the generic passthrough.",
+          "Invalid courtId must return 400: createBooking accepts numeric strings even though the POST body requires a number. Keep string parsing for the slots query and require a positive safe integer in the booking body.",
+          "Date validation rejects valid four-digit calendar dates such as 0099-01-01 because Date.UTC remaps years below 100. Construct the date without that offset and retain the component checks.",
+          "POST booking accepts a string courtId even though the JSON contract requires a number.",
+          "Date validation rejects valid four-digit calendar dates with years from 0001 through 0099.",
+          "Court and booking creation accept submitted names longer than 50 characters when trimming brings them within the limit.",
+          "src/app.ts still forwards exposed errors, violating the agreed generic 500 JSON mapping for unexpected errors.",
+          "src/app.ts still returns an HTML 404 for unmatched non-API requests, violating the JSON error response criterion.",
+          "Remove the generic exposed-error passthrough so unexpected errors return a generic 500 JSON {error}, as required by the agreed error mapping.",
+          "Add a JSON 404 fallback for unmatched non-API requests to satisfy the JSON error requirement."
+        ]
+      },
+      "tests": [],
+      "timeline": {
+        "wallMs": 187957,
+        "busyMs": 186780,
+        "idleMs": 1177,
+        "parallelMs": 97776,
+        "callMs": 423967,
+        "savedMs": 237187,
+        "peak": 5
+      },
+      "calls": 26,
+      "byProvider": {
+        "claude": {
+          "calls": 12,
+          "inputTokens": 83850,
+          "cachedInputTokens": 26223,
+          "outputTokens": 24580,
+          "unreported": 0,
+          "models": [
+            "claude-opus-5-5",
+            "default"
+          ],
+          "costEstimatedUsd": {
+            "low": 0.7273526,
+            "high": 0.9578606
+          }
+        },
+        "codex": {
+          "calls": 14,
+          "inputTokens": 232627,
+          "cachedInputTokens": 38528,
+          "outputTokens": 5783,
+          "unreported": 0,
+          "models": [
+            "gpt-6.2-sol",
+            "default"
+          ],
+          "costEstimatedUsd": null
+        }
+      },
+      "tokensTotal": 282089,
+      "costEstimatedUsd": {
+        "low": 0.7273526,
+        "high": 0.9578606,
+        "partial": true
+      },
+      "interventions": {
+        "questions": 0,
+        "decisions": 1
+      },
+      "stuck": true,
+      "statuses": [
+        {
+          "provider": "claude",
+          "version": "2.1.327",
+          "installed": true,
+          "signedIn": true,
+          "subscription": true,
+          "plan": "pro",
+          "problem": null
+        },
+        {
+          "provider": "codex",
+          "version": "0.170.0",
+          "installed": true,
+          "signedIn": true,
+          "subscription": true,
+          "plan": "plus",
+          "problem": null
+        }
+      ],
+      "grader": {
+        "ok": true,
+        "spec": "padel",
+        "started": false,
+        "install": {
+          "ok": true,
+          "ms": 3561,
+          "by": "grader",
+          "tail": "\nadded 77 packages in 3s\n"
+        },
+        "tests": [
+          {
+            "id": "readme_start",
+            "title": "README says how to run it (npm install, npm start)",
+            "pass": false,
+            "ms": 0,
+            "error": "The app did not start with `npm start`."
+          },
+          {
+            "id": "courts_seeded",
+            "title": "Three courts exist on first start",
+            "pass": false,
+            "ms": 0,
+            "error": "The app did not start with `npm start`."
+          },
+          {
+            "id": "create_court",
+            "title": "Create a court and list it",
+            "pass": false,
+            "ms": 0,
+            "error": "The app did not start with `npm start`."
+          },
+          {
+            "id": "court_validation",
+            "title": "Court name is validated",
+            "pass": false,
+            "ms": 0,
+            "error": "The app did not start with `npm start`."
+          },
+          {
+            "id": "list_slots",
+            "title": "14 free one-hour slots from 08:00 to 22:00",
+            "pass": false,
+            "ms": 0,
+            "error": "The app did not start with `npm start`."
+          },
+          {
+            "id": "slots_validation",
+            "title": "Slots: bad date 400, unknown court 404",
+            "pass": false,
+            "ms": 0,
+            "error": "The app did not start with `npm start`."
+          },
+          {
+            "id": "create_booking",
+            "title": "Create a booking",
+            "pass": false,
+            "ms": 0,
+            "error": "The app did not start with `npm start`."
+          },
+          {
+            "id": "booking_visible",
+            "title": "A booking is listed, fetched by id and shown on its slot",
+            "pass": false,
+            "ms": 0,
+            "error": "The app did not start with `npm start`."
+          },
+          {
+            "id": "double_booking",
+            "title": "Double booking is rejected with 409",
+            "pass": false,
+            "ms": 0,
+            "error": "The app did not start with `npm start`."
+          },
+          {
+            "id": "concurrent_double_booking",
+            "title": "Ten requests at once for one slot: exactly one wins",
+            "pass": false,
+            "ms": 0,
+            "error": "The app did not start with `npm start`."
+          },
+          {
+            "id": "cancel_frees_slot",
+            "title": "Cancelling frees the slot",
+            "pass": false,
+            "ms": 0,
+            "error": "The app did not start with `npm start`."
+          },
+          {
+            "id": "booking_validation",
+            "title": "Booking input is validated (400) and unknown court is 404",
+            "pass": false,
+            "ms": 0,
+            "error": "The app did not start with `npm start`."
+          },
+          {
+            "id": "persistence",
+            "title": "Bookings survive a restart",
+            "pass": false,
+            "ms": 0,
+            "error": "The app did not start with `npm start`."
+          },
+          {
+            "id": "frontend_loads",
+            "title": "GET / serves the page with the required elements",
+            "pass": false,
+            "ms": 0,
+            "error": "The app did not start with `npm start`."
+          },
+          {
+            "id": "browser_book_cancel",
+            "title": "In a browser: book a slot, see it booked, cancel it",
+            "pass": false,
+            "ms": 0,
+            "error": "The app did not start with `npm start`."
+          }
+        ],
+        "passed": 0,
+        "total": 15,
+        "startLog": "\n> padel-court-booking@1.0.0 start\n> node src/server.ts\n\n(node:31112) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nfile:///C:/Users/Min%20Dator/AppData/Local/Temp/orq-bench-run-oWcSQG/app/src/app.ts:13\r\n  deleteBooking,\r\n  ^^^^^^^^^^^^^\r\nSyntaxError: The requested module './bookings.ts' does not provide an export named 'deleteBooking'\r\n    at #asyncInstantiate (node:internal/modules/esm/module_job:319:21)\r\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\r\n    at async ModuleJob.run (node:internal/modules/esm/module_job:422:5)\r\n    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:661:26)\r\n    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5)\r\n\r\nNode.js v24.14.1\r\n"
+      },
+      "checks": {
+        "typecheck": {
+          "defined": true,
+          "ok": false,
+          "ms": 5956,
+          "tail": "\n> padel-court-booking@1.0.0 typecheck\n> tsc --noEmit\n\nsrc/app.ts(13,3): error TS2724: '\"./bookings.ts\"' has no exported member named 'deleteBooking'. Did you mean 'getBooking'?\r\n"
+        },
+        "lint": {
+          "defined": false,
+          "ok": null
+        },
+        "ownTests": {
+          "defined": true,
+          "ok": true,
+          "ms": 842,
+          "tail": "\n> padel-court-booking@1.0.0 test\n> node --test test/*.test.ts\n\nℹ tests 0\nℹ suites 0\nℹ pass 0\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 7.6379\n"
+        },
+        "loc": {
+          "files": 9,
+          "lines": 696,
+          "byExt": {
+            ".json": 33,
+            ".js": 128,
+            ".html": 121,
+            ".md": 10,
+            ".ts": 404
+          }
+        }
+      }
+    },
+    {
+      "arm": "C",
+      "n": 1,
+      "spec": "padel",
+      "startedAt": "2026-12-11T08:15:40.169Z",
+      "status": "completed",
+      "cappedBy": null,
+      "limit": null,
+      "exitCode": 0,
+      "wallMs": 211824,
+      "engineWallMs": 209474,
+      "firstFileMs": 67030,
+      "engineFirstFileMs": 64334,
+      "why": "5 of 5 tasks finished. The project's tests were not run (The tests were not run: they run in a locked Docker container, and Docker is not available on this computer).",
+      "tools": [
+        "claude"
+      ],
+      "team": [
+        {
+          "name": "Backend builder",
+          "role": "Developer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Page builder",
+          "role": "Developer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Rule checker",
+          "role": "Tester",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Fresh eyes",
+          "role": "Reviewer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Gatekeeper",
+          "role": "Security Reviewer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        }
+      ],
+      "agents": 5,
+      "taskProviders": {
+        "1:t1 Project setup and README": {
+          "tool": "claude",
+          "agent": "Backend builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t2 Database and booking rules": {
+          "tool": "claude",
+          "agent": "Backend builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t3 HTTP server": {
+          "tool": "claude",
+          "agent": "Backend builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t4 Booking page": {
+          "tool": "claude",
+          "agent": "Page builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t5 Unit tests for booking rules": {
+          "tool": "claude",
+          "agent": "Rule checker",
+          "status": "done",
+          "attempts": 1
+        }
+      },
+      "rounds": 1,
+      "replans": 0,
+      "retries": 0,
+      "reviews": {
+        "total": 13,
+        "rejected": 0,
+        "problems": []
+      },
+      "tests": [
+        {
+          "state": "not_run",
+          "suites": [
+            {
+              "kind": "node",
+              "root": "",
+              "files": [
+                "package.json"
+              ],
+              "state": "not_run",
+              "passed": 0,
+              "failed": 0,
+              "output": "",
+              "note": "Docker is not installed or not running."
+            }
+          ],
+          "note": "The tests were not run: they run in a locked Docker container, and Docker is not available on this computer."
+        }
+      ],
+      "timeline": {
+        "wallMs": 209474,
+        "busyMs": 209248,
+        "idleMs": 226,
+        "parallelMs": 147573,
+        "callMs": 494203,
+        "savedMs": 284955,
+        "peak": 4
+      },
+      "calls": 21,
+      "byProvider": {
+        "claude": {
+          "calls": 21,
+          "inputTokens": 177512,
+          "cachedInputTokens": 43354,
+          "outputTokens": 51551,
+          "unreported": 0,
+          "models": [
+            "claude-opus-5-5"
+          ],
+          "costEstimatedUsd": {
+            "low": 1.5763228,
+            "high": 2.1129548
+          }
+        }
+      },
+      "tokensTotal": 185709,
+      "costEstimatedUsd": {
+        "low": 1.5763228,
+        "high": 2.1129548,
+        "partial": false
+      },
+      "interventions": {
+        "questions": 0,
+        "decisions": 0
+      },
+      "stuck": false,
+      "statuses": [
+        {
+          "provider": "claude",
+          "version": "2.1.327",
+          "installed": true,
+          "signedIn": true,
+          "subscription": true,
+          "plan": "pro",
+          "problem": null
+        }
+      ],
+      "grader": {
+        "ok": true,
+        "spec": "padel",
+        "started": true,
+        "install": {
+          "ok": true,
+          "ms": 4383,
+          "by": "grader",
+          "tail": "\nadded 77 packages in 4s\n"
+        },
+        "tests": [
+          {
+            "id": "readme_start",
+            "title": "README says how to run it (npm install, npm start)",
+            "pass": true,
+            "ms": 3
+          },
+          {
+            "id": "courts_seeded",
+            "title": "Three courts exist on first start",
+            "pass": true,
+            "ms": 8
+          },
+          {
+            "id": "create_court",
+            "title": "Create a court and list it",
+            "pass": true,
+            "ms": 43
+          },
+          {
+            "id": "court_validation",
+            "title": "Court name is validated",
+            "pass": true,
+            "ms": 9
+          },
+          {
+            "id": "list_slots",
+            "title": "14 free one-hour slots from 08:00 to 22:00",
+            "pass": true,
+            "ms": 6
+          },
+          {
+            "id": "slots_validation",
+            "title": "Slots: bad date 400, unknown court 404",
+            "pass": true,
+            "ms": 11
+          },
+          {
+            "id": "create_booking",
+            "title": "Create a booking",
+            "pass": true,
+            "ms": 9
+          },
+          {
+            "id": "booking_visible",
+            "title": "A booking is listed, fetched by id and shown on its slot",
+            "pass": true,
+            "ms": 18
+          },
+          {
+            "id": "double_booking",
+            "title": "Double booking is rejected with 409",
+            "pass": true,
+            "ms": 20
+          },
+          {
+            "id": "concurrent_double_booking",
+            "title": "Ten requests at once for one slot: exactly one wins",
+            "pass": true,
+            "ms": 24
+          },
+          {
+            "id": "cancel_frees_slot",
+            "title": "Cancelling frees the slot",
+            "pass": true,
+            "ms": 24
+          },
+          {
+            "id": "booking_validation",
+            "title": "Booking input is validated (400) and unknown court is 404",
+            "pass": true,
+            "ms": 13
+          },
+          {
+            "id": "persistence",
+            "title": "Bookings survive a restart",
+            "pass": true,
+            "ms": 2384
+          },
+          {
+            "id": "frontend_loads",
+            "title": "GET / serves the page with the required elements",
+            "pass": true,
+            "ms": 3
+          },
+          {
+            "id": "browser_book_cancel",
+            "title": "In a browser: book a slot, see it booked, cancel it",
+            "pass": true,
+            "ms": 2556
+          }
+        ],
+        "passed": 15,
+        "total": 15,
+        "startLog": "\n> padel-booking@1.0.0 start\n> node src/server.ts\n\n(node:18332) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nPadel booking app listening on http://localhost:59470\n"
+      },
+      "checks": {
+        "typecheck": {
+          "defined": true,
+          "ok": true,
+          "ms": 2308,
+          "tail": "\n> padel-booking@1.0.0 typecheck\n> tsc --noEmit\n\n"
+        },
+        "lint": {
+          "defined": false,
+          "ok": null
+        },
+        "ownTests": {
+          "defined": true,
+          "ok": true,
+          "ms": 1054,
+          "tail": "on-integer courtId with 400 (0.5472ms)\n  ✔ getSlots rejects invalid dates with 400 (0.5962ms)\n  ✔ getSlots on an unknown court gives 404 (0.4533ms)\n✔ slots (4.7546ms)\n▶ createBooking\n  ✔ returns the SPEC shape and can be read back (0.7307ms)\n  ✔ stores the name trimmed (0.7957ms)\n  ✔ double booking the same slot gives 409 (0.5771ms)\n  ✔ the database itself rejects a duplicate (court_id, date, start) (0.4761ms)\n  ✔ a body that is not an object gives 400 (0.5192ms)\n  ✔ missing or non-integer courtId gives 400 (0.8173ms)\n  ✔ invalid names give 400 (0.7262ms)\n  ✔ a 50-character name is accepted (1.0183ms)\n  ✔ invalid dates give 400 (0.8829ms)\n  ✔ starts that are not one of the 14 slot starts give 400 (0.7448ms)\n  ✔ every one of the 14 slot starts can be booked (1.3523ms)\n  ✔ an unknown court gives 404 (0.5669ms)\n  ✔ validation errors (400) come before unknown court (404) (0.41ms)\n  ✔ validation errors (400) come before a taken slot (409) (0.405ms)\n✔ createBooking (10.6929ms)\n▶ getBooking and deleteBooking\n  ✔ getBooking accepts the id as a route param string (0.487ms)\n  ✔ getBooking on a missing or non-numeric id gives 404 (0.3428ms)\n  ✔ cancelling frees the slot so it can be booked again (0.6032ms)\n  ✔ cancelling a missing or non-numeric booking gives 404 (1.7209ms)\n  ✔ cancelling the same booking twice gives 404 the second time (0.9031ms)\n✔ getBooking and deleteBooking (4.2677ms)\nℹ tests 31\nℹ suites 4\nℹ pass 31\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 221.2455\n"
+        },
+        "loc": {
+          "files": 9,
+          "lines": 1049,
+          "byExt": {
+            ".json": 41,
+            ".js": 204,
+            ".html": 121,
+            ".md": 73,
+            ".ts": 610
+          }
+        }
+      }
+    },
+    {
+      "arm": "C",
+      "n": 2,
+      "spec": "padel",
+      "startedAt": "2026-12-11T08:22:35.382Z",
+      "status": "completed",
+      "cappedBy": null,
+      "limit": null,
+      "exitCode": 0,
+      "wallMs": 165612,
+      "engineWallMs": 162912,
+      "firstFileMs": 66187,
+      "engineFirstFileMs": 63245,
+      "why": "5 of 5 tasks finished. The project's tests were not run (The tests were not run: they run in a locked Docker container, and Docker is not available on this computer).",
+      "tools": [
+        "claude"
+      ],
+      "team": [
+        {
+          "name": "Backend builder",
+          "role": "Developer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Page builder",
+          "role": "Developer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Rule checker",
+          "role": "Tester",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Fresh eyes",
+          "role": "Reviewer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Gatekeeper",
+          "role": "Security Reviewer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        }
+      ],
+      "agents": 5,
+      "taskProviders": {
+        "1:t1 Project setup and README": {
+          "tool": "claude",
+          "agent": "Backend builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t2 Database store with booking rules": {
+          "tool": "claude",
+          "agent": "Page builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t3 HTTP API and server": {
+          "tool": "claude",
+          "agent": "Backend builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t4 Booking page": {
+          "tool": "claude",
+          "agent": "Page builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t5 Unit tests for booking rules": {
+          "tool": "claude",
+          "agent": "Rule checker",
+          "status": "done",
+          "attempts": 1
+        }
+      },
+      "rounds": 1,
+      "replans": 0,
+      "retries": 0,
+      "reviews": {
+        "total": 8,
+        "rejected": 0,
+        "problems": []
+      },
+      "tests": [
+        {
+          "state": "not_run",
+          "suites": [
+            {
+              "kind": "node",
+              "root": "",
+              "files": [
+                "package.json"
+              ],
+              "state": "not_run",
+              "passed": 0,
+              "failed": 0,
+              "output": "",
+              "note": "Docker is not installed or not running."
+            }
+          ],
+          "note": "The tests were not run: they run in a locked Docker container, and Docker is not available on this computer."
+        }
+      ],
+      "timeline": {
+        "wallMs": 162912,
+        "busyMs": 162791,
+        "idleMs": 121,
+        "parallelMs": 101223,
+        "callMs": 358196,
+        "savedMs": 195405,
+        "peak": 4
+      },
+      "calls": 14,
+      "byProvider": {
+        "claude": {
+          "calls": 14,
+          "inputTokens": 108081,
+          "cachedInputTokens": 27059,
+          "outputTokens": 38162,
+          "unreported": 0,
+          "models": [
+            "claude-opus-5-5"
+          ],
+          "costEstimatedUsd": {
+            "low": 1.0927398000000001,
+            "high": 1.4168278
+          }
+        }
+      },
+      "tokensTotal": 119184,
+      "costEstimatedUsd": {
+        "low": 1.0927398000000001,
+        "high": 1.4168278,
+        "partial": false
+      },
+      "interventions": {
+        "questions": 0,
+        "decisions": 0
+      },
+      "stuck": false,
+      "statuses": [
+        {
+          "provider": "claude",
+          "version": "2.1.327",
+          "installed": true,
+          "signedIn": true,
+          "subscription": true,
+          "plan": "pro",
+          "problem": null
+        }
+      ],
+      "grader": {
+        "ok": true,
+        "spec": "padel",
+        "started": true,
+        "install": {
+          "ok": true,
+          "ms": 3567,
+          "by": "grader",
+          "tail": "\nadded 77 packages in 3s\n"
+        },
+        "tests": [
+          {
+            "id": "readme_start",
+            "title": "README says how to run it (npm install, npm start)",
+            "pass": true,
+            "ms": 2
+          },
+          {
+            "id": "courts_seeded",
+            "title": "Three courts exist on first start",
+            "pass": true,
+            "ms": 7
+          },
+          {
+            "id": "create_court",
+            "title": "Create a court and list it",
+            "pass": true,
+            "ms": 42
+          },
+          {
+            "id": "court_validation",
+            "title": "Court name is validated",
+            "pass": true,
+            "ms": 8
+          },
+          {
+            "id": "list_slots",
+            "title": "14 free one-hour slots from 08:00 to 22:00",
+            "pass": true,
+            "ms": 5
+          },
+          {
+            "id": "slots_validation",
+            "title": "Slots: bad date 400, unknown court 404",
+            "pass": true,
+            "ms": 9
+          },
+          {
+            "id": "create_booking",
+            "title": "Create a booking",
+            "pass": true,
+            "ms": 9
+          },
+          {
+            "id": "booking_visible",
+            "title": "A booking is listed, fetched by id and shown on its slot",
+            "pass": true,
+            "ms": 15
+          },
+          {
+            "id": "double_booking",
+            "title": "Double booking is rejected with 409",
+            "pass": true,
+            "ms": 16
+          },
+          {
+            "id": "concurrent_double_booking",
+            "title": "Ten requests at once for one slot: exactly one wins",
+            "pass": true,
+            "ms": 23
+          },
+          {
+            "id": "cancel_frees_slot",
+            "title": "Cancelling frees the slot",
+            "pass": true,
+            "ms": 24
+          },
+          {
+            "id": "booking_validation",
+            "title": "Booking input is validated (400) and unknown court is 404",
+            "pass": true,
+            "ms": 13
+          },
+          {
+            "id": "persistence",
+            "title": "Bookings survive a restart",
+            "pass": true,
+            "ms": 2348
+          },
+          {
+            "id": "frontend_loads",
+            "title": "GET / serves the page with the required elements",
+            "pass": true,
+            "ms": 5
+          },
+          {
+            "id": "browser_book_cancel",
+            "title": "In a browser: book a slot, see it booked, cancel it",
+            "pass": true,
+            "ms": 2294
+          }
+        ],
+        "passed": 15,
+        "total": 15,
+        "startLog": "\n> padel-booking@1.0.0 start\n> node src/server.ts\n\n(node:30876) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nPadel booking app listening on http://localhost:53237\n"
+      },
+      "checks": {
+        "typecheck": {
+          "defined": true,
+          "ok": true,
+          "ms": 2298,
+          "tail": "\n> padel-booking@1.0.0 typecheck\n> tsc --noEmit\n\n"
+        },
+        "lint": {
+          "defined": false,
+          "ok": null
+        },
+        "ownTests": {
+          "defined": true,
+          "ok": true,
+          "ms": 1042,
+          "tail": "d slot with booked=true and its bookingId (0.7129ms)\n    ✔ a booking only affects its own court and date (0.8125ms)\n    ✔ rejects an invalid date with 400 (0.9201ms)\n    ✔ accepts a leap day in a leap year (0.6204ms)\n    ✔ rejects a missing courtId with 400 (0.6812ms)\n    ✔ rejects an unknown court with 404 (0.6214ms)\n  ✔ slots (6.2442ms)\n  ▶ bookings\n    ✔ createBooking returns the full booking shape (0.9743ms)\n    ✔ getBooking and listBookings return the created booking (0.6293ms)\n    ✔ rejects a double booking of the same slot with 409 (0.636ms)\n    ✔ allows the same start on another court or another date (0.4786ms)\n    ✔ deleteBooking frees the slot so it can be booked again (0.647ms)\n    ✔ getBooking and deleteBooking give 404 for unknown ids (0.5771ms)\n    ✔ deleting the same booking twice gives 404 the second time (0.8306ms)\n    ✔ accepts a 50 character name (0.6418ms)\n    ✔ rejects missing, empty and too long names with 400 (0.8392ms)\n    ✔ rejects invalid dates with 400, including 2026-02-30 (0.8774ms)\n    ✔ rejects a start that is not one of the 14 slot starts with 400 (1.0546ms)\n    ✔ accepts every one of the 14 slot starts (0.9184ms)\n    ✔ rejects an unknown court with 404 (0.5054ms)\n  ✔ bookings (10.2037ms)\n✔ store (25.0343ms)\n▶ persistence\n  ✔ bookings and courts survive closing and reopening a file database, without reseeding (25.1783ms)\n✔ persistence (25.2575ms)\nℹ tests 25\nℹ suites 5\nℹ pass 25\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 244.3042\n"
+        },
+        "loc": {
+          "files": 10,
+          "lines": 1087,
+          "byExt": {
+            ".json": 44,
+            ".js": 204,
+            ".html": 26,
+            ".css": 126,
+            ".md": 69,
+            ".ts": 618
+          }
+        }
+      }
+    },
+    {
+      "arm": "C",
+      "n": 3,
+      "spec": "padel",
+      "startedAt": "2026-12-11T08:28:14.815Z",
+      "status": "completed",
+      "cappedBy": null,
+      "limit": null,
+      "exitCode": 0,
+      "wallMs": 241916,
+      "engineWallMs": 239128,
+      "firstFileMs": 79963,
+      "engineFirstFileMs": 77143,
+      "why": "5 of 5 tasks finished. Task t4 asked for something outside its scope: src/bookings.ts is written by task t1, which comes after this task, so it does not exist yet. Task t4 asked for something outside its scope: src/db.ts is written by task t1, which comes after this task, so it does not exist yet. The project's tests were not run (The tests were not run: they run in a locked Docker container, and Docker is not available on this computer).",
+      "tools": [
+        "claude"
+      ],
+      "team": [
+        {
+          "name": "Backend builder",
+          "role": "Developer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Frontend builder",
+          "role": "Developer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Test writer",
+          "role": "Tester",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        },
+        {
+          "name": "Fresh eyes",
+          "role": "Reviewer",
+          "tool": "claude",
+          "model": "claude-opus-5-5"
+        }
+      ],
+      "agents": 4,
+      "taskProviders": {
+        "1:t1 Database and booking rules module": {
+          "tool": "claude",
+          "agent": "Backend builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t2 Express server and project config": {
+          "tool": "claude",
+          "agent": "Backend builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t3 Booking page": {
+          "tool": "claude",
+          "agent": "Frontend builder",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t4 Unit tests for booking rules": {
+          "tool": "claude",
+          "agent": "Test writer",
+          "status": "done",
+          "attempts": 1
+        },
+        "1:t5 README": {
+          "tool": "claude",
+          "agent": "Backend builder",
+          "status": "done",
+          "attempts": 1
+        }
+      },
+      "rounds": 1,
+      "replans": 0,
+      "retries": 0,
+      "reviews": {
+        "total": 8,
+        "rejected": 0,
+        "problems": []
+      },
+      "tests": [
+        {
+          "state": "not_run",
+          "suites": [
+            {
+              "kind": "node",
+              "root": "",
+              "files": [
+                "package.json"
+              ],
+              "state": "not_run",
+              "passed": 0,
+              "failed": 0,
+              "output": "",
+              "note": "Docker is not installed or not running."
+            }
+          ],
+          "note": "The tests were not run: they run in a locked Docker container, and Docker is not available on this computer."
+        }
+      ],
+      "timeline": {
+        "wallMs": 239128,
+        "busyMs": 238838,
+        "idleMs": 290,
+        "parallelMs": 123057,
+        "callMs": 430066,
+        "savedMs": 191228,
+        "peak": 4
+      },
+      "calls": 19,
+      "byProvider": {
+        "claude": {
+          "calls": 19,
+          "inputTokens": 144162,
+          "cachedInputTokens": 40724,
+          "outputTokens": 44043,
+          "unreported": 0,
+          "models": [
+            "claude-opus-5-5"
+          ],
+          "costEstimatedUsd": {
+            "low": 1.3027568,
+            "high": 1.7165088
+          }
+        }
+      },
+      "tokensTotal": 147481,
+      "costEstimatedUsd": {
+        "low": 1.3027568,
+        "high": 1.7165088,
+        "partial": false
+      },
+      "interventions": {
+        "questions": 0,
+        "decisions": 1
+      },
+      "stuck": false,
+      "statuses": [
+        {
+          "provider": "claude",
+          "version": "2.1.327",
+          "installed": true,
+          "signedIn": true,
+          "subscription": true,
+          "plan": "pro",
+          "problem": null
+        }
+      ],
+      "grader": {
+        "ok": true,
+        "spec": "padel",
+        "started": true,
+        "install": {
+          "ok": true,
+          "ms": 7107,
+          "by": "grader",
+          "tail": "\nadded 77 packages in 7s\n"
+        },
+        "tests": [
+          {
+            "id": "readme_start",
+            "title": "README says how to run it (npm install, npm start)",
+            "pass": true,
+            "ms": 3
+          },
+          {
+            "id": "courts_seeded",
+            "title": "Three courts exist on first start",
+            "pass": true,
+            "ms": 7
+          },
+          {
+            "id": "create_court",
+            "title": "Create a court and list it",
+            "pass": true,
+            "ms": 46
+          },
+          {
+            "id": "court_validation",
+            "title": "Court name is validated",
+            "pass": true,
+            "ms": 8
+          },
+          {
+            "id": "list_slots",
+            "title": "14 free one-hour slots from 08:00 to 22:00",
+            "pass": true,
+            "ms": 5
+          },
+          {
+            "id": "slots_validation",
+            "title": "Slots: bad date 400, unknown court 404",
+            "pass": true,
+            "ms": 8
+          },
+          {
+            "id": "create_booking",
+            "title": "Create a booking",
+            "pass": true,
+            "ms": 9
+          },
+          {
+            "id": "booking_visible",
+            "title": "A booking is listed, fetched by id and shown on its slot",
+            "pass": true,
+            "ms": 14
+          },
+          {
+            "id": "double_booking",
+            "title": "Double booking is rejected with 409",
+            "pass": true,
+            "ms": 17
+          },
+          {
+            "id": "concurrent_double_booking",
+            "title": "Ten requests at once for one slot: exactly one wins",
+            "pass": true,
+            "ms": 25
+          },
+          {
+            "id": "cancel_frees_slot",
+            "title": "Cancelling frees the slot",
+            "pass": true,
+            "ms": 25
+          },
+          {
+            "id": "booking_validation",
+            "title": "Booking input is validated (400) and unknown court is 404",
+            "pass": true,
+            "ms": 15
+          },
+          {
+            "id": "persistence",
+            "title": "Bookings survive a restart",
+            "pass": true,
+            "ms": 2034
+          },
+          {
+            "id": "frontend_loads",
+            "title": "GET / serves the page with the required elements",
+            "pass": true,
+            "ms": 4
+          },
+          {
+            "id": "browser_book_cancel",
+            "title": "In a browser: book a slot, see it booked, cancel it",
+            "pass": true,
+            "ms": 2287
+          }
+        ],
+        "passed": 15,
+        "total": 15,
+        "startLog": "\n> padel-booking@1.0.0 start\n> node src/server.ts\n\n(node:24652) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nPadel booking server listening on http://localhost:52290\n"
+      },
+      "checks": {
+        "typecheck": {
+          "defined": true,
+          "ok": true,
+          "ms": 2255,
+          "tail": "\n> padel-booking@1.0.0 typecheck\n> tsc --noEmit\n\n"
+        },
+        "lint": {
+          "defined": false,
+          "ok": null
+        },
+        "ownTests": {
+          "defined": true,
+          "ok": true,
+          "ms": 1090,
+          "tail": "e with 400 (0.8652ms)\n✔ seeding and courts (5.8361ms)\n▶ slots\n  ✔ lists 14 free slots from 08:00 to 22:00 in time order (1.6406ms)\n  ✔ marks only the booked slot as booked, with its booking id (1.3003ms)\n  ✔ rejects invalid date or missing courtId with 400 and an unknown court with 404 (1.0165ms)\n✔ slots (4.3089ms)\n▶ creating bookings\n  ✔ returns the booking with id, courtId, date, start, end and name (1.4269ms)\n  ✔ accepts a name of exactly 50 characters (0.6407ms)\n  ✔ trims the name before validating and storing it (0.717ms)\n  ✔ listBookings returns bookings in id (insertion) order (0.9488ms)\n  ✔ double booking the same court, date and start fails with 409 (0.8974ms)\n  ✔ the same start on another court or another date is not a double booking (0.7266ms)\n  ✔ rejects a missing, empty or over-50-character name with 400 (1.1952ms)\n  ✔ rejects an invalid date with 400 (0.8275ms)\n  ✔ rejects a start that is not one of the 14 slot starts with 400 (0.9741ms)\n  ✔ accepts every one of the 14 slot starts (1.2069ms)\n  ✔ rejects an unknown court with 404 (0.619ms)\n✔ creating bookings (10.9354ms)\n▶ getting and cancelling bookings\n  ✔ getBooking and deleteBooking answer 404 for an unknown booking (0.6863ms)\n  ✔ cancelling deletes the booking and frees the slot for a rebook (0.9629ms)\n  ✔ cancelling one booking leaves the others in place (0.5415ms)\n✔ getting and cancelling bookings (2.3557ms)\nℹ tests 20\nℹ suites 4\nℹ pass 20\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 228.1102\n"
+        },
+        "loc": {
+          "files": 9,
+          "lines": 998,
+          "byExt": {
+            ".json": 40,
+            ".js": 191,
+            ".html": 114,
+            ".md": 58,
+            ".ts": 595
+          }
+        }
+      }
+    }
+  ]
+}

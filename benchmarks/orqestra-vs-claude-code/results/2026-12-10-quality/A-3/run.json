@@ -1,0 +1,181 @@
+{
+  "arm": "A",
+  "n": 3,
+  "spec": "padel",
+  "startedAt": "2026-12-11T08:32:34.572Z",
+  "status": "completed",
+  "cappedBy": null,
+  "limit": null,
+  "exitCode": 0,
+  "wallMs": 140715,
+  "firstFileMs": 14236,
+  "firstWriteToolMs": 43591,
+  "model": "claude-opus-5-5",
+  "claudeCodeVersion": "2.1.327",
+  "turns": 16,
+  "toolUses": {
+    "Bash": 7,
+    "Write": 8
+  },
+  "subagents": 0,
+  "usage": {
+    "inputTokens": 22,
+    "cacheWriteTokens": 22053,
+    "cachedInputTokens": 468955,
+    "outputTokens": 15156
+  },
+  "tokensTotal": 22295,
+  "costReportedUsd": 0.5734230000000001,
+  "costEstimatedUsd": 0.573423,
+  "byProvider": {
+    "claude": {
+      "calls": 16,
+      "inputTokens": 22,
+      "cacheWriteTokens": 22053,
+      "cachedInputTokens": 468955,
+      "outputTokens": 15156,
+      "costReportedUsd": 0.5734230000000001
+    }
+  },
+  "interventions": {
+    "questions": 0,
+    "permissionDenials": []
+  },
+  "stuck": false,
+  "resultText": "s, the page and its script load, and after a restart the booking is still there and no extra courts are added.\n\nI did not open the page in a browser. The page markup follows the spec (the element ids, `data-slot` on each slot, and the `book`/`cancel` buttons), but clicking Book and Cancel on the real page is untested.\n\n**How it works:**\n- **No double booking:** the database itself refuses a second booking for the same court, date and time. When that happens the API answers 409, and a test that sends 5 identical booking requests at once gets one 201 and four 409s.\n- **Validation:** names are trimmed before checking, so a name of only spaces is rejected. Dates must be real calendar dates, so `2026-02-30` is rejected. Badly formed JSON gets a 400 with an `{ \"error\": ... }` body.\n- **Page:** booking or cancelling refreshes the slot list without reloading the page. Errors such as a missing name appear in a message box on the page.\n- **Tests:** they cover double booking, the database constraint on its own, cancellation freeing the slot, validation, bookings surviving a database reopen, and every API endpoint through real HTTP requests.\n\nThe README says to run `npm install` then `npm start`, lists `PORT` and `DB_PATH`, and explains how to run the tests and the typecheck.\n\nFiles are in the project folder:\n- `src/server.ts`\n- `src/app.ts`\n- `src/db.ts`\n- `public/index.html`\n- `public/style.css`\n- `public/app.js`\n- `test/booking.test.ts`\n- `README.md`\n- `package.json`\n- `tsconfig.json`",
+  "grader": {
+    "ok": true,
+    "spec": "padel",
+    "started": true,
+    "install": {
+      "ok": true,
+      "ms": 0,
+      "by": "arm"
+    },
+    "tests": [
+      {
+        "id": "readme_start",
+        "title": "README says how to run it (npm install, npm start)",
+        "pass": true,
+        "ms": 1
+      },
+      {
+        "id": "courts_seeded",
+        "title": "Three courts exist on first start",
+        "pass": true,
+        "ms": 7
+      },
+      {
+        "id": "create_court",
+        "title": "Create a court and list it",
+        "pass": true,
+        "ms": 45
+      },
+      {
+        "id": "court_validation",
+        "title": "Court name is validated",
+        "pass": true,
+        "ms": 8
+      },
+      {
+        "id": "list_slots",
+        "title": "14 free one-hour slots from 08:00 to 22:00",
+        "pass": true,
+        "ms": 6
+      },
+      {
+        "id": "slots_validation",
+        "title": "Slots: bad date 400, unknown court 404",
+        "pass": true,
+        "ms": 8
+      },
+      {
+        "id": "create_booking",
+        "title": "Create a booking",
+        "pass": true,
+        "ms": 9
+      },
+      {
+        "id": "booking_visible",
+        "title": "A booking is listed, fetched by id and shown on its slot",
+        "pass": true,
+        "ms": 15
+      },
+      {
+        "id": "double_booking",
+        "title": "Double booking is rejected with 409",
+        "pass": true,
+        "ms": 18
+      },
+      {
+        "id": "concurrent_double_booking",
+        "title": "Ten requests at once for one slot: exactly one wins",
+        "pass": true,
+        "ms": 25
+      },
+      {
+        "id": "cancel_frees_slot",
+        "title": "Cancelling frees the slot",
+        "pass": true,
+        "ms": 23
+      },
+      {
+        "id": "booking_validation",
+        "title": "Booking input is validated (400) and unknown court is 404",
+        "pass": true,
+        "ms": 15
+      },
+      {
+        "id": "persistence",
+        "title": "Bookings survive a restart",
+        "pass": true,
+        "ms": 2264
+      },
+      {
+        "id": "frontend_loads",
+        "title": "GET / serves the page with the required elements",
+        "pass": true,
+        "ms": 4
+      },
+      {
+        "id": "browser_book_cancel",
+        "title": "In a browser: book a slot, see it booked, cancel it",
+        "pass": true,
+        "ms": 2590
+      }
+    ],
+    "passed": 15,
+    "total": 15,
+    "startLog": "\n> padel-booking@1.0.0 start\n> node src/server.ts\n\n(node:17032) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nPadel booking app listening on http://localhost:60966 (db: C:\\Users\\MINDAT~1\\AppData\\Local\\Temp\\orq-bench-db-rxAGS1\\padel.db)\n"
+  },
+  "checks": {
+    "typecheck": {
+      "defined": true,
+      "ok": true,
+      "ms": 1121,
+      "tail": "\n> padel-booking@1.0.0 typecheck\n> tsc --noEmit\n\n"
+    },
+    "lint": {
+      "defined": false,
+      "ok": null
+    },
+    "ownTests": {
+      "defined": true,
+      "ok": true,
+      "ms": 1452,
+      "tail": "\n> padel-booking@1.0.0 test\n> node --test \"test/**/*.test.ts\"\n\n(node:15604) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n▶ store rules\n  ✔ seeds three courts (3.1977ms)\n  ✔ 14 slots from 08:00 to 22:00 (1.4692ms)\n  ✔ booking marks the slot booked (1.6456ms)\n  ✔ double booking is rejected with 409 (1.4712ms)\n  ✔ database unique constraint blocks duplicates even bypassing code checks (0.5194ms)\n  ✔ cancellation deletes the booking and frees the slot (0.6996ms)\n  ✔ validation (0.8828ms)\n  ✔ isValidDate (0.1389ms)\n  ✔ bookings survive reopening the database (31.1574ms)\n✔ store rules (42.6559ms)\n▶ HTTP API\n  ✔ courts (86.8857ms)\n  ✔ booking flow and concurrent double booking (24.4174ms)\n  ✔ error statuses (9.2242ms)\n  ✔ serves the page (6.1077ms)\n✔ HTTP API (134.7403ms)\nℹ tests 13\nℹ suites 2\nℹ pass 13\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 646.0772\n"
+    },
+    "loc": {
+      "files": 10,
+      "lines": 669,
+      "byExt": {
+        ".json": 37,
+        ".js": 125,
+        ".html": 28,
+        ".css": 37,
+        ".md": 37,
+        ".ts": 405
+      }
+    }
+  }
+}

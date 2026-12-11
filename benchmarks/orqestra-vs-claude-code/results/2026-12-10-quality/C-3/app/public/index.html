@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Padel court booking</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+      background: #f3f6f4;
+      color: #1d2a24;
+    }
+    main {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 24px 16px 48px;
+    }
+    h1 { margin: 0 0 16px; font-size: 1.6rem; color: #1f6f4a; }
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      background: #fff;
+      padding: 16px;
+      border-radius: 10px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; font-weight: 600; }
+    select, input {
+      font: inherit;
+      padding: 8px 10px;
+      border: 1px solid #b8c7bf;
+      border-radius: 6px;
+      background: #fff;
+    }
+    select:focus, input:focus { outline: 2px solid #2e9b68; outline-offset: 1px; }
+    #message {
+      min-height: 1.5em;
+      margin: 16px 0 8px;
+      padding: 0;
+    }
+    #message.error {
+      padding: 10px 12px;
+      background: #fde8e8;
+      color: #8a1c1c;
+      border: 1px solid #f3b4b4;
+      border-radius: 6px;
+    }
+    #message.success {
+      padding: 10px 12px;
+      background: #e4f6ec;
+      color: #1f6f4a;
+      border: 1px solid #a9dcc0;
+      border-radius: 6px;
+    }
+    #slots {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 8px;
+    }
+    .slot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      background: #fff;
+      border-radius: 8px;
+      border-left: 5px solid #2e9b68;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    }
+    .slot.booked { border-left-color: #c0392b; background: #fbf4f3; }
+    .slot .time { font-weight: 600; font-variant-numeric: tabular-nums; }
+    .slot .status { flex: 1; color: #55665d; font-size: 0.9rem; }
+    button {
+      font: inherit;
+      padding: 6px 14px;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      color: #fff;
+    }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    button.book { background: #2e9b68; }
+    button.book:hover:not(:disabled) { background: #247c53; }
+    button.cancel { background: #c0392b; }
+    button.cancel:hover:not(:disabled) { background: #9e2f23; }
+    .empty { color: #55665d; font-style: italic; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Padel court booking</h1>
+
+    <section class="controls">
+      <label>Court
+        <select id="court"></select>
+      </label>
+      <label>Date
+        <input type="date" id="date">
+      </label>
+      <label>Your name
+        <input id="name" type="text" maxlength="50" autocomplete="name" placeholder="Name for the booking">
+      </label>
+    </section>
+
+    <div id="message" role="alert" aria-live="polite"></div>
+
+    <ul id="slots" aria-label="Time slots"></ul>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

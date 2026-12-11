@@ -1,0 +1,431 @@
+{
+  "status": "done",
+  "why": "5 of 5 tasks finished. The project's tests were not run (The tests were not run: they run in a locked Docker container, and Docker is not available on this computer).",
+  "rounds": 1,
+  "replans": 0,
+  "wallMs": 209474,
+  "firstFileMs": 64334,
+  "team": [
+    {
+      "name": "Backend builder",
+      "role": "Developer",
+      "tool": "claude",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "name": "Page builder",
+      "role": "Developer",
+      "tool": "claude",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "name": "Rule checker",
+      "role": "Tester",
+      "tool": "claude",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "name": "Fresh eyes",
+      "role": "Reviewer",
+      "tool": "claude",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "name": "Gatekeeper",
+      "role": "Security Reviewer",
+      "tool": "claude",
+      "model": "claude-opus-5-5"
+    }
+  ],
+  "tasks": [
+    {
+      "round": 1,
+      "id": "t1",
+      "title": "Project setup and README",
+      "role": "Developer",
+      "status": "done",
+      "agent": "Backend builder",
+      "tool": "claude",
+      "attempts": 1
+    },
+    {
+      "round": 1,
+      "id": "t2",
+      "title": "Database and booking rules",
+      "role": "Developer",
+      "status": "done",
+      "agent": "Backend builder",
+      "tool": "claude",
+      "attempts": 1
+    },
+    {
+      "round": 1,
+      "id": "t3",
+      "title": "HTTP server",
+      "role": "Developer",
+      "status": "done",
+      "agent": "Backend builder",
+      "tool": "claude",
+      "attempts": 1
+    },
+    {
+      "round": 1,
+      "id": "t4",
+      "title": "Booking page",
+      "role": "Developer",
+      "status": "done",
+      "agent": "Page builder",
+      "tool": "claude",
+      "attempts": 1
+    },
+    {
+      "round": 1,
+      "id": "t5",
+      "title": "Unit tests for booking rules",
+      "role": "Tester",
+      "status": "done",
+      "agent": "Rule checker",
+      "tool": "claude",
+      "attempts": 1
+    }
+  ],
+  "reviews": {
+    "total": 13,
+    "rejected": 0,
+    "problems": []
+  },
+  "retries": 0,
+  "questions": 0,
+  "decisions": 0,
+  "calls": [
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "planner",
+      "taskId": "plan",
+      "agent": "The architect",
+      "startMs": 1,
+      "endMs": 35906,
+      "inputTokens": 6213,
+      "cachedInputTokens": 5521,
+      "outputTokens": 3868,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "worker",
+      "taskId": "t1",
+      "agent": "Backend builder",
+      "startMs": 35972,
+      "endMs": 64297,
+      "inputTokens": 6012,
+      "cachedInputTokens": 658,
+      "outputTokens": 3138,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "worker",
+      "taskId": "t5",
+      "agent": "Rule checker",
+      "startMs": 35993,
+      "endMs": 74265,
+      "inputTokens": 5679,
+      "cachedInputTokens": 658,
+      "outputTokens": 4792,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t1",
+      "agent": "Fresh eyes",
+      "startMs": 64361,
+      "endMs": 79992,
+      "inputTokens": 7447,
+      "cachedInputTokens": 658,
+      "outputTokens": 1277,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t5",
+      "agent": "Gatekeeper",
+      "startMs": 74285,
+      "endMs": 84196,
+      "inputTokens": 8981,
+      "cachedInputTokens": 658,
+      "outputTokens": 857,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "worker",
+      "taskId": "t2",
+      "agent": "Page builder",
+      "startMs": 35983,
+      "endMs": 84225,
+      "inputTokens": 5953,
+      "cachedInputTokens": 658,
+      "outputTokens": 6022,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t2",
+      "agent": "Gatekeeper",
+      "startMs": 84258,
+      "endMs": 97412,
+      "inputTokens": 9375,
+      "cachedInputTokens": 2257,
+      "outputTokens": 997,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "worker",
+      "taskId": "t3",
+      "agent": "Backend builder",
+      "startMs": 64390,
+      "endMs": 98173,
+      "inputTokens": 5661,
+      "cachedInputTokens": 2432,
+      "outputTokens": 3701,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t5",
+      "agent": "Fresh eyes",
+      "startMs": 80005,
+      "endMs": 101125,
+      "inputTokens": 8945,
+      "cachedInputTokens": 2255,
+      "outputTokens": 1975,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t3",
+      "agent": "Gatekeeper",
+      "startMs": 98196,
+      "endMs": 109992,
+      "inputTokens": 7225,
+      "cachedInputTokens": 2257,
+      "outputTokens": 904,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t2",
+      "agent": "Fresh eyes",
+      "startMs": 101134,
+      "endMs": 118495,
+      "inputTokens": 9332,
+      "cachedInputTokens": 2255,
+      "outputTokens": 1620,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "worker",
+      "taskId": "t4",
+      "agent": "Page builder",
+      "startMs": 84302,
+      "endMs": 124779,
+      "inputTokens": 5613,
+      "cachedInputTokens": 2432,
+      "outputTokens": 5117,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t4",
+      "agent": "Gatekeeper",
+      "startMs": 124837,
+      "endMs": 136949,
+      "inputTokens": 9762,
+      "cachedInputTokens": 2257,
+      "outputTokens": 779,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t3",
+      "agent": "Fresh eyes",
+      "startMs": 118510,
+      "endMs": 137275,
+      "inputTokens": 7181,
+      "cachedInputTokens": 2255,
+      "outputTokens": 1556,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t4",
+      "agent": "Fresh eyes",
+      "startMs": 137287,
+      "endMs": 151341,
+      "inputTokens": 9722,
+      "cachedInputTokens": 2255,
+      "outputTokens": 1177,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "worker",
+      "taskId": "t5",
+      "agent": "Rule checker",
+      "startMs": 118559,
+      "endMs": 166344,
+      "inputTokens": 10423,
+      "cachedInputTokens": 2432,
+      "outputTokens": 6412,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t5",
+      "agent": "Gatekeeper",
+      "startMs": 166391,
+      "endMs": 178756,
+      "inputTokens": 13065,
+      "cachedInputTokens": 2257,
+      "outputTokens": 921,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t5",
+      "agent": "Fresh eyes",
+      "startMs": 166378,
+      "endMs": 186291,
+      "inputTokens": 13032,
+      "cachedInputTokens": 2255,
+      "outputTokens": 1818,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "worker",
+      "taskId": "t2",
+      "agent": "Backend builder",
+      "startMs": 166459,
+      "endMs": 192525,
+      "inputTokens": 10906,
+      "cachedInputTokens": 2432,
+      "outputTokens": 2679,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t2",
+      "agent": "Gatekeeper",
+      "startMs": 192615,
+      "endMs": 204957,
+      "inputTokens": 8512,
+      "cachedInputTokens": 2257,
+      "outputTokens": 755,
+      "outcome": "completed"
+    },
+    {
+      "tool": "claude",
+      "model": "claude-opus-5-5",
+      "kind": "review",
+      "taskId": "t2",
+      "agent": "Fresh eyes",
+      "startMs": 192587,
+      "endMs": 209411,
+      "inputTokens": 8473,
+      "cachedInputTokens": 2255,
+      "outputTokens": 1186,
+      "outcome": "completed"
+    }
+  ],
+  "byTool": {
+    "claude": {
+      "calls": 21,
+      "inputTokens": 177512,
+      "cachedInputTokens": 43354,
+      "outputTokens": 51551,
+      "unreported": 0
+    }
+  },
+  "timeline": {
+    "wallMs": 209474,
+    "busyMs": 209248,
+    "idleMs": 226,
+    "parallelMs": 147573,
+    "callMs": 494203,
+    "savedMs": 284955,
+    "peak": 4
+  },
+  "tests": [
+    {
+      "state": "not_run",
+      "suites": [
+        {
+          "kind": "node",
+          "root": "",
+          "files": [
+            "package.json"
+          ],
+          "state": "not_run",
+          "passed": 0,
+          "failed": 0,
+          "output": "",
+          "note": "Docker is not installed or not running."
+        }
+      ],
+      "note": "The tests were not run: they run in a locked Docker container, and Docker is not available on this computer."
+    }
+  ],
+  "summary": "5 of 5 tasks finished. The project's tests were not run (The tests were not run: they run in a locked Docker container, and Docker is not available on this computer).",
+  "tools": [
+    "claude"
+  ],
+  "claudeModel": "claude-opus-5-5",
+  "statuses": [
+    {
+      "provider": "claude",
+      "version": "2.1.327",
+      "installed": true,
+      "signedIn": true,
+      "subscription": true,
+      "plan": "pro",
+      "problem": null
+    }
+  ],
+  "tokensTotal": 185709,
+  "limit": null
+}

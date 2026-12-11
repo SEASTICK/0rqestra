@@ -1,0 +1,67 @@
+import express from 'express';
+import type { NextFunction, Request, Response } from 'express';
+import { fileURLToPath } from 'node:url';
+import { join, dirname } from 'node:path';
+import { AppError, Store } from './store.ts';
+
+const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
+
+export function createApp(store: Store): express.Express {
+  const app = express();
+  app.use(express.json());
+
+  app.get('/api/courts', (_req, res) => {
+    res.json(store.listCourts());
+  });
+
+  app.post('/api/courts', (req, res) => {
+    res.status(201).json(store.createCourt(req.body?.name));
+  });
+
+  app.get('/api/slots', (req, res) => {
+    res.json(store.getSlots(req.query.courtId, req.query.date));
+  });
+
+  app.get('/api/bookings', (_req, res) => {
+    res.json(store.listBookings());
+  });
+
+  app.post('/api/bookings', (req, res) => {
+    res.status(201).json(store.createBooking(req.body));
+  });
+
+  app.get('/api/bookings/:id', (req, res) => {
+    res.json(store.getBooking(req.params.id));
+  });
+
+  app.delete('/api/bookings/:id', (req, res) => {
+    store.deleteBooking(req.params.id);
+    res.status(204).end();
+  });
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Not found' });
+  });
+
+  app.use(express.static(publicDir));
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof AppError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    const e = err as { type?: string; status?: number };
+    if (e?.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'Invalid JSON body' });
+      return;
+    }
+    if (typeof e?.status === 'number' && e.status >= 400 && e.status < 500) {
+      res.status(e.status).json({ error: 'Bad request' });
+      return;
+    }
+    console.error(err);
+    res.status(500).json({ error: 'Internal server error' });
+  });
+
+  return app;
+}

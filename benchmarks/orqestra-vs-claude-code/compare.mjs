@@ -53,9 +53,9 @@ const change = (a, b, better = "lower") => {
   return ` (${d > 0 ? "+" : ""}${Math.round(d)}%${good ? ", better" : ", worse"})`;
 };
 
-export function comparedMarkdown(before, after) {
+export function comparedMarkdown(before, after, beforeLabel = "results of the first benchmark") {
   const arms = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort();
-  const L = ["# Before vs after the engine changes", "", "Median per run unless the row says otherwise, before (results of the first benchmark) and after (this folder). Same spec, grader, machine, caps and arm order.", ""];
+  const L = ["# Before vs after the engine changes", "", `Median per run unless the row says otherwise, before (${beforeLabel}) and after (this folder). Same spec, grader, machine, caps and arm order.`, ""];
   const rows = [
     ["Wall time", "wallMs", fmt.min, "lower"], ["Time to first file", "firstFileMs", fmt.min, "lower"], ["Hidden tests passed (median)", "passRate", fmt.pct, "higher"], ["Hidden tests passed (mean)", "meanPassRate", fmt.pct1, "higher"],
     ["Runs that passed every hidden test", "allPassed", null, "higher"], ["Runs that failed, got stuck or hit a cap", "notCompleted", null, "lower"], ["Runs with a clean typecheck", "typecheckClean", null, "higher"],
@@ -80,10 +80,13 @@ export function comparedMarkdown(before, after) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [beforeDir, afterDir] = process.argv.slice(2).map((d) => path.resolve(BENCH_DIR, d));
+  // Optional: the output file name (default COMPARED.md) and how to name the "before" folder in the text.
+  const [beforeDir, afterDir] = process.argv.slice(2, 4).map((d) => path.resolve(BENCH_DIR, d));
+  const outName = process.argv[4] ?? "COMPARED.md";
+  const beforeLabel = process.argv[5] ?? undefined;
   const load = (d) => JSON.parse(fs.readFileSync(path.join(d, "results.json"), "utf8")).runs;
   const group = (runs) => Object.fromEntries([...new Set(runs.map((r) => r.arm))].map((a) => [a, armSummary(runs.filter((r) => r.arm === a))]));
-  const out = path.join(afterDir, "COMPARED.md");
-  fs.writeFileSync(out, comparedMarkdown(group(load(beforeDir)), group(load(afterDir))));
+  const out = path.join(afterDir, outName);
+  fs.writeFileSync(out, comparedMarkdown(group(load(beforeDir)), group(load(afterDir)), beforeLabel));
   console.log(out);
 }

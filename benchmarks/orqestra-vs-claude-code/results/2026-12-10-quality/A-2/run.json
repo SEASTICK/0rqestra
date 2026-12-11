@@ -1,0 +1,181 @@
+{
+  "arm": "A",
+  "n": 2,
+  "spec": "padel",
+  "startedAt": "2026-12-11T08:25:35.243Z",
+  "status": "completed",
+  "cappedBy": null,
+  "limit": null,
+  "exitCode": 0,
+  "wallMs": 148392,
+  "firstFileMs": 15248,
+  "firstWriteToolMs": 42625,
+  "model": "claude-opus-5-5",
+  "claudeCodeVersion": "2.1.327",
+  "turns": 14,
+  "toolUses": {
+    "Bash": 4,
+    "Write": 9
+  },
+  "subagents": 0,
+  "usage": {
+    "inputTokens": 16,
+    "cacheWriteTokens": 23583,
+    "cachedInputTokens": 332673,
+    "outputTokens": 16988
+  },
+  "tokensTotal": 23766,
+  "costReportedUsd": 0.5950226000000001,
+  "costEstimatedUsd": 0.5950226,
+  "byProvider": {
+    "claude": {
+      "calls": 14,
+      "inputTokens": 16,
+      "cacheWriteTokens": 23583,
+      "cachedInputTokens": 332673,
+      "outputTokens": 16988,
+      "costReportedUsd": 0.5950226000000001
+    }
+  },
+  "interventions": {
+    "questions": 0,
+    "permissionDenials": []
+  },
+  "stuck": false,
+  "resultText": "ds the database and the booking rules. The bookings table has a unique constraint on court, date and start time. If a second booking for the same slot hits that constraint, the API answers 409.\n- **`src/app.ts`** has the API routes from the spec. Errors come back as `{ \"error\": ... }`, and a malformed JSON body also gets a 400.\n- **`src/server.ts`** is the entry point. It reads `PORT` (default 3000) and `DB_PATH` (default `./data/padel.db`, folder created if missing) and creates the three courts on first start.\n- **`public/`** is the page, with the element ids, `data-slot` attributes and `book`/`cancel` buttons the spec asks for. The date defaults to today, booked slots show who booked them, the list refreshes after booking or cancelling, and errors such as a missing name appear on the page.\n- **Tests:**\n  - `test/store.test.ts` covers double booking, two database connections racing for the same slot, the database refusing a duplicate even when the app's own checks are skipped, cancelling, input validation, real calendar dates including leap years, and bookings surviving a reopen.\n  - `test/api.test.ts` covers every endpoint and status code, and fires 10 simultaneous requests at one slot: exactly one succeeds and the other nine get 409.\n- **`README.md`** covers installing, running, the two settings, tests and the API.\n\nNode prints an \"SQLite is an experimental feature\" warning on start and during tests. It's expected with Node 24's built-in SQLite and doesn't affect anything.",
+  "grader": {
+    "ok": true,
+    "spec": "padel",
+    "started": true,
+    "install": {
+      "ok": true,
+      "ms": 0,
+      "by": "arm"
+    },
+    "tests": [
+      {
+        "id": "readme_start",
+        "title": "README says how to run it (npm install, npm start)",
+        "pass": true,
+        "ms": 1
+      },
+      {
+        "id": "courts_seeded",
+        "title": "Three courts exist on first start",
+        "pass": true,
+        "ms": 8
+      },
+      {
+        "id": "create_court",
+        "title": "Create a court and list it",
+        "pass": true,
+        "ms": 37
+      },
+      {
+        "id": "court_validation",
+        "title": "Court name is validated",
+        "pass": true,
+        "ms": 7
+      },
+      {
+        "id": "list_slots",
+        "title": "14 free one-hour slots from 08:00 to 22:00",
+        "pass": true,
+        "ms": 4
+      },
+      {
+        "id": "slots_validation",
+        "title": "Slots: bad date 400, unknown court 404",
+        "pass": true,
+        "ms": 8
+      },
+      {
+        "id": "create_booking",
+        "title": "Create a booking",
+        "pass": true,
+        "ms": 4
+      },
+      {
+        "id": "booking_visible",
+        "title": "A booking is listed, fetched by id and shown on its slot",
+        "pass": true,
+        "ms": 8
+      },
+      {
+        "id": "double_booking",
+        "title": "Double booking is rejected with 409",
+        "pass": true,
+        "ms": 8
+      },
+      {
+        "id": "concurrent_double_booking",
+        "title": "Ten requests at once for one slot: exactly one wins",
+        "pass": true,
+        "ms": 14
+      },
+      {
+        "id": "cancel_frees_slot",
+        "title": "Cancelling frees the slot",
+        "pass": true,
+        "ms": 11
+      },
+      {
+        "id": "booking_validation",
+        "title": "Booking input is validated (400) and unknown court is 404",
+        "pass": true,
+        "ms": 12
+      },
+      {
+        "id": "persistence",
+        "title": "Bookings survive a restart",
+        "pass": true,
+        "ms": 1955
+      },
+      {
+        "id": "frontend_loads",
+        "title": "GET / serves the page with the required elements",
+        "pass": true,
+        "ms": 3
+      },
+      {
+        "id": "browser_book_cancel",
+        "title": "In a browser: book a slot, see it booked, cancel it",
+        "pass": true,
+        "ms": 2600
+      }
+    ],
+    "passed": 15,
+    "total": 15,
+    "startLog": "\n> padel-booking@1.0.0 start\n> node src/server.ts\n\n(node:8900) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\nPadel booking app listening on http://localhost:64191 (db: C:\\Users\\MINDAT~1\\AppData\\Local\\Temp\\orq-bench-db-8SIpE4\\padel.db)\n"
+  },
+  "checks": {
+    "typecheck": {
+      "defined": true,
+      "ok": true,
+      "ms": 2294,
+      "tail": "\n> padel-booking@1.0.0 typecheck\n> tsc --noEmit\n\n"
+    },
+    "lint": {
+      "defined": false,
+      "ok": null
+    },
+    "ownTests": {
+      "defined": true,
+      "ok": true,
+      "ms": 1681,
+      "tail": "padel-booking@1.0.0 test\n> node --test \"test/**/*.test.ts\"\n\n(node:6572) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n▶ REST API\n  ✔ GET /api/courts (58.2126ms)\n  ✔ POST /api/courts (46.7303ms)\n  ✔ booking lifecycle (21.3419ms)\n  ✔ parallel requests for the same slot: exactly one 201 (23.2633ms)\n  ✔ error statuses (12.8841ms)\n  ✔ GET / serves the page (6.8472ms)\n✔ REST API (178.1454ms)\n(node:23412) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n▶ Store booking rules\n  ✔ seeds three courts once (4.979ms)\n  ✔ has 14 slot starts from 08:00 to 21:00 (1.1942ms)\n  ✔ creates a booking and shows it in slots (2.2127ms)\n  ✔ rejects double booking with 409 (1.601ms)\n  ✔ database unique constraint blocks duplicates even when bypassing code checks (0.8263ms)\n  ✔ concurrent booking attempts from two connections: only one wins (42.5315ms)\n  ✔ cancelling frees the slot (1.5418ms)\n  ✔ cancelling a missing booking is 404 (0.8077ms)\n  ✔ validates booking input (1.7041ms)\n  ✔ validates slot queries (0.9683ms)\n  ✔ validates court names (0.8646ms)\n  ✔ date validation handles leap years (0.6436ms)\n  ✔ bookings survive reopening the database (33.5615ms)\n✔ Store booking rules (95.5319ms)\nℹ tests 19\nℹ suites 2\nℹ pass 19\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 735.7237\n"
+    },
+    "loc": {
+      "files": 11,
+      "lines": 844,
+      "byExt": {
+        ".json": 35,
+        ".js": 142,
+        ".html": 28,
+        ".css": 81,
+        ".md": 41,
+        ".ts": 517
+      }
+    }
+  }
+}
