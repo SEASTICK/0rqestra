@@ -6,7 +6,9 @@
 //     differ from what it has (`emit`), so the window merges them (sync-items.ts applyItems);
 //   - then pushes what changed here since the last agreed state (diff), a few at a time;
 //   - pulls again every `pollMs` while signed in.
-// Pull comes before push, so a change made elsewhere is known before this device's own change is sent.
+// Pull comes before push, so a change made elsewhere is known before this device's own change is sent. Each
+// change names the item's revision this device last saw (`base`), and each push the revision it has pulled up to
+// (`p_seen`): the server refuses a deletion of something this device has not seen in full, and sends it back.
 //
 // The agreed state is kept per account (one file per account id, a hash per item, no contents), so one
 // account's data never leaves with another account's session on the same computer.
@@ -14,7 +16,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { MAX_CHANGES_PER_PUSH, diff, flatten, type BaseEntry, type RemoteItem, type SyncChange, type WindowProject } from "./sync-items";
+import { MAX_CHANGES_PER_PUSH, diff, flatten, mergeMemory, type BaseEntry, type RemoteItem, type SyncChange, type WindowProject } from "./sync-items";
 
 export type SyncRpc = (fn: "sync_push" | "sync_pull", args: Record<string, unknown>) => Promise<unknown>;
 
@@ -50,6 +52,8 @@ interface Saved {
   base: [string, BaseEntry][];
   // Items sent to the window that it has not confirmed yet (sent again when it opens).
   unacked: RemoteItem[];
+  // While starting over after the server removed old tombstones: what this device had agreed before.
+  known?: [string, BaseEntry][];
 }
 
 export const hashBody = (body: unknown): string => crypto.createHash("sha256").update(JSON.stringify(body)).digest("base64url");
@@ -61,6 +65,7 @@ interface PushResult {
 }
 interface PullResult {
   rev: number;
+  reset?: boolean;
   items: RemoteItem[];
   more: boolean;
   next: { since: number; after: string };
@@ -80,6 +85,8 @@ export class AccountSync {
   // No agreed state on this device yet for this account: on the first pull the account's copy wins over what
   // this device has for the same item (new items here are still sent).
   private fresh = false;
+  // Starting over (see Saved.known): items agreed before that the account no longer has were deleted elsewhere.
+  private known: Map<string, BaseEntry> | null = null;
   // When each item last changed here and was not yet agreed, so a later change from another device wins and an
   // earlier one does not.
   private dirtyAt = new Map<string, number>();
@@ -115,6 +122,7 @@ export class AccountSync {
       this.since = 0;
       this.after = "";
       this.unacked = [];
+      this.known = null;
       this.setStatus({ state: "off", userId: null, lastSyncedAt: null, localOnly: 0, problem: null });
       return;
     }
@@ -123,6 +131,7 @@ export class AccountSync {
     this.since = saved?.since ?? 0;
     this.after = saved?.after ?? "";
     this.unacked = saved?.unacked ?? [];
+    this.known = saved?.known ? new Map(saved.known) : null;
     this.gen += 1;
     this.fresh = !saved;
     this.setStatus({ state: "syncing", userId, lastSyncedAt: null, localOnly: 0, problem: null });
@@ -200,13 +209,26 @@ export class AccountSync {
   }
 
   private async pull(user: string): Promise<void> {
+    const seen = new Set<string>();
     for (;;) {
       const page = (await this.deps.rpc("sync_pull", { p_since: this.since, p_after: this.after, p_limit: 1000 })) as PullResult;
       if (this.userId !== user) return;
+      if (page?.reset) {
+        // Tombstones this device never saw are gone from the server: start over from the account's copy.
+        if (!this.known) this.known = new Map(this.base);
+        this.base = new Map();
+        this.since = 0;
+        this.after = "";
+        this.fresh = true;
+        seen.clear();
+        this.save(user);
+        continue;
+      }
       const items = Array.isArray(page?.items) ? page.items : [];
       const forWindow: RemoteItem[] = [];
       const current = this.latest ? flatten(this.latest).items : null;
       for (const item of items) {
+        seen.add(item.id);
         const dirty = this.dirtyAt.get(item.id);
         if (item.deleted) {
           for (const id of [...this.base.keys()]) if (id === item.id || id.startsWith(`${item.id}/`)) this.base.delete(id);
@@ -216,20 +238,36 @@ export class AccountSync {
         }
         if (!item.body) continue;
         const h = hashBody(item.body);
-        // A change made here later than the other device's stays; it is pushed next.
+        const agreed: BaseEntry = { kind: item.kind, hash: h, rev: item.rev };
+        // A change made here later than the other device's stays; it is pushed next, on top of this revision.
         if (dirty !== undefined && dirty > item.at && !this.fresh) {
-          this.base.set(item.id, { kind: item.kind, hash: h });
+          this.base.set(item.id, agreed);
           continue;
         }
-        this.base.set(item.id, { kind: item.kind, hash: h });
+        this.base.set(item.id, agreed);
         this.dirtyAt.delete(item.id);
-        // The window already has exactly this (its own change coming back): nothing to merge.
         const mine = current?.get(item.id);
+        // The window already has exactly this (its own change coming back): nothing to merge.
         if (mine && hashBody(mine.body) === h) continue;
+        // First sync: the account's copy wins, but the memory of a project both have is kept from both.
+        if (this.fresh && mine && item.kind === "project") {
+          forWindow.push({ ...item, body: mergeMemory(item.body, mine.body) });
+          continue;
+        }
         forWindow.push(item);
       }
       this.since = page.next?.since ?? this.since;
       this.after = page.next?.after ?? this.after;
+      if (!page.more && this.known) {
+        // Done starting over: what was agreed before and is not in the account any more was deleted elsewhere.
+        const gone: string[] = [];
+        for (const [id, entry] of [...this.known].sort(([x], [y]) => x.localeCompare(y))) {
+          if (seen.has(id) || this.base.has(id) || gone.some((g) => id.startsWith(`${g}/`))) continue;
+          gone.push(id);
+          forWindow.push({ id, kind: entry.kind, body: null, deleted: true, at: 0, rev: 0 });
+        }
+        this.known = null;
+      }
       if (forWindow.length) {
         this.unacked = mergeItems(this.unacked, forWindow);
         this.gen += 1;
@@ -247,22 +285,23 @@ export class AccountSync {
     const changes = diff(this.base, now, this.now(), hashBody).map((c) => ({ ...c, at: this.dirtyAt.get(c.id) ?? c.at }));
     for (let i = 0; i < changes.length; i += MAX_CHANGES_PER_PUSH) {
       const batch = changes.slice(i, i + MAX_CHANGES_PER_PUSH);
-      const result = (await this.deps.rpc("sync_push", { p_changes: batch })) as PushResult;
+      const result = (await this.deps.rpc("sync_push", { p_changes: batch, p_seen: this.since })) as PushResult;
       if (this.userId !== user) return;
       const ignored = new Set(result?.ignored ?? []);
-      for (const change of batch) this.agree(change, ignored.has(change.id));
+      for (const change of batch) this.agree(change, ignored.has(change.id), result.rev);
       this.save(user);
     }
   }
 
-  private agree(change: SyncChange, ignored: boolean): void {
+  private agree(change: SyncChange, ignored: boolean, rev: number): void {
     this.dirtyAt.delete(change.id);
-    // The server kept something else (a later change, or a deletion): the next pull brings it.
+    // The server kept something else (a later change, or a deletion; for a refused deletion, everything inside
+    // is sent again): the next pull brings it, and the window gets it back.
     if (ignored) return;
     if (change.deleted) {
       for (const id of [...this.base.keys()]) if (id === change.id || id.startsWith(`${change.id}/`)) this.base.delete(id);
     } else if (change.body) {
-      this.base.set(change.id, { kind: change.kind, hash: hashBody(change.body) });
+      this.base.set(change.id, { kind: change.kind, hash: hashBody(change.body), rev });
     }
   }
 
@@ -295,14 +334,14 @@ export class AccountSync {
     try {
       const v = JSON.parse(fs.readFileSync(this.file(userId), "utf8")) as Saved;
       if (v?.version !== 1 || v.userId !== userId || !Array.isArray(v.base) || typeof v.since !== "number") return null;
-      return { ...v, after: typeof v.after === "string" ? v.after : "", unacked: Array.isArray(v.unacked) ? v.unacked : [] };
+      return { ...v, after: typeof v.after === "string" ? v.after : "", unacked: Array.isArray(v.unacked) ? v.unacked : [], ...(Array.isArray(v.known) ? { known: v.known } : {}) };
     } catch {
       return null;
     }
   }
 
   private save(userId: string): void {
-    const saved: Saved = { version: 1, userId, since: this.since, after: this.after, base: [...this.base], unacked: this.unacked };
+    const saved: Saved = { version: 1, userId, since: this.since, after: this.after, base: [...this.base], unacked: this.unacked, ...(this.known ? { known: [...this.known] } : {}) };
     try {
       fs.mkdirSync(this.deps.dir, { recursive: true, mode: 0o700 });
       const file = this.file(userId);

@@ -29,6 +29,9 @@ export interface SyncChange {
   id: string;
   kind: SyncKind;
   at: number;
+  // The item's revision this device last agreed with the server (0: none). A change on top of the latest
+  // revision applies whatever the clock says; see sync_push.
+  base: number;
   body?: Record<string, unknown>;
   deleted?: true;
 }
@@ -144,6 +147,8 @@ export function flatten(projects: readonly WindowProject[]): Flattened {
 export interface BaseEntry {
   kind: SyncKind;
   hash: string;
+  // The item's revision on the server (missing in state saved before revisions were kept).
+  rev?: number;
 }
 
 // What changed between the items last agreed with the server (`base`) and the window's items now. An item
@@ -153,7 +158,7 @@ export function diff(base: ReadonlyMap<string, BaseEntry>, now: Flattened, at: n
   const changes: SyncChange[] = [];
   for (const [id, item] of now.items) {
     const before = base.get(id);
-    if (!before || before.hash !== hash(item.body)) changes.push({ id, kind: item.kind, at, body: item.body });
+    if (!before || before.hash !== hash(item.body)) changes.push({ id, kind: item.kind, at, base: before?.rev ?? 0, body: item.body });
   }
   const skipped = new Set(now.skipped.map((s) => s.id));
   const deleted: string[] = [];
@@ -161,11 +166,23 @@ export function diff(base: ReadonlyMap<string, BaseEntry>, now: Flattened, at: n
     if (now.items.has(id) || now.unsettled.has(id) || skipped.has(id)) continue;
     if (deleted.some((d) => id.startsWith(`${d}/`))) continue;
     deleted.push(id);
-    changes.push({ id, kind: item.kind, at, deleted: true });
+    changes.push({ id, kind: item.kind, at, base: item.rev ?? 0, deleted: true });
   }
   // Projects first, then conversations, then messages, as the server expects parents before children.
   const order: Record<SyncKind, number> = { project: 0, chat: 1, message: 2 };
   return changes.sort((a, b) => order[a.kind] - order[b.kind] || a.id.localeCompare(b.id));
+}
+
+// The first sync of a device into an account takes the account's copy of an item both have. For a project
+// both have (in practice "general", which every install starts with), the project memory of both is kept.
+export function mergeMemory(remote: Record<string, unknown>, local: Record<string, unknown>): Record<string, unknown> {
+  const mine = Array.isArray(local.memory) ? local.memory : [];
+  if (!mine.length) return remote;
+  const theirs = Array.isArray(remote.memory) ? remote.memory : [];
+  const key = (m: unknown) => (m && typeof m === "object" && "text" in m ? String((m as Json).text) : JSON.stringify(m));
+  const seen = new Set(theirs.map(key));
+  const extra = mine.filter((m) => !seen.has(key(m)));
+  return extra.length ? { ...remote, memory: [...theirs, ...extra] } : remote;
 }
 
 // Applies items from the server to the window's projects. Deleted items are removed; new and changed ones are
