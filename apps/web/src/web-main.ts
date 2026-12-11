@@ -75,7 +75,8 @@ teamsWiring = teams;
 registerSyncIpc(fromPage, getWindow, { rpc: (fn, args) => teams.service.syncRpc(fn, args), signedInUser: () => teams.service.currentUserId() });
 // Stripe's pages open in the same tab; Stripe sends the person back to the app afterwards.
 registerOrqestraAIIpc(fromPage, orqestraAI, () => chatService.invalidate(), async (url) => {
-  window.location.assign(url);
+  // tsconfig.main.json has no DOM types; this file still runs in the page.
+  (globalThis as unknown as { location: { assign(href: string): void } }).location.assign(url);
 });
 
 let approvals: Promise<unknown> = Promise.resolve();
