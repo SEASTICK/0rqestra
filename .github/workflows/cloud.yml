@@ -1,0 +1,32 @@
+name: Cloud
+
+# Molnkörningen (apps/cloud) mot riktig Docker: körningens container, gränser, isolering mellan körningar,
+# nätverksspärren och hela workern med en skriptad AI. Ingen riktig modell och inga nycklar används.
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/cloud/**", "apps/desktop/src/main/tool-engine/**", ".github/workflows/cloud.yml"]
+  pull_request:
+    paths: ["apps/cloud/**", "apps/desktop/src/main/tool-engine/**", ".github/workflows/cloud.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    name: Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: docker pull node:22-bookworm
+      - run: npx vitest run apps/cloud/src
+        env:
+          ORQ_CLOUD_DOCKER: "1"
+          ORQ_CLOUD_NETWORK: "1"

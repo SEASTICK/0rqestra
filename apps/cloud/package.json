@@ -1,0 +1,10 @@
+{
+  "name": "@0rqestra/cloud",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Orqestra Cloud Execution (prototype): runs the desktop app's Tool Engine for a person in an isolated container per run, from a queue in Supabase.",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}
