@@ -8,6 +8,7 @@ import http from "node:http";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { RateLimit, SENSITIVE, allowedPath, clientAddress } from "./src/server/proxy-rules.mjs";
 
 const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), "dist");
 const port = Number(process.env.PORT || 8787);
@@ -21,7 +22,13 @@ if (!publishableKey.startsWith("sb_publishable_") && !publishableKey.startsWith(
   console.error("Set ORQESTRA_SUPABASE_PUBLISHABLE_KEY to the project's publishable key.");
   process.exit(1);
 }
-const version = JSON.parse(fs.readFileSync(path.join(dist, "..", "..", "desktop", "package.json"), "utf8")).version;
+const version = process.env.ORQESTRA_WEB_VERSION || (() => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dist, "..", "..", "desktop", "package.json"), "utf8")).version;
+  } catch {
+    return "web";
+  }
+})();
 const realtime = supabaseUrl.replace(/^http/, "ws");
 
 const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".txt": "text/plain; charset=utf-8", ".map": "application/json" };
@@ -30,7 +37,11 @@ const security = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "cross-origin-opener-policy": "same-origin",
+  "strict-transport-security": "max-age=31536000",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
 };
+const trustProxy = process.env.ORQESTRA_TRUST_PROXY === "1";
+const authLimit = new RateLimit({ limit: 20, windowMs: 60_000 });
 // Only what a browser request to the backend needs goes on; cookies and the site's own headers do not.
 const FORWARD = ["authorization", "apikey", "content-type", "accept", "x-client-info", "prefer", "range", "accept-profile", "content-profile"];
 
@@ -53,7 +64,18 @@ function readBody(req) {
 }
 
 async function forward(req, res) {
-  const target = supabaseUrl + req.url.slice("/supabase".length);
+  const rest = req.url.slice("/supabase".length);
+  if (!allowedPath(rest)) {
+    res.writeHead(404, { "content-type": "application/json", "x-content-type-options": "nosniff" });
+    res.end(JSON.stringify({ error: "not_found" }));
+    return;
+  }
+  if (SENSITIVE.test(rest) && !authLimit.allow(clientAddress(req, trustProxy))) {
+    res.writeHead(429, { "content-type": "application/json", "x-content-type-options": "nosniff", "retry-after": "60" });
+    res.end(JSON.stringify({ error: "too_many_requests", message: "Too many attempts. Wait a minute and try again." }));
+    return;
+  }
+  const target = supabaseUrl + rest;
   const headers = {};
   for (const name of FORWARD) if (req.headers[name]) headers[name] = req.headers[name];
   const controller = new AbortController();
@@ -62,7 +84,7 @@ async function forward(req, res) {
   try {
     const body = req.method === "GET" || req.method === "HEAD" ? undefined : await readBody(req);
     const upstream = await fetch(target, { method: req.method, headers, body, signal: controller.signal });
-    const out = { "cache-control": "no-store" };
+    const out = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
     for (const [name, value] of upstream.headers) if (["content-type", "content-range", "x-orqestra-cost-micros"].includes(name) || name.startsWith("x-orqestra-")) out[name] = value;
     res.writeHead(upstream.status, out);
     if (process.env.ORQESTRA_WEB_LOG) {
@@ -74,7 +96,7 @@ async function forward(req, res) {
   } catch (error) {
     if (process.env.ORQESTRA_WEB_LOG) console.log(`${req.method} ${req.url.split("?")[0]} failed ${Date.now() - started}ms ${error?.message}`);
     if (!res.headersSent) res.writeHead(502, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: "backend_unreachable", message: String(error?.message || error) }));
+    res.end(JSON.stringify({ error: "backend_unreachable" }));
   }
 }
 
