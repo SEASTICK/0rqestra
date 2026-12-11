@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { MATH_FORMAT } from "../providers/math-format";
 import { WorkAreas } from "./areas";
 import { DEFAULT_LIMITS, RunBudget, type RunLimits, type UsageLine } from "./budget";
+import { JOURNAL_VERSION, mendConversation, type JournalAgent, type JournalStore, type RunJournal } from "./journal";
 import { WorkspaceGuard } from "./guard";
 import { commandsAllowed, type Sandbox, type SandboxPolicy } from "./isolation";
 import { denyAll, runCommand, sandboxedRunner, type Approver, type CommandRunner, type Permissions } from "./permissions";
@@ -55,6 +56,9 @@ export interface EngineOptions {
   now?: () => number;
   router?: IntelligentRouter;
   onEvent?: (event: EngineEvent) => void;
+  // The run journal (journal.ts): written after every step; with resume, the run goes on where that journal stopped
+  // (same run id, agents, conversations, files, notes and money used).
+  journal?: { store: JournalStore; resume?: RunJournal | null };
 }
 
 export type AgentKind = "lead" | "worker" | "reviewer";
@@ -90,6 +94,8 @@ const COMPACT_TO = 0.6;
 const TEAM_NOTES = 40;
 const AGENT_TURNS = 80;
 const MAX_TOKENS = 8000;
+// Tools that change nothing: no need to write the journal before they run.
+const READ_ONLY_TOOLS = new Set(["list_files", "read_file", "search_files", "github", "browse", "wait_for_agents", "finish"]);
 
 interface Agent {
   id: string;
@@ -113,6 +119,15 @@ interface Agent {
   reviewed?: boolean;
   // How many agents this one has started (for their names).
   started?: number;
+  // For the journal: what it may do, its areas, its conversation, how it ended, and the tool calls it has started and
+  // not finished.
+  write: boolean;
+  areas: string[];
+  messages: EngineMessage[];
+  status: JournalAgent["status"];
+  end?: AgentEnd;
+  collected?: boolean;
+  pending: Set<string>;
 }
 
 interface AgentEnd {
@@ -199,11 +214,19 @@ export class ToolEngine {
   // Why commands are off although the person turned them on (no sandbox where one is required), or null.
   private readonly commandsOff: string | null;
   // Sent with every Orqestra AI request of this run, so the gateway holds the run to its money limit too.
-  private readonly runId = randomUUID();
+  private readonly runId: string;
+  // Every agent of the run, in the order they started (for the journal).
+  private readonly everyone: Agent[] = [];
+  private saving: Promise<void> = Promise.resolve();
+  private saveQueued = false;
+  private readonly createdAt: number;
+  private runStatus: RunJournal["status"] = "running";
+  private runSummary: string | undefined;
   private readonly router: IntelligentRouter;
   private agentCap = Infinity;
   private readonly unavailableFamilies = new Set<string>();
   private readonly notes: { agentId: string; name: string; text: string }[] = [];
+  private readonly notesSeen = new Map<string, number>();
 
   constructor(private readonly o: EngineOptions) {
     this.router = o.router ?? new IntelligentRouter();
@@ -211,6 +234,9 @@ export class ToolEngine {
     const allowed = commandsAllowed(o.sandboxPolicy ?? "preferred", o.sandbox ?? null);
     this.commandsOff = o.commands && !allowed.ok ? allowed.reason : null;
     this.budget = new RunBudget({ ...DEFAULT_LIMITS, ...o.limits }, o.now);
+    const resume = o.journal?.resume ?? null;
+    this.runId = resume?.runId ?? randomUUID();
+    this.createdAt = resume?.createdAt ?? (o.now ?? Date.now)();
     // At least two: an agent waiting for a subtask or a review keeps its own place.
     this.slots = new Semaphore(Math.max(2, this.budget.limits.maxParallel));
   }
@@ -223,7 +249,21 @@ export class ToolEngine {
     try { this.o.onEvent?.(event); } catch { /* the listener's problem */ }
   }
 
+  get id(): string {
+    return this.runId;
+  }
+
   async run(): Promise<EngineResult> {
+    const result = await this.runOrResume();
+    this.runStatus = result.status;
+    this.runSummary = result.summary.slice(0, 4000);
+    this.persist();
+    await this.flush();
+    return result;
+  }
+
+  private async runOrResume(): Promise<EngineResult> {
+    if (this.o.journal?.resume) return this.resume(this.o.journal.resume);
     const leadTask: RoutingTask = { surface: "tool-engine", text: this.o.goal, ...(this.o.currentRequest ? { message: this.o.currentRequest } : {}), agentic: true, qualityFirst: Boolean(this.o.qualityFirst) };
     const assessed = assessTask(leadTask);
     // As many agents as the task is big: a small change is the lead's own (with room for a reviewer); ordinary work up
@@ -241,6 +281,7 @@ export class ToolEngine {
     const reasoning = model === lead?.model ? lead.reasoning : null;
     const agent = this.makeAgent({ name: "Lead", role: "Lead", kind: "lead", taskId: "main", model, reasoning, parent: null, instructions: this.o.goal, write: true, delegate: !this.o.solo });
     this.areas.claim(agent.id, agent.name, null, [""]);
+    agent.areas = [""];
     await this.slots.take();
     let end: AgentEnd;
     try {
@@ -258,15 +299,138 @@ export class ToolEngine {
     return result(status, end.summary, end.failure);
   }
 
-  private makeAgent(a: { name: string; role: string; kind: AgentKind; taskId: string; model: string; reasoning: Reasoning | null; parent: Agent | null; title?: string | null; instructions: string; write: boolean; delegate: boolean }): Agent {
+  private makeAgent(a: { id?: string; name: string; role: string; kind: AgentKind; taskId: string; model: string; reasoning: Reasoning | null; parent: Agent | null; title?: string | null; instructions: string; write: boolean; delegate: boolean }): Agent {
     this.agents += 1;
-    return {
-      id: `a${this.agents}`, name: a.name, role: a.role, kind: a.kind, taskId: a.taskId, model: a.model, reasoning: a.reasoning, parent: a.parent, depth: a.parent ? a.parent.depth + 1 : 0, title: a.title ?? null, instructions: a.instructions, children: new Map(), delegatedModels: new Set(),
+    const agent: Agent = {
+      id: a.id ?? `a${this.agents}`, name: a.name, role: a.role, kind: a.kind, taskId: a.taskId, model: a.model, reasoning: a.reasoning, parent: a.parent, depth: a.parent ? a.parent.depth + 1 : 0, title: a.title ?? null, instructions: a.instructions, children: new Map(), delegatedModels: new Set(),
       permissions: { write: a.write, commands: this.o.commands && !this.commandsOff, browse: this.o.browse, allowedHosts: this.o.allowedHosts ?? DEFAULT_HOSTS, delegate: a.delegate },
+      write: a.write, areas: [], messages: [], status: "working", pending: new Set(),
     };
+    this.everyone.push(agent);
+    return agent;
   }
 
   private cap(): number { return Math.min(this.agentCap, this.budget.limits.maxAgents); }
+
+  // Runs an agent in its own place among the agents working at once, and frees its areas when it ends.
+  private launch(agent: Agent, resumed?: { messages: EngineMessage[]; notesSeen: number; goingOn?: string[] | undefined }): Promise<AgentEnd> {
+    return (async () => {
+      await this.slots.take();
+      try {
+        return await this.loop(agent, resumed);
+      } finally {
+        this.slots.give();
+        this.areas.release(agent.id);
+      }
+    })();
+  }
+
+  // Writes the journal (journal.ts) after the current step. Writes never overlap, and changes made while one is being
+  // written are written right after it. A store that fails does not stop the run.
+  private persist(): void {
+    const store = this.o.journal?.store;
+    if (!store || this.saveQueued) return;
+    this.saveQueued = true;
+    this.saving = this.saving.then(async () => {
+      this.saveQueued = false;
+      await store.save(this.snapshot());
+    }).catch(() => { this.saveQueued = false; });
+  }
+
+  private flush(): Promise<void> {
+    return this.saving;
+  }
+
+  private snapshot(): RunJournal {
+    return {
+      version: JOURNAL_VERSION, runId: this.runId, goal: this.o.goal, createdAt: this.createdAt, updatedAt: (this.o.now ?? Date.now)(), status: this.runStatus,
+      ...(this.runSummary !== undefined ? { summary: this.runSummary } : {}),
+      agents: this.everyone.map((a) => ({
+        id: a.id, name: a.name, role: a.role, kind: a.kind, taskId: a.taskId, model: a.model, reasoning: a.reasoning, parentId: a.parent?.id ?? null, title: a.title, instructions: a.instructions,
+        write: a.write, delegate: a.permissions.delegate, areas: a.areas, messages: a.messages, status: a.status, ...(a.end ? { end: a.end } : {}), ...(a.collected ? { collected: true } : {}),
+        ...(a.started !== undefined ? { started: a.started } : {}), delegatedModels: [...a.delegatedModels], ...(a.reviewed !== undefined ? { reviewed: a.reviewed } : {}), pending: [...a.pending], notesSeen: this.notesSeen.get(a.id) ?? 0,
+      })),
+      agentCount: this.agents, agentCap: Number.isFinite(this.agentCap) ? this.agentCap : null,
+      files: [...this.files.entries()].map(([path, f]) => ({ path, ...f })), notes: [...this.notes], unavailableFamilies: [...this.unavailableFamilies],
+      usage: this.budget.usage(), budget: this.budget.snapshot(),
+    };
+  }
+
+  // Goes on with a run from its journal: the same run id, agents, conversations, files, notes and money used. Agents
+  // that were working (or stopped at a limit or by Stop) go on where they were; results their parent has not read yet
+  // are handed to it; a review that was going on is not resumed (the review call is answered as interrupted).
+  private async resume(j: RunJournal): Promise<EngineResult> {
+    const result = (status: RunStatus, summary: string, failure?: AgentEnd["failure"]): EngineResult => ({
+      status, summary, files: [...this.files.entries()].map(([path, f]) => ({ path, ...f })), usage: this.budget.usage(), totals: this.budget.totals(), ...(failure ? { failure } : {}),
+    });
+    this.budget.restore(j.budget, j.usage);
+    for (const f of j.files) this.files.set(f.path, { kind: f.kind, agent: f.agent });
+    this.notes.push(...j.notes);
+    for (const f of j.unavailableFamilies) this.unavailableFamilies.add(f);
+    if (j.agentCap !== null) this.agentCap = j.agentCap;
+    if (j.status === "done" || j.status === "blocked") return result(j.status, j.summary ?? "");
+    const byId = new Map<string, Agent>();
+    const saved = new Map<string, JournalAgent>();
+    for (const s of j.agents) {
+      const parent = s.parentId ? byId.get(s.parentId) ?? null : null;
+      const agent = this.makeAgent({ id: s.id, name: s.name, role: s.role, kind: s.kind, taskId: s.taskId, model: s.model, reasoning: s.reasoning, parent, title: s.title, instructions: s.instructions, write: s.write, delegate: s.delegate });
+      if (s.started !== undefined) agent.started = s.started;
+      for (const m of s.delegatedModels) agent.delegatedModels.add(m);
+      if (s.reviewed !== undefined) agent.reviewed = s.reviewed;
+      agent.areas = [...s.areas];
+      agent.messages = s.messages;
+      agent.status = s.status;
+      if (s.end) agent.end = s.end;
+      if (s.collected) agent.collected = true;
+      agent.pending = new Set(s.pending);
+      this.notesSeen.set(s.id, s.notesSeen ?? 0);
+      byId.set(s.id, agent);
+      saved.set(s.id, s);
+    }
+    this.agents = Math.max(this.agents, j.agentCount);
+    const lead = this.everyone.find((a) => a.kind === "lead" && !a.parent)!;
+    const goingOn = new Map<string, string[]>();
+    const toLaunch: Agent[] = [];
+    const goesOn = (a: Agent) => a.status === "working" || a.status === "limit" || a.status === "stopped";
+    this.areas.claim(lead.id, lead.name, null, [""]);
+    for (const agent of this.everyone) {
+      if (agent === lead || !agent.parent) continue;
+      if (agent.kind === "reviewer") {
+        if (agent.status === "working") { agent.status = "stopped"; agent.end = { status: "stopped", summary: "The review was interrupted when Orqestra stopped." }; }
+        continue;
+      }
+      // A result its parent already read is kept, unless the run's stop or limit cut the agent short: then it goes on.
+      if (agent.collected && !(agent.status === "stopped" || agent.status === "limit")) continue;
+      if (goesOn(agent)) {
+        const problem = this.areas.claim(agent.id, agent.name, agent.parent.id, agent.areas);
+        if (problem) {
+          agent.status = "failed"; agent.end = { status: "failed", summary: `Could not go on: ${problem}` };
+          agent.parent.children.set(agent.id, Promise.resolve(agent.end));
+          continue;
+        }
+        agent.status = "working"; delete agent.end; delete agent.collected;
+        goingOn.set(agent.parent.id, [...(goingOn.get(agent.parent.id) ?? []), `${agent.name} (id ${agent.id})`]);
+        toLaunch.push(agent);
+      } else if (agent.end && !agent.collected) agent.parent.children.set(agent.id, Promise.resolve(agent.end));
+    }
+    for (const agent of toLaunch) agent.parent!.children.set(agent.id, this.launch(agent, { messages: agent.messages, notesSeen: saved.get(agent.id)?.notesSeen ?? 0, goingOn: goingOn.get(agent.id) }));
+    lead.status = "working"; delete lead.end;
+    this.runStatus = "running";
+    this.persist();
+    await this.slots.take();
+    let end: AgentEnd;
+    try {
+      end = await this.loop(lead, { messages: lead.messages, notesSeen: saved.get(lead.id)?.notesSeen ?? 0, goingOn: goingOn.get(lead.id) });
+    } finally {
+      this.slots.give();
+      this.areas.release(lead.id);
+    }
+    if (lead.children.size) {
+      if (end.status !== "done" && end.status !== "blocked") this.abort.abort();
+      await Promise.allSettled(lead.children.values());
+    }
+    return result(end.status === "limit" ? "limit" : end.status, end.summary, end.failure);
+  }
 
   // What is left of the run's cost limit (null: no limit), so a choice never plans past it.
   private remaining(): number | null {
@@ -291,17 +455,9 @@ export class ToolEngine {
         const canDelegate = agent.depth + 1 < this.budget.limits.maxDepth;
         const child = this.makeAgent({ name: `${args.role} ${number}`, role: args.role, kind: "worker", taskId: `${agent.taskId === "main" ? "" : `${agent.taskId}.`}t${n}`, model: choice.model, reasoning: choice.reasoning, parent: agent, title: args.title, instructions: `${args.title}\n\n${args.instructions}\n\nYour area (the only files you may change): ${args.areas.map((a) => a || "the whole project").join(", ")}`, write: true, delegate: canDelegate });
         const problem = this.areas.claim(child.id, child.name, agent.id, args.areas);
-        if (problem) { this.agents -= 1; agent.started = n - 1; return `Not started: ${problem}`; }
-        const done = (async () => {
-          await this.slots.take();
-          try {
-            return await this.loop(child);
-          } finally {
-            this.slots.give();
-            this.areas.release(child.id);
-          }
-        })();
-        agent.children.set(child.id, done);
+        if (problem) { this.agents -= 1; agent.started = n - 1; this.everyone.pop(); return `Not started: ${problem}`; }
+        child.areas = [...args.areas];
+        agent.children.set(child.id, this.launch(child));
         agent.delegatedModels.add(child.model);
         return `Started ${child.name} (id ${child.id}, model ${child.model}) on "${args.title}". Its area: ${args.areas.map((a) => a || "the whole project").join(", ")}. Collect its result with wait_for_agents.`;
       },
@@ -311,7 +467,12 @@ export class ToolEngine {
         // While it waits, an agent gives up its place, so the agents it waits for can work (with sub-agents, every
         // place could otherwise be held by an agent that waits).
         const ends = await this.waiting(() => Promise.all(chosen.map(async (id) => [id, await agent.children.get(id)!] as const)));
-        for (const [id] of ends) agent.children.delete(id);
+        for (const [id] of ends) {
+          agent.children.delete(id);
+          const child = this.everyone.find((x) => x.id === id);
+          if (child) child.collected = true;
+        }
+        this.persist();
         return ends.map(([id, e]) => `${id}: ${e.status}\n${e.summary}`).join("\n\n");
       },
       review: async (args) => {
@@ -405,14 +566,20 @@ export class ToolEngine {
     };
   }
 
-  private async loop(agent: Agent): Promise<AgentEnd> {
+  private async loop(agent: Agent, resumed?: { messages: EngineMessage[]; notesSeen: number; goingOn?: string[] | undefined }): Promise<AgentEnd> {
     const tools = toolsFor(agent.permissions);
     const system = systemPrompt(agent, this.o, this.commandsOff, this.cap());
-    const messages: EngineMessage[] = [{ role: "user", content: agent.instructions }];
+    // Resumed: its conversation where it stopped, with every tool call of the last step answered (journal.ts).
+    const messages: EngineMessage[] = resumed ? mendConversation(resumed.messages, [...agent.pending]) : [{ role: "user", content: agent.instructions }];
+    // The agents it started that go on after the restart: it is told, so it collects them instead of starting them again.
+    const last = messages[messages.length - 1];
+    if (resumed?.goingOn?.length && last && last.role !== "assistant") messages[messages.length - 1] = { ...last, content: `${last.content}\n\n[Orqestra was restarted. These agents of yours go on with their work: ${resumed.goingOn.join(", ")}. Collect their results with wait_for_agents.]` };
+    agent.messages = messages;
+    agent.pending.clear();
     const created = new Set<string>();
     const seen = new Map<string, string>();
     // Notes from the other agents this agent has not seen yet start from here.
-    let notesSeen = 0;
+    let notesSeen = resumed?.notesSeen ?? 0;
     // Files this agent changed since its last test run: a failure before it changed anything is the problem it was
     // given (a bug to fix), not a sign that its work falls short.
     let changedSinceTests = false;
@@ -446,8 +613,12 @@ export class ToolEngine {
         }
       }
       this.emit(this.agentEvent(agent, e.status === "limit" ? "stopped" : e.status, e.summary.slice(0, 2000)));
+      agent.status = e.status;
+      agent.end = e;
+      this.persist();
       return e;
     };
+    if (resumed) this.emit({ type: "step", agentId: agent.id, name: agent.name, text: "Continuing where the work stopped." });
     let nudges = 0;
     let lastText = "";
     for (let step = 0; ; step++) {
@@ -493,6 +664,8 @@ export class ToolEngine {
       this.budget.record(agent, agent.model, turn.usage);
       if (turn.text.trim()) lastText = turn.text.trim();
       messages.push({ role: "assistant", content: turn.text, toolCalls: turn.toolCalls, ...(turn.carry?.length ? { carry: turn.carry, carryModel: modelUsed } : {}) });
+      this.notesSeen.set(agent.id, notesSeen);
+      this.persist();
       if (!turn.toolCalls.length) {
         // An answer without tools: taken as the summary, unless it was cut off or empty.
         if (turn.finish !== "length" && turn.text.trim() && (agent.kind !== "reviewer" || nudges >= 1)) return end({ status: "done", summary: turn.text.trim() });
@@ -513,9 +686,14 @@ export class ToolEngine {
           messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: "Not finished: the tests failed in this same step. Read the failures and fix them, or finish with status blocked and say what still fails." });
           continue;
         }
+        // Written down before a call that changes something runs, so it is never run again unknowingly (journal.ts).
+        agent.pending.add(call.id);
+        if (this.o.journal && !READ_ONLY_TOOLS.has(call.name)) { this.persist(); await this.flush(); }
         const out = await runTool(tools, call.name, call.arguments, ctx);
         const content = out.content.length > TOOL_OUTPUT ? `${out.content.slice(0, TOOL_OUTPUT)}\n[... cut: ${out.content.length - TOOL_OUTPUT} more characters ...]` : out.content;
         messages.push({ role: "tool", toolCallId: call.id, name: call.name, content });
+        agent.pending.delete(call.id);
+        this.persist();
         if (call.name === "run_tests" && /^Result: (FAILED|passed)/m.test(content)) {
           const passed = /^Result: passed/m.test(content);
           failedNow = !passed;
