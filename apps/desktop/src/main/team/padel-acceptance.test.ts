@@ -246,3 +246,42 @@ describe("reviews don't block the next task (fakes)", () => {
     expect((events.at(-1) as { status: string }).status).toBe("done");
   });
 });
+
+describe("the engine keeps tasks that call each other apart (fakes)", () => {
+  // The plan runs the server next to the booking logic it calls (benchmark quality run, B-3); the engine waits.
+  const sideBySide = parsePlan({ goal: "En bokningssida för padelbanor", tasks: [
+    { id: "logic", title: "Bokningslogik", role: "Builder", goal: "Boka och avboka en tid", dependsOn: [], deliverables: ["booking.js"] },
+    { id: "page", title: "Bokningssida", role: "Builder", goal: "Sidan som anropar book() i booking.js", dependsOn: [], deliverables: ["index.html"] },
+  ] }, roles);
+
+  it("starts the caller only after the code it calls is delivered, and logs why", async () => {
+    const answer = (p: string) => (isReview(p) ? approve : deliver(p));
+    const { events, finished } = await runTeam(sideBySide, new Scripted("codex", answer), new Scripted("claude", answer));
+    expect(events).toContainEqual(expect.objectContaining({ type: "dependency-added", taskId: "page", dependsOn: "logic", file: "booking.js" }));
+    const at = (id: string, status: string) => events.findIndex((e) => e.type === "task" && e.taskId === id && e.status === status);
+    expect(at("page", "working")).toBeGreaterThan(at("logic", "reviewing"));
+    expect(finished.status).toBe("done");
+  });
+
+  it("a task that asks for a file another unfinished task writes waits for it and gets the file, instead of being asked again", async () => {
+    // Both start at once (the plan names no file); the page then asks for booking.js while logic is still being written.
+    const plan = parsePlan({ goal: "En bokningssida för padelbanor", tasks: [
+      { id: "logic", title: "Bokningslogik", role: "Builder", goal: "Boka och avboka en tid", dependsOn: [], deliverables: ["booking.js"] },
+      { id: "page", title: "Bokningssida", role: "Builder", goal: "Sidan med banor och tider", dependsOn: [], deliverables: ["index.html"] },
+    ] }, roles);
+    let pageAsks = 0;
+    const answer = (p: string) => {
+      if (isReview(p)) return approve;
+      if (p.includes("Deliver exactly these files: index.html") && !p.includes("export const book")) {
+        pageAsks += 1;
+        return '<orqestra-need>[{"kind": "file", "ref": "booking.js", "why": "the page calls it"}]</orqestra-need>';
+      }
+      return deliver(p);
+    };
+    const { events, finished } = await runTeam(plan, new Scripted("codex", answer, 250), new Scripted("claude", answer, 20));
+    expect(pageAsks).toBe(1);
+    expect(events).toContainEqual(expect.objectContaining({ type: "dependency-added", taskId: "page", dependsOn: "logic", file: "booking.js", reason: expect.stringMatching(/asked for booking.js during the run/) }));
+    expect(events.some((e) => e.type === "task" && e.taskId === "page" && e.status === "waiting" && /Waiting for task logic, which writes booking.js/.test(e.note ?? ""))).toBe(true);
+    expect(finished.status).toBe("done");
+  });
+});

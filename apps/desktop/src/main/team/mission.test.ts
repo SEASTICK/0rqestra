@@ -104,8 +104,11 @@ describe("structured missions", () => {
 
   it("adds known project files the task names as references, never invented ones", () => {
     const plan = planOf([task("t1", "Developer", ["index.html"], { goal: "Make the form in index.html use the rules in docs/rules.md and the style in theme.css." }), task("t2", "Developer", ["theme.css"])]);
-    // docs/rules.md exists; theme.css is written by a later task; nothing else is added.
-    expect(knownReferences(plan, plan.tasks[0]!, ["index.html", "docs/rules.md", "theme.css"])).toEqual(["docs/rules.md"]);
+    // docs/rules.md exists; theme.css is written by t2, which t1 now waits for (the engine adds that dependency because
+    // t1 names the file, dependencies.ts), so it is an earlier task's file. Nothing invented is added.
+    expect(plan.tasks[0]!.dependsOn).toEqual(["t2"]);
+    expect(knownReferences(plan, plan.tasks[0]!, ["index.html", "docs/rules.md", "theme.css"])).toEqual(["docs/rules.md", "theme.css"]);
+    expect(knownReferences(plan, plan.tasks[0]!, ["index.html", "docs/rules.md", "theme.css", "invented.css"])).not.toContain("invented.css");
     expect(knownReferences(plan, plan.tasks[0]!, [])).toEqual([]);
   });
 

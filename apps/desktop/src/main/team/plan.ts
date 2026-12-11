@@ -1,3 +1,4 @@
+import { enforceDependencies, parseContracts, type AddedDependency, type Contract } from "./dependencies";
 import { isCapability, isReport, ROLE_CAPABILITIES, type Capability, type Permission } from "./assignment";
 
 // A plan from the Manager: tasks for the roles in the tree, their order, and the files each one
@@ -102,6 +103,10 @@ export interface Plan {
   products?: PlanProduct[];
   // The team this work needs, chosen by the Manager or the Planner; the window creates the missing agents.
   team?: { role: string; name: string; why?: string }[];
+  // Shared interfaces the plan pins (dependencies.ts): tasks that use a pinned file may run next to the task writing it.
+  contracts?: Contract[];
+  // Set by the engine, never by a plan: the dependencies it added because a task names a file another task writes.
+  addedDependencies?: AddedDependency[];
 }
 
 export const TEAM_ROLES = ["Developer", "Researcher", "Reviewer", "Database", "Builder", "Tester", "Debugger", "Code Reviewer", "Security Reviewer"];
@@ -333,7 +338,8 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
   }
   const rules = list(v.rules, "The plan's rules", 400);
   const team = parseTeam(v.team);
-  const plan: Plan = { goal, tasks, products, ...(rules.length ? { rules } : {}), ...(team.length ? { team } : {}) };
+  const contracts = parseContracts(v.contracts);
+  const plan: Plan = { goal, tasks, products, ...(rules.length ? { rules } : {}), ...(team.length ? { team } : {}), ...(contracts.length ? { contracts } : {}) };
   // References stay inside the task's scope: an earlier task it depends on, its own files, or a file
   // already in the project (checked against the folder before the run starts).
   // A reference to what another task makes means waiting for that task: the dependency is added. When that
@@ -357,6 +363,9 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
     });
     t.handoff!.references = kept;
   }
+  // Whatever the plan says: a task that names a file another task writes waits for it (unless a contract pins it).
+  const { added } = enforceDependencies(plan);
+  if (added.length) plan.addedDependencies = added;
   return plan;
 }
 

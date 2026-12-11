@@ -32,7 +32,11 @@ export const SPEC_FIRST_RULE = [
   "task unless the brief states that module's exported functions with their parameters and what each returns: names alone are",
   "not enough, because two tasks that guess a function's arguments or result differently write code that does not fit. When",
   "tasks that run side by side share an interface, write the same file names and exported names in the goal of each of them.",
-  "If the real files differ, the app's integration check gives the task one follow-up to line them up.",
+  "If the real files differ, the app's integration check gives the task one follow-up to line them up. The app enforces",
+  "this: a task whose goal or handoff names a file another task writes waits for that task. To let them run side by side",
+  "anyway, add a top-level \"contracts\" list that pins the file's exports with their parameters and results, for example",
+  "[{\"file\": \"src/bookings.ts\", \"exports\": [\"cancelBooking(db: DatabaseSync, id: number): boolean\"]}]: every task",
+  "receives it and must follow it exactly.",
 ].join(" ");
 
 export function plannerPrompt(brief: string, planner: AgentRef, team: TeamMember[], existing: string[], teamNow: string | null = null, usageLeft: string | null = null): string {

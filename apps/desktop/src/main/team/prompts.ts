@@ -1,3 +1,4 @@
+import { contractText } from "./dependencies";
 import { MAX_OPEN_FILES, safeRelativePath, type Plan, type PlanTask } from "./plan";
 import { APP_RULES, DOCUMENT_RULES, WEB_RULES } from "../providers/history";
 import { MATH_FORMAT } from "../providers/math-format";
@@ -86,6 +87,7 @@ export function workerPromptParts(plan: Plan, task: PlanTask, agent: AgentRef, r
       "A listed file that needs no change: an empty edit block (the opening line, then the closing line).",
     ].join("\n"),
     `Project goal: ${plan.goal}`,
+    ...(plan.contracts?.length ? [contractText(plan.contracts)] : []),
   ];
   const parts = [
     `Your name in the team: ${agent.name}.`,
@@ -190,6 +192,7 @@ export function reviewPromptParts(plan: Plan, task: PlanTask, reviewer: AgentRef
       '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>',
     ].join("\n"),
     `Project goal: ${plan.goal}`,
+    ...(plan.contracts?.length ? [contractText(plan.contracts)] : []),
   ];
   const text = [
     `Your name in the team: ${reviewer.name}.`,

@@ -1,3 +1,4 @@
+import { enforceDependencies } from "./dependencies";
 import { relevantShared, sharedBook, type SharedContext } from "../teams/multiplayer/shared-orchestration";
 import { taskKey } from "../teams/shared-tasks";
 import { applyPlaybook, assessmentOf, decisionRef, decisionVersion, decisionView, DECISIONS_REF, DISTRIBUTION_REF, MEMORY_REF, memoryMatch, memoryRef, orchestrationResource, PLAYBOOK_REF, ASSESSMENT_REF, relevantDecisions, specialistProtocol, WORKFLOW_REF, type ManagerPlaybook, type MemorySource } from "./orchestration-context";
@@ -8,7 +9,7 @@ import { formatIndexHits, indexableWorkspaceFiles, RESOURCE_INDEX, ResourceIndex
 import type { VirtualResources } from "../workspace/virtual-resources";
 import type { ComputerGate } from "../access/access-service";
 import { adapterOf, isConnectionId, type AdapterSet, type ChatEvent, type ProviderId, type ToolId, type Usage } from "../providers/types";
-import { ancestors, CODE_FILE, DB_FILE, safeRelativePath, type Plan, type PlanTask } from "./plan";
+import { ancestors, CODE_FILE, DB_FILE, fileOwner, safeRelativePath, type Plan, type PlanTask } from "./plan";
 import { blamedFiles, findSuites, runTests, type TestDocker, type TestResult } from "./test-check";
 import { deliveryProblems, joinPrompt, parseFiles, parseReview, reviewPromptParts, workerPromptParts, type AgentRef, type LoadedSkill, type PromptParts } from "./prompts";
 import { loadSkill, skillsFor, skillStore, type SkillSummary } from "../capabilities/registry";
@@ -77,6 +78,7 @@ const INDEX_EVIDENCE_REFUSED = "Indexed workspace evidence is no longer availabl
 const GRANTED_REF = /^f[0-9a-z]{6,}(\/|$)/i;
 
 export type TeamEvent =
+  | { type: "dependency-added"; taskId: string; dependsOn: string; file: string; reason: string }
   | { type: "run-started"; tasks: { id: string; title: string; role: string; agentId: string; agentName: string; deliverables: string[] }[] }
   // reason: why a failed or blocked task stopped, and what helps next (recovery.ts).
   | { type: "task"; taskId: string; status: TaskStatus; agentId: string | null; attempt: number; note?: string; reason?: TaskReason; tool?: ToolId; agentName?: string; agentRole?: string }
@@ -305,6 +307,10 @@ export function needsOf(task: PlanTask): TaskNeeds {
 class Stopped extends Error {}
 // answerNeeds: the task waits for the person's answer (phase 6), not for the Manager.
 const USER_INPUT = "orqestra:user-input";
+// answerNeeds: the task asked for a file another, unfinished task writes; it now waits for that task (see waitForOwners).
+const WAIT_FOR_OWNER = "orqestra:wait-for-owner";
+// Requests left at which a pending integration-check fix starts before any other task (a fix and its review).
+export const FIX_FIRST_RESERVE = 6;
 
 export class TeamRun {
   // One task per agent at a time (phase 3): a task whose qualified agents are all busy waits in line.
@@ -421,6 +427,10 @@ export class TeamRun {
   private integration: IntegrationResult | null = null;
   private readonly integrationRedone = new Set<string>();
   private readonly clashNote = new Map<string, string>();
+  // Why a task waits for a task it asked a file from (answerNeeds), shown on the task.
+  private readonly waitNote = new Map<string, string>();
+  // Integration-check fixes not started yet: near the request limit they start before any other task (schedule).
+  private readonly integrationPending = new Set<string>();
   // Phase 7.1 (review.ts): the review queue (waits, time waited and spent, the longest queue), the reviewers that took a
   // review, and the provider requests that were slow to answer.
   private readonly reviewStats: ReviewStats & { contextRequests: number } = { reviews: 0, waits: 0, waitMs: 0, execMs: 0, maxQueue: 0, reviewers: 0, peakAuthors: 0, securityWaitMs: 0, contextRequests: 0 };
@@ -1253,6 +1263,11 @@ The user answered: ${q.answer}`);
         this.finishWorkerRouting(task.id, attempt, null);
         rounds += 1;
         const blocker = await this.answerNeeds(task, worker, needs, asked, resolved, rounds);
+        if (blocker === WAIT_FOR_OWNER) {
+          // Not a failed attempt: the task waits for the task that writes what it asked for, then starts again.
+          this.set(task, "waiting", null, attempt - 1, this.waitNote.get(task.id));
+          return;
+        }
         if (blocker === USER_INPUT) {
           // Phase 6: a question for the person, shown in the Manager chat without a model call. Only this task (and the
           // ones waiting for it) waits; its answer reaches it by code.
@@ -1973,6 +1988,7 @@ The user answered: ${q.answer}`);
       const problems = mine.map((m) => `The app's integration check: ${m}`);
       if (this.active_ && !this.integrationRedone.has(id) && !this.outOfBudget() && !this.stopped) {
         this.integrationRedone.add(id);
+        this.integrationPending.add(id);
         this.stats.integrationRedos += 1;
         const files = readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
         this.carry.set(id, { problems: [...problems, "Fix it in your files so they fit the project's other files; keep the rest as it is."], files });
@@ -2151,6 +2167,24 @@ The user answered: ${q.answer}`);
     const briefs = new Map([...this.outputs].flatMap(([id, out]) => (out.brief ? [[id, out.brief] as const] : [])));
     const blockers: string[] = [];
     const userAsks: ContextNeed[] = [];
+    // A file another, unfinished task writes is not refused and not asked for again: the task waits for that task and
+    // starts again with the file (benchmark quality run, B-3: a test task asked three times for code still being written).
+    const { wait: owners, adopt } = this.waitForOwners(task, needs, asked);
+    // Already delivered (done, or under review): it becomes an earlier task of this one, so the file is given now. Built on
+    // a version still under review, this task follows that review like any dependent (startedOnProvisional).
+    for (const o of adopt) {
+      task.dependsOn.push(o.owner.id);
+      if (this.provisional.has(o.owner.id)) this.startedOnProvisional.add(task.id);
+      this.o.emit({ type: "dependency-added", taskId: task.id, dependsOn: o.owner.id, file: o.file, reason: `task ${task.id} asked for ${o.file} during the run, which task ${o.owner.id} has delivered` });
+    }
+    if (owners.length) {
+      for (const o of owners) {
+        task.dependsOn.push(o.owner.id);
+        this.o.emit({ type: "dependency-added", taskId: task.id, dependsOn: o.owner.id, file: o.file, reason: `task ${task.id} asked for ${o.file} during the run, which task ${o.owner.id} writes and has not finished` });
+      }
+      this.waitNote.set(task.id, `Waiting for ${owners.map((o) => `task ${o.owner.id}, which writes ${o.file}`).join(" and ")}; it starts again with the file once it is delivered.`);
+      return WAIT_FOR_OWNER;
+    }
     for (let need of needs) {
       if ((need.kind === "question" || need.kind === "decision") && !need.options?.length) { const options = optionsFromText(need.ref); if (options.length) need = { ...need, ref: withoutOptions(need.ref), options }; }
       const key = needKey(need.kind === "file" && this.o.virtualResources
@@ -2247,6 +2281,30 @@ The user answered: ${q.answer}`);
     if (userAsks.length) { this.askUser(task, worker, userAsks); return USER_INPUT; }
     if (task.discovery && round === maxRounds) resolved.provided.push(`That was your last round of requests. ${FINAL_TURN}`);
     return null;
+  }
+
+  // The files a task asks for that another task writes and has not finished, when waiting for it is possible (it does not
+  // wait for this task in turn). A question asked a second time counts too when it names such a file.
+  private waitForOwners(task: PlanTask, needs: ContextNeed[], asked: Set<string>): { wait: { owner: PlanTask; file: string }[]; adopt: { owner: PlanTask; file: string }[] } {
+    const { plan } = this.o;
+    const before = new Set(ancestors(plan, task).map((t) => t.id));
+    const finished = (id: string) => ["done", "unverified"].includes(this.status.get(id) ?? "") || (this.status.get(id) === "reviewing" && this.provisional.has(id));
+    const out: { owner: PlanTask; file: string }[] = [];
+    const adopt: { owner: PlanTask; file: string }[] = [];
+    for (const need of needs) {
+      const files = need.kind === "file" ? [need.ref.replace(new RegExp(`^${WORKSPACE_FILES}/`), "").replace(/#L\d.*$/, "")]
+        : (need.kind === "question" || need.kind === "decision") && asked.has(needKey(need)) ? [...need.ref.matchAll(/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.[A-Za-z][A-Za-z0-9]{0,5}\b/g)].map((m) => m[0]) : [];
+      for (const f of files) {
+        const file = safeRelativePath(f);
+        const owner = file ? fileOwner(plan, file) : null;
+        if (!file || !owner || owner.id === task.id || before.has(owner.id)) continue;
+        if (ancestors(plan, owner).some((a) => a.id === task.id)) continue;
+        if (["failed", "blocked", "stopped"].includes(this.status.get(owner.id) ?? "")) continue;
+        const list = finished(owner.id) ? adopt : out;
+        if (!list.some((o) => o.owner.id === owner.id)) list.push({ owner, file });
+      }
+    }
+    return { wait: out, adopt };
   }
 
   private indexHandoff(agent: TeamAgent, resolved: ResolvedHandoff, loaded: LoadedSkill[] = []): ResolvedHandoff {
@@ -2702,6 +2760,11 @@ The user answered: ${q.answer}`);
       return { id: t.id, title: t.title, role: t.role, agentId: agent?.id ?? "", agentName: agent?.name ?? "", deliverables: t.deliverables };
     });
     emit({ type: "run-started", tasks: assignments });
+    // Dependencies the engine adds itself (dependencies.ts): when the plan was parsed, and again here for a plan built
+    // any other way. Each one is logged with its reason.
+    for (const d of [...(plan.addedDependencies ?? []), ...enforceDependencies(plan).added]) {
+      emit({ type: "dependency-added", taskId: d.taskId, dependsOn: d.dependsOn, file: d.file, reason: d.reason });
+    }
     // No qualified agent for a task (capability or permission, phase 3): that task is blocked with what is missing, and
     // so are the tasks that wait for it (the scheduler marks them). Independent tasks run (phase 5). The Manager never
     // does the work instead; it is asked to decide (re-plan or ask the person) once, when the run has nothing else to do.
@@ -2800,6 +2863,8 @@ The user answered: ${q.answer}`);
             if (running.size >= this.limits.maxParallel) break;
             const state = this.status.get(t.id);
             if ((state !== "waiting" && state !== "queued") || running.has(t.id) || !t.dependsOn.every(finished)) continue;
+            // Near the request limit a pending integration-check fix comes first: no other task starts until it has.
+            if (this.integrationPending.size && !this.integrationPending.has(t.id) && this.callLimit - this.calls <= FIX_FIRST_RESERVE) continue;
             // Assignment, checked again right before the start (phase 3): a free qualified agent, else the queue, else
             // the person's decision. No model is asked who should do it, and the Manager is never woken for it.
             // Phase 6: the mission is validated before an agent is chosen (goal, files, dependencies, references).
@@ -2826,6 +2891,7 @@ The user answered: ${q.answer}`);
               this.set(t, "blocked", null, 0, pick.missing, { kind: pick.unavailable ? "signed_out" : "agent_missing", title: pick.unavailable ? pick.missing : `No agent in the team may do this task now. ${pick.missing}`, detail: pick.missing, role: t.role });
               continue;
             }
+            this.integrationPending.delete(t.id);
             const job = this.runTask(t, pick).catch((error: unknown) => {
               if (error instanceof Stopped) this.set(t, "stopped", null, 0);
               else {
