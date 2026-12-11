@@ -246,6 +246,12 @@
         "commercial"
       ],
       "reason": "Account sync of projects, chats and messages for the customer app (web and desktop). Dev stays unchanged unless Philip approves it."
+    },
+    "20261212100000_billing_stripe.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Subscriptions and AI credits through Stripe: commercial only (docs/betalning.md)."
     }
   }
 }

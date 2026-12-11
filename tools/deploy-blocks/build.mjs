@@ -9,7 +9,10 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 // Which migrations get a block, and for which project.
-export const BLOCKS = [{ migration: "20261211120000_account_sync.sql", project: "Commercial", ref: "pcvfhmoedimxzpvsybkh", out: "commercial-20261211120000_account_sync.sql" }];
+export const BLOCKS = [
+  { migration: "20261211120000_account_sync.sql", project: "Commercial", ref: "pcvfhmoedimxzpvsybkh", out: "commercial-20261211120000_account_sync.sql" },
+  { migration: "20261212100000_billing_stripe.sql", project: "Commercial", ref: "pcvfhmoedimxzpvsybkh", out: "commercial-20261212100000_billing_stripe.sql" },
+];
 
 export function block({ migration, project, ref }) {
   // Git may check files out with CRLF (Windows); the block is the same either way.

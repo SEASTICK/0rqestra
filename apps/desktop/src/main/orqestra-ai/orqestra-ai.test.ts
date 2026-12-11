@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { FetchLike } from "../connections/openai-compatible";
 import type { ChatEvent, ChatRequest, ConnectionAdapters } from "../providers/types";
-import { ORQESTRA_AI_ID, OrqestraAI, parseBilling, refusalFor, withOrqestraAI } from "./orqestra-ai";
+import { ORQESTRA_AI_ID, OrqestraAI, parseBilling, refusalFor, stripePage, withOrqestraAI } from "./orqestra-ai";
 
 // A fake Orqestra gateway: no network, no real sign-in. The token is a made-up string.
 const BACKEND = { url: "https://shop123.supabase.co", publishableKey: "sb_publishable_test" };
@@ -263,7 +263,7 @@ describe("Orqestra AI billing", () => {
   const row = { plan: "free", plan_micros: 1_000_000, balance_micros: 958, spent_micros: 999_042, budget_micros: null, period_start: "2026-12-01", payments_mode: "test", models: [{ provider: "openai", model: "gpt-x", requests: 3, input_tokens: 360, output_tokens: 21, charged_micros: 126 }] };
   it("reads the person's own month with their sign-in", async () => {
     const { ai, sent } = make({ "/rest/v1/rpc/my_ai_billing": () => ({ text: JSON.stringify(row) }) });
-    expect(await ai.billing()).toEqual({ ok: true, billing: { plan: "free", planMicros: 1_000_000, balanceMicros: 958, spentMicros: 999_042, budgetMicros: null, periodStart: "2026-12-01", paymentsMode: "test", models: [{ provider: "openai", model: "gpt-x", requests: 3, inputTokens: 360, outputTokens: 21, chargedMicros: 126 }] } });
+    expect(await ai.billing()).toEqual({ ok: true, billing: { plan: "free", planMicros: 1_000_000, balanceMicros: 958, spentMicros: 999_042, budgetMicros: null, periodStart: "2026-12-01", paymentsMode: "test", models: [{ provider: "openai", model: "gpt-x", requests: 3, inputTokens: 360, outputTokens: 21, chargedMicros: 126 }], plans: [], subscription: null } });
     expect(sent[0]).toMatchObject({ url: "https://shop123.supabase.co/rest/v1/rpc/my_ai_billing", method: "POST", headers: { authorization: "Bearer test-token", apikey: "sb_publishable_test" } });
   });
   it("says why it cannot be read, and never makes numbers up", async () => {
@@ -272,6 +272,31 @@ describe("Orqestra AI billing", () => {
     expect(await make({}).ai.billing()).toEqual({ ok: false, state: "not_enabled" }); // the migration is not applied: 404
     expect(await make({ "/rest/v1/rpc/my_ai_billing": () => new Error("offline") }).ai.billing()).toEqual({ ok: false, state: "unreachable" });
     expect(parseBilling({ nope: 1 })).toBeNull();
+  });
+  it("reads the plans on offer and the subscription, and leaves out what it does not know", () => {
+    const b = parseBilling({ ...row, plans: [{ id: "pro", name: "Pro", monthly_micros: 20_000_000, price_month_cents: 2000, price_year_cents: null, currency: "usd", checkout: true }, { id: "gold", name: "Gold" }, { id: "max", currency: "NOPE", price_month_cents: -1 }], subscription: { plan: "pro", interval: "year", status: "past_due", period_end: "2027-01-01T00:00:00Z", cancel_at_period_end: true } });
+    expect(b?.plans).toEqual([
+      { id: "pro", name: "Pro", monthlyMicros: 20_000_000, priceMonthCents: 2000, priceYearCents: null, currency: "usd", checkout: true },
+      { id: "max", name: "max", monthlyMicros: 0, priceMonthCents: null, priceYearCents: null, currency: "usd", checkout: false },
+    ]);
+    expect(b?.subscription).toEqual({ plan: "pro", interval: "year", status: "past_due", periodEnd: "2027-01-01T00:00:00Z", cancelAtPeriodEnd: true });
+  });
+  it("asks the billing function for Checkout or the portal, and opens only Stripe's own pages", async () => {
+    const { ai, sent } = make({ "/functions/v1/billing/checkout": () => ({ text: JSON.stringify({ url: "https://checkout.stripe.com/c/pay/cs_1" }) }), "/functions/v1/billing/portal": () => ({ text: JSON.stringify({ url: "https://evil.example/portal" }) }) });
+    expect(await ai.billingPage("checkout", "pro", "year")).toEqual({ ok: true, url: "https://checkout.stripe.com/c/pay/cs_1" });
+    expect(sent[0]).toMatchObject({ url: "https://shop123.supabase.co/functions/v1/billing/checkout", method: "POST", headers: { authorization: "Bearer test-token" } });
+    expect(sent[0]!.body).toEqual({ plan: "pro", interval: "year" });
+    expect((await ai.billingPage("portal")).ok).toBe(false);
+    expect(stripePage("https://billing.stripe.com/p/session/x")).toBe("https://billing.stripe.com/p/session/x");
+    expect(stripePage("http://checkout.stripe.com/x")).toBeNull();
+    expect(stripePage("https://checkout.stripe.com.evil.example/x")).toBeNull();
+  });
+  it("explains why a plan cannot be bought", async () => {
+    const refusing = (error: string, status = 400) => make({ "/functions/v1/billing/checkout": () => ({ status, text: JSON.stringify({ error }) }) }).ai;
+    expect(await refusing("already_subscribed", 409).billingPage("checkout", "pro")).toEqual({ ok: false, message: "You already have a subscription. Use Manage subscription to change it." });
+    expect(await refusing("email_not_confirmed", 403).billingPage("checkout", "pro")).toEqual({ ok: false, message: "Confirm your email address first, then try again." });
+    expect(await make({}).ai.billingPage("checkout", "pro")).toEqual({ ok: false, message: "Payments are not switched on yet." });
+    expect(await make({}, { token: null }).ai.billingPage("portal")).toEqual({ ok: false, message: "Sign in to Orqestra first." });
   });
 });
 
