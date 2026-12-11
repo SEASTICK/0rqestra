@@ -10,6 +10,23 @@ contextBridge.exposeInMainWorld("orqestra", {
     settings: () => ipcRenderer.invoke("notifications:settings"),
     save: (replies: boolean) => ipcRenderer.invoke("notifications:save", replies),
   },
+  // Account sync (main/sync/sync-ipc.ts): the window reports its projects for the account its storage belongs to,
+  // and receives what other devices of that account changed.
+  sync: {
+    attach: (userId: string | null) => ipcRenderer.invoke("sync:attach", typeof userId === "string" ? userId : null),
+    local: (userId: string, gen: number, projects: unknown) => ipcRenderer.invoke("sync:local", { userId: String(userId), gen: Number(gen), projects }),
+    now: () => ipcRenderer.invoke("sync:now"),
+    onRemote: (listener: (message: unknown) => void) => {
+      const relay = (_event: unknown, message: unknown) => listener(message);
+      ipcRenderer.on("sync:remote", relay);
+      return () => { ipcRenderer.removeListener("sync:remote", relay); };
+    },
+    onStatus: (listener: (message: unknown) => void) => {
+      const relay = (_event: unknown, message: unknown) => listener(message);
+      ipcRenderer.on("sync:status", relay);
+      return () => { ipcRenderer.removeListener("sync:status", relay); };
+    },
+  },
   // App updates (main/update/index.ts). The page receives state messages and can only ask for a
   // check or answer the "Restart now / Later" question; the main process decides everything else.
   updates: {

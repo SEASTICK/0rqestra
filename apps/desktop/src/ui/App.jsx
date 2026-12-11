@@ -72,6 +72,8 @@ import {PROFILES_CACHE_KEY,readProfilesCache,withProfiles,placements,profileFrom
 import {RunReview,useRunChanges} from './RunReview.jsx';
 import {DEFAULT_RATIO,DIVIDER,chatWidth,fitsSplit,ratioAt,ratioForKey,readLayout,saveLayout,shownView,panelFor} from './pane-layout.mjs';
 import {catchUpDue,catchUpMessage,withCatchUp} from './team-catchup.mjs';
+import {bindWorkspace,setAside} from './account-workspace.mjs';
+import {applyItems} from '../main/sync/sync-items.ts';
 
 const ICONS = {
   pin: <><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6z"/><path d="M12 15v5"/></>,
@@ -244,6 +246,20 @@ function App() {
   useEffect(()=>{if(page!=='accounts'&&(accountsFocus||wasOnAccounts.current)){setAccountsFocus(null);void refreshProviders(true);}wasOnAccounts.current=page==='accounts';},[page]);
   // Teams: the main process sends the whole Teams view (sign-in, teams, links, presence) on every change.
   const [teamsView,setTeamsView]=useState(null);
+  // Account sync (main/sync): the same projects and chats on every device of the account. The window's projects
+  // belong to one account (account-workspace.mjs); what other devices changed arrives numbered, and each report says
+  // up to which number the reported projects include, so nothing that has not arrived here yet reads as deleted.
+  const syncUserId=teamsView?.status==='signed_in'&&teamsView.userId?teamsView.userId:null;
+  const sync=useRef({user:null,gen:0,appliedGen:0,timer:null});
+  const applyRemote=(gen,items)=>{if(!Array.isArray(items))return;setProjects(ps=>{const next=items.length?ensureGeneral(applyItems(ps,items).map(p=>ps.includes(p)?p:migrateProject(p))):ps;sync.current.gen=Math.max(sync.current.gen,Number(gen)||0);return next===ps?[...ps]:next;});};
+  useEffect(()=>{const api=window.orqestra?.sync;if(!api)return;sync.current.user=null;
+    if(!syncUserId){void Promise.resolve(api.attach(null)).catch(()=>{});return;}
+    let bound;try{bound=bindWorkspace(localStorage,syncUserId);}catch{return;}
+    if(bound==='swap'){saveBlocked=true;window.location.reload();return;}
+    let alive=true;const off=api.onRemote?.(m=>{if(alive&&m)applyRemote(m.gen,m.items);});
+    Promise.resolve(api.attach(syncUserId)).then(r=>{if(!alive||!r)return;sync.current.user=syncUserId;applyRemote(r.gen,r.items||[]);}).catch(()=>{});
+    return()=>{alive=false;sync.current.user=null;if(typeof off==='function')off();};
+  },[syncUserId]);
   const avatarSent=useRef(undefined);
   // Send my picture to the server when I change it, and once after signing in if the server has none.
   // Only a change made on this computer is sent, so two computers never overwrite each other in turn.
@@ -275,7 +291,9 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   const gate=gateOpen&&teamsView?.status!=='signed_in'?'welcome':gateState({loaded:teamsLoaded,view:teamsView,choice:accountChoice,dismissedEnd,requireAccount:flavor.commercial});
   function continueLocal(){try{localStorage.setItem(ACCOUNT_CHOICE_KEY,'local');}catch{/* the choice lasts this session */}setAccountChoice('local');setGateOpen(false);if(teamsView?.status==='code_sent')window.orqestra?.teams?.cancelCode().then(v=>v?.status&&setTeamsView(v)).catch(()=>{});}
   // Signing out clears the account and Teams; local projects and settings stay.
-  async function signOutAccount(){try{const v=await window.orqestra.teams.signOut();setTeamsView(v);}catch{/* signed out locally anyway */}try{localStorage.removeItem(ACCOUNT_CHOICE_KEY);}catch{/* ignore */}setAccountChoice(null);setToast('Signed out. Your local projects are still here.');}
+  async function signOutAccount(){try{const v=await window.orqestra.teams.signOut();setTeamsView(v);}catch{/* signed out locally anyway */}try{localStorage.removeItem(ACCOUNT_CHOICE_KEY);}catch{/* ignore */}setAccountChoice(null);
+    // In a browser the account's projects are put aside at sign-out, so the next person here starts empty.
+    if(window.__ORQESTRA_WEB__){let reload=false;try{reload=setAside(localStorage);}catch{/* kept */}if(reload){saveBlocked=true;window.location.reload();return;}}setToast('Signed out. Your local projects are still here.');}
   // Real chat (main/chat-ipc.ts): which tools are ready, which one answers, and the replies being written.
   const [chatProviders,setChatProviders]=useState([]);
   // The latest statuses for callbacks set up once (the Planner's request after a reply).
@@ -504,6 +522,10 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   const chatEnd=useRef(null);
   useEffect(()=>{if(saveBlocked){setSaved(false);return;}try {localStorage.setItem(PROJECTS_KEY,JSON.stringify(storedProjects));setSaved(true);}catch {setSaved(false);}}
 ,[storedProjects]);
+  // Report the saved projects to account sync, at most about once a second.
+  useEffect(()=>{const s=sync.current;const api=window.orqestra?.sync;if(!api||!s.user||saveBlocked)return;s.pending={user:s.user,gen:s.gen,projects:storedProjects};if(s.timer)return;
+    s.timer=setTimeout(()=>{s.timer=null;const p=s.pending;s.pending=null;if(p&&p.user===s.user)void Promise.resolve(api.local(p.user,p.gen,p.projects)).catch(()=>{});},1000);
+  },[storedProjects]);
   const [saveNoticeHidden,setSaveNoticeHidden]=useState(false);
   const [unreadableNotice,setUnreadableNotice]=useState(()=>unreadableKeptAs);
   useEffect(()=>{if(saved)setSaveNoticeHidden(false);},[saved]);
