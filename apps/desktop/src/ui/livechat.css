@@ -1391,3 +1391,52 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .api-answer pre{margin:0;padding:10px 12px;max-height:260px;overflow:auto;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .api-stage .app-log{width:auto}
 .preview-panel>.preview-address{margin-top:44px;border-top:1px solid var(--shell-line)}
+
+/* New project wizard (NewProject.jsx). */
+.modal:has(.new-project-wizard){width:640px}
+.wizard-steps{list-style:none;margin:14px 0 0;padding:0;display:flex;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--shell-muted)}
+.wizard-steps li{display:flex;align-items:center;gap:6px;padding:4px 9px 4px 4px;border-radius:999px;border:1px solid var(--shell-line)}
+.wizard-steps li span{width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;background:light-dark(#efefef,#333)}
+.wizard-steps li.is-current{color:var(--shell-text);border-color:light-dark(#9a9a9a,#777)}
+.wizard-steps li.is-current span{background:light-dark(#323232,#c4c4c4);color:light-dark(#fff,#303030)}
+.wizard-steps li.is-done span{background:light-dark(#e3f4e8,#1f3a28);color:light-dark(#1d7a3d,#7fd69b)}
+.new-project-wizard h2:focus{outline:none}
+.wizard-cards{display:flex;flex-direction:column;gap:8px}
+.wizard-card-wrap{display:flex;flex-direction:column;gap:6px}
+.wizard-card-wrap>button{width:100%}
+.wizard-fix{display:flex;gap:10px;align-items:center;padding-left:4px}
+.wizard-folder{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--shell-line);border-radius:10px;font-size:12px}
+.wizard-folder>span{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.wizard-folder small{color:var(--shell-muted);font-size:11px}
+.wizard-folder code{font-size:12px;overflow-wrap:anywhere}
+.wizard-folder em{font-style:normal;font-size:11px;color:light-dark(#1d7a3d,#7fd69b)}
+.wizard-repo-form{display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid var(--shell-line);border-radius:10px}
+.wizard-name-check{margin:0;font-size:11.5px;color:var(--shell-muted);min-height:16px}
+.wizard-name-check.is-ok{color:light-dark(#1d7a3d,#7fd69b)}
+.wizard-name-check.is-bad{color:light-dark(#b3261e,#ff9b92)}
+.wizard-visibility{display:flex;flex-direction:column;gap:6px}
+.wizard-visibility .folder-option.is-on{border-color:light-dark(#9a9a9a,#777)}
+.wizard-visibility .folder-option.is-off{opacity:.55}
+.wizard-visibility .folder-option small{display:block;font-size:11px;color:var(--shell-muted);font-weight:400}
+.wizard-repo-list .github-list{max-height:220px}
+.wizard-repo-list .github-list button.is-on{background:light-dark(#f2f2f2,#363636)}
+.wizard-note{font-size:11.5px;line-height:1.55}
+.wizard-problem{margin:12px 0 0}
+.wizard-summary{margin:0;display:flex;flex-direction:column;gap:8px}
+.wizard-summary>div{display:grid;grid-template-columns:110px 1fr;gap:10px;font-size:12.5px;padding:8px 0;border-bottom:1px solid var(--shell-line)}
+.wizard-summary dt{color:var(--shell-muted)}
+.wizard-summary dd{margin:0;color:var(--shell-text);overflow-wrap:anywhere}
+.wizard-progress{list-style:none;margin:16px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.wizard-progress li{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--shell-line);border-radius:10px;font-size:12.5px}
+.wizard-progress li>span:last-child{display:flex;flex-direction:column;gap:2px;min-width:0}
+.wizard-progress small{color:var(--shell-muted);overflow-wrap:anywhere}
+.wizard-progress-mark{flex:0 0 22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;background:light-dark(#efefef,#333);color:var(--shell-muted)}
+.wizard-progress .is-done .wizard-progress-mark{background:light-dark(#e3f4e8,#1f3a28);color:light-dark(#1d7a3d,#7fd69b)}
+.wizard-progress .is-failed{border-color:light-dark(#f1b8b3,#6b2b26)}
+.wizard-progress .is-failed .wizard-progress-mark{background:light-dark(#fdecea,#45201d);color:light-dark(#b3261e,#ff9b92)}
+.wizard-progress .is-skipped{opacity:.7}
+.nav-new-project{margin-top:2px}
+.new-project-wizard .folder-option{display:flex;flex-direction:row;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--shell-line);border-radius:10px;cursor:pointer}
+.new-project-wizard .folder-option input[type=radio],.new-project-wizard .folder-option input[type=checkbox]{width:auto;height:auto;margin:2px 0 0;flex:0 0 auto}
+.new-project-wizard .folder-option>span{display:flex;flex-direction:column;gap:2px}
+.wizard-folder .button{flex:0 0 auto;width:auto}

@@ -12,6 +12,14 @@ if (a === "--version") {
 } else if (a === "auth" && b === "status") {
   if (mode === "signed-out") { process.stderr.write("You are not logged into any GitHub hosts. To log in, run: gh auth login\n"); process.exit(1); }
   console.log("github.com\n  ✓ Logged in to github.com account philip-s (keyring)\n  - Active account: true\n  - Git operations protocol: https");
+} else if (a === "api" && b === "user") {
+  if (mode === "signed-out") { process.stderr.write("gh: To use GitHub CLI, please run: gh auth login\n"); process.exit(4); }
+  console.log("philip-s");
+} else if (a === "api" && args.some((x) => x.startsWith("user/orgs"))) {
+  console.log("school-org\nSEASTICK");
+} else if (a === "api" && b?.startsWith("repos/")) {
+  // Taken names: anything called "taken" or "0rqestra"; everything else is free (404).
+  if (/\/(taken|0rqestra)$/i.test(b)) { console.log(b.slice(6)); } else { process.stderr.write("gh: Not Found (HTTP 404)\n"); process.exit(1); }
 } else if (a === "api") {
   if (mode === "signed-out") { process.stderr.write("gh: To use GitHub CLI, please run: gh auth login\n"); process.exit(4); }
   if (mode === "none-found") process.exit(0);
@@ -35,8 +43,8 @@ if (a === "--version") {
   execFileSync("git", ["-C", dest, "remote", "add", "origin", `https://github.com/${repo}.git`]);
 } else if (a === "repo" && b === "create") {
   if (mode === "fail-create") { process.stderr.write("GraphQL: Name already exists on this account (createRepository)\n"); process.exit(1); }
-  if (!args.includes("--private")) { process.stderr.write("the fake only creates private repositories\n"); process.exit(3); }
-  console.log(`https://github.com/philip-s/${args[2]}`);
+  if (!args.includes("--private") && !args.includes("--public")) { process.stderr.write("the fake needs --private or --public\n"); process.exit(3); }
+  console.log(`https://github.com/${args[2].includes("/") ? args[2] : `philip-s/${args[2]}`}`);
 } else if (a === "repo" && b === "view" && args.includes("defaultBranchRef")) {
   console.log("main");
 } else if (a === "pr" && b === "create") {

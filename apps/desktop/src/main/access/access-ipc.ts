@@ -6,7 +6,9 @@ import { AccessService } from "./access-service";
 import { AccessStore } from "./access-store";
 import { gitRunner } from "./git";
 import { suggestedChecks } from "./folder-info";
-import { ghEnv, currentBranch, GithubClient, releaseWorkflows, isSyncedFolder, REPO_NAME } from "../github/github";
+import { ghEnv, currentBranch, GithubClient, releaseWorkflows, isSyncedFolder, REPO_NAME, checkedRepo } from "../github/github";
+import { realGitRun } from "../github/broker";
+import { detectCheckout, firstCommitAndPush, initRepo } from "../github/repo-setup";
 import { openTerminalWindow } from "../accounts/terminal";
 import { useAccess } from "./registry";
 import { reposFolder, reposFolderFile } from "../github/repos-folder";
@@ -177,6 +179,68 @@ export function registerAccessIpc(
     workspaces()?.recordCheckout(id, { path: setup.folder, owner, name: repoName });
     send("access:event", { projectId: id, kind: "github" });
     return { ...setup, repo: created.fullName, url: created.url };
+  });
+  // ---- New project wizard (ui/NewProject.jsx): the repository step. Every call is the person's Create. ----
+  const git = realGitRun();
+  // The project's working folder: its primary location (a chosen folder, a clone, the cloud copy), else its folder in the app.
+  const projectFolder = (id: string) => {
+    const dir = workspaces()?.dir(id, "open") ?? projectWorkspace(base(), id);
+    fs.mkdirSync(dir, { recursive: true });
+    return path.resolve(dir);
+  };
+  // Where a new project's files go when no folder is chosen (0rqestra's projects folder), to show the full path.
+  // create: true makes it (the wizard's "Create folder" step); otherwise it is only shown.
+  ipcMain.handle("access:default-folder", (event, projectId: unknown, create: unknown) => {
+    guard(event);
+    const dir = path.resolve(projectWorkspace(base(), project(projectId)));
+    if (create === true) fs.mkdirSync(dir, { recursive: true });
+    return { path: dir, synced: isSyncedFolder(dir) };
+  });
+  ipcMain.handle("github:owners", (event) => {
+    guard(event);
+    return github.owners();
+  });
+  ipcMain.handle("github:name-free", (event, owner: unknown, name: unknown) => {
+    guard(event);
+    return github.nameFree(owner, name);
+  });
+  ipcMain.handle("github:create-empty", (event, owner: unknown, name: unknown, visibility: unknown, description: unknown) => {
+    guard(event);
+    return github.createEmpty(owner, name, visibility, description);
+  });
+  // Connects the project's folder to the repository just created and pushes what is in it as the first commit.
+  ipcMain.handle("github:first-push", async (event, projectId: unknown, fullName: unknown) => {
+    guard(event);
+    const id = project(projectId);
+    const [owner, name] = typeof fullName === "string" ? fullName.split("/") : [];
+    const full = checkedRepo(owner, name);
+    const folder = projectFolder(id);
+    const login = (await github.status().catch(() => null))?.account ?? null;
+    const { branch } = await firstCommitAndPush(git, folder, `https://github.com/${full}.git`, login);
+    workspaces()?.recordCheckout(id, { path: folder, owner: owner!, name: name! });
+    send("access:event", { projectId: id, kind: "github" });
+    return { folder, branch, url: `https://github.com/${full}` };
+  });
+  ipcMain.handle("github:git-init", async (event, projectId: unknown) => {
+    guard(event);
+    const folder = projectFolder(project(projectId));
+    return { folder, ...(await initRepo(git, folder)) };
+  });
+  ipcMain.handle("github:detect-checkout", async (event, projectId: unknown) => {
+    guard(event);
+    return detectCheckout(git, projectFolder(project(projectId)));
+  });
+  // "Use its existing remote": the folder is already a checkout of a GitHub repository; it becomes the project's repository.
+  ipcMain.handle("github:use-remote", async (event, projectId: unknown) => {
+    guard(event);
+    const id = project(projectId);
+    const folder = projectFolder(id);
+    const info = await detectCheckout(git, folder);
+    if (!info.fullName) throw new Error(info.isRepo ? "This folder's git checkout has no GitHub remote (origin)." : "This folder is not a git checkout.");
+    const [owner, name] = info.fullName.split("/") as [string, string];
+    workspaces()?.recordCheckout(id, { path: folder, owner, name });
+    send("access:event", { projectId: id, kind: "github" });
+    return info;
   });
   // Grants this computer's linked checkout of a shared project (a path main already has).
   ipcMain.handle("access:add-checkout", (event, projectId: unknown) => {

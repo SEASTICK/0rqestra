@@ -35,6 +35,14 @@ export type GhRun = (args: string[], options?: { cwd?: string; timeoutMs?: numbe
 export const NEW_REPO = /^[A-Za-z0-9_.-]{1,100}$/;
 export const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9_.-]{1,100}$/;
 const MAX_REPOS = 500;
+export const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+
+// "owner/name" from two checked parts, or an error the person can act on.
+export function checkedRepo(owner: unknown, name: unknown): string {
+  if (typeof owner !== "string" || !OWNER.test(owner)) throw new Error("Choose the account or organization.");
+  if (typeof name !== "string" || !NEW_REPO.test(name) || /^\.+$/.test(name) || name.endsWith(".git")) throw new Error("A repository name uses letters, digits, - _ and . (at most 100).");
+  return `${owner}/${name}`;
+}
 
 // gh's own environment: the app's, without what belongs to Electron and 0rqestra. A GH_TOKEN the user
 // set themselves stays, since that is how they chose to sign in to gh.
@@ -247,6 +255,45 @@ export class GithubClient {
     if (r.code !== 0 || !m) {
       const why = `${r.stderr} ${r.error ?? ""}`.trim();
       throw new Error(/already exists/i.test(why) ? `You already have a repository called ${name}. Choose another name.` : /not logged|auth login|authentication/i.test(why) ? "GitHub CLI is not signed in. Sign in, then try again." : `GitHub did not create the repository: ${why.slice(0, 300) || `exit ${r.code}`}`);
+    }
+    this.forget();
+    return { fullName: `${m[1]}/${m[2]}`, url: m[0] };
+  }
+
+  // New project wizard: the signed-in account and its organisations, for "create a repository under …".
+  async owners(): Promise<{ login: string; kind: "user" | "org" }[]> {
+    const me = await this.run(["api", "user", "--jq", ".login"], { timeoutMs: 30_000 });
+    const login = me.stdout.trim();
+    if (me.code !== 0 || !OWNER.test(login)) {
+      const why = `${me.stderr} ${me.error ?? ""}`;
+      throw new Error(/auth|login|401|token/i.test(why) ? "Not signed in to GitHub. Sign in, then try again." : `GitHub did not answer: ${why.trim().slice(0, 200) || `exit ${me.code}`}`);
+    }
+    const orgs = await this.run(["api", "--paginate", "user/orgs?per_page=100", "--jq", ".[].login"], { timeoutMs: 60_000 });
+    const names = orgs.code === 0 ? orgs.stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => OWNER.test(l)) : [];
+    return [{ login, kind: "user" as const }, ...[...new Set(names)].filter((n) => n !== login).slice(0, 200).map((n) => ({ login: n, kind: "org" as const }))];
+  }
+
+  // Is owner/name free on GitHub? (404 from the API: free; found: taken.)
+  async nameFree(owner: unknown, name: unknown): Promise<boolean> {
+    const full = checkedRepo(owner, name);
+    const r = await this.run(["api", `repos/${full}`, "--jq", ".full_name"], { timeoutMs: 30_000 });
+    if (r.code === 0) return false;
+    if (/404|Not Found/i.test(`${r.stderr} ${r.stdout}`)) return true;
+    const why = `${r.stderr} ${r.error ?? ""}`.trim();
+    throw new Error(/auth|login|401|token/i.test(why) ? "Not signed in to GitHub. Sign in, then try again." : `GitHub did not answer: ${why.slice(0, 200) || `exit ${r.code}`}`);
+  }
+
+  // An empty repository under the account or one of its organisations, private or public as the person chose
+  // (there is no default). Only after the wizard's summary showed exactly this and the person pressed Create.
+  async createEmpty(owner: unknown, name: unknown, visibility: unknown, description: unknown): Promise<{ fullName: string; url: string }> {
+    const full = checkedRepo(owner, name);
+    if (visibility !== "private" && visibility !== "public") throw new Error("Choose Private or Public.");
+    const desc = typeof description === "string" ? description.replace(/[\r\n\0]+/g, " ").trim().slice(0, 300) : "";
+    const r = await this.run(["repo", "create", full, visibility === "private" ? "--private" : "--public", ...(desc ? ["--description", desc] : [])], { timeoutMs: 90_000 });
+    const m = /https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+)/.exec(r.stdout);
+    if (r.code !== 0 || !m) {
+      const why = `${r.stderr} ${r.error ?? ""}`.trim();
+      throw new Error(/already exists/i.test(why) ? `${full} already exists. Choose another name.` : /not logged|auth login|authentication/i.test(why) ? "GitHub CLI is not signed in. Sign in, then try again." : `GitHub did not create the repository: ${why.slice(0, 300) || `exit ${r.code}`}`);
     }
     this.forget();
     return { fullName: `${m[1]}/${m[2]}`, url: m[0] };
