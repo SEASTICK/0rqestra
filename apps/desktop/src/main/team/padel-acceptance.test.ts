@@ -285,3 +285,48 @@ describe("the engine keeps tasks that call each other apart (fakes)", () => {
     expect(finished.status).toBe("done");
   });
 });
+
+describe("authors check their own work before review (fakes)", () => {
+  const one = parsePlan({ goal: "En bokningssida för padelbanor", tasks: [
+    { id: "logic", title: "Bokningslogik", role: "Builder", goal: "Boka och avboka en tid", dependsOn: [], deliverables: ["src/booking.ts"] },
+  ] }, roles);
+  const ts = (p: string) => p.includes("Deliver exactly these files: src/booking.ts")
+    ? file("src/booking.ts", p.includes("TS2322") ? "export const book = (slot: { id: number }) => ({ ...slot, booked: true });" : "export const book = (slot) => slot.missing;")
+    : file("README.md", "# x");
+  const setup = () => fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "p", scripts: { test: "node --test" } }));
+
+  it("sends a failing type check back to its author, fixes it, and only then asks the reviewer, with the result as evidence", async () => {
+    setup();
+    fs.writeFileSync(path.join(dir, "tsconfig.json"), "{}");
+    const ran: string[] = [];
+    const checks = { mode: "local" as const, async run(id: "install" | "typecheck" | "test", ws: string) {
+      ran.push(id);
+      const bad = id === "typecheck" && /slot\.missing/.test(fs.readFileSync(path.join(ws, "src/booking.ts"), "utf8"));
+      return { id, ok: !bad, code: bad ? 2 : 0, output: bad ? "src/booking.ts(1,40): error TS2322: Property 'missing' does not exist." : "", ms: 1, note: bad ? "typecheck: 1 error" : id === "typecheck" ? "typecheck clean" : "packages installed" };
+    } };
+    const answer = (p: string) => (isReview(p) ? approve : ts(p));
+    const claude = new Scripted("claude", answer);
+    const codex = new Scripted("codex", answer);
+    const events: TeamEvent[] = [];
+    const team = new TeamRun({ plan: one, agents: [codexBuilder, claudeBuilder, reviewer], adapters: { codex, claude }, workspace: dir, cwd: dir, checks, emit: (e) => void events.push(e) });
+    await team.start();
+    const prompts = [...codex.prompts, ...claude.prompts];
+    const reviews = prompts.filter(isReview);
+    // The author saw the type error and fixed it before any review.
+    expect(prompts.filter((p) => !isReview(p) && p.includes("TS2322"))).toHaveLength(1);
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0]).toContain("The app ran the project's checks on this version (on this computer): typecheck clean");
+    // The author's type check twice (failed, then clean), and the engine's own test check at the end on the same runner.
+    expect(ran).toEqual(["install", "typecheck", "typecheck", "test"]);
+    expect(events.some((e) => e.type === "task" && e.taskId === "logic" && e.status === "working" && /Fixing before review: typecheck: 1 error/.test(e.note ?? ""))).toBe(true);
+    expect((events.at(-1) as { status: string }).status).toBe("done");
+  });
+
+  it("runs nothing without checks (no Docker, local checks off), as before", async () => {
+    setup();
+    const answer = (p: string) => (isReview(p) ? approve : ts(p));
+    const { events, finished } = await runTeam(one, new Scripted("codex", answer), new Scripted("claude", answer));
+    expect(events.some((e) => e.type === "check")).toBe(false);
+    expect(finished.status).toBe("done");
+  });
+});

@@ -43,6 +43,9 @@ export function parseArgs(argv) {
     out: path.resolve(BENCH_DIR, get("resume", get("out", path.join("results", spec === "padel" ? date : `${date}-${spec}`)))),
     resume: argv.includes("--resume"),
     skipBuild: argv.includes("--skip-build"),
+    // 0rqestra's agents may run the project's install (scripts off), type check and tests on this computer when Docker
+    // is not available: the app's per-project "local checks" switch, turned on explicitly here (--no-local-checks: off).
+    localChecks: !argv.includes("--no-local-checks"),
   };
 }
 
@@ -87,7 +90,7 @@ async function oneRun(cfg, arm, n, specText) {
   let armResult;
   try {
     armResult = arm === "A" ? await runClaudeCode({ ...common, specText, model: cfg.model, costCapUsd: cfg.costCapUsd })
-      : await runOrqestra({ ...common, arm, tools: arm === "B" ? cfg.bTools : ["claude"], claudeModel: cfg.model });
+      : await runOrqestra({ ...common, arm, tools: arm === "B" ? cfg.bTools : ["claude"], claudeModel: cfg.model, localChecks: cfg.localChecks });
   } catch (e) {
     armResult = { arm, status: "crashed", why: String(e?.message ?? e) };
   }
@@ -148,11 +151,11 @@ export async function runAll(cfg) {
   if (cfg.resume && fs.existsSync(setupFile)) {
     // A resumed benchmark keeps its first settings, so every run is under the same rules; each session is recorded.
     setup = JSON.parse(fs.readFileSync(setupFile, "utf8"));
-    Object.assign(cfg, { spec: setup.spec, runs: setup.runs, arms: setup.arms, timeCapMs: setup.caps.timeMin * 60_000, tokenCap: setup.caps.tokens, costCapUsd: setup.caps.costUsd, model: setup.model, bTools: setup.bTools });
+    Object.assign(cfg, { spec: setup.spec, runs: setup.runs, arms: setup.arms, timeCapMs: setup.caps.timeMin * 60_000, tokenCap: setup.caps.tokens, costCapUsd: setup.caps.costUsd, model: setup.model, bTools: setup.bTools, localChecks: setup.localChecks === true });
     if (session.orqestraCommit !== setup.orqestraCommit) console.log(`Note: the 0rqestra commit changed since the first session (${setup.orqestraCommit?.slice(0, 12)} -> ${session.orqestraCommit?.slice(0, 12)}); the report says so.`);
     setup.sessions = [...(setup.sessions ?? []), session];
   } else {
-    setup = { ...session, spec: cfg.spec, runs: cfg.runs, arms: cfg.arms, caps: { timeMin: cfg.timeCapMs / 60_000, tokens: cfg.tokenCap, costUsd: cfg.costCapUsd }, model: cfg.model, bTools: cfg.bTools, sessions: [session] };
+    setup = { ...session, spec: cfg.spec, runs: cfg.runs, arms: cfg.arms, caps: { timeMin: cfg.timeCapMs / 60_000, tokens: cfg.tokenCap, costUsd: cfg.costCapUsd }, model: cfg.model, bTools: cfg.bTools, localChecks: cfg.localChecks, sessions: [session] };
   }
   fs.writeFileSync(setupFile, JSON.stringify(setup, null, 2));
   const specText = fs.readFileSync(SPECS[cfg.spec], "utf8");

@@ -234,6 +234,13 @@ export function registerAccessIpc(
     send("access:event", { projectId: id, kind: "folders" });
     return state(id);
   });
+  ipcMain.handle("access:set-local-checks", (event, projectId: unknown, on: unknown) => {
+    guard(event);
+    const id = project(projectId);
+    service.store.setLocalChecks(id, on === true);
+    send("access:event", { projectId: id, kind: "folders" });
+    return state(id);
+  });
   ipcMain.handle("access:remove-command", (event, projectId: unknown, commandId: unknown) => {
     guard(event);
     const id = project(projectId);

@@ -159,6 +159,8 @@ export function reportMarkdown(setup, arms, runs) {
     L.push(`| ${r.arm}-${r.n} | ${r.status}${r.cappedBy ? ` (${r.cappedBy} cap)` : ""} | ${min(r.wallMs)} | ${r.grader?.passed ?? 0}/${r.grader?.total ?? 0} | ${team}${r.why ? `; ${String(r.why).slice(0, 120).replace(/\|/g, "/")}` : ""} |`);
   }
   L.push("", "## Setup", "");
+  if (setup.localChecks) L.push("- 0rqestra's local checks were ON (turned on explicitly for this benchmark): without Docker, its builders and testers ran the project's npm install (install scripts off), type check and tests on this computer before review, and the engine's test check at the end used the same runner. Claude Code runs the same commands itself.");
+  else if (setup.localChecks === false) L.push("- 0rqestra's local checks were OFF: without Docker its agents ran no commands.");
   L.push(`- Machine: ${setup.machine.platform}, ${setup.machine.cpu} (${setup.machine.cores} threads), ${setup.machine.memoryGb} GB RAM. Node ${setup.node}.`);
   L.push(`- Claude Code ${setup.claudeCode ?? "?"}; Codex ${setup.codex ?? "?"}. 0rqestra commit ${setup.orqestraCommit?.slice(0, 12) ?? "?"}${setup.orqestraDirty ? " (with uncommitted changes in apps/desktop/src)" : ""}.`);
   L.push(`- Claude model in every arm: ${setup.model} (arm A with --model; 0rqestra's Claude agents with the same model; Claude calls the engine moves to another seat run on Claude Code's default model, which is the same on this machine). Codex runs on its own default model, recorded per call in results.json.`);

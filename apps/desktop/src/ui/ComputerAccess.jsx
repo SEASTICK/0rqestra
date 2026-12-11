@@ -348,6 +348,11 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLab
           {Object.keys(view.agents).length > 0 && <button type="button" className="button danger-button" disabled={busy} onClick={async () => { if (await askConfirm('Revoke computer access for every agent in this project?\n\nA check that is running stops.', { confirm: 'Revoke all', danger: true })) void run((a) => a.revokeAgents(project.id)); }}>Revoke all agents</button>}
         </section>
         <section className="access-section">
+          <h3>Agents check their own work</h3>
+          <label><input type="checkbox" checked={view.localChecks === true} disabled={busy} onChange={async (e) => { const on = e.target.checked; if (!on || await askConfirm('Let team agents run this project\'s install, type check and tests on this computer when Docker is not available?\n\nThese run as you, not in a sandbox: the test and type-check scripts come from package.json, which the agents write, and tests and packages are code that can read your files and use the network. Keys and tokens are kept out of their environment, install scripts are off and each check has a time limit. With Docker the checks run in a locked container instead, whatever this setting says.', { confirm: 'Turn on local checks', danger: true })) void run((a) => a.setLocalChecks(project.id, on)); }}/> Run the project's checks on this computer when Docker is not available</label>
+          <p className="agent-muted">Off by default. Without Docker and with this off, nothing runs. On: builders and testers run npm install (scripts off), the type check and the tests before review, like Claude Code runs commands — not sandboxed.</p>
+        </section>
+        <section className="access-section">
           <h3>Approved checks</h3>
           <ul className="cap-list">
             {view.commands.map((c) => <li key={c.id}><span><strong>{c.label}</strong><small><code>{c.command}</code> in <span className="setup-path">{c.cwdPath}</span></small></span><button type="button" className="provider-text-link" disabled={busy} onClick={() => run((a) => a.removeCommand(project.id, c.id))}>Remove</button></li>)}

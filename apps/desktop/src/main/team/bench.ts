@@ -37,6 +37,8 @@ export interface BenchOptions {
   // A model to set on every agent of a tool (the user's choice in the agent's settings), e.g. { claude: "claude-opus-5-5" }.
   models?: Partial<Record<string, string>>;
   tests?: RunOptions["tests"];
+  // Step 1: the project's own checks for the run (null: none run, as in the app without Docker and local checks).
+  checks?: RunOptions["checks"];
   // Called with every event and timestamp; return a reason to stop the run (a cap), or null.
   onEvent?: (e: BenchLogEvent) => string | null | void;
   now?: () => number;
@@ -98,6 +100,7 @@ export async function runBench(o: BenchOptions): Promise<BenchResult> {
   const at = () => now() - t0;
   const service = new TeamService(o.adapters, () => o.workspace, () => o.cwd, undefined, () => null, null, new ProjectDecisions(null));
   if (o.tests) service.useTests(o.tests);
+  if (o.checks) service.useChecks(() => o.checks ?? null);
   let stopReason: string | null = null;
   const log = (e: BenchLogEvent) => {
     const r = o.onEvent?.(e);

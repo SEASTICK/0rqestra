@@ -1,3 +1,4 @@
+import { availableChecks, errorsIn, isCheckId, type CheckId, type CheckOutcome, type CheckRunner } from "./project-checks";
 import { enforceDependencies } from "./dependencies";
 import { relevantShared, sharedBook, type SharedContext } from "../teams/multiplayer/shared-orchestration";
 import { taskKey } from "../teams/shared-tasks";
@@ -10,7 +11,7 @@ import type { VirtualResources } from "../workspace/virtual-resources";
 import type { ComputerGate } from "../access/access-service";
 import { adapterOf, isConnectionId, type AdapterSet, type ChatEvent, type ProviderId, type ToolId, type Usage } from "../providers/types";
 import { ancestors, CODE_FILE, DB_FILE, fileOwner, safeRelativePath, type Plan, type PlanTask } from "./plan";
-import { blamedFiles, findSuites, runTests, type TestDocker, type TestResult } from "./test-check";
+import { blamedFiles, countResults, findSuites, runTests, type TestDocker, type TestResult, type TestSuite } from "./test-check";
 import { deliveryProblems, joinPrompt, parseFiles, parseReview, reviewPromptParts, workerPromptParts, type AgentRef, type LoadedSkill, type PromptParts } from "./prompts";
 import { loadSkill, skillsFor, skillStore, type SkillSummary } from "../capabilities/registry";
 import { resolveHandoff, type ResolvedHandoff, type TaskOutput } from "./handoff";
@@ -78,6 +79,7 @@ const INDEX_EVIDENCE_REFUSED = "Indexed workspace evidence is no longer availabl
 const GRANTED_REF = /^f[0-9a-z]{6,}(\/|$)/i;
 
 export type TeamEvent =
+  | { type: "check"; check: string; ok: boolean; note: string; mode: "docker" | "local" }
   | { type: "dependency-added"; taskId: string; dependsOn: string; file: string; reason: string }
   | { type: "run-started"; tasks: { id: string; title: string; role: string; agentId: string; agentName: string; deliverables: string[] }[] }
   // reason: why a failed or blocked task stopped, and what helps next (recovery.ts).
@@ -161,6 +163,9 @@ export interface RunOptions {
   // Runs the project's tests in a locked container once the work passes its other checks (test-check.ts). Without it,
   // or without Docker, tests are not run and the run says so.
   tests?: { docker: TestDocker | null; extraInstall?: string[] };
+  // Step 1: the project's own checks (install, type check, tests) for authors before review and for the test check at
+  // the end (project-checks.ts). Null or missing: nothing runs, as before.
+  checks?: CheckRunner | null;
   // Keeps the files as they were before this run first writes them, for Undo (history.ts).
   snapshot?: { before(paths: string[]): void };
   // Reads a skill's full instructions (Capabilities); the app's skill store by default.
@@ -307,6 +312,8 @@ export function needsOf(task: PlanTask): TaskNeeds {
 class Stopped extends Error {}
 // answerNeeds: the task waits for the person's answer (phase 6), not for the Manager.
 const USER_INPUT = "orqestra:user-input";
+// A task's own failing checks send it back at most this often before review; after that the reviewer sees the result.
+export const MAX_SELF_FIXES = 2;
 // answerNeeds: the task asked for a file another, unfinished task writes; it now waits for that task (see waitForOwners).
 const WAIT_FOR_OWNER = "orqestra:wait-for-owner";
 // Requests left at which a pending integration-check fix starts before any other task (a fix and its review).
@@ -427,6 +434,10 @@ export class TeamRun {
   private integration: IntegrationResult | null = null;
   private readonly integrationRedone = new Set<string>();
   private readonly clashNote = new Map<string, string>();
+  // Step 1: how often each task was sent back by its own check before review, and one check at a time (one workspace).
+  private readonly selfFixes = new Map<string, number>();
+  private checkQueue: Promise<unknown> = Promise.resolve();
+  private installedFor: string | null = null;
   // Why a task waits for a task it asked a file from (answerNeeds), shown on the task.
   private readonly waitNote = new Map<string, string>();
   // Integration-check fixes not started yet: near the request limit they start before any other task (schedule).
@@ -1189,7 +1200,7 @@ The user answered: ${q.answer}`);
       try {
         if (attempt > 1) this.ledger.retries += 1;
         // Phase 6: only what this mission needs beyond its handoff (nothing for a plain mission; see missionHeader).
-        const extra = [missionHeader(missionOf(plan, task, this.o.runId ?? "run"), resolved.earlier.length > 0 || resolved.provided.length > 0), followUpFormat(task, plan, this.team()), shareFormat(plan, task)].filter(Boolean).join("\n");
+        const extra = [missionHeader(missionOf(plan, task, this.o.runId ?? "run"), resolved.earlier.length > 0 || resolved.provided.length > 0), followUpFormat(task, plan, this.team()), shareFormat(plan, task), this.checksHint()].filter(Boolean).join("\n");
         const workSkills = this.skills(task, worker, "work");
         const sent = problems.length || resumeNote ? current : [];
         const workerContext = this.indexHandoff(worker, resolved, workSkills);
@@ -1454,6 +1465,17 @@ The user answered: ${q.answer}`);
         if (isCode(f.path)) { this.codeWriters.set(f.path.toLowerCase(), task.id); this.integrationDirty = true; }
       }
       this.o.emit({ type: "files", taskId: task.id, files: saved });
+      // Step 1: the author's own check before review. With the project's checks available (Docker, or local checks the
+      // project turned on), the app runs the type check (and the tests, when this task writes tests) on what was just
+      // delivered; errors in this task's own files go back to it as its next attempt, before any reviewer reads it.
+      const own = await this.selfCheck(task, saved.map((f) => f.path));
+      if (own.failed.length && (this.selfFixes.get(task.id) ?? 0) < MAX_SELF_FIXES && attempt < maxAttempts && !this.outOfBudget()) {
+        this.selfFixes.set(task.id, (this.selfFixes.get(task.id) ?? 0) + 1);
+        this.finishWorkerRouting(task.id, attempt, null);
+        problems = [`The project's checks fail on your files (run by the app on what you delivered):\n${own.failed.join("\n\n")}`, "Fix your files so these checks pass; keep the rest as it is."];
+        this.set(task, "working", worker.id, attempt, `Fixing before review: ${own.notes.join(", ")}`);
+        continue;
+      }
       this.o.computer?.delivered(task.id, worker.agentKey, worker.name, saved.map((f) => f.path));
       const observed = [`Delivered ${saved.map((f) => f.path).join(", ")}: the expected files, none empty, no others.`];
       const brief = completeBrief(parseBrief(text, task.id, plan.tasks.map((t) => t.id)), task.id, summary, saved.map((f) => f.path), observed);
@@ -1514,7 +1536,7 @@ The user answered: ${q.answer}`);
         ...(outgoing.some((f) => /\.(json|c?js)$/i.test(f.path)) ? ["Syntax check passed for the JSON and JavaScript files (compiled, not run)."] : []),
         ...(attempt > 1 ? [`This is attempt ${attempt}; the problems found last time were sent to the author.`] : []),
         ...(panel.length > 1 ? [`${panel.length} reviewers (${panel.map((r) => TOOL_NAME[r.tool] ?? r.tool).join(", ")}) review this at the same time; the author gets all your points together. Approve only when you would hand this in as it is.`] : []),
-        "No code was run: agents cannot run tools in this version, so any test results in the author's brief are agent-reported.",
+        ...(own.ran.length ? [`The app ran the project's checks on this version (${this.o.checks?.mode === "local" ? "on this computer" : "in a locked container"}): ${own.notes.join(", ")}.`] : ["No code was run: agents cannot run tools in this version, so any test results in the author's brief are agent-reported."]),
       ];
       // Delivered, review pending: the tasks that build on it may start now; it is done only when the review approves.
       const waitingOnThis = plan.tasks.filter((t) => t.dependsOn.includes(task.id)).length;
@@ -1904,16 +1926,18 @@ The user answered: ${q.answer}`);
   // again. Returns true when a task was sent back.
   private async checkTests(): Promise<boolean> {
     this.testsDirty = false;
-    if (!this.o.tests) return false;
+    if (!this.o.tests && !this.o.checks) return false;
     const { workspace, plan } = this.o;
     const files = listFiles(workspace, 2000);
     const suites = findSuites(files, (p) => readFiles(workspace, [p], 200_000)[0]?.content ?? null);
     if (!suites.length) return false;
     this.o.emit({ type: "tests", running: true });
-    const result = await runTests(this.o.tests.docker, workspace, suites, this.o.tests.extraInstall ?? []);
+    // Without Docker, the same runner the authors use (step 1) when the project turned local checks on; else not run.
+    const local = this.o.checks?.mode === "local" && !this.o.tests?.docker?.available() && availableChecks(workspace).includes("test");
+    const result = local ? await this.localTests(suites) : await runTests(this.o.tests?.docker ?? null, workspace, suites, this.o.tests?.extraInstall ?? []);
     this.tests = result;
     this.o.emit({ type: "tests", result });
-    const label = `The project's tests, run by the app in a locked container without network: ${result.note}`.slice(0, 300);
+    const label = `The project's tests, run by the app ${local ? "on this computer (local checks on)" : "in a locked container without network"}: ${result.note}`.slice(0, 300);
     const touched = [...new Set([...this.writerOf.values()])];
     if (result.state !== "failed") {
       for (const id of touched) {
@@ -2198,6 +2222,16 @@ The user answered: ${q.answer}`);
         continue;
       }
       asked.add(key);
+      // Step 1: one of the project's fixed checks (install, typecheck, test), when they can run here. Any other "check" goes
+      // on to the person's approved commands as before.
+      if (need.kind === "check" && isCheckId(need.ref.trim().toLowerCase())) {
+        const id = need.ref.trim().toLowerCase() as CheckId;
+        if (!this.o.checks) { resolved.provided.push(`Not run: the project's checks cannot run here (no Docker, and local checks are off for this project). Deliver; the reviewer checks the code by reading it.`); continue; }
+        const r = await this.runCheck(id);
+        this.checksRun.set(task.id, [...(this.checksRun.get(task.id) ?? []), { label: r.note, ok: r.ok }].slice(-6));
+        resolved.provided.push(`You asked to run ${id}: ${r.note}.\n${r.output}`);
+        continue;
+      }
       if (!task.open && await this.answerCapabilityNeed(task, worker, need, resolved)) continue;
       if (this.o.virtualResources && !task.open && need.kind === "file" && isAgentFolderRef(need.ref) && !need.ref.startsWith(RESOURCE_INDEX)) {
         this.giveFolderResult(task, worker, need, resolved);
@@ -2305,6 +2339,67 @@ The user answered: ${q.answer}`);
       }
     }
     return { wait: out, adopt };
+  }
+
+  // One project check, never two at once (they share the workspace and its node_modules). The install runs first when
+  // package.json or its lock file changed since the last one.
+  private runCheck(id: CheckId): Promise<CheckOutcome> {
+    const runner = this.o.checks!;
+    const { workspace } = this.o;
+    const next = this.checkQueue.then(async () => {
+      if (id !== "install" && availableChecks(workspace).includes("install")) {
+        const stamp = ["package.json", "package-lock.json"].map((f) => readFiles(workspace, [f], 400_000)[0]?.content ?? "").join("\u0000");
+        if (stamp !== this.installedFor) {
+          const install = await runner.run("install", workspace);
+          this.o.emit({ type: "check", check: "install", ok: install.ok, note: install.note, mode: runner.mode });
+          if (!install.ok) return { ...install, id, note: `${install.note}, so ${id} did not run` };
+          this.installedFor = stamp;
+        }
+      }
+      const r = await runner.run(id, workspace);
+      this.o.emit({ type: "check", check: id, ok: r.ok, note: r.note, mode: runner.mode });
+      return r;
+    });
+    this.checkQueue = next.catch(() => undefined);
+    return next;
+  }
+
+  // The author's own check of what it just delivered (step 1): the type check, limited to its own files, and the tests
+  // when it writes tests. Evidence for the review either way.
+  private async selfCheck(task: PlanTask, files: string[]): Promise<{ ran: string[]; failed: string[]; notes: string[] }> {
+    const out = { ran: [] as string[], failed: [] as string[], notes: [] as string[] };
+    if (!this.o.checks || task.open || !files.some((f) => /\.(m?[jt]sx?|cjs|cts|mts|json)$/i.test(f))) return out;
+    const offered = availableChecks(this.o.workspace);
+    const wanted: CheckId[] = [...(offered.includes("typecheck") ? ["typecheck" as const] : []), ...(offered.includes("test") && files.some((f) => /(^|\/)(tests?|__tests__)\/|\.(test|spec)\.[cm]?[jt]sx?$/i.test(f)) ? ["test" as const] : [])];
+    for (const id of wanted) {
+      const r = await this.runCheck(id);
+      out.ran.push(id);
+      // The type check counts only errors in this task's own files: another task may still be writing its part.
+      const mine = id === "typecheck" && !r.ok ? errorsIn(r.output, files) : [];
+      const failed = id === "typecheck" ? mine.length > 0 : !r.ok;
+      const note = id === "typecheck" && !r.ok && !mine.length ? "typecheck clean in this task's files" : r.note;
+      out.notes.push(note);
+      this.checksRun.set(task.id, [...(this.checksRun.get(task.id) ?? []), { label: note, ok: !failed }].slice(-6));
+      if (failed) out.failed.push(`--- ${id} (${r.note}) ---\n${id === "typecheck" ? mine.join("\n") : r.output}`);
+    }
+    return out;
+  }
+
+  // The project's tests on this computer (local checks), as one suite for the project folder.
+  private async localTests(suites: TestSuite[]): Promise<TestResult> {
+    const r = await this.runCheck("test");
+    const counts = countResults(r.output);
+    const state: TestResult["state"] = r.ok ? "passed" : r.code === null ? "not_run" : "failed";
+    const files = suites.flatMap((s) => s.files);
+    return { state, suites: [{ kind: "node", root: "", files, state, ...counts, output: r.output, note: r.note }], note: `the project: ${r.note} (run on this computer)` };
+  }
+
+  // What a worker is told about the checks it may ask for (only when they can run).
+  private checksHint(): string {
+    if (!this.o.checks) return "";
+    const ids = availableChecks(this.o.workspace);
+    if (!ids.length) return "";
+    return `The project's checks can run on your work (${ids.join(", ")}): the app runs the type check, and the tests when you write tests, on what you deliver and sends failures back to you before review. You may also ask for one before delivering: <orqestra-need>[{"kind": "check", "ref": "typecheck", "why": "..."}]</orqestra-need>.`;
   }
 
   private indexHandoff(agent: TeamAgent, resolved: ResolvedHandoff, loaded: LoadedSkill[] = []): ResolvedHandoff {

@@ -1,3 +1,5 @@
+import { AccessStore } from "../access/access-store";
+import { chooseCheckRunner } from "./project-checks";
 import { splitSharedScope } from "../teams/shared-tasks";
 import type { SharedOrchestration } from "../teams/multiplayer/shared-orchestration";
 import fs from "node:fs";
@@ -57,7 +59,11 @@ export function registerTeamIpc(
   // Team runs and direct requests write to the project's staging folder (workspace/resolver.ts, "team-run").
   const service = new TeamService(adapters, (projectId) => workspaceDir(base(), projectId, "team-run"), cwd, observe, teamNow, new CheckpointStore(path.join(base(), "team-checkpoints")), projectDecisions ?? new ProjectDecisions(path.join(base(), "team-decisions")), router, orchestration);
   // The project's tests run in a locked container after a run's work passes its checks (test-check.ts).
-  service.useTests({ docker: createDockerCli(), extraInstall: extraInstallArgs(process.env) });
+  const testDocker = createDockerCli();
+  service.useTests({ docker: testDocker, extraInstall: extraInstallArgs(process.env) });
+  // Step 1: agents check their own work: in Docker, else on this computer only when the project turned it on.
+  const accessStore = new AccessStore(base());
+  service.useChecks((projectId) => chooseCheckRunner({ docker: testDocker, localEnabled: () => accessStore.localChecks(projectId) }));
   // GitHub (github/broker.ts): a finished run in a project linked to a repository is committed on a work branch and,
   // by the project's level (1 by default: ask first), pushed with a pull request. Nothing is merged.
   const autonomy = new AutonomyStore(path.join(base(), "github-autonomy.json"));

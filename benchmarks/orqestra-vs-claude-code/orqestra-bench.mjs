@@ -23,6 +23,9 @@ const tools = get("tools", "claude,codex").split(",").map((t) => t.trim()).filte
 const claudeModel = get("claude-model", "claude-opus-5-5");
 const timeCapMs = Number(get("time-cap-min", 45)) * 60_000;
 const tokenCap = Number(get("token-cap", 0)) || null;
+// The project's own checks for the agents (install with scripts off, typecheck, tests): Docker when it is there, else on
+// this computer only with --local-checks (the app's per-project switch, turned on explicitly for the benchmark).
+const localChecks = process.argv.includes("--local-checks");
 fs.mkdirSync(logDir, { recursive: true });
 
 if (!fs.existsSync(dist("team/bench.js"))) {
@@ -33,6 +36,7 @@ const { runBench } = require(dist("team/bench.js"));
 const { ClaudeCodeAdapter } = require(dist("providers/claude-code.js"));
 const { CodexAdapter } = require(dist("providers/codex.js"));
 const { createDockerCli } = require(dist("sandbox/docker-cli.js"));
+const { chooseCheckRunner } = require(dist("team/project-checks.js"));
 const ui = await import(pathToFileURL(path.join(REPO_DIR, "apps", "desktop", "src", "ui", "live-chat.mjs")).href);
 
 // The adapters the app makes (chat-ipc.ts createAdapters), with their settings in a folder of this run.
@@ -68,6 +72,7 @@ const result = await runBench({
   models: { claude: claudeModel },
   // As the app does (team-ipc.ts): Docker for the project's tests when it is installed; without it tests are not run.
   tests: { docker: createDockerCli() },
+  checks: chooseCheckRunner({ docker: createDockerCli(), localEnabled: () => localChecks }),
   onEvent: (e) => {
     events.write(`${redact(JSON.stringify(e))}\n`);
     if (e.kind === "plan" && e.usage) tokens += (e.usage.inputTokens ?? 0) - (e.usage.cachedInputTokens ?? 0) + (e.usage.outputTokens ?? 0);

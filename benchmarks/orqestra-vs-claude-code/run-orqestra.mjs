@@ -30,11 +30,11 @@ export function summarizeOrqestra(arm, r, run) {
   };
 }
 
-export async function runOrqestra({ arm, appDir, logDir, tools, claudeModel = "claude-opus-5-5", timeCapMs, tokenCap }) {
+export async function runOrqestra({ arm, appDir, logDir, tools, claudeModel = "claude-opus-5-5", timeCapMs, tokenCap, localChecks = false }) {
   fs.mkdirSync(logDir, { recursive: true });
   const out = fs.createWriteStream(path.join(logDir, "stdout.log"));
   const err = fs.createWriteStream(path.join(logDir, "stderr.log"));
-  const args = [path.join(BENCH_DIR, "orqestra-bench.mjs"), "--app", appDir, "--logs", logDir, "--tools", tools.join(","), "--claude-model", claudeModel, "--time-cap-min", String(timeCapMs / 60_000), ...(tokenCap ? ["--token-cap", String(tokenCap)] : [])];
+  const args = [path.join(BENCH_DIR, "orqestra-bench.mjs"), "--app", appDir, "--logs", logDir, "--tools", tools.join(","), "--claude-model", claudeModel, "--time-cap-min", String(timeCapMs / 60_000), ...(tokenCap ? ["--token-cap", String(tokenCap)] : []), ...(localChecks ? ["--local-checks"] : [])];
   const watch = watchFirstFile(appDir);
   // The engine stops itself at the cap and writes its result; the hard kill a minute later is only for a hang.
   const run = await runCapped(process.execPath, args, { cwd: BENCH_DIR, env: subscriptionEnv(), timeCapMs: timeCapMs + 60_000, onLine: (l) => { out.write(`${redact(l)}\n`); }, onStderr: (t) => err.write(redact(t)) });

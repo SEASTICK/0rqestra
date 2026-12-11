@@ -320,6 +320,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     revokeAgents: (projectId: string) => ipcRenderer.invoke("access:revoke-agents", String(projectId)),
     addCommand: (projectId: string, command: { label: string; command: string; folderId: string; cwd: string }) => ipcRenderer.invoke("access:add-command", String(projectId), { label: String(command?.label ?? ""), command: String(command?.command ?? ""), folderId: String(command?.folderId ?? ""), cwd: String(command?.cwd ?? "") }),
     removeCommand: (projectId: string, commandId: string) => ipcRenderer.invoke("access:remove-command", String(projectId), String(commandId)),
+    setLocalChecks: (projectId: string, on: boolean) => ipcRenderer.invoke("access:set-local-checks", String(projectId), on === true),
     previewApply: (projectId: string, folderId: string) => ipcRenderer.invoke("access:preview-apply", String(projectId), String(folderId)),
     apply: (projectId: string, previewId: string, paths: string[]) => ipcRenderer.invoke("access:apply", String(projectId), String(previewId), Array.isArray(paths) ? paths.map(String) : []),
     pendingByRun: (projectId: string) => ipcRenderer.invoke("access:pending-by-run", String(projectId)),

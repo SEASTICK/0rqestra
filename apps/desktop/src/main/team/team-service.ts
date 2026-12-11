@@ -157,6 +157,7 @@ export class TeamService {
   private planning = new Map<string, ChatHandle>();
   // How runs run the project's tests (test-check.ts); set by the app at start. Unset: tests are not run.
   private testRunner: RunOptions["tests"] | undefined;
+  private checksFor: ((projectId: string) => RunOptions["checks"]) | undefined;
 
   constructor(
     private readonly adapters: AdapterSet,
@@ -176,6 +177,12 @@ export class TeamService {
 
   useTests(tests: RunOptions["tests"]): void {
     this.testRunner = tests;
+  }
+
+  // Step 1: the project's own checks for each run (project-checks.ts chooseCheckRunner): Docker, else this computer when
+  // the project turned local checks on, else none.
+  useChecks(checksFor: (projectId: string) => RunOptions["checks"]): void {
+    this.checksFor = checksFor;
   }
 
   // Validates a start request without starting anything (so a reservation can be made first).
@@ -303,7 +310,7 @@ export class TeamService {
       } : undefined;
     const store = this.checkpoints;
     const checkpoints = store ? { save: (state: RunState) => store.save({ version: 1, runId, projectId, plan, savedAt: new Date().toISOString(), ...state }) } : undefined;
-    return new TeamRun({ runId, projectId, decisions: this.decisions, reviewByRisk: true, ...(this.testRunner ? { tests: this.testRunner } : {}), playbook: kept.playbook ?? sharedBook(this.shared?.view(projectId) ?? null) ?? this.decisions.playbook(projectId),
+    return new TeamRun({ runId, projectId, decisions: this.decisions, reviewByRisk: true, ...(this.testRunner ? { tests: this.testRunner } : {}), checks: this.checksFor?.(projectId) ?? null, playbook: kept.playbook ?? sharedBook(this.shared?.view(projectId) ?? null) ?? this.decisions.playbook(projectId),
       ...(this.shared ? { sharedContext: () => this.shared?.view(projectId) ?? null, refreshSharedContext: () => this.shared!.load(projectId) } : {}), ...(access && virtualResources ? { memory: (id) => access.missionMemory(id) } : {}), plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.spentCalls && !restore ? { spentCalls: kept.spentCalls } : {}), ...(kept.budget ? { budget: restore ? { maxMicros: kept.budget.maxMicros, spentMicros: 0 } : kept.budget } : {}), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(this.router ? { router: this.router } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(virtualResources ? { virtualResources } : {}), ...(indexSources ? { indexSources } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
       kept.emit?.(runId, event);
       // The run's review (Manager chat → Review changes) shows what the app saw: outcomes per task.

@@ -12,7 +12,7 @@ import { AccessDenied, liveRoot, relativeParts, resolveForRead } from "./paths";
 export interface FolderGrant { id: string; path: string; write: boolean; addedAt: string }
 export interface AgentAccess { read: boolean; write: boolean; commands: boolean }
 export interface ApprovedCommand { id: string; label: string; command: string; folderId: string; cwd: string; approvedAt: string }
-interface ProjectAccess { folders: FolderGrant[]; agents: Record<string, AgentAccess>; commands: ApprovedCommand[] }
+interface ProjectAccess { folders: FolderGrant[]; agents: Record<string, AgentAccess>; commands: ApprovedCommand[]; localChecks?: boolean }
 interface AccessFile { version: 1; projects: Record<string, ProjectAccess> }
 
 export const NO_ACCESS: AgentAccess = { read: false, write: false, commands: false };
@@ -25,6 +25,9 @@ export interface AccessView {
   folders: (FolderGrant & { available: boolean; problem: string | null })[];
   agents: Record<string, AgentAccess>;
   commands: (ApprovedCommand & { folderPath: string; cwdPath: string })[];
+  // Team agents may run the project's install, type check and tests on this computer when Docker is not available
+  // (team/project-checks.ts). Off by default; not a sandbox.
+  localChecks: boolean;
 }
 
 export class AccessStore {
@@ -85,7 +88,20 @@ export class AccessStore {
       }),
       agents: { ...p.agents },
       commands: p.commands.map((c) => ({ ...c, folderPath: folderPath(c.folderId), cwdPath: c.cwd ? path.join(folderPath(c.folderId), ...c.cwd.split("/")) : folderPath(c.folderId) })),
+      localChecks: p.localChecks === true,
     };
+  }
+
+  // Read again on every check, so switching it off stops new checks at once, also during a run.
+  localChecks(projectId: string): boolean {
+    try { return this.project(projectId).localChecks === true; } catch { return false; }
+  }
+
+  setLocalChecks(projectId: string, on: unknown): AccessView {
+    return this.change(projectId, (p) => {
+      if (on === true) p.localChecks = true;
+      else delete p.localChecks;
+    });
   }
 
   // A folder the user chose in the system's folder picker. Granted read-only.
