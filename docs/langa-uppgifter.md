@@ -160,6 +160,25 @@ Krav 4 och 9.
 - **Återupptagning:** en körning som stoppas av Stopp, budget, tid, anropsgräns eller omstart kan fortsätta där den var.
 - **Budget i gränssnittet:** användaren väljer budget före start och kan höja den när taket nås ("Fortsätt med 2 USD till").
 
+**Status 2026-12-11 (PI-1, första delen):** journalen och återupptagningen finns i Tool Engine
+(`tool-engine/journal.ts`). Det som finns:
+
+- **Vad som sparas:** journalen skrivs efter varje steg. Den innehåller varje agents samtal (med leverantörens
+  resonemang oförändrat), filer, anteckningar, kostnad, tokens och tur.
+- **Verktygsanrop som ändrar något** skrivs ner innan de körs. Ett anrop som pågick när appen stannade körs aldrig om
+  av sig självt: agenten får veta att det avbröts och kontrollerar läget först.
+- **Återupptagning efter stopp, tak, leverantörsfel eller omstart:**
+  - körningen behåller sitt id, så gatewayens tak för körningen räknar med det som redan har betalats;
+  - agenter som arbetade fortsätter, och huvudagenten hämtar deras resultat;
+  - en avslutad körning körs inte om;
+  - ett högre tak låter en körning som stoppades av taket fortsätta.
+- **Lagringen är ett gränssnitt:** filer på datorn nu, en databastabell när körningarna flyttar till molnet.
+
+Detta är inte gjort ännu:
+
+- appens knapp "Fortsätt" och var journalerna sparas i `ORQESTRA_HOME` (PI-1, andra delen);
+- att en tur som pågick vid en krasch frågas igen och betalas igen för den del som leverantören hann debitera.
+
 ### Steg 2. Kontextfönster per modell och överlämning i stället för radering
 
 Krav 3 och 4.
