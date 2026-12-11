@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { BillingError, Stripe, checkout, configFrom, handleEvent, portal, verifySignature, webhook, type BillingConfig, type BillingDb, type Plan, type StripeSubscription } from "./core";
+import { BillingError, Stripe, checkout, configFrom, handleEvent, portal, verifySignature, webhook, type BillingConfig, type BillingDb, type Payment, type Plan, type StripeSubscription } from "./core";
 
 const PLANS: Plan[] = [
   { id: "free", monthly_micros: 1_000_000, stripe_price_month: null, stripe_price_year: null, available: true },
@@ -38,7 +38,7 @@ class FakeStripe {
 
 class FakeDb implements BillingDb {
   links = new Map<string, string>();
-  events = new Map<string, boolean>();
+  events = new Map<string, "claimed" | "done" | "failed">();
   subs: { user: string; sub: StripeSubscription }[] = [];
   invoices: { user: string; invoice: string; plan: string; start: number }[] = [];
   refunds: { user: string; source: string; plan: string; share: number }[] = [];
@@ -54,13 +54,15 @@ class FakeDb implements BillingDb {
   userForCustomer = async (customer: string) => [...this.links].find(([, c]) => c === customer)?.[0] ?? null;
   hasActiveSubscription = async (user: string) => this.active.has(user);
   currentPlan = async () => "pro";
+  // As billing_event_begin: the first delivery claims the event; a failed one lets it go again.
   eventBegin = async (id: string) => {
-    if (this.events.get(id)) return false;
-    this.events.set(id, false);
+    const state = this.events.get(id);
+    if (state === "claimed" || state === "done") return false;
+    this.events.set(id, "claimed");
     return true;
   };
   eventEnd = async (id: string, error: string | null) => {
-    this.events.set(id, error === null);
+    this.events.set(id, error === null ? "done" : "failed");
   };
   syncSubscription = async (user: string, sub: StripeSubscription) => {
     this.subs.push({ user, sub });
@@ -70,6 +72,12 @@ class FakeDb implements BillingDb {
   };
   refund = async (user: string, source: string, plan: string, share: number) => {
     this.refunds.push({ user, source, plan, share });
+  };
+  testers = new Set<string>(["11111111-1111-4111-8111-111111111111"]);
+  isTester = async (user: string) => this.testers.has(user);
+  payments = new Map<string, { user: string; payment: Payment }>();
+  recordPayment = async (user: string, payment: Payment) => {
+    if (!this.payments.has(payment.id)) this.payments.set(payment.id, { user, payment });
   };
 }
 
@@ -236,5 +244,91 @@ describe("webhook", () => {
     s.event("evt_11", "invoice.paid", { id: "in_x" }, undefined, true);
     await expect(handleEvent(stripe, db, "evt_11")).rejects.toMatchObject({ code: "live_event" });
     await expect(handleEvent(stripe, db, "../v1/customers")).rejects.toBeInstanceOf(BillingError);
+  });
+});
+
+describe("payments before the beta", () => {
+  it("opens Checkout in test mode only for testers, and asks Stripe for nothing otherwise", async () => {
+    const s = new FakeStripe();
+    const db = new FakeDb();
+    db.testers.clear();
+    await expect(checkout(config(), new Stripe(config(), s.fetch), db, ann, { plan: "pro" })).rejects.toMatchObject({ status: 403, code: "testers_only" });
+    expect(s.calls).toHaveLength(0);
+  });
+
+  it("gives a double click the same Checkout page (one idempotency key for ten minutes)", async () => {
+    const s = new FakeStripe();
+    const db = new FakeDb();
+    let t = 1_800_000_000_000;
+    const c = config({ now: () => t });
+    await checkout(c, new Stripe(c, s.fetch), db, ann, { plan: "pro" });
+    await checkout(c, new Stripe(c, s.fetch), db, ann, { plan: "pro" });
+    t += 11 * 60_000;
+    await checkout(c, new Stripe(c, s.fetch), db, ann, { plan: "pro" });
+    const keys = s.calls.filter((x) => x.path === "/v1/checkout/sessions").map((x) => x.headers["idempotency-key"]);
+    expect(keys[0]).toMatch(/^orqestra-checkout-11111111-1111-4111-8111-111111111111-pro-month-\d+$/);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+    // The customer is made once, with its own key.
+    expect(s.calls.filter((x) => x.path === "/v1/customers").map((x) => x.headers["idempotency-key"])).toEqual([`orqestra-customer-${ann.id}`]);
+  });
+
+  it("records the money paid once per invoice, upgrades included, and a refund as negative", async () => {
+    const s = new FakeStripe();
+    const db = new FakeDb();
+    const stripe = new Stripe(config(), s.fetch);
+    db.links.set(ann.id, "cus_1");
+    s.objects.set("sub_1", subscription());
+    s.objects.set("in_1", { id: "in_1", status: "paid", amount_paid: 2000, currency: "usd", livemode: false, status_transitions: { paid_at: 1500 }, billing_reason: "subscription_create", subscription: "sub_1", lines: { data: [{ period: { start: 1000 } }] } });
+    s.objects.set("in_2", { id: "in_2", status: "paid", amount_paid: 6400, currency: "usd", billing_reason: "subscription_update", subscription: "sub_1" });
+    s.objects.set("in_0", { id: "in_0", status: "paid", amount_paid: 0, currency: "usd", billing_reason: "subscription_cycle", subscription: "sub_1" });
+    s.event("evt_a", "invoice.paid", { id: "in_1" });
+    s.event("evt_a2", "invoice.paid", { id: "in_1" });
+    s.event("evt_b", "invoice.paid", { id: "in_2" });
+    s.event("evt_c", "invoice.paid", { id: "in_0" });
+    await handleEvent(stripe, db, "evt_a");
+    await handleEvent(stripe, db, "evt_a2");
+    await handleEvent(stripe, db, "evt_b");
+    await handleEvent(stripe, db, "evt_c");
+    expect([...db.payments.values()].map((p) => p.payment)).toEqual([
+      { id: "in_1", kind: "invoice", amount_cents: 2000, currency: "usd", mode: "test", plan: "pro", paid_at: 1500 },
+      expect.objectContaining({ id: "in_2", amount_cents: 6400 }),
+    ]);
+    s.objects.set("ch_1", { id: "ch_1", customer: "cus_1", amount: 2000, amount_refunded: 2000, currency: "usd" });
+    s.event("evt_r", "charge.refunded", { id: "ch_1" }, { amount_refunded: 0 });
+    await handleEvent(stripe, db, "evt_r");
+    expect(db.payments.get("refund:ch_1:2000")!.payment).toMatchObject({ kind: "refund", amount_cents: -2000 });
+    expect(db.refunds).toEqual([{ user: ann.id, source: "refund:ch_1:2000", plan: "pro", share: 1 }]);
+  });
+
+  it("applies an event once when Stripe delivers it twice at the same moment", async () => {
+    const s = new FakeStripe();
+    const db = new FakeDb();
+    const stripe = new Stripe(config(), s.fetch);
+    db.links.set(ann.id, "cus_1");
+    s.objects.set("sub_1", subscription());
+    s.objects.set("in_1", { id: "in_1", status: "paid", amount_paid: 2000, currency: "usd", billing_reason: "subscription_create", subscription: "sub_1" });
+    s.event("evt_twice", "invoice.paid", { id: "in_1" });
+    const results = await Promise.all([handleEvent(stripe, db, "evt_twice"), handleEvent(stripe, db, "evt_twice")]);
+    expect(results.sort()).toEqual(["already handled", "credits for pro"]);
+    expect(db.invoices).toHaveLength(1);
+  });
+
+  it("follows a renewal that fails, is retried and then paid", async () => {
+    const s = new FakeStripe();
+    const db = new FakeDb();
+    const stripe = new Stripe(config(), s.fetch);
+    db.links.set(ann.id, "cus_1");
+    s.objects.set("sub_1", subscription({ status: "past_due" }));
+    s.objects.set("in_5", { id: "in_5", status: "open", billing_reason: "subscription_cycle", subscription: "sub_1" });
+    s.event("evt_f", "invoice.payment_failed", { id: "in_5" });
+    expect(await handleEvent(stripe, db, "evt_f")).toBe("payment failed, subscription past_due");
+    expect(db.invoices).toHaveLength(0);
+    s.objects.set("sub_1", subscription({ items: { data: [{ price: { id: "price_pro_m" }, current_period_start: 2000, current_period_end: 3000 }] } }));
+    s.objects.set("in_5", { id: "in_5", status: "paid", amount_paid: 2000, currency: "usd", billing_reason: "subscription_cycle", subscription: "sub_1" });
+    s.event("evt_p", "invoice.paid", { id: "in_5" });
+    expect(await handleEvent(stripe, db, "evt_p")).toBe("credits for pro");
+    expect(db.invoices).toEqual([{ user: ann.id, invoice: "in_5", plan: "pro", start: 2000 }]);
+    expect(db.subs.at(-1)!.sub.status).toBe("active");
   });
 });

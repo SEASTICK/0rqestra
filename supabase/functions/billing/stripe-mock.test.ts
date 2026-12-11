@@ -26,6 +26,8 @@ const db = (): BillingDb & { linked: string[] } => {
     syncSubscription: async () => {},
     invoicePaid: async () => {},
     refund: async () => {},
+    isTester: async () => true,
+    recordPayment: async () => {},
   };
 };
 const person = { id: "11111111-1111-4111-8111-111111111111", email: "ann@example.test" };

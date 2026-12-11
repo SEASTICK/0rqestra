@@ -252,6 +252,12 @@
         "commercial"
       ],
       "reason": "Subscriptions and AI credits through Stripe: commercial only (docs/betalning.md)."
+    },
+    "20261213100000_beta_guard.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Free credit and test payment protection, revenue record, admin panel and public prices: builds on the commercial-only billing (docs/beta-skydd.md)."
     }
   }
 }
