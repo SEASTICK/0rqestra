@@ -73,7 +73,10 @@ const teams = registerTeamsIpc(fromPage, getWindow, { refuseHosts: DEV_BACKEND_H
 teamsWiring = teams;
 // Account sync: the same projects and chats on every device of the account (main/sync).
 registerSyncIpc(fromPage, getWindow, { rpc: (fn, args) => teams.service.syncRpc(fn, args), signedInUser: () => teams.service.currentUserId() });
-registerOrqestraAIIpc(fromPage, orqestraAI, () => chatService.invalidate());
+// Stripe's pages open in the same tab; Stripe sends the person back to the app afterwards.
+registerOrqestraAIIpc(fromPage, orqestraAI, () => chatService.invalidate(), async (url) => {
+  window.location.assign(url);
+});
 
 let approvals: Promise<unknown> = Promise.resolve();
 setApprover((request: ApprovalRequest) => {

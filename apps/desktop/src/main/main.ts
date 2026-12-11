@@ -1,7 +1,7 @@
 import { ProjectDecisions } from "./team/communication";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, nextZoom, ZOOM_MAX, ZOOM_MIN, zoomShortcut, type SenderInfo } from "./security";
 import { runSmoke } from "./smoke";
 import { registerNotificationIpc } from "./notifications-ipc";
@@ -176,7 +176,7 @@ teamsWiring = teams;
 // Account sync: the same projects and chats on every device of the account (main/sync). Customer app only: the
 // tables exist in Commercial, not in Dev, so in Dev no account is ever synced.
 registerSyncIpc(isFromMainWindow, () => mainWindow, { rpc: (fn, args) => teams.service.syncRpc(fn, args), signedInUser: () => (FLAVOR.flavor === "commercial" ? teams.service.currentUserId() : null) });
-registerOrqestraAIIpc(isFromMainWindow, orqestraAI, () => chatService.invalidate());
+registerOrqestraAIIpc(isFromMainWindow, orqestraAI, () => chatService.invalidate(), (url) => shell.openExternal(url));
 
 // The Tool Engine's questions (install packages, push, read a page on another site, delete a file): one at a time, in
 // a dialog where the default is no. Without a window the answer is no.

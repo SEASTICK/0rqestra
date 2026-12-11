@@ -122,6 +122,10 @@ export interface AIBilling {
   periodStart: string;
   paymentsMode: string;
   models: { provider: string; model: string; requests: number; inputTokens: number; outputTokens: number; chargedMicros: number }[];
+  // The plans on offer (prices in cents of `currency`); `checkout`: it can be bought now.
+  plans: { id: string; name: string; monthlyMicros: number; priceMonthCents: number | null; priceYearCents: number | null; currency: string; checkout: boolean }[];
+  // The Stripe subscription, when there is one.
+  subscription: { plan: string; interval: string; status: string; periodEnd: string; cancelAtPeriodEnd: boolean } | null;
 }
 
 const n = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -144,8 +148,40 @@ export function parseBilling(raw: unknown): AIBilling | null {
       const x = (m ?? {}) as Record<string, unknown>;
       return { provider: String(x.provider ?? ""), model: String(x.model ?? ""), requests: n(x.requests), inputTokens: n(x.input_tokens), outputTokens: n(x.output_tokens), chargedMicros: n(x.charged_micros) };
     }),
+    plans: (Array.isArray(v.plans) ? v.plans : []).slice(0, 10).flatMap((p) => {
+      const x = (p ?? {}) as Record<string, unknown>;
+      const id = customerPlanId(x.id);
+      if (!id) return [];
+      const cents = (c: unknown) => (typeof c === "number" && Number.isFinite(c) && c >= 0 ? c : null);
+      return [{ id, name: String(x.name ?? id).slice(0, 40), monthlyMicros: n(x.monthly_micros), priceMonthCents: cents(x.price_month_cents), priceYearCents: cents(x.price_year_cents), currency: /^[a-z]{3}$/.test(String(x.currency)) ? String(x.currency) : "usd", checkout: x.checkout === true }];
+    }),
+    subscription: (() => {
+      const x = v.subscription && typeof v.subscription === "object" ? (v.subscription as Record<string, unknown>) : null;
+      if (!x || typeof x.plan !== "string" || typeof x.status !== "string") return null;
+      return { plan: x.plan, interval: x.interval === "year" ? "year" : "month", status: x.status, periodEnd: typeof x.period_end === "string" ? x.period_end : "", cancelAtPeriodEnd: x.cancel_at_period_end === true };
+    })(),
   };
 }
+
+// Stripe's own pages: Checkout and the Customer Portal. Nothing else is opened from a billing answer.
+export function stripePage(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" && (url.hostname === "checkout.stripe.com" || url.hostname === "billing.stripe.com") ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+const BILLING_REFUSALS: Record<string, string> = {
+  not_enabled: "Payments are not switched on yet.",
+  invalid_plan: "That plan cannot be bought.",
+  already_subscribed: "You already have a subscription. Use Manage subscription to change it.",
+  no_subscription: "There is no subscription to manage yet.",
+  email_not_confirmed: "Confirm your email address first, then try again.",
+  not_signed_in: "Sign in to Orqestra first.",
+};
 
 // A shared project's Orqestra AI this month (project_ai_usage in the migration), in micro-dollars.
 export interface ProjectUsage {
@@ -662,6 +698,29 @@ export class OrqestraAI {
     if (micros !== null && (!Number.isInteger(micros) || micros < 0 || micros > MAX_BUDGET_MICROS)) return { ok: false, message: RPC_REFUSALS.invalid_budget! };
     const r = await this.rpc("set_project_ai_budget", { p_project: project, p_micros: micros });
     return r.ok ? { ok: true } : r;
+  }
+
+  // A Stripe Checkout page for a plan, or the Customer Portal: the billing function makes it for the signed-in person.
+  async billingPage(kind: "checkout" | "portal", plan?: string, interval?: string): Promise<{ ok: true; url: string } | { ok: false; message: string }> {
+    const backend = this.deps.backend();
+    const token = backend ? await this.deps.token() : null;
+    if (!backend || !token) return { ok: false, message: BILLING_REFUSALS.not_signed_in! };
+    const body = kind === "checkout" ? { plan: customerPlanId(plan) ?? "", interval: interval === "year" ? "year" : "month" } : {};
+    try {
+      const res = await this.fetchImpl(`${backend.url.replace(/\/+$/, "")}/functions/v1/billing/${kind}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}`, apikey: backend.publishableKey }, body: JSON.stringify(body) });
+      let data: Record<string, unknown> = {};
+      try {
+        data = JSON.parse(await res.text()) as Record<string, unknown>;
+      } catch {
+        /* not JSON */
+      }
+      const url = res.ok ? stripePage(data.url) : null;
+      if (url) return { ok: true, url };
+      const code = typeof data.error === "string" ? data.error : res.status === 404 ? "not_enabled" : "";
+      return { ok: false, message: BILLING_REFUSALS[code] ?? "Payments could not be reached. Try again." };
+    } catch {
+      return { ok: false, message: "Payments could not be reached. Try again." };
+    }
   }
 
   // The person's Orqestra AI this month, or why it cannot be read.
