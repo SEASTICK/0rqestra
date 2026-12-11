@@ -8,8 +8,12 @@ import http from "node:http";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { RateLimit, SENSITIVE, allowedPath, clientAddress } from "./src/server/proxy-rules.mjs";
 
-const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), "dist");
+const here = path.dirname(fileURLToPath(import.meta.url));
+// The app is served at /app/, the website (apps/web/site) at /.
+const dist = path.join(here, "dist");
+const site = path.join(here, "site");
 const port = Number(process.env.PORT || 8787);
 const supabaseUrl = (process.env.ORQESTRA_SUPABASE_URL || "").replace(/\/+$/, "");
 const publishableKey = process.env.ORQESTRA_SUPABASE_PUBLISHABLE_KEY || "";
@@ -21,7 +25,13 @@ if (!publishableKey.startsWith("sb_publishable_") && !publishableKey.startsWith(
   console.error("Set ORQESTRA_SUPABASE_PUBLISHABLE_KEY to the project's publishable key.");
   process.exit(1);
 }
-const version = JSON.parse(fs.readFileSync(path.join(dist, "..", "..", "desktop", "package.json"), "utf8")).version;
+const version = process.env.ORQESTRA_WEB_VERSION || (() => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dist, "..", "..", "desktop", "package.json"), "utf8")).version;
+  } catch {
+    return "web";
+  }
+})();
 const realtime = supabaseUrl.replace(/^http/, "ws");
 
 const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".txt": "text/plain; charset=utf-8", ".map": "application/json" };
@@ -30,7 +40,11 @@ const security = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "cross-origin-opener-policy": "same-origin",
+  "strict-transport-security": "max-age=31536000",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
 };
+const trustProxy = process.env.ORQESTRA_TRUST_PROXY === "1";
+const authLimit = new RateLimit({ limit: 20, windowMs: 60_000 });
 // Only what a browser request to the backend needs goes on; cookies and the site's own headers do not.
 const FORWARD = ["authorization", "apikey", "content-type", "accept", "x-client-info", "prefer", "range", "accept-profile", "content-profile"];
 
@@ -53,7 +67,18 @@ function readBody(req) {
 }
 
 async function forward(req, res) {
-  const target = supabaseUrl + req.url.slice("/supabase".length);
+  const rest = req.url.slice("/supabase".length);
+  if (!allowedPath(rest)) {
+    res.writeHead(404, { "content-type": "application/json", "x-content-type-options": "nosniff" });
+    res.end(JSON.stringify({ error: "not_found" }));
+    return;
+  }
+  if (SENSITIVE.test(rest) && !authLimit.allow(clientAddress(req, trustProxy))) {
+    res.writeHead(429, { "content-type": "application/json", "x-content-type-options": "nosniff", "retry-after": "60" });
+    res.end(JSON.stringify({ error: "too_many_requests", message: "Too many attempts. Wait a minute and try again." }));
+    return;
+  }
+  const target = supabaseUrl + rest;
   const headers = {};
   for (const name of FORWARD) if (req.headers[name]) headers[name] = req.headers[name];
   const controller = new AbortController();
@@ -62,7 +87,7 @@ async function forward(req, res) {
   try {
     const body = req.method === "GET" || req.method === "HEAD" ? undefined : await readBody(req);
     const upstream = await fetch(target, { method: req.method, headers, body, signal: controller.signal });
-    const out = { "cache-control": "no-store" };
+    const out = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
     for (const [name, value] of upstream.headers) if (["content-type", "content-range", "x-orqestra-cost-micros"].includes(name) || name.startsWith("x-orqestra-")) out[name] = value;
     res.writeHead(upstream.status, out);
     if (process.env.ORQESTRA_WEB_LOG) {
@@ -74,20 +99,33 @@ async function forward(req, res) {
   } catch (error) {
     if (process.env.ORQESTRA_WEB_LOG) console.log(`${req.method} ${req.url.split("?")[0]} failed ${Date.now() - started}ms ${error?.message}`);
     if (!res.headersSent) res.writeHead(502, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: "backend_unreachable", message: String(error?.message || error) }));
+    res.end(JSON.stringify({ error: "backend_unreachable" }));
   }
 }
 
 function serveFile(req, res) {
   const url = new URL(req.url, "http://site");
-  if (url.pathname === "/config.js") {
+  if (url.pathname === "/app") {
+    res.writeHead(301, { ...security, location: "/app/" });
+    res.end();
+    return;
+  }
+  const inApp = url.pathname.startsWith("/app/");
+  const base = inApp ? dist : site;
+  const pathname = inApp ? url.pathname.slice("/app".length) : url.pathname;
+  if (inApp && pathname === "/config.js") {
     res.writeHead(200, { ...security, "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
     res.end(`window.__ORQESTRA_WEB__=${JSON.stringify({ supabaseUrl, publishableKey, version })};`);
     return;
   }
-  const rel = decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname);
-  const file = path.resolve(dist, "." + rel);
-  if (!file.startsWith(dist + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+  let rel;
+  try {
+    rel = decodeURIComponent(pathname === "/" ? "/index.html" : pathname);
+  } catch {
+    rel = "/missing";
+  }
+  const file = path.resolve(base, "." + rel);
+  if (!file.startsWith(base + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
     res.writeHead(404, { ...security, "content-type": "text/plain" });
     res.end("Not found");
     return;
