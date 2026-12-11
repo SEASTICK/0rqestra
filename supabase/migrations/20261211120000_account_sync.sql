@@ -16,11 +16,20 @@
 --
 -- Deletions are kept as tombstones, so a device that was offline learns about them, and a stale device can never
 -- bring a deleted item back. Deleting a project deletes its conversations and messages; deleting a
--- conversation deletes its messages.
+-- conversation deletes its messages. The rows inside are removed; the one tombstone above them is enough.
 --
--- Concurrent edits of the same item (a project's name, a conversation's title, a message being finished): the
--- change made last on its device wins (`at`, the device's time in milliseconds). Messages are separate items,
--- so this never loses a message.
+-- Conflicts. Each change says which revision of the item the device last saw (`base`). A change made on top of
+-- the current revision always applies, whatever the device's clock says. Only when two devices changed the same
+-- item concurrently does the later device time (`at`) win, and a time more than a minute ahead of the server
+-- counts as the server's time, so a device with a clock in the future cannot win every conflict. Messages are
+-- separate items, so this never loses a message.
+--
+-- Deleting from a device that was offline: a deletion is refused when the item, or anything inside it, changed
+-- after what the device has seen (`p_seen`). The item and everything inside it are then sent to the devices
+-- again, so the device that deleted it gets the newer content back instead of losing it.
+--
+-- Limits: every row counts, tombstones too. Tombstones older than 90 days are removed; a device that has not
+-- synced since before then is told to start over (`reset`) and sends what it has again.
 --
 -- Safe to run again: every object is created only if it is missing, or replaced with the same definition.
 
@@ -29,6 +38,8 @@ create table if not exists public.sync_state (
   rev bigint not null default 0 check (rev >= 0),
   items integer not null default 0 check (items >= 0),
   bytes bigint not null default 0 check (bytes >= 0),
+  -- Tombstones up to this revision have been removed (see sync_pull's reset).
+  floor_rev bigint not null default 0 check (floor_rev >= 0),
   updated_at timestamptz not null default now()
 );
 
@@ -63,15 +74,18 @@ language sql immutable set search_path = '' as $$
     when 'items' then 200000
     when 'bytes' then 524288000
     when 'pull' then 1000
+    when 'tombstone_days' then 90
+    when 'clock_skew_ms' then 60000
   end
 $$;
 
 -- Applies the caller's changes. p_changes is an array of
---   {"id": "<project>[/<chat>[/<message>]]", "kind": "project"|"chat"|"message", "at": <ms>, "body": {...}}
---   {"id": "...", "kind": "...", "at": <ms>, "deleted": true}
--- Returns {"rev": <the account's revision now>, "applied": <n>, "ignored": [ids that were already deleted or
--- older than what is stored]}. Refuses the whole call when a change is malformed or a limit is passed.
-create or replace function public.sync_push(p_changes jsonb) returns jsonb
+--   {"id": "<project>[/<chat>[/<message>]]", "kind": "project"|"chat"|"message", "at": <ms>, "base": <rev>, "body": {...}}
+--   {"id": "...", "kind": "...", "at": <ms>, "base": <rev>, "deleted": true}
+-- `base` is the revision of the item the device last saw (0 or missing: none). p_seen is the highest revision the
+-- device has pulled. Returns {"rev": <the account's revision now>, "applied": <n>, "ignored": [ids not applied]};
+-- every applied change has revision `rev`. Refuses the whole call when a change is malformed or a limit is passed.
+create or replace function public.sync_push(p_changes jsonb, p_seen bigint default 0) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
   me uuid := (select auth.uid());
@@ -80,6 +94,7 @@ declare
   v_id text;
   v_kind text;
   v_at bigint;
+  v_base bigint;
   v_deleted boolean;
   v_body jsonb;
   v_size integer;
@@ -88,6 +103,10 @@ declare
   v_found boolean;
   gone_items integer;
   gone_bytes bigint;
+  purged_rev bigint;
+  now_ms bigint := (extract(epoch from clock_timestamp()) * 1000)::bigint;
+  v_seen bigint := greatest(coalesce(p_seen, 0), 0);
+  changed boolean := false;
   applied integer := 0;
   ignored text[] := '{}';
 begin
@@ -99,6 +118,22 @@ begin
   select * into st from public.sync_state where user_id = me for update;
   st.rev := st.rev + 1;
 
+  -- Old tombstones go, a few at a time.
+  with old as (
+    delete from public.sync_items
+    where (user_id, id) in (
+      select user_id, id from public.sync_items
+      where user_id = me and deleted and updated_at < now() - make_interval(days => private.sync_limit('tombstone_days')::integer)
+      limit 500
+    )
+    returning rev
+  )
+  select count(*), max(rev) into gone_items, purged_rev from old;
+  if gone_items > 0 then
+    st.items := st.items - gone_items;
+    st.floor_rev := greatest(st.floor_rev, purged_rev);
+  end if;
+
   for c in select value from jsonb_array_elements(p_changes) loop
     if jsonb_typeof(c) <> 'object' then raise exception 'bad_change' using errcode = '22023'; end if;
     v_id := c ->> 'id';
@@ -107,6 +142,7 @@ begin
     v_body := case when v_deleted then null else c -> 'body' end;
     begin
       v_at := (c ->> 'at')::bigint;
+      v_base := coalesce((c ->> 'base')::bigint, 0);
     exception when others then
       raise exception 'bad_time' using errcode = '22023';
     end;
@@ -117,7 +153,9 @@ begin
     if v_kind is null or v_kind <> (array['project', 'chat', 'message'])[v_parts] then
       raise exception 'bad_kind' using errcode = '22023';
     end if;
-    if v_at is null or v_at < 0 then raise exception 'bad_time' using errcode = '22023'; end if;
+    if v_at is null or v_at < 0 or v_base < 0 then raise exception 'bad_time' using errcode = '22023'; end if;
+    -- A clock ahead of the server's counts as the server's time.
+    v_at := least(v_at, now_ms + private.sync_limit('clock_skew_ms'));
     if not v_deleted and (v_body is null or jsonb_typeof(v_body) <> 'object') then
       raise exception 'bad_body' using errcode = '22023';
     end if;
@@ -127,50 +165,63 @@ begin
     select * into cur from public.sync_items where user_id = me and id = v_id for update;
     v_found := found;
 
-    -- A deleted item stays deleted; so do the items inside a deleted project or conversation.
-    if not v_deleted and (
-      (v_found and cur.deleted)
+    -- A deleted item stays deleted; so do the items inside a deleted project or conversation (deleting one of
+    -- those again changes nothing).
+    if (v_found and cur.deleted)
       or exists (
         select 1 from public.sync_items p
         where p.user_id = me and p.deleted
           and p.id in (split_part(v_id, '/', 1), split_part(v_id, '/', 1) || '/' || split_part(v_id, '/', 2))
           and p.id <> v_id
-      )
-    ) then
+      ) then
       ignored := ignored || v_id;
       continue;
     end if;
 
     if v_deleted then
-      if v_found and cur.deleted then
+      -- Refused when the device has not seen the latest of the item or of something inside it. Everything
+      -- there is sent again, so the device gets it back.
+      if (v_found and v_base <> cur.rev) or exists (
+        select 1 from public.sync_items where user_id = me and starts_with(id, v_id || '/') and rev > v_seen
+      ) then
+        update public.sync_items set rev = st.rev, updated_at = now()
+        where user_id = me and not deleted and (id = v_id or starts_with(id, v_id || '/'));
+        changed := true;
         ignored := ignored || v_id;
         continue;
       end if;
-      -- The item and everything inside it become tombstones. An item this account never pushed gets a
+      -- Everything inside goes; the item itself becomes a tombstone. An item this account never pushed gets a
       -- tombstone too, so a device that still has it cannot push it later.
-      select count(*), coalesce(sum(size), 0) into gone_items, gone_bytes
-      from public.sync_items where user_id = me and not deleted and (id = v_id or starts_with(id, v_id || '/'));
-      update public.sync_items
-      set deleted = true, body = null, size = 0, at = greatest(at, v_at), rev = st.rev, updated_at = now()
-      where user_id = me and not deleted and (id = v_id or starts_with(id, v_id || '/'));
+      with gone as (
+        delete from public.sync_items where user_id = me and starts_with(id, v_id || '/') returning size
+      )
+      select count(*), coalesce(sum(size), 0) into gone_items, gone_bytes from gone;
       st.items := st.items - gone_items;
       st.bytes := st.bytes - gone_bytes;
-      if not v_found then
+      if v_found then
+        update public.sync_items
+        set deleted = true, body = null, size = 0, at = greatest(at, v_at), rev = st.rev, updated_at = now()
+        where user_id = me and id = v_id;
+        st.bytes := st.bytes - cur.size;
+      else
+        if st.items + 1 > private.sync_limit('items') then raise exception 'sync_quota_items' using errcode = '53400'; end if;
         insert into public.sync_items (user_id, id, kind, body, deleted, at, rev, size)
         values (me, v_id, v_kind, null, true, v_at, st.rev, 0);
+        st.items := st.items + 1;
       end if;
+      changed := true;
       applied := applied + 1;
       continue;
     end if;
 
     if v_found then
-      -- The change made last on its device wins; an older one is ignored.
-      if v_at < cur.at then
+      -- On top of what is stored: applies. Concurrent with another device's change: the later time wins.
+      if v_base <> cur.rev and v_at <= cur.at then
         ignored := ignored || v_id;
         continue;
       end if;
       update public.sync_items
-      set body = v_body, size = v_size, at = v_at, rev = st.rev, updated_at = now()
+      set body = v_body, size = v_size, at = greatest(v_at, cur.at), rev = st.rev, updated_at = now()
       where user_id = me and id = v_id;
       st.bytes := st.bytes - cur.size + v_size;
     else
@@ -180,23 +231,25 @@ begin
       st.items := st.items + 1;
       st.bytes := st.bytes + v_size;
     end if;
+    changed := true;
     applied := applied + 1;
   end loop;
 
   if st.bytes > private.sync_limit('bytes') then raise exception 'sync_quota_bytes' using errcode = '53400'; end if;
 
-  if applied = 0 then
+  if not changed then
     -- Nothing changed: the revision is not raised, so other devices have nothing new to pull.
     st.rev := st.rev - 1;
   end if;
-  update public.sync_state set rev = st.rev, items = st.items, bytes = st.bytes, updated_at = now() where user_id = me;
+  update public.sync_state set rev = st.rev, items = st.items, bytes = st.bytes, floor_rev = st.floor_rev, updated_at = now() where user_id = me;
   return jsonb_build_object('rev', st.rev, 'applied', applied, 'ignored', to_jsonb(ignored));
 end;
 $$;
 
 -- The caller's items changed after a point: revision p_since, and within that revision after id p_after (''
 -- for all of it). Returns {"rev": <the account's revision now>, "items": [{id, kind, body, deleted, at, rev}],
--- "more": <true when another page follows>, "next": {"since": <rev>, "after": <id>}}. Projects come before
+-- "more": <true when another page follows>, "next": {"since": <rev>, "after": <id>}}, or {"reset": true} when
+-- tombstones the device has not seen were removed since: the device then starts over from 0. Projects come before
 -- their conversations and conversations before their messages within a revision, as ids sort that way.
 create or replace function public.sync_pull(p_since bigint, p_after text default '', p_limit integer default 1000) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
@@ -208,10 +261,14 @@ declare
   last_rev bigint;
   last_id text;
   now_rev bigint;
+  floor bigint;
 begin
   if me is null then raise exception 'not_signed_in' using errcode = '42501'; end if;
   if p_since is null or p_since < 0 then raise exception 'bad_since' using errcode = '22023'; end if;
-  select coalesce((select rev from public.sync_state where user_id = me), 0) into now_rev;
+  select coalesce(max(rev), 0), coalesce(max(floor_rev), 0) into now_rev, floor from public.sync_state where user_id = me;
+  if p_since > 0 and p_since < floor then
+    return jsonb_build_object('rev', now_rev, 'reset', true, 'items', '[]'::jsonb, 'more', false, 'next', jsonb_build_object('since', 0, 'after', ''));
+  end if;
   with rows as (
     select id, kind, body, deleted, at, rev
     from public.sync_items
@@ -245,6 +302,6 @@ begin
 end;
 $$;
 
-revoke all on function public.sync_push(jsonb), public.sync_pull(bigint, text, integer) from public, anon;
-grant execute on function public.sync_push(jsonb), public.sync_pull(bigint, text, integer) to authenticated;
+revoke all on function public.sync_push(jsonb, bigint), public.sync_pull(bigint, text, integer) from public, anon;
+grant execute on function public.sync_push(jsonb, bigint), public.sync_pull(bigint, text, integer) to authenticated;
 revoke all on function private.sync_limit(text) from public, anon, authenticated;
