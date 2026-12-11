@@ -48,7 +48,8 @@ function scripted(script: Record<string, ((r: TurnRequest) => ModelTurn | Promis
   };
 }
 
-describe.skipIf(process.platform === "win32")(`the cloud worker (${real ? "real Docker" : "stand-in for Docker"}, scripted AI)`, () => {
+// Cloud workers run on Linux; the stand-in for Docker runs the commands on this machine, so only Linux matches.
+describe.skipIf(process.platform !== "linux")(`the cloud worker (${real ? "real Docker" : "stand-in for Docker"}, scripted AI)`, () => {
   const proxy = new EgressProxy();
   const previews = new PreviewServer();
   let root: string;
