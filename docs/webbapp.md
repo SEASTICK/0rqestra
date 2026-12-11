@@ -38,7 +38,7 @@ npm run build:web -w @0rqestra/web
 ORQESTRA_SUPABASE_URL=https://pcvfhmoedimxzpvsybkh.supabase.co ORQESTRA_SUPABASE_PUBLISHABLE_KEY=sb_publishable_... npm run serve -w @0rqestra/web
 ```
 
-Öppna sedan `http://localhost:8787`. Webbappen vägrar Dev-projektet, precis som kundappen.
+Öppna sedan `http://localhost:8787` (hemsidan) eller `http://localhost:8787/app/` (appen). Webbappen vägrar Dev-projektet, precis som kundappen.
 
 För felsökning loggar `ORQESTRA_WEB_LOG=1` varje vidarebefordrat anrop (metod, sökväg, status och tid, aldrig innehåll).
 `localStorage.setItem("orqestra.debug-ipc", "1")` i sidan loggar IPC-kanalerna.

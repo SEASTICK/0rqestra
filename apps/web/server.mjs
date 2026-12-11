@@ -10,7 +10,10 @@ import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { RateLimit, SENSITIVE, allowedPath, clientAddress } from "./src/server/proxy-rules.mjs";
 
-const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), "dist");
+const here = path.dirname(fileURLToPath(import.meta.url));
+// The app is served at /app/, the website (apps/web/site) at /.
+const dist = path.join(here, "dist");
+const site = path.join(here, "site");
 const port = Number(process.env.PORT || 8787);
 const supabaseUrl = (process.env.ORQESTRA_SUPABASE_URL || "").replace(/\/+$/, "");
 const publishableKey = process.env.ORQESTRA_SUPABASE_PUBLISHABLE_KEY || "";
@@ -102,14 +105,27 @@ async function forward(req, res) {
 
 function serveFile(req, res) {
   const url = new URL(req.url, "http://site");
-  if (url.pathname === "/config.js") {
+  if (url.pathname === "/app") {
+    res.writeHead(301, { ...security, location: "/app/" });
+    res.end();
+    return;
+  }
+  const inApp = url.pathname.startsWith("/app/");
+  const base = inApp ? dist : site;
+  const pathname = inApp ? url.pathname.slice("/app".length) : url.pathname;
+  if (inApp && pathname === "/config.js") {
     res.writeHead(200, { ...security, "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
     res.end(`window.__ORQESTRA_WEB__=${JSON.stringify({ supabaseUrl, publishableKey, version })};`);
     return;
   }
-  const rel = decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname);
-  const file = path.resolve(dist, "." + rel);
-  if (!file.startsWith(dist + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+  let rel;
+  try {
+    rel = decodeURIComponent(pathname === "/" ? "/index.html" : pathname);
+  } catch {
+    rel = "/missing";
+  }
+  const file = path.resolve(base, "." + rel);
+  if (!file.startsWith(base + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
     res.writeHead(404, { ...security, "content-type": "text/plain" });
     res.end("Not found");
     return;

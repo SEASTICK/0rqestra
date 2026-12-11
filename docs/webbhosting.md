@@ -90,5 +90,5 @@ caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
 cp orqestra-web.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now orqestra-web
 ```
 
-Öppna sedan `https://web.201-79-3-175.sslip.io`. Webbläsaren frågar efter lösenordet, och därefter visas
+Öppna sedan `https://web.201-79-3-175.sslip.io`. Webbläsaren frågar efter lösenordet. Hemsidan visas på `/`, och **Start Orqestra** öppnar appen på `/app/`, där visas
 Orqestras inloggning.
