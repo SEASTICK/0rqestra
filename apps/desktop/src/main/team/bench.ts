@@ -39,6 +39,8 @@ export interface BenchOptions {
   tests?: RunOptions["tests"];
   // Step 1: the project's own checks for the run (null: none run, as in the app without Docker and local checks).
   checks?: RunOptions["checks"];
+  // Step 4: solo, team or auto (the app's default).
+  mode?: "auto" | "solo" | "team";
   // Called with every event and timestamp; return a reason to stop the run (a cap), or null.
   onEvent?: (e: BenchLogEvent) => string | null | void;
   now?: () => number;
@@ -70,6 +72,8 @@ export interface BenchResult {
   byTool: Record<string, { calls: number; inputTokens: number; cachedInputTokens: number; outputTokens: number; unreported: number }>;
   timeline: TimelineStats;
   tests: unknown[];
+  // Step 4: the mode each round ran in, and why.
+  modes: { mode: string; why: string; source: string }[];
   summary: string;
 }
 
@@ -117,7 +121,7 @@ export async function runBench(o: BenchOptions): Promise<BenchResult> {
     return nodes.some((n) => n.role === "Planner") ? g : o.ui.autoTeam({ ...(g as object), nodes: [...nodes, plannerNode] }, statuses).graph;
   };
   const withModels = (agents: TeamAgent[]) => agents.map((a) => (o.models?.[a.tool] ? { ...a, model: o.models[a.tool]! } : a));
-  const result: BenchResult = { status: "error", why: "", rounds: 0, replans: 0, wallMs: 0, firstFileMs: null, team: [], tasks: [], reviews: { total: 0, rejected: 0, problems: [] }, retries: 0, questions: 0, decisions: 0, calls: [], byTool: {}, timeline: timelineStats([], 0), tests: [], summary: "" };
+  const result: BenchResult = { status: "error", why: "", rounds: 0, replans: 0, wallMs: 0, firstFileMs: null, team: [], tasks: [], reviews: { total: 0, rejected: 0, problems: [] }, retries: 0, questions: 0, decisions: 0, calls: [], byTool: {}, timeline: timelineStats([], 0), tests: [], modes: [], summary: "" };
   const pool = o.ui.readyProviders(statuses).map((s) => s.provider as ProviderId);
   let brief = o.brief.slice(0, MAX_BRIEF);
   let chain: { id: string; replans: number; spentCalls: number; spentMicros: number } | null = null;
@@ -154,7 +158,7 @@ export async function runBench(o: BenchOptions): Promise<BenchResult> {
     let card = o.ui.newTeamRun(runId, plan, now(), null, null, chain);
     const finished = new Promise<Extract<TeamEvent, { type: "run-finished" }>>((resolve) => {
       try {
-        const prepared = service.prepare({ runId, projectId: "bench", plan, agents, panelTools: pool, ...(chain?.spentCalls ? { spentCalls: chain.spentCalls } : {}) });
+        const prepared = service.prepare({ runId, projectId: "bench", plan, agents, panelTools: pool, mode: o.mode ?? "auto", ...(chain?.spentCalls ? { spentCalls: chain.spentCalls } : {}) });
         service.launch(prepared, (_id, event) => {
           const t = at();
           card = o.ui.applyTeamEvent(card, event, now());
@@ -168,6 +172,7 @@ export async function runBench(o: BenchOptions): Promise<BenchResult> {
           if (event.type === "question" && event.fresh) result.questions += 1;
           if (event.type === "decision") result.decisions += 1;
           if (event.type === "tests" && event.result) result.tests.push(event.result);
+          if (event.type === "mode") result.modes.push({ mode: event.mode, why: event.why, source: event.source });
           log({ t, kind: "team", round, event: event.type === "output" ? { ...event, text: event.done ? event.text.slice(0, 2000) : "" } : event });
           if (event.type === "run-finished") resolve(event);
         });

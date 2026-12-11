@@ -5,16 +5,16 @@ const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ??
 
 describe('AI settings', () => {
   it('defaults to every AI on and Balanced, and keeps only known values', () => {
-    expect(readAISettings(memory())).toEqual({ off: [], offModels: [], mode: 'balanced' });
-    expect(cleanAISettings({ off: ['kimi', 'kimi', 'evil', 3], mode: 'turbo' })).toEqual({ off: ['kimi'], offModels: [], mode: 'balanced' });
+    expect(readAISettings(memory())).toEqual({ off: [], offModels: [], mode: 'balanced', teamSize: 'auto' });
+    expect(cleanAISettings({ off: ['kimi', 'kimi', 'evil', 3], mode: 'turbo' })).toEqual({ off: ['kimi'], offModels: [], mode: 'balanced', teamSize: 'auto' });
   });
   it('saves and reads back, and survives storage that throws', () => {
     const s = memory();
-    expect(saveAISettings(s, { off: ['copilot'], mode: 'economy' })).toBe(true);
-    expect(JSON.parse(s.getItem(AI_SETTINGS_KEY))).toEqual({ off: ['copilot'], offModels: [], mode: 'economy' });
-    expect(readAISettings(s)).toEqual({ off: ['copilot'], offModels: [], mode: 'economy' });
+    expect(saveAISettings(s, { off: ['copilot'], mode: 'economy', teamSize: 'auto' })).toBe(true);
+    expect(JSON.parse(s.getItem(AI_SETTINGS_KEY))).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', teamSize: 'auto' });
+    expect(readAISettings(s)).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', teamSize: 'auto' });
     const broken = { getItem: () => { throw new Error('no'); }, setItem: () => { throw new Error('no'); } };
-    expect(readAISettings(broken)).toEqual({ off: [], offModels: [], mode: 'balanced' });
+    expect(readAISettings(broken)).toEqual({ off: [], offModels: [], mode: 'balanced', teamSize: 'auto' });
     expect(saveAISettings(broken, {})).toBe(false);
   });
   it('switches an AI off and on for the team only', () => {
@@ -116,5 +116,13 @@ describe('Settings → AI: models switched on and off', () => {
     // Signed-out tools and tools switched off are not listed.
     expect(modelChoices(statuses, [], base, familyOf).map((r) => r.id)).toEqual(['claude-sonnet-5-5', 'gpt-6.2-sol']);
     expect(modelChoices(statuses, null, cleanAISettings({ off: ['kimi'] }), familyOf).some((r) => r.id === 'kimi-k3')).toBe(false);
+  });
+});
+
+describe("team size for a run (step 4)", () => {
+  it("keeps auto, solo or team, and anything else becomes auto", () => {
+    expect(cleanAISettings({ teamSize: 'solo' }).teamSize).toBe('solo');
+    expect(cleanAISettings({ teamSize: 'team' }).teamSize).toBe('team');
+    expect(cleanAISettings({ teamSize: 'huge' }).teamSize).toBe('auto');
   });
 });

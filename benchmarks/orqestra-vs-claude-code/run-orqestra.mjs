@@ -27,6 +27,9 @@ export function summarizeOrqestra(arm, r, run) {
     interventions: { questions: r.questions ?? 0, decisions: r.decisions ?? 0 },
     stuck: r.status === "stuck",
     statuses: r.statuses,
+    // Step 4: solo or team, per round (the first round's is the run's mode).
+    modes: r.modes ?? [],
+    mode: r.modes?.[0]?.mode ?? null,
   };
 }
 

@@ -54,7 +54,7 @@ describe("bench entry (fakes)", () => {
     };
     const claude = new Scripted("claude", answer, 30), codex = new Scripted("codex", answer, 30);
     const seen: string[] = [];
-    const result = await runBench({ brief: "Build a hello API.", workspace: dir, cwd, adapters: { claude, codex }, statuses: [status("claude"), status("codex")], ui: ui as WindowHelpers, models: { claude: "claude-opus-5-5" }, onEvent: (e) => { seen.push(e.kind); } });
+    const result = await runBench({ brief: "Build a hello API.", workspace: dir, cwd, adapters: { claude, codex }, statuses: [status("claude"), status("codex")], ui: ui as WindowHelpers, models: { claude: "claude-opus-5-5" }, mode: "team", onEvent: (e) => { seen.push(e.kind); } });
     expect(result.status, result.why).toBe("done");
     expect(result.rounds).toBe(2);
     expect(result.replans).toBe(1);
@@ -101,5 +101,16 @@ describe("timeline", () => {
     const t = timelineStats([{ startMs: 0, endMs: 10 }, { startMs: 5, endMs: 15 }, { startMs: 20, endMs: 30 }], 40);
     expect(t).toEqual({ wallMs: 40, busyMs: 25, idleMs: 15, parallelMs: 5, callMs: 30, savedMs: 5, peak: 2 });
     expect(timelineStats([], 7)).toMatchObject({ busyMs: 0, idleMs: 7, savedMs: 0, peak: 0 });
+  });
+});
+
+describe("bench entry: the run's mode (step 4)", () => {
+  it("records the mode each round ran in, auto by default", async () => {
+    const answer = (p: string) => (isPlanner(p) ? firstPlan : isReview(p) ? approve : file(p));
+    const claude = new Scripted("claude", answer), codex = new Scripted("codex", answer);
+    const result = await runBench({ brief: "Build a hello API.", workspace: dir, cwd, adapters: { claude, codex }, statuses: [status("claude"), status("codex")], ui: ui as WindowHelpers });
+    expect(result.modes.length).toBeGreaterThanOrEqual(1);
+    expect(["solo", "team"]).toContain(result.modes[0]!.mode);
+    expect(result.modes[0]!.source).toBe("auto");
   });
 });

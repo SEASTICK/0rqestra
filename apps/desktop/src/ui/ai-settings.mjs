@@ -8,7 +8,14 @@ export const ROUTING_MODES = [
   { id: 'balanced', name: 'Balanced', text: 'A light model for simple tasks, a strong one for planning, hard code and the final review.' },
   { id: 'performance', name: 'Performance', text: 'The strongest model for every task that writes or decides. Uses your limits faster.' },
 ];
-export const DEFAULT_AI_SETTINGS = { off: [], offModels: [], mode: 'balanced' };
+export const DEFAULT_AI_SETTINGS = { off: [], offModels: [], mode: 'balanced', teamSize: 'auto' };
+// Step 4: how many builders a run uses. Auto: one builder for a small or tightly connected job, a team for 3+ largely
+// independent parts (the app decides from the plan and says why on the run card).
+export const TEAM_SIZES = [
+  { id: 'auto', name: 'Auto', text: 'One builder for a small or connected job, a team for three or more independent parts.' },
+  { id: 'solo', name: 'Always one builder', text: 'One builder checks its own work; one review of the whole job at the end.' },
+  { id: 'team', name: 'Always a team', text: 'Builders work side by side; each part is reviewed.' },
+];
 // Commercial plans use automatic routing; no pricing, credit allowance or capacity is activated here.
 export const CUSTOMER_PLAN_PREVIEW = [
   { id: 'free', name: 'Free', subtitle: 'Discover Orqestra', features: ['Automatic AI routing', 'Basic AI allowance', 'Shared projects', 'Limited agent capacity'] },
@@ -24,7 +31,8 @@ export function cleanAISettings(raw) {
   const mode = v.mode === 'automatic' || ROUTING_MODES.some((m) => m.id === v.mode) ? v.mode : DEFAULT_AI_SETTINGS.mode;
   // Models switched off under Settings → AI (by id, so one the server lists again later stays off).
   const offModels = Array.isArray(v.offModels) ? [...new Set(v.offModels.filter((m) => typeof m === 'string' && MODEL_ID.test(m)))].slice(0, 200) : [];
-  return { off, offModels, mode };
+  const teamSize = TEAM_SIZES.some((s) => s.id === v.teamSize) ? v.teamSize : 'auto';
+  return { off, offModels, mode, teamSize };
 }
 
 export function readAISettings(storage) {

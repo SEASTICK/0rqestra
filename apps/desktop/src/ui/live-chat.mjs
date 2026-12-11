@@ -1276,6 +1276,7 @@ function logEntry(event) {
   switch (event && event.type) {
     case 'run-started': return { type: 'run-started', count: (event.tasks || []).length };
     case 'run-resumed': return { type: 'run-resumed', taskIds: (event.taskIds || []).slice(0, 8).map(String) };
+    case 'mode': return { type: 'mode', mode: event.mode === 'solo' ? 'solo' : 'team', why: String(event.why || '').slice(0, 200) };
     case 'task': return { type: 'task', taskId: event.taskId, status: event.status, agentId: event.agentId ?? null, attempt: event.attempt || 1, note: event.note ? String(event.note).slice(0, 300) : null };
     case 'review': return { type: 'review', taskId: event.taskId, reviewerId: event.reviewerId, approved: Boolean(event.approved), problems: (event.problems || []).slice(0, 2).map((p) => String(p).slice(0, 200)) };
     case 'files': return { type: 'files', taskId: event.taskId, files: (event.files || []).slice(0, 12).map((f) => ({ path: String(f.path), bytes: Number(f.bytes) || 0 })) };
@@ -1316,6 +1317,8 @@ export function logLine(entry, run, nameOf) {
   const who = (id) => (id ? nameOf(id) : 'The team');
   switch (entry.type) {
     case 'run-started': return { kind: 'start', text: `The team started ${entry.count} task${entry.count === 1 ? '' : 's'}` };
+    // Step 4: the run's mode and why, in one line ("Small, connected job: one builder.").
+    case 'mode': return { kind: 'start', text: entry.why || (entry.mode === 'solo' ? 'One builder.' : 'A team.') };
     case 'run-resumed': {
       const names = entry.taskIds.map((id) => run.tasks.find((t) => t.id === id)?.title || id);
       return { kind: 'retry', text: `You retried “${names[0]}”${names.length > 1 ? `; ${names.slice(1).map((n) => `“${n}”`).join(', ')} wait${names.length === 2 ? 's' : ''} for it` : ''}` };

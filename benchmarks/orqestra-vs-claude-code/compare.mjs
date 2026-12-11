@@ -26,6 +26,7 @@ export function runTotals(r) {
     allPassed: Boolean(r.grader?.total) && r.grader.passed === r.grader.total,
     notCompleted: r.status !== "completed",
     typecheckClean: r.checks?.typecheck?.defined ? r.checks.typecheck.ok === true : null,
+    mode: r.mode ?? null,
   };
 }
 
@@ -33,7 +34,9 @@ export function armSummary(runs) {
   const t = runs.map(runTotals).map((x) => ({ ...x, cachedPerRequest: x.requests ? x.cached / x.requests : null }));
   const m = (k) => median(t.map((x) => x[k]));
   const count = (k) => t.filter((x) => x[k] === true).length;
-  return { runs: runs.length, allPassed: count("allPassed"), notCompleted: count("notCompleted"), typecheckClean: count("typecheckClean"),
+  const modes = t.map((x) => x.mode).filter(Boolean);
+  const modeText = modes.length ? [...new Set(modes)].map((m) => `${m} ${modes.filter((x) => x === m).length} of ${t.length}`).join(", ") : null;
+  return { modeText, runs: runs.length, allPassed: count("allPassed"), notCompleted: count("notCompleted"), typecheckClean: count("typecheckClean"),
     meanPassRate: t.length ? sum(t.map((x) => x.passRate)) / t.length : null,
     cachedPerRequest: m("cachedPerRequest"), requests: m("requests"), wallMs: m("wallMs"), firstFileMs: m("firstFileMs"), passRate: m("passRate"), input: m("input"), cached: m("cached"), cachedShare: m("cachedShare"), output: m("output"), cost: m("cost"), reviews: m("reviews"), rejected: m("rejected"), codexUnpriced: t.some((x) => x.claudePartial) };
 }
@@ -71,6 +74,7 @@ export function comparedMarkdown(before, after, beforeLabel = "results of the fi
       if (!f0) { L.push(`| ${label} | ${b ? `${b[key]} of ${b.runs}` : "–"} | ${n ? `${n[key]} of ${n.runs}` : "–"} |`); continue; }
       L.push(`| ${label} | ${b ? f(b[key]) : "–"} | ${n ? f(n[key]) : "–"}${b && n && better !== "same" ? change(b[key], n[key], better) : ""} |`);
     }
+    if (a !== "A" && (b?.modeText || n?.modeText)) L.splice(L.length, 0, `| Mode picked (solo/team) | ${b?.modeText ?? "team (before step 4)"} | ${n?.modeText ?? "–"} |`);
     if ((b?.codexUnpriced || n?.codexUnpriced)) L.push("", "Cost covers Claude only: Codex tokens are counted above but not priced.");
     L.push("");
   }

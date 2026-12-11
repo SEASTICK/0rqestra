@@ -4,7 +4,7 @@
 // (main/update/index.ts); this file only shows their state and passes on "check".
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AILogo } from './AddAI.jsx';
-import { modelChoices, toggleAI, toggleModel } from './ai-settings.mjs';
+import { modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.mjs';
 import { FAMILIES, familyOf } from './project-tree.mjs';
 import { modelLabel } from './reply-facts.mjs';
 
@@ -172,6 +172,11 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts }) {
         <input type="checkbox" role="switch" aria-label={`Let the team use ${t.name || t.provider}`} checked={on} disabled={on && onCount <= 1} onChange={(e) => onAISettings?.(toggleAI(aiSettings, t.provider, e.target.checked))}/>
       </label>; })}
     </section>}
+    <section className="ai-model-group" aria-label="Team size">
+      <label className="settings-row ai-model-family"><span><strong>Team size for a run</strong><small>{(TEAM_SIZES.find((s) => s.id === (aiSettings.teamSize || 'auto')) || TEAM_SIZES[0]).text}</small></span>
+        <select aria-label="Team size for a run" value={aiSettings.teamSize || 'auto'} onChange={(e) => onAISettings?.({ ...aiSettings, teamSize: e.target.value })}>{TEAM_SIZES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+      </label>
+    </section>
     {(groups.length > 0 || tools.length > 0) && <p className="settings-note">Only models that are connected and available to you are listed. To add more, open <button type="button" className="settings-link" onClick={onAccounts}>AI accounts</button>.</p>}
   </>;
 }

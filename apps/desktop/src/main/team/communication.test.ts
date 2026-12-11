@@ -273,7 +273,7 @@ describe("phase 7: answers to two cards, one after the other (found in the real 
     const done = () => new Promise<void>((resolve) => { const at = events.length; const t = setInterval(() => { if (events.slice(at).some((e) => e.type === "run-finished")) { clearInterval(t); resolve(); } }, 5); });
     const agents = [{ id: "d1", name: "d1", role: "Developer", priority: 1, tool: "codex" }, { id: "d2", name: "d2", role: "Developer", priority: 1, tool: "codex" }, { id: "rev", name: "rev", role: "Reviewer", priority: 1, tool: "claude" }];
     const finished = done();
-    service.start({ runId: "run1", projectId: "p1", agents, plan: { goal: "G", tasks: [task("t1", "a.js"), task("t2", "b.js")] } }, (_id, e) => void events.push(e));
+    service.start({ runId: "run1", projectId: "p1", agents, mode: "team", plan: { goal: "G", tasks: [task("t1", "a.js"), task("t2", "b.js")] } }, (_id, e) => void events.push(e));
     await finished;
     expect(service.questions("p1")).toHaveLength(2);
     const status = (id: string) => events.filter((e): e is Extract<TeamEvent, { type: "task" }> => e.type === "task" && e.taskId === id).at(-1)!.status;
@@ -298,7 +298,7 @@ describe("phase 7: answers to two cards, one after the other (found in the real 
     const done = () => new Promise<void>((resolve) => { const at = events.length; const t = setInterval(() => { if (events.slice(at).some((e) => e.type === "run-finished")) { clearInterval(t); resolve(); } }, 5); });
     const agents = [{ id: "d1", name: "d1", role: "Developer", priority: 1, tool: "codex" }, { id: "d2", name: "d2", role: "Developer", priority: 1, tool: "codex" }, { id: "rev", name: "rev", role: "Reviewer", priority: 1, tool: "claude" }];
     const finished = done();
-    service.start({ runId: "run1", projectId: "p1", agents, plan: { goal: "G", tasks: [task("t1", "a.js"), task("t2", "b.js")] } }, (_id, e) => void events.push(e));
+    service.start({ runId: "run1", projectId: "p1", agents, mode: "team", plan: { goal: "G", tasks: [task("t1", "a.js"), task("t2", "b.js")] } }, (_id, e) => void events.push(e));
     await finished;
     const status = (id: string) => events.filter((e): e is Extract<TeamEvent, { type: "task" }> => e.type === "task" && e.taskId === id).at(-1)!.status;
     const r = service.answer({ projectId: "p1", key: questionKey(qb, ["EUR", "SEK"]), answer: "SEK", agents });

@@ -1,3 +1,4 @@
+import { chainInOrder, chooseMode, type ModeChoice, type ModeDecision } from "./team-mode";
 import { createHash, randomUUID } from "node:crypto";
 import { availableChecks, errorsIn, isCheckId, type CheckId, type CheckOutcome, type CheckRunner } from "./project-checks";
 import { enforceDependencies } from "./dependencies";
@@ -81,6 +82,7 @@ const GRANTED_REF = /^f[0-9a-z]{6,}(\/|$)/i;
 
 export type TeamEvent =
   | { type: "check"; check: string; ok: boolean; note: string; mode: "docker" | "local" }
+  | { type: "mode"; mode: "solo" | "team"; why: string; source: "auto" | "you"; shape: { tasks: number; parts: number; crossDependencies: number; files: number } }
   | { type: "dependency-added"; taskId: string; dependsOn: string; file: string; reason: string }
   | { type: "run-started"; tasks: { id: string; title: string; role: string; agentId: string; agentName: string; deliverables: string[] }[] }
   // reason: why a failed or blocked task stopped, and what helps next (recovery.ts).
@@ -169,6 +171,8 @@ export interface RunOptions {
   checks?: CheckRunner | null;
   // Step 2: one continuing conversation per agent (on by default for adapters that keep one; false: every request cold).
   sessions?: boolean;
+  // Step 4: solo or team for this run (team-mode.ts chooseMode). Not set: a team, as before.
+  mode?: ModeChoice;
   // Keeps the files as they were before this run first writes them, for Undo (history.ts).
   snapshot?: { before(paths: string[]): void };
   // Reads a skill's full instructions (Capabilities); the app's skill store by default.
@@ -315,6 +319,8 @@ export function needsOf(task: PlanTask): TaskNeeds {
 class Stopped extends Error {}
 // answerNeeds: the task waits for the person's answer (phase 6), not for the Manager.
 const USER_INPUT = "orqestra:user-input";
+// Solo mode: rounds of the one review of the whole job before its tasks fail.
+export const MAX_FINAL_ROUNDS = 2;
 // Step 2: an agent's conversation is started afresh past this much prompt text (about 60k tokens), and at most this much
 // of shared project documents goes into every prompt's fixed part.
 export const SESSION_MAX_CHARS = 240_000;
@@ -441,6 +447,15 @@ export class TeamRun {
   private integration: IntegrationResult | null = null;
   private readonly integrationRedone = new Set<string>();
   private readonly clashNote = new Map<string, string>();
+  // Step 4: the run's mode (solo or team) and, in solo mode, its builder and the one review of the whole job.
+  private mode: ModeDecision | null = null;
+  private soloAgent: string | null = null;
+  private readonly soloPending = new Set<string>();
+  private readonly holderOf = new Map<string, string>();
+  private finalDirty = false;
+  private finalRounds = 0;
+  private finalNotes: string[] = [];
+  private readonly finalSeen = new Map<string, string>();
   // Step 3: who rejected a task's last reviewed version (and for which kinds of review), that version, and the tasks the
   // app itself sent back to line up with the project (a small follow-up).
   private readonly rejectedBy = new Map<string, string[]>();
@@ -1033,6 +1048,16 @@ The user answered: ${q.answer}`);
       "No qualified agent has the skills or tools required by this task.", unavailable: false };
     const able = workers.filter((a) => a.ready !== false && !this.exhausted.has(a.tool));
     if (!able.length) return { missing: `${workers.map((a) => a.name).join(", ")} can do this work but cannot work now (signed out, or out of usage). Sign one in, wait for its limit to reset, or add an agent.`, unavailable: true };
+    // Step 4, solo mode: the one builder takes every task it qualifies for.
+    if (this.mode?.mode === "solo") {
+      const solo = this.soloAgent ? able.find((a) => a.id === this.soloAgent) : undefined;
+      if (solo) {
+        if (!this.locks.claim(solo.id, task.id)) return { queued: `Queued: waiting for ${solo.name}, the run's one builder.` };
+        this.holder.set(task.id, solo.id);
+        this.holderOf.set(task.id, solo.id);
+        return { agent: solo, workers: [solo, ...workers.filter((a) => a !== solo)] };
+      }
+    }
     const pinned = this.pin.get(task.id);
     const wanted = pinned ? able.find((a) => a.id === pinned) : task.agentId || task.agent ? able[0] : undefined;
     const keep = wanted && (wanted.id === task.agentId || wanted.name.toLowerCase() === task.agent?.toLowerCase() || wanted.id === pinned);
@@ -1043,6 +1068,8 @@ The user answered: ${q.answer}`);
       return { queued: `Queued: waiting for ${busy} to be free.` };
     }
     this.holder.set(task.id, free.id);
+    this.holderOf.set(task.id, free.id);
+    if (this.mode?.mode === "solo" && !this.soloAgent) this.soloAgent = free.id;
     return { agent: free, workers: [free, ...workers.filter((a) => a !== free)] };
   }
 
@@ -1518,6 +1545,20 @@ The user answered: ${q.answer}`);
         if (shares.length) this.receiveShares(task.id, shares, this.versions.get(task.id) ?? 0, worker.name);
         const proposals = parseFollowUps(text);
         if (proposals.length) this.receiveFollowUps(task.id, proposals, this.versions.get(task.id) ?? 0, worker.name);
+        return;
+      }
+      // Step 4, solo mode: one builder, its own checks, and one review of the whole job at the end (finalReview). Until
+      // then the task is delivered with its review pending (the next task builds on it), never done.
+      if (this.mode?.mode === "solo") {
+        this.finishWorkerRouting(task.id, attempt, null);
+        this.keepBrief(task, brief);
+        this.release(task);
+        this.passedChecks.set(task.id, [`Delivery check: ${saved.map((f) => f.path).join(", ")} delivered, none empty`, ...(rebasedNote ? [rebasedNote] : [])]);
+        this.soloPending.add(task.id);
+        this.finalDirty = true;
+        this.set(task, "reviewing", worker.id, attempt, "Delivered; one review at the end checks the whole job");
+        this.provisional.add(task.id);
+        { const w = this.wakeUp; this.wakeUp = null; w?.(); }
         return;
       }
       // A panel has one reviewer per AI; the usual reviewer takes a free AI from the pool other than the author's.
@@ -2493,6 +2534,72 @@ The user answered: ${q.answer}`);
     return out;
   }
 
+  // Step 4, solo mode: one review of the whole job, after the integration and test checks, by one reviewer. Approved:
+  // every task waiting for it is done. Not approved: the tasks whose files the problems name (else the last one) fix
+  // them, and the reviewer re-checks the diff. At most MAX_FINAL_ROUNDS rounds; after that the tasks fail, never done.
+  private async finalReview(): Promise<boolean> {
+    this.finalDirty = false;
+    const { plan, workspace } = this.o;
+    const waiting = plan.tasks.filter((t) => this.soloPending.has(t.id) && this.status.get(t.id) === "reviewing");
+    if (!waiting.length) return false;
+    const last = waiting[waiting.length - 1]!;
+    const builder = this.o.agents.find((a) => a.id === this.soloAgent) ?? this.o.agents.find((a) => a.id === this.holderOf.get(last.id)) ?? this.o.agents[0]!;
+    const paths = [...new Set(waiting.flatMap((t) => this.outputs.get(t.id)?.files ?? []))];
+    const files = readFiles(workspace, paths, Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
+    const whole: PlanTask = { id: "whole-job", title: "The whole job", role: last.role, goal: plan.goal, dependsOn: [], deliverables: files.map((f) => f.path),
+      handoff: { deliverable: plan.goal, decisions: [], rules: [], findings: [], references: [], acceptance: waiting.flatMap((t) => t.handoff?.acceptance ?? []).slice(0, 24), verify: "" } };
+    const reviewer = this.reviewersFor(last, builder, 1).reviewers[0];
+    if (!reviewer) {
+      for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "unverified", null, 0, "No reviewer in the team, so the whole job was not checked."); }
+      return false;
+    }
+    const recheck = this.finalRounds > 0;
+    const changes = files.map((f) => {
+      const before = this.finalSeen.get(f.path.toLowerCase());
+      return { path: f.path, content: f.content, diff: before === undefined ? null : unifiedDiff(f.path, before, f.content), isNew: before === undefined };
+    }).filter((c) => !recheck || c.isNew || this.finalSeen.get(c.path.toLowerCase()) !== c.content);
+    const evidence = [
+      `Delivered by ${builder.name}: ${files.map((f) => f.path).join(", ")}.`,
+      ...waiting.flatMap((t) => this.checksRun.get(t.id) ?? []).slice(-6).map((c) => `Check ${c.label} run by the app: ${c.ok ? "passed" : "failed"}.`),
+      ...(this.integration ? [`Integration check: ${this.integration.note}`] : []),
+      ...(this.tests ? [`The project's tests: ${this.tests.note}`] : []),
+    ];
+    const resolved = { handoff: whole.handoff!, attachments: [], earlier: waiting.map((t) => `Task ${t.id} (${t.title}): ${this.outputs.get(t.id)?.summary ?? ""}`), problems: [], provided: [], dependents: [], shared: this.sharedDocs() };
+    this.o.emit({ type: "task", taskId: last.id, status: "reviewing", agentId: reviewer.id, attempt: this.finalRounds + 1, note: recheck ? "One review of the whole job: re-checking the fixes" : "One review of the whole job" } as TeamEvent);
+    const parts = reviewPromptParts(plan, whole, reviewer, builder, changes, resolved, evidence, undefined, [], ["review"], this.finalNotes, [], recheck);
+    let text: string;
+    try {
+      text = await this.ask(reviewer, parts, { taskId: last.id, kind: "review", attempt: this.finalRounds + 1 });
+    } catch (error) {
+      if (error instanceof Stopped) throw error;
+      for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "unverified", null, 0, `The review of the whole job could not run: ${(error as Error).message}`.slice(0, 300)); }
+      return false;
+    }
+    const review = parseReview(text);
+    this.o.emit({ type: "review", taskId: last.id, reviewerId: reviewer.id, approved: review.approved, problems: review.problems });
+    for (const f of files) this.finalSeen.set(f.path.toLowerCase(), f.content);
+    if (review.approved) {
+      for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "done", this.holderOf.get(t.id) ?? null, 0, `Approved by ${reviewer.name} in one review of the whole job.`); }
+      return false;
+    }
+    this.finalRounds += 1;
+    this.finalNotes = [...this.finalNotes, ...review.problems.map((p) => `Round ${this.finalRounds} (${reviewer.name}): ${p}`)].slice(-12);
+    const named = (t: PlanTask) => (this.outputs.get(t.id)?.files ?? []).some((f) => review.problems.some((p) => p.includes(f) || p.includes(f.split("/").pop()!)));
+    const owners = waiting.filter(named);
+    const fix = owners.length ? owners : [last];
+    if (this.finalRounds > MAX_FINAL_ROUNDS || this.outOfBudget() || this.stopped) {
+      for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "failed", null, 0, review.problems[0] ?? "Not approved.", { kind: "review_rejected", title: `${reviewer.name} did not approve the whole job.`, detail: review.problems.join(" ") || "Not approved.", findings: review.problems, reviewer: reviewer.name }); }
+      return false;
+    }
+    for (const t of fix) {
+      const own = readFiles(workspace, this.outputs.get(t.id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
+      this.carry.set(t.id, { problems: [`${reviewer.name} reviewed the whole job and did not approve it:`, ...review.problems, "Fix what concerns your files; keep the rest as it is."], files: own });
+      this.soloPending.delete(t.id);
+      this.set(t, "waiting", null, 0, `The review of the whole job found problems: ${review.problems[0] ?? "Not approved."}`.slice(0, 300));
+    }
+    return true;
+  }
+
   private indexHandoff(agent: TeamAgent, resolved: ResolvedHandoff, loaded: LoadedSkill[] = []): ResolvedHandoff {
     const notes = resolved.indexNotes ?? [];
     const folderNotes = resolved.folderNotes?.filter((note) => note.agentId === agent.id) ?? [];
@@ -2951,6 +3058,12 @@ The user answered: ${q.answer}`);
     for (const d of [...(plan.addedDependencies ?? []), ...enforceDependencies(plan).added]) {
       emit({ type: "dependency-added", taskId: d.taskId, dependsOn: d.dependsOn, file: d.file, reason: d.reason });
     }
+    // Step 4: the team size fits the task. Solo: the tasks one after another, preferably by one builder.
+    if (this.o.mode && !this.mode) {
+      this.mode = chooseMode(plan, this.o.mode);
+      emit({ type: "mode", mode: this.mode.mode, why: this.mode.why, source: this.mode.source, shape: this.mode.shape });
+      if (this.mode.mode === "solo") chainInOrder(plan);
+    }
     // No qualified agent for a task (capability or permission, phase 3): that task is blocked with what is missing, and
     // so are the tasks that wait for it (the scheduler marks them). Independent tasks run (phase 5). The Manager never
     // does the work instead; it is asked to decide (re-plan or ask the person) once, when the run has nothing else to do.
@@ -3098,6 +3211,7 @@ The user answered: ${q.answer}`);
           // Phase 7: the combined result of the run's code changes, checked in code before the run ends.
           if (!this.stopped && !failure && this.integrationDirty && this.integrate()) continue;
           if (!this.stopped && !failure && this.testsDirty && await this.checkTests()) continue;
+          if (!this.stopped && !failure && this.finalDirty && await this.finalReview()) continue;
           break;
         }
         // Wake when a task ends or an agent is given back (a queued task may start then).
