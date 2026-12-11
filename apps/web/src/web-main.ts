@@ -12,6 +12,7 @@ import { registerDocsIpc } from "../../desktop/src/main/docs/docs-ipc";
 import { registerCapabilitiesIpc } from "../../desktop/src/main/capabilities/capabilities-ipc";
 import { createConnectionService, registerConnectionsIpc } from "../../desktop/src/main/connections/connections-ipc";
 import { registerAccountsIpc } from "../../desktop/src/main/accounts/accounts-ipc";
+import { registerSyncIpc } from "../../desktop/src/main/sync/sync-ipc";
 import { registerTeamsIpc, setCheckoutGrant, setProjectFolders, setSeedFolder, type TeamsWiring } from "../../desktop/src/main/teams/teams-ipc";
 import { OrqestraAI, withOrqestraAI } from "../../desktop/src/main/orqestra-ai/orqestra-ai";
 import { registerOrqestraAIIpc } from "../../desktop/src/main/orqestra-ai/orqestra-ai-ipc";
@@ -70,6 +71,8 @@ registerConnectionsIpc(fromPage, connections, () => chatService.invalidate());
 registerAccountsIpc(fromPage, getWindow, providerAdapters, () => chatService.invalidate());
 const teams = registerTeamsIpc(fromPage, getWindow, { refuseHosts: DEV_BACKEND_HOSTS, flavor: "commercial" });
 teamsWiring = teams;
+// Account sync: the same projects and chats on every device of the account (main/sync).
+registerSyncIpc(fromPage, getWindow, { rpc: (fn, args) => teams.service.syncRpc(fn, args), signedInUser: () => teams.service.currentUserId() });
 registerOrqestraAIIpc(fromPage, orqestraAI, () => chatService.invalidate());
 
 let approvals: Promise<unknown> = Promise.resolve();

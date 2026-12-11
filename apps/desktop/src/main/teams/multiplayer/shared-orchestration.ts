@@ -63,10 +63,15 @@ function decode(key: string, value: unknown): SharedDocument | null {
     decisions: Object.fromEntries(dependencies) as Record<string, number> };
 }
 
+const MISSING_RETRY_MS = 30 * 60_000;
+
 export class SharedOrchestration {
   private readonly snapshots = new Map<string, Snapshot>();
   private readonly pending = new Map<string, Promise<void>>();
   private readonly generations = new Map<string, number>();
+  // When the server last said it has no shared orchestration (it is in Dev only, supabase/migration-environments.json):
+  // not asked again for a while, so the customer app does not send a request that fails at every change.
+  private missingSince: number | null = null;
   constructor(private readonly io: {
     link: (localProjectId: string) => string | null;
     membership: (sharedProjectId: string) => ProjectMembership | null;
@@ -129,7 +134,8 @@ export class SharedOrchestration {
 
   private async fetch(projectId: string, epoch: number, user?: string): Promise<void> {
     let next: Snapshot;
-    try {
+    if (this.missingSince !== null && this.now() - this.missingSince < MISSING_RETRY_MS) next = { status: "unavailable", resources: [], at: this.now() };
+    else try {
       const rows = await this.io.rpc("shared_orchestration_view", { p_project_id: projectId });
       if (!Array.isArray(rows)) throw new Error("Missing shared snapshot");
       const resources = rows.slice(0, 200).flatMap((raw): SharedResource[] => {
@@ -143,7 +149,9 @@ export class SharedOrchestration {
       });
       next = { status: "ready", resources, at: this.now() };
     } catch (error) {
-      next = { status: /PGRST202|function.*shared_orchestration_view.*(not find|does not exist)/i.test(String((error as { code?: string })?.code ?? "") + " " + String(error)) ? "unavailable" : "offline", resources: [], at: this.now() };
+      const missing = /PGRST202|function.*shared_orchestration_view.*(not find|does not exist)/i.test(String((error as { code?: string })?.code ?? "") + " " + String(error));
+      if (missing) this.missingSince = this.now();
+      next = { status: missing ? "unavailable" : "offline", resources: [], at: this.now() };
     }
     if ((this.generations.get(projectId) ?? 0) !== epoch || this.io.membership(projectId)?.userId !== user || !user) return;
     this.snapshots.set(projectId, next);

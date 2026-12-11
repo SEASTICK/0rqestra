@@ -12,6 +12,7 @@ import { registerDocsIpc } from "./docs/docs-ipc";
 import { registerCapabilitiesIpc } from "./capabilities/capabilities-ipc";
 import { createConnectionService, registerConnectionsIpc } from "./connections/connections-ipc";
 import { registerAccountsIpc } from "./accounts/accounts-ipc";
+import { registerSyncIpc } from "./sync/sync-ipc";
 import { registerTeamsIpc, setCheckoutGrant, setProjectFolders, setSeedFolder, type TeamsWiring } from "./teams/teams-ipc";
 import { OrqestraAI, withOrqestraAI } from "./orqestra-ai/orqestra-ai";
 import { registerOrqestraAIIpc } from "./orqestra-ai/orqestra-ai-ipc";
@@ -172,6 +173,9 @@ registerConnectionsIpc(isFromMainWindow, connections, () => chatService.invalida
 registerAccountsIpc(isFromMainWindow, () => mainWindow, providerAdapters, () => chatService.invalidate());
 const teams = registerTeamsIpc(isFromMainWindow, () => mainWindow, { refuseHosts: FLAVOR.flavor === "commercial" ? DEV_BACKEND_HOSTS : [], flavor: FLAVOR.flavor === "commercial" ? "commercial" : "dev" });
 teamsWiring = teams;
+// Account sync: the same projects and chats on every device of the account (main/sync). Customer app only: the
+// tables exist in Commercial, not in Dev.
+if (FLAVOR.flavor === "commercial") registerSyncIpc(isFromMainWindow, () => mainWindow, { rpc: (fn, args) => teams.service.syncRpc(fn, args), signedInUser: () => teams.service.currentUserId() });
 registerOrqestraAIIpc(isFromMainWindow, orqestraAI, () => chatService.invalidate());
 
 // The Tool Engine's questions (install packages, push, read a page on another site, delete a file): one at a time, in
