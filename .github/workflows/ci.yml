@@ -29,5 +29,7 @@ jobs:
       - run: npm test
       - run: npm run smoke
         timeout-minutes: 3
+      - run: npm run build:web -w @0rqestra/web
+        timeout-minutes: 5
       - run: npm run smoke:failures -w @0rqestra/desktop
         timeout-minutes: 12
