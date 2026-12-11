@@ -178,6 +178,11 @@ const round6 = (v: number) => Math.round(v * 1e6) / 1e6;
 const price = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 10_000 ? v : null);
 const flag = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
 
+// Anthropic models that always think (thinking cannot be turned off): their thinking blocks, and on Opus and Sonnet
+// 5.5 the notes they write between tool calls, come back as thinking blocks that must go back unchanged and in order,
+// and they refuse a forced tool choice. A rate can also say so itself with adaptive: true.
+export const ALWAYS_THINKING = /^claude-(?:(?:opus|sonnet|haiku)-5-5|fable-|mythos-)/;
+
 export function parseRates(raw: string | undefined): Record<string, Rate> {
   if (!raw) return {};
   let v: unknown;
@@ -232,11 +237,11 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
         ? (Array.isArray(x.efforts) ? EFFORT_LIST.filter(e => ["minimal", "low", "medium", "high"].includes(e) && (x.efforts as unknown[]).includes(e)) : ["low", "high"])
         : x.provider === "openai" && x.api === "responses"
         ? (Array.isArray(x.efforts) ? EFFORT_LIST.filter((e) => (x.efforts as unknown[]).includes(e)) : ["none", "low", "medium", "high", "xhigh"])
-        : anthropic && x.adaptive === true
+        : anthropic && (x.adaptive === true || ALWAYS_THINKING.test(model))
         ? (Array.isArray(x.efforts) ? EFFORT_LIST.filter(e => ["low", "medium", "high", "xhigh", "max"].includes(e) && (x.efforts as unknown[]).includes(e)) : ["low", "medium", "high", "xhigh", "max"])
         : ["low", "medium", "high"],
       listed: flag(x.listed, true),
-      adaptive: anthropic && x.adaptive === true,
+      adaptive: anthropic && (x.adaptive === true || ALWAYS_THINKING.test(model)),
       retentionDays: typeof x.retention_days === "number" && Number.isInteger(x.retention_days) && x.retention_days > 0 && x.retention_days <= 3650 ? x.retention_days : null,
     };
   }
