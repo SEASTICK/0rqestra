@@ -41,6 +41,8 @@ export interface ResolvedHandoff {
   capabilityNotes?: { taskId: string; agentId: string; ref: string; content: string; version?: string; skillInstructions?: string }[];
   folderNotes?: { agentId: string; taskId: string; ref: string; review: boolean }[];
   indexNotes?: { workspaceId: string; content: string; file?: { path: string; stamp: string } }[];
+  // Step 2: the project documents every task works from (runner sharedDocs), shown in the fixed part of the prompt.
+  shared?: { path: string; content: string }[];
   // The tasks that use this task's result, so the agent can tag its findings for them.
   dependents: { id: string; title: string }[];
 }

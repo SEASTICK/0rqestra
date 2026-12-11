@@ -36,6 +36,9 @@ export interface ChatRequest {
   // ahead of text so the provider's prompt cache can reuse it. Only for an adapter with takesStable; the runner puts it
   // at the start of text for any other.
   stable?: string;
+  // Team runs (step 2): one continuing conversation per agent. The first request with an id starts it, later ones
+  // (resume: true) continue it. Only for an adapter with takesSession; never two requests of one session at once.
+  session?: { id: string; resume: boolean };
   cwd: string;
   // Team runs send their own full prompt; the chat's Manager preamble and history are not added.
   raw?: boolean;
@@ -287,6 +290,9 @@ export interface ProviderAdapter {
   readonly id: ToolId;
   // Takes ChatRequest.stable apart from the text (Claude Code: in its system prompt, which it caches).
   readonly takesStable?: boolean;
+  // Keeps a conversation across requests (ChatRequest.session), and removes it from disk when the run ends.
+  readonly takesSession?: boolean;
+  endSession?(id: string, cwd: string): Promise<void>;
   readonly specialistIntegration?: SpecialistIntegration;
   status(): Promise<ProviderStatus>;
   chat(request: ChatRequest): ChatHandle;

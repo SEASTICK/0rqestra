@@ -11,6 +11,9 @@ import { toolEnvironment } from "./tool-env";
 import { withTextFiles, type Attachment } from "../attachments";
 import { EventQueue, type AuthMethod, type ChatEvent, type ChatHandle, type ChatRequest, type ChatTurn, type ModelOption, type ProviderAdapter, type ProviderStatus, type RateLimit } from "./types";
 
+// A session id Claude Code accepts (--session-id must be a valid UUID).
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // Claude Code, signed in with the user's own Claude subscription, run in print mode with streamed
 // JSON. Launch profile A from docs/provider-integrations.md §1.4, probed on Windows with 2.1.325
 // (docs/provider-runtime-results.md §3a): no hooks, no MCP servers, no tools, no subagents.
@@ -82,7 +85,9 @@ export const CHROME_TOOLS = "mcp__claude-in-chrome";
 // stableFile: a team request's fixed part (ChatRequest.stable), added to Claude Code's system prompt. Claude Code caches
 // its system prompt, so requests with the same fixed part reuse it; without the per-machine sections (cwd, memory path)
 // that system prompt is identical from one request to the next (claude --help: --exclude-dynamic-system-prompt-sections).
-export function claudeArgs(settingsFile: string, model: string | null, work = false, commands = false, browser = false, stableFile: string | null = null): string[] {
+// session (step 2): Claude Code's own conversation (claude -p --session-id <uuid>, then --resume <uuid>; Claude Code
+// docs, headless and sessions, checked 2026-12-11). Without one, nothing is kept (--no-session-persistence).
+export function claudeArgs(settingsFile: string, model: string | null, work = false, commands = false, browser = false, stableFile: string | null = null, session: { id: string; resume: boolean } | null = null): string[] {
   if (work) {
     return [
       "-p",
@@ -123,7 +128,7 @@ export function claudeArgs(settingsFile: string, model: string | null, work = fa
     "--permission-mode", "default",
     "--permission-prompts", "none",
     "--max-turns", "1",
-    "--no-session-persistence",
+    ...(session ? (session.resume ? ["--resume", session.id] : ["--session-id", session.id]) : ["--no-session-persistence"]),
     ...(stableFile ? ["--exclude-dynamic-system-prompt-sections", "--append-system-prompt-file", stableFile] : []),
     ...(model && model !== "default" ? ["--model", model] : []),
   ];
@@ -306,6 +311,19 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     };
   }
 
+  readonly takesSession = true;
+
+  // Claude Code keeps a -p conversation in <config>/projects/<cwd with every other character as "-">/<id>.jsonl; there is
+  // no command to delete one, so the app removes it (the run's folder is the app's own, never the person's project).
+  async endSession(id: string, cwd: string): Promise<void> {
+    if (!UUID.test(id)) return;
+    const config = this.options.env?.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), ".claude");
+    const folder = path.join(config, "projects", path.resolve(cwd).replace(/[^A-Za-z0-9]/g, "-"));
+    for (const p of [path.join(folder, `${id}.jsonl`), path.join(folder, id)]) {
+      try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* removed later by Claude Code's own clean-up */ }
+    }
+  }
+
   chat(request: ChatRequest): ChatHandle {
     const queue = new EventQueue<ChatEvent>();
     const control = { stopped: false, stop: () => {} };
@@ -338,7 +356,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     }
 
     const child = spawnTool({
-      bin, prefixArgs: this.options.prefixArgs, args: claudeArgs(this.settingsFile(), request.model, Boolean(request.workFolder), Boolean(request.workFolder && request.workCommands), Boolean(request.workFolder && request.workBrowser), request.raw && request.stable && !request.workFolder ? this.stableFile(request.stable) : null), cwd: request.workFolder ?? request.cwd, env: request.workFolder && request.workCommands ? withoutGithubSignIn(this.env()) : this.env(),
+      bin, prefixArgs: this.options.prefixArgs, args: claudeArgs(this.settingsFile(), request.model, Boolean(request.workFolder), Boolean(request.workFolder && request.workCommands), Boolean(request.workFolder && request.workBrowser), request.raw && request.stable && !request.workFolder ? this.stableFile(request.stable) : null, request.raw && !request.workFolder && request.session && UUID.test(request.session.id) ? request.session : null), cwd: request.workFolder ?? request.cwd, env: request.workFolder && request.workCommands ? withoutGithubSignIn(this.env()) : this.env(),
     });
     let finished = false;
     let sawDelta = false;

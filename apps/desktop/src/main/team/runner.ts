@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { availableChecks, errorsIn, isCheckId, type CheckId, type CheckOutcome, type CheckRunner } from "./project-checks";
 import { enforceDependencies } from "./dependencies";
 import { relevantShared, sharedBook, type SharedContext } from "../teams/multiplayer/shared-orchestration";
@@ -9,7 +10,7 @@ import { isAgentFolderRef, normalizeFolderRef, PROJECT_VIEW, readAgentFolder, Ro
 import { formatIndexHits, indexableWorkspaceFiles, RESOURCE_INDEX, ResourceIndex, type IndexSource } from "../workspace/resource-index";
 import type { VirtualResources } from "../workspace/virtual-resources";
 import type { ComputerGate } from "../access/access-service";
-import { adapterOf, isConnectionId, type AdapterSet, type ChatEvent, type ProviderId, type ToolId, type Usage } from "../providers/types";
+import { adapterOf, isConnectionId, type AdapterSet, type ChatEvent, type ProviderAdapter, type ProviderId, type ToolId, type Usage } from "../providers/types";
 import { ancestors, CODE_FILE, DB_FILE, fileOwner, safeRelativePath, type Plan, type PlanTask } from "./plan";
 import { blamedFiles, countResults, findSuites, runTests, type TestDocker, type TestResult, type TestSuite } from "./test-check";
 import { deliveryProblems, joinPrompt, parseFiles, parseReview, reviewPromptParts, workerPromptParts, type AgentRef, type LoadedSkill, type PromptParts } from "./prompts";
@@ -166,6 +167,8 @@ export interface RunOptions {
   // Step 1: the project's own checks (install, type check, tests) for authors before review and for the test check at
   // the end (project-checks.ts). Null or missing: nothing runs, as before.
   checks?: CheckRunner | null;
+  // Step 2: one continuing conversation per agent (on by default for adapters that keep one; false: every request cold).
+  sessions?: boolean;
   // Keeps the files as they were before this run first writes them, for Undo (history.ts).
   snapshot?: { before(paths: string[]): void };
   // Reads a skill's full instructions (Capabilities); the app's skill store by default.
@@ -312,6 +315,10 @@ export function needsOf(task: PlanTask): TaskNeeds {
 class Stopped extends Error {}
 // answerNeeds: the task waits for the person's answer (phase 6), not for the Manager.
 const USER_INPUT = "orqestra:user-input";
+// Step 2: an agent's conversation is started afresh past this much prompt text (about 60k tokens), and at most this much
+// of shared project documents goes into every prompt's fixed part.
+export const SESSION_MAX_CHARS = 240_000;
+export const SHARED_DOC_CHARS = 40_000;
 // A task's own failing checks send it back at most this often before review; after that the reviewer sees the result.
 export const MAX_SELF_FIXES = 2;
 // answerNeeds: the task asked for a file another, unfinished task writes; it now waits for that task (see waitForOwners).
@@ -434,6 +441,10 @@ export class TeamRun {
   private integration: IntegrationResult | null = null;
   private readonly integrationRedone = new Set<string>();
   private readonly clashNote = new Map<string, string>();
+  // Step 2: the agents' conversations (sessionFor) and the shared documents (sharedDocs).
+  private readonly sessions = new Map<string, { id: string; tool: ToolId; turns: number; chars: number; busy: boolean }>();
+  private shared: { path: string; content: string }[] | null = null;
+  private sharedStamp = "";
   // Step 1: how often each task was sent back by its own check before review, and one check at a time (one workspace).
   private readonly selfFixes = new Map<string, number>();
   private checkQueue: Promise<unknown> = Promise.resolve();
@@ -896,7 +907,8 @@ The user answered: ${q.answer}`);
     // An adapter that takes the fixed part apart (Claude Code: its cached system prompt) gets it so; any other gets the
     // whole prompt as one text with the fixed part first.
     const apart = Boolean(stable && adapter.takesStable);
-    const handle = adapter.chat({ provider: agent.tool, model, effort, history: [], text: apart ? prompt : joinPrompt({ stable, text: prompt }), ...(apart ? { stable } : {}), cwd: this.o.cwd, raw: true });
+    const session = this.sessionFor(agent, meta.kind, adapter, stable, prompt.length);
+    const handle = adapter.chat({ provider: agent.tool, model, effort, history: [], text: apart ? prompt : joinPrompt({ stable, text: prompt }), ...(apart ? { stable } : {}), ...(session ? { session: { id: session.id, resume: session.resume } } : {}), cwd: this.o.cwd, raw: true });
     this.calls += 1;
     const seq = this.ledger.open();
     this.active.add(handle);
@@ -933,6 +945,7 @@ The user answered: ${q.answer}`);
       }
     } finally {
       clearTimeout(slowTimer);
+      if (session) this.sessionDone(session.key, last?.type === "completed", prompt.length + (last?.type === "completed" ? last.text.length : 0));
       this.load.set(agent.tool, Math.max(0, (this.load.get(agent.tool) ?? 1) - 1));
       this.active.delete(handle);
       const usage: Usage | null = last?.type === "completed" ? last.usage : null;
@@ -1207,7 +1220,7 @@ The user answered: ${q.answer}`);
         const indexed = [this.resourceHint(task, worker, workerContext),
           this.capabilityHint(task, worker, workSkills.length > 0),
         ].filter(Boolean).join("\n");
-        const workParts = workerPromptParts(plan, task, worker, workerContext, problems, sent, { context: openContext, files: existing }, workSkills);
+        const workParts = workerPromptParts(plan, task, worker, { ...workerContext, shared: this.sharedDocs() }, problems, sent, { context: openContext, files: existing }, workSkills);
         const base = withComputer(workParts.text, this.o.computer?.describe(worker.agentKey));
         const prompt = extra ? `${base}\n\n${extra}` : base;
         const full = resumeNote ? `${prompt}\n\n${resumeNote}` : prompt;
@@ -1609,7 +1622,7 @@ The user answered: ${q.answer}`);
           verifyReviewSources();
           const reviewSkills = this.skills(task, reviewer, "review");
           const reviewContext = this.indexHandoff(reviewer, reviewResolved, reviewSkills);
-          const reviewParts = reviewPromptParts(plan, task, reviewer, worker, changes, reviewContext, checks, brief, reviewSkills, slotKinds, this.reviewNotes.get(task.id) ?? [], this.checksRun.get(task.id) ?? []);
+          const reviewParts = reviewPromptParts(plan, task, reviewer, worker, changes, { ...reviewContext, shared: this.sharedDocs() }, checks, brief, reviewSkills, slotKinds, this.reviewNotes.get(task.id) ?? [], this.checksRun.get(task.id) ?? []);
           const reviewBase = withComputer(reviewParts.text, this.o.computer?.describe(reviewer.agentKey));
           const reviewerHints = [this.resourceHint(task, reviewer, reviewContext, true),
             this.capabilityHint(task, reviewer),
@@ -2402,6 +2415,59 @@ The user answered: ${q.answer}`);
     return `The project's checks can run on your work (${ids.join(", ")}): the app runs the type check, and the tests when you write tests, on what you deliver and sends failures back to you before review. You may also ask for one before delivering: <orqestra-need>[{"kind": "check", "ref": "typecheck", "why": "..."}]</orqestra-need>.`;
   }
 
+  // Step 2: one continuing conversation per agent and kind of request (its work, its reviews) with the same fixed part,
+  // so the provider reuses the earlier turns from its cache. Never two requests of one conversation at once (Claude Code
+  // docs: concurrent resumes of one session can lose messages): a busy one means this request goes without. A
+  // conversation that grew past SESSION_MAX_CHARS ends and a fresh one starts (every prompt carries its whole task).
+  private sessionFor(agent: TeamAgent, kind: CallKind, adapter: ProviderAdapter, stable: string, chars: number): { key: string; id: string; resume: boolean } | null {
+    if (this.o.sessions === false || !adapter.takesSession || (kind !== "worker" && kind !== "review")) return null;
+    const key = `${agent.tool}:${agent.id}:${kind}:${createHash("sha256").update(stable).digest("hex").slice(0, 16)}`;
+    let s = this.sessions.get(key);
+    if (s?.busy) return null;
+    if (s && s.chars + chars > SESSION_MAX_CHARS) { this.endSession(key); s = undefined; }
+    if (!s) { s = { id: randomUUID(), tool: agent.tool, turns: 0, chars: 0, busy: false }; this.sessions.set(key, s); }
+    s.busy = true;
+    return { key, id: s.id, resume: s.turns > 0 };
+  }
+
+  private sessionDone(key: string, ok: boolean, chars: number): void {
+    const s = this.sessions.get(key);
+    if (!s) return;
+    s.busy = false;
+    // A failed or stopped request may have left the conversation half-written: the next one starts fresh.
+    if (ok) { s.turns += 1; s.chars += chars; } else this.endSession(key);
+  }
+
+  private endSession(key: string): void {
+    const s = this.sessions.get(key);
+    this.sessions.delete(key);
+    if (s && s.turns + (s.busy ? 1 : 0) > 0) void adapterOf(this.o.adapters, s.tool).endSession?.(s.id, this.o.cwd).catch(() => undefined);
+  }
+
+  // Step 2: the project documents the tasks work from (files two or more tasks reference in full and no task writes,
+  // such as SPEC.md), put in every prompt's fixed part, so each request reuses them from the cache. Read again only when
+  // one of them changed (a teammate's sync or the person's editor): a redo always sees the current version.
+  private sharedDocs(): { path: string; content: string }[] {
+    const { plan, workspace } = this.o;
+    // Documents two or more tasks work from (a spec): one task's own reference stays with that task.
+    const uses = new Map<string, number>();
+    for (const t of plan.tasks) for (const f of new Set((t.handoff?.references ?? []).filter((r) => r.file && r.full).map((r) => r.file!))) uses.set(f, (uses.get(f) ?? 0) + 1);
+    const names = [...uses].filter(([f, n]) => n >= 2 && !fileOwner(plan, f)).map(([f]) => f).sort();
+    const stamp = JSON.stringify([...fileVersions(workspace, names)]);
+    if (this.shared && this.sharedStamp === stamp) return this.shared;
+    this.sharedStamp = stamp;
+    const out: { path: string; content: string }[] = [];
+    let total = 0;
+    for (const f of names) {
+      const [read] = readFiles(workspace, [f], SHARED_DOC_CHARS);
+      if (!read || total + read.content.length > SHARED_DOC_CHARS) continue;
+      total += read.content.length;
+      out.push({ path: read.path, content: read.content });
+    }
+    this.shared = out;
+    return out;
+  }
+
   private indexHandoff(agent: TeamAgent, resolved: ResolvedHandoff, loaded: LoadedSkill[] = []): ResolvedHandoff {
     const notes = resolved.indexNotes ?? [];
     const folderNotes = resolved.folderNotes?.filter((note) => note.agentId === agent.id) ?? [];
@@ -3039,6 +3105,8 @@ The user answered: ${q.answer}`);
   }
 
   private finish(status: "done" | "failed" | "stopped", summary: string): void {
+    // Step 2: the run's conversations are removed from disk when it ends.
+    for (const key of [...this.sessions.keys()]) this.endSession(key);
     const totals = this.ledger.totals();
     const decisions = status === "stopped" ? [] : this.decisions.report();
     const starts = { tasks: [...this.startsOf.values()].reduce((a, b) => a + b, 0), attempts: this.attemptsStarted, duplicates: this.duplicateStarts, repeatedDecisions: this.decisions.repeats };
