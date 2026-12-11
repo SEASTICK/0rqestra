@@ -71,7 +71,7 @@ Med Resend skickar Supabase Auth sina brev via SMTP. Appen ändras inte, efterso
    - Kolla Resend → Emails om något går fel.
    - Kolla också Supabase → Authentication → Logs.
 3. Ange koden. Kontot loggas in, och AI & Billing visar Free-krediterna. Om adressen inte är bekräftad visar
-   `free_hold` i stället "E-mail not confirmed".
+   AI & Billing i stället "Confirm your email address to get the free monthly credits."
 4. Glömt lösenord: koden kommer med mallen Reset Password.
 
 Det här kan jag inte prova själv. Det kräver domänen, Resend-kontot och en riktig inkorg.

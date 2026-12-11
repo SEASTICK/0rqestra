@@ -34,7 +34,7 @@ stoppar inbjudningarna tills det är rättat.
 | 1.3 | N öppnar AI & Billing | Free, 1 USD i krediter. Det står att priserna är testpriser |
 | 1.4 | N registrerar `<namn>+2@gmail.com` | Kontot skapas, men AI & Billing visar 0 krediter med förklaring (dubblett) |
 | 1.5 | Registrering med `@mailinator.com` | Vägras om hooken är på. Annars skapas kontot, men det får inga krediter |
-| 1.6 | 6 registreringar i rad från samma nätverk i W | Den sjätte stoppas: "Too many new accounts" |
+| 1.6 | 6 registreringar i rad från samma nätverk i W | Den sjätte stoppas: "Too many new accounts from this network." |
 | 1.7 | N väljer Glömt lösenord | Koden kommer med mallen Reset Password, och det nya lösenordet fungerar |
 
 ## 2. Sessioner
