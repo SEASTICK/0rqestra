@@ -6,7 +6,7 @@ import { BLOCKS, block } from "./build.mjs";
 describe("SQL blocks for the Supabase SQL editor", () => {
   for (const b of BLOCKS) {
     it(`${b.out} matches its migration`, () => {
-      const text = fs.readFileSync(path.resolve("supabase/deploy", b.out), "utf8");
+      const text = fs.readFileSync(path.resolve("supabase/deploy", b.out), "utf8").replace(/\r\n/g, "\n");
       expect(text).toBe(block(b));
       expect(text.match(/^begin;$/gm)).toHaveLength(1);
       expect(text.trimEnd().endsWith("commit;")).toBe(true);
