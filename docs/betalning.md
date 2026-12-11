@@ -81,7 +81,11 @@ Lokalt utan publik adress: `BILLING_ACCEPT_EVENT_IDS=true` tar emot `{"id": "evt
    `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed` och `charge.refunded`. Sätt sedan
    `STRIPE_WEBHOOK_SECRET`.
 
+Före den privata betan: bara **testare** (`billing_testers`) kan betala i testläge och få krediter av det. Varje
+betalning och återbetalning sparas i `billing_payments` för adminpanelen. Dubbla och samtidiga händelser hanteras
+en gång. Detaljerna står i `docs/beta-skydd.md`, och acceptanstestet i `docs/beta-acceptans.md`.
+
 Kunden måste ha bekräftat sin e-postadress för att kunna betala. Det kräver att e-postutskick fungerar i Commercial
-(egen SMTP), vilket ännu inte är ordnat.
+(egen SMTP). Det förbereds med Resend enligt `docs/epost.md`.
 
 Moms, ångerrätt och EU:s regler för uppsägning utreds före live, enligt `docs/webb-0-plan.md` avsnitt 4.

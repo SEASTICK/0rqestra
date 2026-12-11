@@ -7,6 +7,8 @@
 <meta name="description" content="Orqestra plans your work, hands each part to the AI model best suited for it, checks the result and shows what it cost. In your browser and on your desktop.">
 <link rel="icon" href="favicon.png">
 <link rel="stylesheet" href="site.css">
+<script src="/app/config.js"></script>
+<script type="module" src="pricing.mjs"></script>
 </head>
 <body>
 <header class="top">
@@ -72,7 +74,13 @@
 
   <section id="pricing" class="section">
     <h2>Pricing</h2>
-    <p class="muted">Plans with monthly AI credits arrive with the public launch.</p>
+    <p class="muted pricing-intro">Every plan includes Orqestra's AI with monthly credits, in the browser and on the desktop.</p>
+    <div class="interval" data-interval role="group" aria-label="Billing period" hidden>
+      <button type="button" data-value="month" aria-pressed="true">Monthly</button>
+      <button type="button" data-value="year" aria-pressed="false">Yearly</button>
+    </div>
+    <div class="plans" data-cards></div>
+    <p class="note" data-note>Loading prices…</p>
   </section>
 
   <section class="final">

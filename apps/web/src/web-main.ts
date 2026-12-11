@@ -69,7 +69,8 @@ const chatService = registerChatIpc(fromPage, getWindow, providerAdapters, (proj
 chatService.webSearch = (query, context, opts) => orqestraAI.webSearch(query, context, opts);
 registerConnectionsIpc(fromPage, connections, () => chatService.invalidate());
 registerAccountsIpc(fromPage, getWindow, providerAdapters, () => chatService.invalidate());
-const teams = registerTeamsIpc(fromPage, getWindow, { refuseHosts: DEV_BACKEND_HOSTS, flavor: "commercial" });
+// The refresh token stays in the server's HttpOnly cookie (apps/web/src/server/session-cookie.mjs), not in the page.
+const teams = registerTeamsIpc(fromPage, getWindow, { refuseHosts: DEV_BACKEND_HOSTS, flavor: "commercial", tokensOnServer: true });
 teamsWiring = teams;
 // Account sync: the same projects and chats on every device of the account (main/sync).
 registerSyncIpc(fromPage, getWindow, { rpc: (fn, args) => teams.service.syncRpc(fn, args), signedInUser: () => teams.service.currentUserId() });

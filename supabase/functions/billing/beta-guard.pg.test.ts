@@ -246,7 +246,7 @@ describe.skipIf(!enabled)("beta protections in PostgreSQL", () => {
       expect(await server("billing_record_payment", A, { id: "in_1", kind: "invoice", amount_cents: 2000, currency: "usd", mode: "test", plan: "pro", paid_at: now() })).toBe(false);
       await server("billing_record_payment", A, { id: "refund:ch_1:500", kind: "refund", amount_cents: -500, currency: "usd", mode: "test", plan: "pro", paid_at: now() });
       await db.psql(`insert into public.ai_usage (user_id, provider, model, provider_cost_micros, charged_micros, outcome) values ('${A}', 'anthropic', 'claude-test', 3000000, 4500000, 'ok')`);
-      const o = (await h.rpcAs(db.psql, B)("admin_overview", { p_days: 7 })) as Record<string, any>;
+      const o = (await h.rpcAs(db.psql, B)("admin_overview", { p_days: 7 })) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
       expect(o.revenue.by_currency.usd).toEqual({ paid_cents: 2000, refunded_cents: -500, net_cents: 1500 });
       expect(o.ai).toMatchObject({ provider_cost_micros: 3 * USD, charged_micros: 4.5 * USD, requests: 1 });
       expect(o.margin).toMatchObject({ revenue_usd_cents: 1500, ai_cost_usd_cents: 300, margin_usd_cents: 1200, margin_percent: 80 });
@@ -256,7 +256,7 @@ describe.skipIf(!enabled)("beta protections in PostgreSQL", () => {
       const list = (await h.rpcAs(db.psql, B)("admin_users", { p_search: "edwin", p_limit: 10, p_offset: 0 })) as Record<string, unknown>[];
       expect(list).toHaveLength(1);
       expect(list[0]).toMatchObject({ id: A, plan: "pro", tester: true, subscription: "active", paid_cents: 1500, ai_cost_30d_micros: 3 * USD });
-      const one_ = (await h.rpcAs(db.psql, B)("admin_user", { p_user: A })) as Record<string, any>;
+      const one_ = (await h.rpcAs(db.psql, B)("admin_user", { p_user: A })) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
       expect(one_.payments).toHaveLength(2);
       expect(one_.usage[0]).toMatchObject({ model: "claude-test", requests: 1 });
     });

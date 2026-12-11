@@ -36,6 +36,9 @@ export class SessionStore {
   constructor(
     private readonly file: string,
     private readonly box: SecretBox,
+    // The web app: the refresh token is in an HttpOnly cookie (apps/web/src/server/session-cookie.mjs), so only who is
+    // signed in is kept here, never a token. The next start refreshes the session through the cookie.
+    private readonly opts: { tokensOnServer?: boolean } = {},
   ) {}
 
   // False when the system offers no encryption (some Linux setups): the session then lasts only
@@ -67,7 +70,8 @@ export class SessionStore {
 
   save(server: string, session: AuthSession): void {
     if (!this.box.available()) return;
-    writeAtomic(this.file, this.box.encrypt(JSON.stringify({ server, session })));
+    const kept = this.opts.tokensOnServer ? { ...session, accessToken: "", refreshToken: "httponly", expiresAt: 0 } : session;
+    writeAtomic(this.file, this.box.encrypt(JSON.stringify({ server, session: kept })));
   }
 
   clear(): void {

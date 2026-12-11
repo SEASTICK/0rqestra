@@ -66,6 +66,20 @@ export function subscriptionNote(billing, locale = 'en') {
   return null;
 }
 
+// Why the Free credits are held back (free_hold from my_ai_billing). Shown in plain words, never as a code.
+const FREE_HOLD_TEXT = {
+  unconfirmed: 'Confirm your email address to get the free monthly credits.',
+  blocked_domain: 'Free credits are not available for this email domain. A paid plan works as usual.',
+  duplicate: 'Free credits have already been given to an account with this email address.',
+  daily_limit: 'Free credits are paused for new accounts today. Try again tomorrow, or choose a paid plan.',
+  admin: 'Free credits are paused on this account. Contact support if you think this is wrong.',
+};
+
+export function freeHoldNote(billing) {
+  if (!billing?.freeHold || billing.plan !== 'free') return null;
+  return { tone: 'is-warning', text: FREE_HOLD_TEXT[billing.freeHold] || 'Free credits are paused on this account.' };
+}
+
 const TOOLS = ['claude', 'codex', 'gemini', 'copilot', 'kimi'];
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
 

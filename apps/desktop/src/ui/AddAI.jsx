@@ -8,7 +8,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { BILLING_TEXT, agentsUsing, aiTiles, draftFor, draftProblem, removeQuestion, roleChips, savePayload, testLine, useTargets } from './add-ai-ui.mjs';
 import { AccountDetail, useAccounts } from './AccountsSetup.jsx';
 import { colorFor, logoFor } from './ai-logos.mjs';
-import { budgetMicros, budgetText, CUSTOMER_PLAN_PREVIEW, dollars, orqestraAIView, planOffers, projectBudgetView, ROUTING_MODES, subscriptionNote, toggleAI, usageSummary } from './ai-settings.mjs';
+import { budgetMicros, budgetText, CUSTOMER_PLAN_PREVIEW, dollars, orqestraAIView, planOffers, freeHoldNote, projectBudgetView, ROUTING_MODES, subscriptionNote, toggleAI, usageSummary } from './ai-settings.mjs';
 import { TOOL_NAMES } from './live-chat.mjs';
 
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -298,6 +298,7 @@ function OrqestraAICard({ commercial, refreshKey, onChanged }) {
 function PlanChooser({ billing, activePlan, interval, onInterval, paying, note, onOpen, canPay }) {
   const offers = planOffers(billing, interval);
   const sub = subscriptionNote(billing);
+  const hold = freeHoldNote(billing);
   const yearly = offers.some((o) => o.id !== 'free' && o.price) && (billing?.plans || []).some((p) => p.priceYearCents);
   return (
     <section className="billing-card customer-plan-chooser" aria-label="Choose your plan">
@@ -308,6 +309,7 @@ function PlanChooser({ billing, activePlan, interval, onInterval, paying, note, 
         </span>}
       </div>
       {sub && <p className={`billing-note-line ${sub.tone}`}>{sub.text}</p>}
+      {hold && <p className={`billing-note-line ${hold.tone}`}>{hold.text}</p>}
       {offers.length ? <div className="customer-plan-grid">
         {offers.map((plan) => (
           <article className={`customer-plan-option${plan.current ? ' is-current' : ''}`} key={plan.id}>
@@ -333,6 +335,7 @@ function PlanChooser({ billing, activePlan, interval, onInterval, paying, note, 
       <p className="billing-note-line">{offers.length
         ? (billing?.paymentsMode === 'live' ? 'Payments are handled by Stripe. Cancel any time; your plan runs to the end of the period.' : 'Test mode: no real payment is taken. In Stripe Checkout, use the test card 4242 4242 4242 4242 with any future date and any CVC.')
         : 'Plans and prices are not set up yet. Plan changes and payments are off.'}</p>
+      {offers.length > 0 && billing?.pricesFinal === false && <p className="billing-note-line">Prices and credit levels are test values and may change before launch.</p>}
     </section>
   );
 }
