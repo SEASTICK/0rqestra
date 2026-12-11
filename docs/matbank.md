@@ -77,20 +77,33 @@ Resultaten hamnar i `tools/bench/results/`. `history.jsonl` växer med varje kö
 
 ### 2026-12-baseline: nuvarande version före arkitekturändringarna
 
-[Sammanfattning](../tools/bench/results/2026-12-baseline/summary.md). Kostnad 1,07 av 15 USD.
+[Sammanfattning](../tools/bench/results/2026-12-baseline/summary.md). Hela omgången kostade 2,53 av 15 USD.
+
+Omgången kördes i tre steg. Tabellen visar den sista körningen per konfiguration.
 
 | Konfiguration | Korrekta | Kvalitet | Kostnad |
 |---|---|---|---|
-| orqestra | 0/4 | 0,06 | 0,04 USD |
-| solo (GPT-6.2 Astra) | 2/4 | 0,93 | 1,03 USD |
+| orqestra (efter rättningen i #127) | 4/4 | 1,00 | 0,62 USD |
+| solo GPT-6.2 Astra | 2/4 | 0,93 | 1,03 USD |
+| solo Opus 5.5 | 3/4 | 0,95 | 0,87 USD |
 
-Resultatet för Orqestra speglar ett fel, inte samordningen:
-- Anthropic refuserade alla anrop vid körningen. Kontot behöver kontrolleras.
-- Orqestra valde en Claude-modell som lead i alla fyra uppgifter.
-- Den versionen av Tool Engine bytte inte bolag när ett bolag refuserade (`provider_rejected`), så körningen avbröts.
+Per uppgift:
 
-Rättningen finns i [SEASTICK/0rqestra#127](https://github.com/SEASTICK/0rqestra/pull/127). En ny körning av enbart
-`orqestra` görs efter den, inom samma godkända omgång.
+| Uppgift | orqestra | solo GPT-6.2 Astra | solo Opus 5.5 |
+|---|---|---|---|
+| longdoc | rätt, 0,22 USD | rätt, 0,12 USD | fel (9/11), 0,17 USD |
+| refactor | rätt, 0,09 USD | fel (7/8), 0,51 USD | rätt, 0,37 USD |
+| shop | rätt, 0,22 USD | rätt, 0,23 USD | rätt, 0,21 USD |
+| todo | rätt, 0,06 USD | fel (6/7), 0,17 USD | rätt, 0,12 USD |
 
-Opus 5.5 som ensam modell gick inte att köra av samma skäl. Därför är `solo` här GPT-6.2 Astra, den starkaste modellen
-som svarade.
+Så ska siffrorna läsas:
+- Underlaget är litet: fyra uppgifter och en körning per uppgift och konfiguration. En enda uppgift flyttar resultatet
+  med 25 procentenheter. Det räcker för att se riktningen, inte för att dra en säker slutsats.
+- Orqestra använde fler tokens (1,19 miljoner mot 0,29 miljoner för Opus), men billigare modeller. Därför blev kostnaden
+  ändå lägst.
+- I `todo` för Opus blev uppgiften rätt, men körningen slutade med status `failed` (`auth`). Det sista anropet fick en
+  HTML-sida i stället för ett svar från gatewayen. Felet kom efter att arbetet var klart och syns inte i de dolda testerna.
+  Orsaken är inte utredd.
+- Det första försöket för `orqestra` (0/4, 0,04 USD) speglar ett fel och inte samordningen. Anthropic refuserade då alla
+  anrop, och den versionen av Tool Engine bytte inte bolag. Rättningen finns i
+  [SEASTICK/0rqestra#127](https://github.com/SEASTICK/0rqestra/pull/127).

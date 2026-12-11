@@ -90,6 +90,86 @@
       "chargedMicros": 172576,
       "startedAt": "2026-12-10T22:46:46.734Z",
       "endedAt": "2026-12-10T22:47:34.678Z"
+    },
+    {
+      "id": "longdoc-orqestra-1796984072937",
+      "task": "longdoc",
+      "config": "orqestra",
+      "capMicros": 1500000,
+      "status": "ended",
+      "chargedMicros": 222607,
+      "startedAt": "2026-12-11T10:14:32.937Z",
+      "endedAt": "2026-12-11T10:17:05.278Z"
+    },
+    {
+      "id": "refactor-orqestra-1796984225434",
+      "task": "refactor",
+      "config": "orqestra",
+      "capMicros": 1500000,
+      "status": "ended",
+      "chargedMicros": 86112,
+      "startedAt": "2026-12-11T10:17:05.434Z",
+      "endedAt": "2026-12-11T10:17:53.042Z"
+    },
+    {
+      "id": "shop-orqestra-1796984273540",
+      "task": "shop",
+      "config": "orqestra",
+      "capMicros": 1500000,
+      "status": "ended",
+      "chargedMicros": 220427,
+      "startedAt": "2026-12-11T10:17:53.540Z",
+      "endedAt": "2026-12-11T10:22:14.998Z"
+    },
+    {
+      "id": "todo-orqestra-1796984535535",
+      "task": "todo",
+      "config": "orqestra",
+      "capMicros": 1500000,
+      "status": "ended",
+      "chargedMicros": 55509,
+      "startedAt": "2026-12-11T10:22:15.535Z",
+      "endedAt": "2026-12-11T10:22:40.530Z"
+    },
+    {
+      "id": "longdoc-solo-1796984576648",
+      "task": "longdoc",
+      "config": "solo",
+      "capMicros": 1500000,
+      "status": "ended",
+      "chargedMicros": 174012,
+      "startedAt": "2026-12-11T10:22:56.648Z",
+      "endedAt": "2026-12-11T10:23:44.688Z"
+    },
+    {
+      "id": "refactor-solo-1796984624839",
+      "task": "refactor",
+      "config": "solo",
+      "capMicros": 1500000,
+      "status": "ended",
+      "chargedMicros": 371596,
+      "startedAt": "2026-12-11T10:23:44.839Z",
+      "endedAt": "2026-12-11T10:25:19.284Z"
+    },
+    {
+      "id": "shop-solo-1796984719870",
+      "task": "shop",
+      "config": "solo",
+      "capMicros": 1500000,
+      "status": "ended",
+      "chargedMicros": 205212,
+      "startedAt": "2026-12-11T10:25:19.870Z",
+      "endedAt": "2026-12-11T10:26:17.051Z"
+    },
+    {
+      "id": "todo-solo-1796984777494",
+      "task": "todo",
+      "config": "solo",
+      "capMicros": 1500000,
+      "status": "ended",
+      "chargedMicros": 115353,
+      "startedAt": "2026-12-11T10:26:17.494Z",
+      "endedAt": "2026-12-11T10:26:50.652Z"
     }
   ]
 }
