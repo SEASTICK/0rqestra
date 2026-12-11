@@ -20,7 +20,11 @@ node benchmarks/orqestra-vs-claude-code/run-all.mjs --spec padel --runs 3
 
 This uses your real subscriptions. Options: `--arms A,B,C`, `--runs N`, `--time-cap-min 45`, `--token-cap 10000000`
 (uncached input + output per run), `--cost-cap-usd 40` (arm A, Claude Code's own `--max-budget-usd`),
-`--b-tools claude,codex`, `--skip-build`, `--out results/<name>`. Test the harness with the tiny spec first:
+`--b-tools claude,codex`, `--skip-build`, `--out results/<name>`, `--no-local-checks`. `--spec library` runs the second
+task, `--spec both` (or `padel,library`) runs both, each into its own folder, with a side-by-side `REPORT.md` on top.
+0rqestra's local checks (its agents run the project's install with scripts off, type check and tests on this computer
+when Docker is not available; the app's per-project switch) are on unless `--no-local-checks`; the report says which.
+Test the harness with the tiny spec first:
 
 ```
 node benchmarks/orqestra-vs-claude-code/run-all.mjs --spec hello --runs 1
@@ -39,7 +43,11 @@ Needs: Node 24, Claude Code and Codex signed in with subscriptions, Chrome or Ed
 
 ## Files
 
-- `task/SPEC.md` — the padel booking app (the real task). `task-hello/SPEC.md` — a tiny spec for testing the harness only.
+- `task/SPEC.md` — the padel booking app (a small, connected job). `task-library/SPEC.md` — a library with four parts that
+  share only a written API contract (API, admin page, overdue reminder job, CSV import): a job where parallel work should
+  pay off. `task-hello/SPEC.md` — a tiny spec for testing the harness only.
+- `reference/library/` — a reference implementation of the library spec, used only to check the grader (16 of 16, three
+  runs in a row; a deliberately broken copy fails the two tests it should). Never given to an arm.
 - `grader/` — hidden acceptance tests: API behaviour, persistence, validation, ten bookings of one slot at once, and a
   headless-browser booking and cancel (Chrome/Edge over the DevTools protocol, no npm packages). Prints JSON per test.
 - `run-claude-code.mjs` — arm A. `run-orqestra.mjs` + `orqestra-bench.mjs` — arms B and C, driving

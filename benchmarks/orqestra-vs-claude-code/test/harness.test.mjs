@@ -190,3 +190,19 @@ describe("usage limit vs the engine's request cap", () => {
     expect(usageLimitIn({ kind: "error", message: "The work reached its cost budget (usage limit of the run)." })).toBeNull();
   });
 });
+
+describe("both tasks side by side (step 5)", () => {
+  it("reads one spec, several, or both", async () => {
+    const { parseArgs } = await import("../run-all.mjs");
+    expect(parseArgs(["node", "x", "--spec", "library"]).specs).toEqual(["library"]);
+    expect(parseArgs(["node", "x", "--spec", "both"]).specs).toEqual(["padel", "library"]);
+    expect(() => parseArgs(["node", "x", "--spec", "padel,nope"])).toThrow(/Unknown spec nope/);
+  });
+  it("puts every arm on each task in one table", async () => {
+    const { sideBySideMarkdown } = await import("../report.mjs");
+    const arm = (name, ms, pass, cost) => ({ name, wallMs: { median: ms }, passRate: { median: pass }, cost: { median: cost } });
+    const md = sideBySideMarkdown([{ spec: "padel", arms: { A: arm("Claude Code (one agent)", 150_000, 100, 0.6) } }, { spec: "library", arms: { A: arm("Claude Code (one agent)", 300_000, 94, 1.2), C: arm("0rqestra, Claude only", 240_000, 100, 1.5) } }]);
+    expect(md).toContain("| Claude Code (one agent) | 2.5 min | 100% | $0.60 | 5.0 min | 94% | $1.20 |");
+    expect(md).toContain("| 0rqestra, Claude only | – | – | – | 4.0 min | 100% | $1.50 |");
+  });
+});

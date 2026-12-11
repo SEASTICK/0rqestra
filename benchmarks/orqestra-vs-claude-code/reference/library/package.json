@@ -1,0 +1,14 @@
+{
+  "name": "library-reference",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.ts",
+    "remind": "node src/jobs/reminders.ts",
+    "import": "node src/cli/import.ts",
+    "test": "node --test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": { "express": "^5.1.0" },
+  "devDependencies": { "typescript": "^5.9.0", "@types/express": "^5.0.0", "@types/node": "^24.0.0" }
+}

@@ -1,0 +1,11 @@
+import fs from "node:fs";
+import path from "node:path";
+const api = process.env.API_URL ?? "http://localhost:3000";
+const i = process.argv.indexOf("--date");
+const date = i > 0 ? process.argv[i + 1]! : new Date().toISOString().slice(0, 10);
+const log = process.env.REMINDER_LOG ?? "./logs/reminders.log";
+const loans = await (await fetch(`${api}/api/loans?open=true`)).json() as { id: number; bookId: number; borrower: string; dueDate: string }[];
+const books = new Map(((await (await fetch(`${api}/api/books`)).json()) as { id: number; title: string }[]).map((b) => [b.id, b.title]));
+const lines = loans.filter((l) => l.dueDate < date).map((l) => `OVERDUE loan=${l.id} book="${books.get(l.bookId)}" borrower="${l.borrower}" due=${l.dueDate}\n`);
+fs.mkdirSync(path.dirname(path.resolve(log)), { recursive: true });
+fs.appendFileSync(log, lines.join(""));

@@ -1,0 +1,9 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Library admin</title></head><body>
+<h1>Books</h1><p id="error"></p>
+<input id="title" placeholder="Title"><input id="author" placeholder="Author"><input id="isbn" placeholder="ISBN"><button id="add-book">Add</button>
+<ul id="books"></ul>
+<script>
+const show = async () => { const books = await (await fetch('/api/books')).json(); const ul = document.querySelector('#books'); ul.replaceChildren(...books.map((b) => { const li = document.createElement('li'); li.dataset.bookId = b.id; li.textContent = `${b.title} — ${b.author} (${b.isbn}) `; const del = document.createElement('button'); del.className = 'delete'; del.textContent = 'Delete'; del.onclick = async () => { const r = await fetch('/api/books/' + b.id, { method: 'DELETE' }); if (!r.ok) document.querySelector('#error').textContent = (await r.json()).error; show(); }; li.append(del); return li; })); };
+document.querySelector('#add-book').onclick = async () => { const v = (id) => document.querySelector('#' + id).value; const r = await fetch('/api/books', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: v('title'), author: v('author'), isbn: v('isbn') }) }); document.querySelector('#error').textContent = r.ok ? '' : (await r.json()).error; show(); };
+show();
+</script></body></html>

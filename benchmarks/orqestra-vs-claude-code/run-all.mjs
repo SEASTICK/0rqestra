@@ -15,10 +15,10 @@ import { fileURLToPath } from "node:url";
 import { BENCH_DIR, REPO_DIR, copyDir, countLoc, parseGraderOutput, redact, setupInfo, subscriptionEnv, subscriptionProblems } from "./lib/common.mjs";
 import { runClaudeCode } from "./run-claude-code.mjs";
 import { runOrqestra } from "./run-orqestra.mjs";
-import { writeReport } from "./report.mjs";
+import { writeCombined, writeReport } from "./report.mjs";
 import { findBrowser } from "./grader/cdp.mjs";
 
-export const SPECS = { padel: path.join(BENCH_DIR, "task", "SPEC.md"), hello: path.join(BENCH_DIR, "task-hello", "SPEC.md") };
+export const SPECS = { padel: path.join(BENCH_DIR, "task", "SPEC.md"), hello: path.join(BENCH_DIR, "task-hello", "SPEC.md"), library: path.join(BENCH_DIR, "task-library", "SPEC.md") };
 
 // Round r runs the arms rotated by r, so no arm always goes first (warm caches, rate-limit windows).
 export function armOrder(arms, round) {
@@ -28,11 +28,14 @@ export function armOrder(arms, round) {
 
 export function parseArgs(argv) {
   const get = (n, d) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : d; };
-  const spec = get("spec", "padel");
-  if (!SPECS[spec]) throw new Error(`Unknown spec ${spec} (padel or hello).`);
+  // One spec, or several in a row ("padel,library", or "both" for those two), each into its own folder.
+  const specs = get("spec", "padel").replace(/^both$/, "padel,library").split(",").map((s) => s.trim()).filter(Boolean);
+  for (const s of specs) if (!SPECS[s]) throw new Error(`Unknown spec ${s} (${Object.keys(SPECS).join(", ")}, or both).`);
+  const spec = specs[0];
   const date = new Date().toISOString().slice(0, 10);
   return {
     spec,
+    specs,
     runs: Math.max(1, Number(get("runs", 3))),
     arms: get("arms", "A,B,C").split(",").map((a) => a.trim().toUpperCase()).filter((a) => ["A", "B", "C"].includes(a)),
     timeCapMs: Number(get("time-cap-min", 45)) * 60_000,
@@ -179,7 +182,19 @@ export async function runAll(cfg) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const cfg = parseArgs(process.argv);
-  const { reportFile, stopped } = await runAll(cfg);
+  let reportFile, stopped;
+  if (cfg.specs.length > 1) {
+    // Each spec into its own folder, one after the other; the top folder gets the side-by-side report.
+    for (const spec of cfg.specs) {
+      const out = path.join(cfg.out, spec);
+      const sub = { ...cfg, spec, specs: [spec], out, resume: cfg.resume && fs.existsSync(path.join(out, "setup.json")) };
+      fs.mkdirSync(out, { recursive: true });
+      ({ stopped } = await runAll(sub));
+      if (stopped) break;
+      if (cfg.skipBuild === false) cfg.skipBuild = true;
+    }
+    reportFile = writeCombined(cfg.out, cfg.specs);
+  } else ({ reportFile, stopped } = await runAll(cfg));
   console.log(`Report${stopped ? " (so far)" : ""}: ${reportFile}`);
   process.exit(stopped ? 3 : 0);
 }

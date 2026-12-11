@@ -186,6 +186,29 @@ export function loadRuns(outDir) {
     .sort((a, b) => a.arm.localeCompare(b.arm) || a.n - b.n);
 }
 
+// Both specs at once (run-all --spec padel,library): one table, every arm on each spec side by side.
+export function sideBySideMarkdown(specs) {
+  const L = ["# 0rqestra vs Claude Code — both tasks", "", "Median per arm. Each task's own REPORT.md (in its folder) has the details, the setup and the limits.", ""];
+  const arms = [...new Set(specs.flatMap((s) => Object.keys(s.arms)))].sort();
+  const min = (ms) => (ms == null ? "–" : `${(ms / 60_000).toFixed(1)} min`);
+  const pct = (x) => (x == null ? "–" : `${Math.round(x)}%`);
+  const usd = (x) => (x == null ? "–" : `$${x.toFixed(2)}`);
+  L.push(`| Arm | ${specs.map((s) => `${s.spec}: time | ${s.spec}: hidden tests | ${s.spec}: cost`).join(" | ")} |`, `|---|${specs.map(() => "---|---|---").join("|")}|`);
+  for (const a of arms) {
+    const cells = specs.flatMap((s) => { const x = s.arms[a]; return x ? [min(x.wallMs?.median), pct(x.passRate?.median), usd(x.cost?.median)] : ["–", "–", "–"]; });
+    L.push(`| ${specs.map((s) => s.arms[a]?.name).find(Boolean) ?? a} | ${cells.join(" | ")} |`);
+  }
+  L.push("", ...specs.map((s) => `- ${s.spec}: [${s.spec}/REPORT.md](${s.spec}/REPORT.md)`), "");
+  return L.join("\n");
+}
+
+export function writeCombined(outDir, specNames) {
+  const specs = specNames.filter((s) => fs.existsSync(path.join(outDir, s, "results.json"))).map((s) => ({ spec: s, arms: JSON.parse(fs.readFileSync(path.join(outDir, s, "results.json"), "utf8")).arms }));
+  const file = path.join(outDir, "REPORT.md");
+  fs.writeFileSync(file, sideBySideMarkdown(specs));
+  return file;
+}
+
 export function writeReport(outDir) {
   const setup = JSON.parse(fs.readFileSync(path.join(outDir, "setup.json"), "utf8"));
   const aside = path.join(outDir, "_limited");
