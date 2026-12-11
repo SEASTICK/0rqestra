@@ -86,7 +86,7 @@ Workerns funktioner (service role):
 |---|---|---|
 | `egress-proxy.test.ts` | Pass, värdar, portar, privata adresser, byte-gräns, gränser | `npx vitest run apps/cloud/src` (även i CI) |
 | `project-files.test.ts` | Sammanslagning, konflikter, länkar, kontrollpunkter, frågor | som ovan, utom på Windows |
-| `worker.test.ts` | Hela workern med skriptad AI: tre agenter bygger och testar en sida, en fråga till personen, förhandsvisning, sparande. Sedan en tappad worker och återupptagning | som ovan (med en ersättare för Docker), eller med riktig Docker (se nedan) |
+| `worker.test.ts` | Hela workern med skriptad AI: tre agenter bygger och testar en sida, en fråga till personen, förhandsvisning, sparande. Sedan en tappad worker och återupptagning | som ovan på Linux (med en ersättare för Docker), eller med riktig Docker (se nedan) |
 | `run-box.docker.test.ts` | Gränser, inget nätverk, isolering mellan körningar, tidsgräns, diskgräns, git i containern, bara registret via proxyn | `ORQ_CLOUD_DOCKER=1 ORQ_CLOUD_NETWORK=1 npx vitest run apps/cloud/src` |
 | `cloud-runs.pg.test.ts` | Hela migreringen mot riktig Postgres: vem får starta, en åt gången, dygnstak, saldo, claim, lån, stopp, frågor, att ingen ser någon annans körning | `PG_BIN=/usr/lib/postgresql/16/bin PG_PORT=<port> npx vitest run apps/cloud/src/cloud-runs.pg.test.ts` |
 
