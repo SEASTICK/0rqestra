@@ -13,6 +13,17 @@ export function allowedPath(path) {
 // address, so its own limits would let one visitor use them up for all; this limit is per visitor.
 export const SENSITIVE = /^\/auth\/v1\/(token|signup|otp|verify|recover|resend)(\/|$|\?)/;
 
+// Whether a request creates an account: a sign-up with a password, or a code sent with create_user.
+export function createsAccount(path, body) {
+  if (/^\/auth\/v1\/signup(\/|$|\?)/.test(path)) return true;
+  if (!/^\/auth\/v1\/otp(\/|$|\?)/.test(path)) return false;
+  try {
+    return JSON.parse(Buffer.from(body ?? []).toString("utf8"))?.create_user === true;
+  } catch {
+    return false;
+  }
+}
+
 export class RateLimit {
   constructor({ limit = 20, windowMs = 60_000, now = Date.now, max = 10_000 } = {}) {
     Object.assign(this, { limit, windowMs, now, max });

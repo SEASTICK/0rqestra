@@ -126,6 +126,9 @@ export interface AIBilling {
   plans: { id: string; name: string; monthlyMicros: number; priceMonthCents: number | null; priceYearCents: number | null; currency: string; checkout: boolean }[];
   // The Stripe subscription, when there is one.
   subscription: { plan: string; interval: string; status: string; periodEnd: string; cancelAtPeriodEnd: boolean } | null;
+  // Why the Free credits are held back (beta_guard), or null; and whether the prices are final (false: test values).
+  freeHold: string | null;
+  pricesFinal: boolean;
 }
 
 const n = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -160,6 +163,8 @@ export function parseBilling(raw: unknown): AIBilling | null {
       if (!x || typeof x.plan !== "string" || typeof x.status !== "string") return null;
       return { plan: x.plan, interval: x.interval === "year" ? "year" : "month", status: x.status, periodEnd: typeof x.period_end === "string" ? x.period_end : "", cancelAtPeriodEnd: x.cancel_at_period_end === true };
     })(),
+    freeHold: typeof v.free_hold === "string" && /^[a-z_]{1,20}$/.test(v.free_hold) ? v.free_hold : null,
+    pricesFinal: v.prices_final === true,
   };
 }
 
@@ -180,6 +185,7 @@ const BILLING_REFUSALS: Record<string, string> = {
   already_subscribed: "You already have a subscription. Use Manage subscription to change it.",
   no_subscription: "There is no subscription to manage yet.",
   email_not_confirmed: "Confirm your email address first, then try again.",
+  testers_only: "Payments are in test mode. Only invited testers can subscribe for now.",
   not_signed_in: "Sign in to Orqestra first.",
 };
 

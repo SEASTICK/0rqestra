@@ -47,7 +47,9 @@ describe.skipIf(!enabled)("billing in PostgreSQL", () => {
     await db?.drop();
   });
   beforeEach(async () => {
-    await db.psql("delete from public.credit_ledger; delete from public.billing_subscriptions; delete from public.billing_customers; delete from public.stripe_events; delete from public.billing_accounts;");
+    await db.psql("delete from public.credit_ledger; delete from public.billing_subscriptions; delete from public.billing_customers; delete from public.stripe_events; delete from public.billing_accounts; delete from public.billing_payments; delete from public.billing_testers;");
+    // Stripe's test mode gives credits only to testers (20261213100000_beta_guard.sql; beta-guard.pg.test.ts).
+    await db.psql(`insert into public.billing_testers (user_id) values ('${A}'), ('${B}')`);
   });
 
   it("goes from Free to Pro: the upgrade and the first invoice give Pro's credits once", async () => {

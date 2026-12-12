@@ -74,7 +74,7 @@ export function setCheckoutGrant(fn: (localProjectId: string, folder: string) =>
 }
 
 // refuseHosts: Supabase projects this app must never use (the customer app refuses Orqestra Dev's).
-export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, opts: { refuseHosts?: readonly string[]; flavor?: "dev" | "commercial" } = {}): TeamsWiring {
+export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, opts: { refuseHosts?: readonly string[]; flavor?: "dev" | "commercial"; tokensOnServer?: boolean } = {}): TeamsWiring {
   const dir = () => path.join(app.getPath("userData"), "teams");
   const config = () =>
     loadTeamsConfig({
@@ -350,7 +350,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       available: () => safeStorage.isEncryptionAvailable(),
       encrypt: (text) => safeStorage.encryptString(text),
       decrypt: (data) => safeStorage.decryptString(data),
-    }),
+    }, { tokensOnServer: opts.tokensOnServer === true }),
     links: new LinkStore(path.join(dir(), "links.json")),
     joins: new JoinStore(path.join(dir(), "joins.json")),
     git: gitRunner(() => toolEnvironment.env()),

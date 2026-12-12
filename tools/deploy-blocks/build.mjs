@@ -12,6 +12,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 export const BLOCKS = [
   { migration: "20261211120000_account_sync.sql", project: "Commercial", ref: "pcvfhmoedimxzpvsybkh", out: "commercial-20261211120000_account_sync.sql" },
   { migration: "20261212100000_billing_stripe.sql", project: "Commercial", ref: "pcvfhmoedimxzpvsybkh", out: "commercial-20261212100000_billing_stripe.sql" },
+  { migration: "20261213100000_beta_guard.sql", project: "Commercial", ref: "pcvfhmoedimxzpvsybkh", out: "commercial-20261213100000_beta_guard.sql" },
 ];
 
 export function block({ migration, project, ref }) {

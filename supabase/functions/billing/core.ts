@@ -11,6 +11,9 @@
 //     Stripe's Events API, and the subscription, invoice or charge it is about is read from Stripe, never only from
 //     the event. An event is handled once (stripe_events), and each invoice gives credits once (credit_ledger).
 //   - The return page after paying never gives credits.
+//   - In test mode only testers (billing_testers) may open Checkout, and the database gives credits only to them, so a
+//     test card cannot buy real AI use on Commercial.
+//   - Every invoice paid and every refund is recorded once (billing_payments), for the admin panel's revenue.
 //   - Nothing here refunds, changes prices or products, or cancels: that is done in Stripe by an admin.
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -46,6 +49,19 @@ export interface BillingDb {
   syncSubscription(user: string, sub: StripeSubscription): Promise<unknown>;
   invoicePaid(user: string, invoice: string, plan: string, periodStart: number): Promise<unknown>;
   refund(user: string, source: string, plan: string, share: number): Promise<unknown>;
+  isTester(user: string): Promise<boolean>;
+  recordPayment(user: string, payment: Payment): Promise<unknown>;
+}
+
+// Money paid or given back, in the currency's smallest unit (a refund is negative).
+export interface Payment {
+  id: string;
+  kind: "invoice" | "refund";
+  amount_cents: number;
+  currency: string;
+  mode: "test" | "live";
+  plan: string | null;
+  paid_at: number;
 }
 
 export interface BillingConfig {
@@ -187,6 +203,9 @@ export async function checkout(config: BillingConfig, stripe: Stripe, db: Billin
   const interval = str(b.interval) ?? "month";
   if (!plan) throw new BillingError(400, "invalid_plan", "Choose a plan.");
   const price = priceFor(await db.plans(), plan, interval);
+  if (testMode(config) && !(await db.isTester(person.id))) {
+    throw new BillingError(403, "testers_only", "Payments are in test mode. Only invited testers can subscribe for now.");
+  }
   // A second subscription would be paid twice: a change of plan goes through the portal.
   if (await db.hasActiveSubscription(person.id)) throw new BillingError(409, "already_subscribed", "You already have a subscription. Change it under Manage subscription.");
   const customer = await customerFor(stripe, db, person);
@@ -200,11 +219,14 @@ export async function checkout(config: BillingConfig, stripe: Stripe, db: Billin
     "metadata[orqestra_user]": person.id,
     success_url: `${config.returnUrl}${config.returnUrl.includes("?") ? "&" : "?"}checkout=done`,
     cancel_url: `${config.returnUrl}${config.returnUrl.includes("?") ? "&" : "?"}checkout=cancelled`,
-  });
+    // A double click, or the web and desktop app at once, get the same page for ten minutes, not two to pay.
+  }, `orqestra-checkout-${person.id}-${plan}-${interval}-${Math.floor(config.now() / 600_000)}`);
   const url = str(session.url);
   if (!url || !url.startsWith("https://")) throw new BillingError(502, "stripe_error", "Stripe did not return a checkout page.");
   return { url };
 }
+
+export const testMode = (config: BillingConfig) => /^(sk|rk)_test_/.test(config.key);
 
 export async function portal(config: BillingConfig, stripe: Stripe, db: BillingDb, person: Person): Promise<{ url: string }> {
   const customer = await db.customer(person.id, null);
@@ -295,6 +317,13 @@ async function apply(stripe: Stripe, db: BillingDb, type: string, object: Obj, p
       const subscription = subscriptionOfInvoice(invoice);
       if (invoice.status !== "paid" || !subscription) return "not a paid subscription invoice";
       const { user, sub } = await sync(subscription);
+      const paid = num(invoice.amount_paid) ?? 0;
+      if (paid > 0) {
+        await db.recordPayment(user, {
+          id: str(invoice.id) ?? "", kind: "invoice", amount_cents: paid, currency: str(invoice.currency) ?? "usd", mode: invoice.livemode === true ? "live" : "test",
+          plan: sub.plan, paid_at: num(obj(invoice.status_transitions).paid_at) ?? Math.floor(Date.now() / 1000),
+        });
+      }
       // Only a new period gives the month's credits; an invoice for a change of plan in the middle of a period
       // does not (the upgrade already gave the difference).
       const reason = str(invoice.billing_reason);
@@ -321,7 +350,12 @@ async function apply(stripe: Stripe, db: BillingDb, type: string, object: Obj, p
       const user = await db.userForCustomer(customer);
       if (!user) return "unknown customer";
       const plan = await db.currentPlan(user);
-      await db.refund(user, `refund:${str(charge.id)}:${refunded}`, plan, Math.min(1, (refunded - before) / amount));
+      const source = `refund:${str(charge.id)}:${refunded}`;
+      await db.recordPayment(user, {
+        id: source, kind: "refund", amount_cents: -(refunded - before), currency: str(charge.currency) ?? "usd", mode: charge.livemode === true ? "live" : "test",
+        plan, paid_at: Math.floor(Date.now() / 1000),
+      });
+      await db.refund(user, source, plan, Math.min(1, (refunded - before) / amount));
       return "credits taken back";
     }
   }

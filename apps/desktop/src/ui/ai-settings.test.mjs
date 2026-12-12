@@ -168,3 +168,14 @@ describe('plans and subscription (Stripe test mode)', () => {
     expect(subscriptionNote({})).toBeNull();
   });
 });
+
+describe('freeHoldNote', () => {
+  it('explains held Free credits in plain words and stays quiet otherwise', async () => {
+    const { freeHoldNote } = await import('./ai-settings.mjs');
+    expect(freeHoldNote({ plan: 'free', freeHold: 'unconfirmed' }).text).toMatch(/Confirm your email/);
+    expect(freeHoldNote({ plan: 'free', freeHold: 'something_new' }).text).toMatch(/paused/);
+    expect(freeHoldNote({ plan: 'pro', freeHold: 'duplicate' })).toBeNull();
+    expect(freeHoldNote({ plan: 'free', freeHold: null })).toBeNull();
+    expect(freeHoldNote(null)).toBeNull();
+  });
+});
