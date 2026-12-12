@@ -10,6 +10,9 @@ import { MAX_PER_MESSAGE, type Attachment } from "./attachments";
 import { EFFORT_NAME, MODEL_NAME, providerEnv } from "./providers/process";
 import { parseTeamMembers } from "./team/team-service";
 import { instructionsFor, loadSkill, parseSkillRefs, profileStore, skillsFor } from "./capabilities/registry";
+import { AGENT_KEY } from "./capabilities/skill-store";
+import { chatAgentText, neededSkills } from "./team/prompts";
+import { isModelOff, parseModelsOff, statusesWithModelsOff, type ModelsOff } from "./model-switches";
 import { adapterOf, canTryAnotherModel, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type ReplyCall, type RouteDetails, type TeamMember, type ToolId, type Usage } from "./providers/types";
 import { MODEL_ID } from "./connections/openai-compatible";
 import { modelTier } from "./team/routing";
@@ -68,6 +71,11 @@ export interface SendPayload {
   // Auto within one AI company (the menu's "Claude → Auto"): Orqestra AI picks among that company's models only
   // (upstreamFamily: anthropic, openai, google, deepseek, kimi, ...).
   family?: string;
+  // A saved agent (Agents page) chosen in "Who answers": it answers this message itself, with its role, instructions and
+  // skills (chatAgentPrompt). The chat keeps its own permissions; the Manager's team, plan and skills are left out.
+  agent?: { key: string };
+  // Models turned off in this project (model-switches.ts): never picked, also not by Auto.
+  modelsOff?: ModelsOff;
 }
 
 export function parseSend(value: unknown): SendPayload {
@@ -92,14 +100,33 @@ export function parseSend(value: unknown): SendPayload {
     return { role: t.role, text: t.text };
   });
   // No team at all (Ask anything) is not the same as a project whose team has no agents yet.
-  const team = v.team === undefined ? undefined : parseTeamMembers(v.team);
+  const agentRaw = v.agent && typeof v.agent === "object" ? (v.agent as Record<string, unknown>).key : undefined;
+  const agent = typeof agentRaw === "string" && AGENT_KEY.test(agentRaw) ? { key: agentRaw } : null;
+  // A saved agent answers by itself: no Manager team for this message (an Ask-anything agent is not the strict Manager either).
+  const team = v.team === undefined || agent ? undefined : parseTeamMembers(v.team);
   // The Manager's own skills, only in a project (Ask anything has no Manager tree).
   const manager = team && v.manager && typeof v.manager === "object" ? managerSkills(v.manager as Record<string, unknown>, v.text, !isTeamConfigured(team, v.teamConfigured === true)) : undefined;
   const attachments = v.attachments ?? [];
   if (!Array.isArray(attachments) || attachments.length > MAX_PER_MESSAGE || !attachments.every((a) => typeof a === "string")) throw new Error("Invalid attachments.");
   const memory = v.memory ?? [];
   if (!Array.isArray(memory) || memory.length > MAX_MEMORY || !memory.every((m) => typeof m === "string" && m.trim() && m.length <= 300)) throw new Error("Invalid project memory.");
-  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model, effort, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}), ...(team && parseCoordination(v.coordination) ? { coordination: parseCoordination(v.coordination)! } : {}), ...(team && readLead(v.lead) ? { lead: readLead(v.lead)! } : {}), ...(typeof v.family === "string" && /^[a-z0-9-]{1,30}$/.test(v.family) ? { family: v.family } : {}) };
+  const modelsOff = parseModelsOff(v.modelsOff);
+  // A model turned off in this project is never used, also when the window still sends it: that AI's Auto answers.
+  const usable = isModelOff(modelsOff, v.provider as string, model as string | null) ? AUTO : model;
+  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model: usable as string | null, effort: usable === model ? effort : null, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}), ...(team && parseCoordination(v.coordination) ? { coordination: parseCoordination(v.coordination)! } : {}), ...(team && readLead(v.lead) ? { lead: readLead(v.lead)! } : {}), ...(typeof v.family === "string" && /^[a-z0-9-]{1,30}$/.test(v.family) ? { family: v.family } : {}), ...(agent ? { agent } : {}), ...(Object.keys(modelsOff).length ? { modelsOff } : {}) };
+}
+
+// The prompt part for a saved agent answering in the chat: read from the profile store now (an edited agent counts from
+// the next message), with its skills chosen the way a team run chooses them (prompts.ts neededSkills). null: the agent
+// was deleted (the window falls back to that AI's Auto).
+export function chatAgentPrompt(key: string, text: string): string | null {
+  const profile = profileStore()?.get(key);
+  if (!profile) return null;
+  const skills = skillsFor(key, []);
+  const invoked = skills.filter((s) => new RegExp(`(^|\\s)/${s.id}(?![a-z0-9-])`, "i").test(text)).map((s) => s.id);
+  const loaded = neededSkills(skills, text, invoked).flatMap((id) => { const s = loadSkill(id); return s ? [{ id, ...s }] : []; });
+  const instructions = instructionsFor(key);
+  return chatAgentText({ id: key, name: profile.name, role: profile.role, ...(instructions ? { instructions } : {}) }, skills, loaded);
 }
 
 // Small talk: a greeting, thanks or a word or two that asks for nothing. Questions are for real decisions only.
@@ -332,7 +359,7 @@ export class ChatService {
     if ([...this.running.values()].some((r) => r.projectId === payload.projectId)) throw new Error("A reply is already being written in this project. Stop it or wait.");
     if (this.running.size >= MAX_RUNNING) throw new Error("Too many replies are running. Wait for one to finish.");
     const needs = directNeeds(payload);
-    const statuses = (): ProviderStatus[] => familyStatuses(this.statusCache?.value ?? [], payload.family);
+    const statuses = (): ProviderStatus[] => familyStatuses(statusesWithModelsOff(this.statusCache?.value ?? [], payload.modelsOff), payload.family);
     if ((needs.commands || needs.browser) && this.directApprovals) {
       if (!this.directApprovals.take(payload.projectId, needs, payload.requestId)) throw new Error(`${needs.commands && needs.browser ? "Running commands and using Chrome" : needs.commands ? "Running commands" : "Using Chrome"} needs your approval. Send the message again and choose Allow, or turn it on under Environment.`);
       this.approvedRuns.set(payload.requestId, { projectId: payload.projectId, needs });
@@ -348,7 +375,7 @@ export class ChatService {
     // tool is connected.
     // Strict Manager role (manager-role.ts): with an agent team the Manager only plans, delegates, coordinates and
     // talks, whatever tool and model the person chose for it. Busy or unavailable agents do not change that.
-    const strict = isTeamConfigured(payload.team, payload.teamConfigured === true);
+    const strict = !payload.agent && isTeamConfigured(payload.team, payload.teamConfigured === true);
     const ready = statuses().filter((s) => s.installed && s.subscription).map((s) => s.provider).filter(isProviderId).filter((p) => !strict || canCoordinateOnly(p));
     if (strict) {
       // Working directly with a team: a Builder does it, with its own tool and model, never the Manager's target.
@@ -413,12 +440,14 @@ export class ChatService {
     const frontierCheck = Boolean(rules && rules.certainty !== "uncertain" && rules.score >= 3 && rules.score < FRONTIER_SCORE && modelCandidates(provider, statuses()).some((c) => FRONTIER_ONLY.has(c.model)));
     const checkFirst = rules?.certainty === "uncertain" || frontierCheck ? rules : null;
     if (routed || chatFallback) emit(payload.requestId, { type: "routed", provider, model, reason: [chatFallback, routed?.reason].filter(Boolean).join(" ") });
+    const agentPrompt = payload.agent ? chatAgentPrompt(payload.agent.key, payload.text) : null;
     const request = {
       provider, model, effort: selectedEffort, history: payload.history, text: payload.text, cwd: this.cwd(), ...(payload.team ? { team: payload.team } : {}),
       teamNow: this.teamNowFor(payload.projectId),
       ...(attachments.length ? { attachments } : {}),
       ...(payload.memory?.length ? { memory: payload.memory } : {}),
       ...(payload.manager ? { manager: payload.manager } : {}),
+      ...(agentPrompt ? { agent: agentPrompt } : {}),
       ...(payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}),
       ...(strict ? { coordinatorOnly: true } : {}),
       router: this.router,

@@ -68,6 +68,8 @@ export interface ChatRequest {
   // The Manager's own skills (Capabilities), read from the skill store for this message: names and
   // short descriptions, plus the full instructions of a skill the user invoked by name (/id).
   manager?: ManagerSkills;
+  // A saved agent answering in the chat (chat-service chatAgentPrompt): the prompt opens with who it is.
+  agent?: string;
   // Strict Manager role (manager-role.ts): this request is the Manager's in a project with an agent team (or Ask
   // anything for someone who has one). It may only plan, delegate, coordinate and talk: the prompt says so, and the
   // adapter ends the reply if the tool still tries any tool step.

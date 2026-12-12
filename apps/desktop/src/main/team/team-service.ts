@@ -10,6 +10,7 @@ import { VirtualResources } from "../workspace/virtual-resources";
 import { sharedLimits, usageLeftText } from "../providers/limits-store";
 import { EFFORT_NAME, MODEL_NAME } from "../providers/process";
 import { instructionsFor, parseSkillRefs, skillsFor } from "../capabilities/registry";
+import { agentWithModelsOff, parseModelsOff, toolModelsWithModelsOff, type ModelsOff } from "../model-switches";
 import type { ChatEvent, ChatHandle, TeamMember, Usage } from "../providers/types";
 import { extractPlan, plannerPromptParts } from "./planner";
 import { joinPrompt } from "./prompts";
@@ -155,6 +156,15 @@ export class TeamService {
   private retrying = new Set<string>();
   // The latest agents per project (launch, retry, and the window's changes during a run), phase 3.
   private readonly liveAgents = new Map<string, TeamAgent[]>();
+  // Models turned off in each project (model-switches.ts), as the window last sent them. Every team the window sends is
+  // read through it, so routing, the per-request model choice and backups never use a model that is off.
+  private readonly modelsOff = new Map<string, ModelsOff>();
+  private agentsIn(v: Record<string, unknown>, value: unknown = v.agents): TeamAgent[] {
+    const projectId = typeof v.projectId === "string" ? v.projectId : "";
+    if (v.modelsOff !== undefined && projectId) this.modelsOff.set(projectId, parseModelsOff(v.modelsOff));
+    const off = this.modelsOff.get(projectId);
+    return parseAgents(value).map((a) => agentWithModelsOff(a, off));
+  }
   private planning = new Map<string, ChatHandle>();
   // How runs run the project's tests (test-check.ts); set by the app at start. Unset: tests are not run.
   private testRunner: RunOptions["tests"] | undefined;
@@ -191,7 +201,7 @@ export class TeamService {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.runId !== "string" || !ID.test(v.runId)) throw new Error("Invalid run id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
-    const agents = parseAgents(v.agents);
+    const agents = this.agentsIn(v);
     const approvedShared = sharedBook(this.shared?.view(v.projectId) ?? null);
     const playbook = approvedShared ?? this.decisions.playbook(v.projectId);
     const parsed = parsePlan(v.plan, [...new Set(agents.map((a) => a.role))]);
@@ -219,7 +229,7 @@ export class TeamService {
     const panelTools = Array.isArray(v.panelTools) ? [...new Set(v.panelTools.filter((t): t is ProviderId => PROVIDER_IDS.includes(t as ProviderId)))] : [];
     // AI & Billing: how Orqestra chooses a model for each request (routing.ts), and the models to choose from.
     const routing = isRoutingMode(v.routing) ? v.routing : null;
-    const toolModels = routing ? parseToolModels(v.toolModels) : {};
+    const toolModels = routing ? toolModelsWithModelsOff(parseToolModels(v.toolModels), this.modelsOff.get(v.projectId as string)) : {};
     // A re-plan in a chain: the requests the chain's earlier runs used count against this run's budget too.
     const spentCalls = typeof v.spentCalls === "number" && Number.isInteger(v.spentCalls) && v.spentCalls > 0 ? Math.min(v.spentCalls, 10_000) : 0;
     if (spentCalls >= DEFAULT_LIMITS.maxCalls) throw new Error(`The ${DEFAULT_LIMITS.maxCalls} agent requests for this piece of work are used up.`);
@@ -238,7 +248,7 @@ export class TeamService {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.runId !== "string" || !ID.test(v.runId)) throw new Error("Invalid run id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
-    const agents = parseAgents(v.agents);
+    const agents = this.agentsIn(v);
     const agent = agents.find((a) => a.id === v.agentId);
     if (!agent) throw new Error("This agent does not run on Claude Code, Codex, Gemini, Copilot or Kimi yet. Set its tool first.");
     const plan = directPlan(v.request, agent);
@@ -356,7 +366,7 @@ export class TeamService {
     if (typeof v.runId !== "string" || !ID.test(v.runId)) throw new Error("Invalid run id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
     if (typeof v.taskId !== "string" || !ID.test(v.taskId)) throw new Error("Invalid task id.");
-    const agentsNow = parseAgents(v.agents);
+    const agentsNow = this.agentsIn(v);
     const kept = this.kept.get(v.runId) ?? this.restored(v.runId, v.projectId, agentsNow);
     if (!kept || kept.projectId !== v.projectId) throw new Error("This run's details are no longer on this computer (the app was restarted and no checkpoint was kept), so its task cannot be retried here. Ask the Manager to fix it instead.");
     if (this.retrying.has(v.runId) || kept.run.running) throw new Error("This task is already being retried.");
@@ -449,7 +459,7 @@ export class TeamService {
     const live = this.runs.get(q.runId);
     if (live && live.projectId === projectId && live.run.running) { const ids = live.run.answered(v.key); return repeat && !ids.length ? { status: "already" } : { status: "resumed", ids }; }
     // The team as the window has it now (sent with the answer, like a Retry); after a restart nothing else knows it.
-    const sent = Array.isArray(v.agents) && v.agents.length ? parseAgents(v.agents) : null;
+    const sent = Array.isArray(v.agents) && v.agents.length ? this.agentsIn(v) : null;
     if (sent) this.liveAgents.set(projectId, sent);
     const agents = sent ?? this.liveAgents.get(projectId);
     const kept = this.kept.get(q.runId) ?? (agents ? this.restored(q.runId, projectId, agents) : null);
@@ -599,7 +609,7 @@ export class TeamService {
   updateAgents(raw: unknown): number {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
-    const agents = Array.isArray(v.agents) && v.agents.length === 0 ? [] : parseAgents(v.agents);
+    const agents = Array.isArray(v.agents) && v.agents.length === 0 ? [] : this.agentsIn(v);
     this.liveAgents.set(v.projectId, agents);
     // Phase 5: the change drives the queue. A running run checks its queued tasks again, and a task blocked because no
     // agent could do it (or none could work) is tried again when one can now. The same team sent twice does nothing.
@@ -614,9 +624,9 @@ export class TeamService {
     if (typeof v.requestId !== "string" || !ID.test(v.requestId)) throw new Error("Invalid request id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
     if (typeof v.brief !== "string" || !v.brief.trim() || v.brief.length > 6000) throw new Error("The brief is empty or too long.");
-    const [planner] = parseAgents([v.planner]);
+    const [planner] = this.agentsIn(v, [v.planner]);
     if (planner!.role !== "Planner") throw new Error("The plan can only be made by a Planner.");
-    const agents = parseAgents(v.agents);
+    const agents = this.agentsIn(v);
     const team = parseTeamMembers(v.team);
     if (this.planning.has(v.requestId)) throw new Error("This request is already running.");
     const requestId = v.requestId;
