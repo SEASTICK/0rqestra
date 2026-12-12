@@ -1,7 +1,8 @@
 // What is going on right now: a working animation with the time it has taken (like Claude's), the
 // team's activity, step by step, and how much of each subscription is left.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { elapsed, logLine, usageRows } from './live-chat.mjs';
+import { usageButtonLabel, usageDot, usageView } from './sidebar-ui.mjs';
 
 export function useNow(active, every = 1000) {
   const [now, setNow] = useState(Date.now());
@@ -55,7 +56,7 @@ export const lowUsage = (statuses) => usageRows(statuses).some((r) => r.windows.
 
 // The sidebar card: what is left of the 5-hour and weekly windows of Claude and ChatGPT.
 export function UsagePanel({ statuses, onAccounts, onCheck, Icon }) {
-  const rows = usageRows(statuses);
+  const rows = usageView(statuses);
   const [checking, setChecking] = useState(false);
   const check = () => { if (checking) return; setChecking(true); onCheck(() => setChecking(false)); };
   return <div className="connection-card usage-card">
@@ -63,9 +64,9 @@ export function UsagePanel({ statuses, onAccounts, onCheck, Icon }) {
     {rows.length === 0 && <p>Connect Claude Code, Codex, Gemini, Copilot or Kimi to see how much of your subscription is left.</p>}
     {rows.map((row) => <div key={row.provider} className="usage-tool">
       <div className="usage-tool-name"><span>{row.name}</span>{row.at && <small title="Claude Code reports this during a reply">as of {new Date(row.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>}</div>
-      {row.windows.length === 0
-        ? <small className="usage-unknown">{row.provider === 'claude' ? 'Not known yet. Claude reports it when it answers.' : row.provider === 'gemini' ? 'Not reported yet. Gemini shows it after you sign in with your Google account.' : 'Not reported yet'}</small>
-        : row.windows.map((w) => <div key={w.name} className={`usage-window ${w.left <= 10 ? 'is-low' : w.left <= 30 ? 'is-warn' : ''}`} title={w.resets ? resetText(w.resets) : undefined}>
+      {row.unknown
+        ? <small className="usage-unknown">{row.unknown}</small>
+        : row.windows.map((w) => <div key={w.name} className={`usage-window ${w.level ? `is-${w.level}` : ''}`} title={w.resets ? resetText(w.resets) : undefined}>
           <span className="usage-window-name">{w.name}</span>
           <i className="usage-bar"><b style={{ width: `${w.left}%` }} /></i>
           <span className="usage-left">{w.left}%</span>
@@ -73,5 +74,50 @@ export function UsagePanel({ statuses, onAccounts, onCheck, Icon }) {
       {row.provider === 'claude' && onCheck && <button type="button" className="usage-check" disabled={checking} onClick={check} title="Sends one tiny message to Claude to read how much is left. It uses a very small part of your plan.">{checking ? 'Checking…' : 'Check now'}</button>}
     </div>)}
     <button onClick={onAccounts}>Manage accounts <Icon name="chevron" size={12} /></button>
+  </div>;
+}
+
+// The sidebar's "Usage left" button: a gauge with a dot when an AI is low, and a small popup with what is
+// left in each window. Same rows as UsagePanel; it reads the statuses the app already keeps up to date.
+export function UsageButton({ statuses, Icon, onConnect }) {
+  const rows = usageView(statuses);
+  const dot = usageDot(rows);
+  const label = usageButtonLabel(dot);
+  const [open, setOpen] = useState(false);
+  const wrap = useRef(null);
+  const button = useRef(null);
+  const popup = useRef(null);
+  const close = (refocus) => { setOpen(false); if (refocus) button.current?.focus(); };
+  useEffect(() => {
+    if (!open) return undefined;
+    popup.current?.focus();
+    const onKey = (event) => { if (event.key === 'Escape') { event.stopPropagation(); close(true); } };
+    const onDown = (event) => { if (wrap.current && !wrap.current.contains(event.target)) close(false); };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('mousedown', onDown);
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('mousedown', onDown); };
+  }, [open]);
+  return <div className="usage-button-wrap" ref={wrap}>
+    {open && <div className="usage-popup" role="dialog" aria-label="Usage left" tabIndex={-1} ref={popup}>
+      <strong className="usage-popup-title">Usage left</strong>
+      {rows.length === 0 && <div className="usage-popup-empty">
+        <p>No AI is connected yet.</p>
+        <button type="button" className="usage-check" onClick={() => { close(false); onConnect(); }}>Connect an AI</button>
+      </div>}
+      {rows.map((row) => <div key={row.provider} className="usage-tool">
+        <div className="usage-tool-name"><span>{row.name}</span></div>
+        {row.unknown
+          ? <small className="usage-unknown">{row.unknown}</small>
+          : row.windows.map((w) => <div key={w.name} className={`usage-window ${w.level ? `is-${w.level}` : ''}`}>
+            <span className="usage-window-name">{w.name}</span>
+            <i className="usage-bar" aria-hidden="true"><b style={{ width: `${w.left}%` }} /></i>
+            <span className="usage-left">{w.left}% left</span>
+          </div>)}
+      </div>)}
+    </div>}
+    <button ref={button} type="button" className={`icon-button usage-button ${open ? 'is-open' : ''}`} title={label} aria-label={label} aria-haspopup="dialog" aria-expanded={open} onClick={() => (open ? close(true) : setOpen(true))}>
+      <Icon name="gauge" size={20} />
+      {dot && <i className={`usage-dot is-${dot.level}`} aria-hidden="true" />}
+    </button>
   </div>;
 }

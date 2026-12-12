@@ -35,7 +35,7 @@ import { admitShare, fromShares, INTERFACE_TOPICS, optionsFromText, parseShares,
 import { readableFiles } from "./context-request";
 import { accessFingerprint, clashWith, CONCURRENCY_ERROR, ContextMemo, FileClaims, integrationCheck, isCode, ProviderGate, readSet, sectionSizes, writeSet, type IntegrationResult, type PromptSection } from "./execution";
 import { applyEdits } from "./edits";
-import { changesText, skillsText } from "./prompts";
+import { changesText, neededSkills, skillsText } from "./prompts";
 import { answerReviewerNeed, bottlenecks, reviewLevel, SLOW_FIRST_OUTPUT_MS, type Bottleneck, type ReviewLevel, type ReviewStats } from "./review";
 import { attachmentHeader, handoffText } from "./handoff";
 import { admitFollowUp, buildResult, isVerified, followUpFormat, missionHeader, missionIdOf, missionOf, parseFollowUps, validateMission, verificationLine, type FollowUpProposal, type MissionResult } from "./mission";
@@ -2222,10 +2222,7 @@ The user answered: ${q.answer}`);
     const note = kind === "work" ? this.graphNotes.get(task.id) : undefined;
     const own = this.liveSkills(agent);
     const named = kind === "review" ? task.handoff?.reviewSkills ?? task.handoff?.skills ?? [] : [...(task.handoff?.skills ?? []), ...(task.handoff?.requiredSkills ?? [])];
-    const taskWords = ` ${`${task.title} ${task.goal}`.toLowerCase().replace(/[^a-z0-9]+/g, " ")} `;
-    const inferred = kind === "work" && !named.length
-      ? [...own].sort((a, b) => b.id.length - a.id.length || a.id.localeCompare(b.id)).find((skill) => skill.id.length >= 5 && taskWords.includes(` ${skill.id.replace(/-/g, " ")} `)) : undefined;
-    const wanted = [...new Set(inferred ? [inferred.id] : named)];
+    const wanted = kind === "work" ? neededSkills(own, `${task.title} ${task.goal}`, named) : [...new Set(named)];
     if (!wanted.length && !note) return [];
     const allowed = new Set(own.map((s) => s.id));
     const load = this.o.loadSkill ?? loadSkill;

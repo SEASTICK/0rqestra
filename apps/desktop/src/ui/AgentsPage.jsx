@@ -7,6 +7,7 @@ import { AgentRunsOn, TryAgent } from './AgentRuntime.jsx';
 import { SkillPicker } from './Capabilities.jsx';
 import { useHelpToggle } from './HelpToggle.jsx';
 import { agentFieldsToSave, agentTarget, runProblem } from './live-chat.mjs';
+import { agentWarning } from './chat-agents.mjs';
 import { AGENT_ROLES, MAX_INSTRUCTIONS, placements, profileSkillRows, roleChangeImpact, runsOnText, searchProfiles } from './agents-ui.mjs';
 
 const errorText = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -60,7 +61,7 @@ function ProfileSkills({ profile, Icon, notify }) {
   </section>;
 }
 
-function Editor({ profile, profiles, projects, statuses, tools, Icon, notify, onTest, onSaved, onDeleted, onDuplicated, onOpenProject, onBack }) {
+function Editor({ profile, profiles, projects, statuses, modelsOff = null, tools, Icon, notify, onTest, onSaved, onDeleted, onDuplicated, onOpenProject, onBack }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.capabilities?.profiles : null;
   const isNew = !profile.id;
   const usedHelp = useHelpToggle('agents-used-help', Icon);
@@ -105,6 +106,7 @@ function Editor({ profile, profiles, projects, statuses, tools, Icon, notify, on
         {AGENT_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
       </select><small>{ROLE_HINT[role] || ''}</small></label>
       <AgentRunsOn run={run} onChange={setRun} tools={tools} canAuto={role === 'Manager'} problem={runProblem(run, statuses, profile.agent?.tool === run.provider ? profile.provider : '')} savedName={profile.agent?.tool === run.provider ? profile.provider : ''}/>
+      {agentWarning(profile, statuses, modelsOff) && <p className="agent-model-off" role="note">{agentWarning(profile, statuses, modelsOff)}</p>}
       {toolStatus && onTest && <TryAgent run={run} onTest={onTest}/>}
       <label>Custom instructions <span className="optional">Optional</span>
         <textarea rows={6} maxLength={MAX_INSTRUCTIONS} value={instructions} placeholder={role === 'Code Reviewer' ? 'e.g. Read the change as someone new to the code. Flag anything unclear before style issues.' : 'How this agent should work, in every project it is in.'} onChange={(e) => setInstructions(e.target.value)}/>
@@ -140,7 +142,7 @@ function Editor({ profile, profiles, projects, statuses, tools, Icon, notify, on
   </form>;
 }
 
-export function AgentsPage({ profiles, projects, statuses, Icon, notify, onTest, onSaved, onDeleted, onOpenProject, onBack, focusId = null }) {
+export function AgentsPage({ profiles, projects, statuses, modelsOff = null, Icon, notify, onTest, onSaved, onDeleted, onOpenProject, onBack, focusId = null }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.capabilities?.profiles : null;
   const [query, setQuery] = useState('');
   const [role, setRole] = useState('');
@@ -171,7 +173,7 @@ export function AgentsPage({ profiles, projects, statuses, Icon, notify, onTest,
           {shown.map((p) => { const n = usedCount(p.id); return <li key={p.id}>
             <button type="button" className={`agents-item ${current?.id === p.id ? 'is-active' : ''}`} aria-current={current?.id === p.id ? 'true' : undefined} onClick={() => open(p.id)}>
               <span className="agents-avatar" aria-hidden="true">{(p.name || '?').trim()[0]?.toUpperCase()}</span>
-              <span className="agents-item-main"><strong>{p.name}</strong><small>{p.role} · {runsOnText(p)}</small></span>
+              <span className="agents-item-main"><strong>{p.name}</strong><small>{p.role} · {runsOnText(p)}</small>{agentWarning(p, statuses, modelsOff) && <small className="agent-model-off">{agentWarning(p, statuses, modelsOff)}</small>}</span>
               <span className="agents-item-used">{n ? `${n} ${n === 1 ? 'project' : 'projects'}` : 'Not used'}</span>
             </button>
           </li>; })}
@@ -179,7 +181,7 @@ export function AgentsPage({ profiles, projects, statuses, Icon, notify, onTest,
         </ul>
       </aside>
       <div className="agents-detail">
-        {current ? <Editor key={current.id || 'new'} profile={current} profiles={profiles} projects={projects} statuses={statuses} tools={tools} Icon={Icon} notify={notify} onTest={onTest}
+        {current ? <Editor key={current.id || 'new'} profile={current} profiles={profiles} projects={projects} statuses={statuses} modelsOff={modelsOff} tools={tools} Icon={Icon} notify={notify} onTest={onTest}
           onSaved={(saved, before) => { setDraft(null); setSelected(saved.id); onSaved(saved, before); }}
           onDuplicated={(copy) => { onSaved(copy, null); open(copy.id); }}
           onDeleted={(p) => { setSelected(null); onDeleted(p); }}

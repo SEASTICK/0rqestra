@@ -372,7 +372,7 @@ const STRICT_PLAN = [
   "The user reads the plan and starts it; nothing runs before that.",
 ].join("\n");
 
-export interface ManagerExtra { coordination?: Coordination; detail?: string; visual?: VisualKind[]; projectProtocol?: string; webContext?: string }
+export interface ManagerExtra { agent?: string; coordination?: Coordination; detail?: string; visual?: VisualKind[]; projectProtocol?: string; webContext?: string }
 export interface PromptPart { name: "system" | "agents" | "skills" | "memory" | "history" | "status" | "results" | "user"; text: string }
 
 // The strict Manager's prompt as named parts (also used to measure each part, phase 4).
@@ -413,7 +413,8 @@ export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember
     kept.unshift(line);
     used += line.length;
   }
-  const parts = [PREAMBLE];
+  // A saved agent chosen in "Who answers" (chat-service chatAgentPrompt): it is who answers, not the Manager.
+  const parts = extra.agent ? [extra.agent, PREAMBLE.replace(/^You are the Manager in 0rqestra[^\n]*\n/, "")] : [PREAMBLE];
   // Visual blocks only when the person asked to see something (visual-format.ts).
   if (extra.visual?.length) parts.push(visualFormat(extra.visual));
   // The Manager knows how the app reaches websites and the person's folder, so it points there instead of refusing.

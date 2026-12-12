@@ -11,6 +11,7 @@ import { chatFacts, liveStatus, modelLabel, vendorOf } from './reply-facts.mjs';
 import { LiveStatus, ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 import { AILogo } from './AddAI.jsx';
 import { pickerGroups } from './live-chat.mjs';
+import { isModelOff, pickerAgents } from './chat-agents.mjs';
 import { answersFor, parsePlan, parsePlanRequest, parseQuestion, readyProviders, usageLine, visibleText } from './live-chat.mjs';
 
 // Who answers, as a menu like the model menus of Claude and ChatGPT: Auto or one tool, then the level
@@ -26,17 +27,21 @@ const TOOL_INFO = {
 const MODEL_INFO = { default: 'What your plan uses by default', opus: 'Most capable, for hard problems', sonnet: 'Smart and fast, for everyday work', haiku: 'Fastest, for quick answers' };
 const modelInfo = (m) => MODEL_INFO[m.id] || (/mini|nano|lite|fast/i.test(m.id) ? 'Fast and light' : m.isDefault ? 'Default for your plan' : '');
 
-export function ChatTargetPicker({ target, statuses, onChange, onAccounts }) {
+export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profiles = [], modelsOff = null, onToggleModel = null, note = null, Icon = null }) {
   const ready = readyProviders(statuses);
   const groups = pickerGroups(ready);
   const current = ready.find((s) => s.provider === target.provider);
   const model = current?.models.find((m) => m.id === target.model);
+  // A saved agent answers (chat-agents.mjs): its row is the choice, not the model it runs on.
+  const onAgent = Boolean(target.agentKey);
+  const agents = pickerAgents(profiles, groups, statuses, modelsOff);
   // The row the choice belongs to: the model's company, or the family of "Claude → Auto", or the tool itself.
   const chosenGroup = target.provider === 'auto' ? null
     : groups.find((g) => g.provider === target.provider && (model ? g.models.some((m) => m.id === model.id) : g.family ? g.family === target.family : !groups.some((x) => x.provider === g.provider && x.family)));
   const [open, setOpen] = useState(false);
   const [view, setView] = useState(null);
   const box = useRef(null);
+  const menu = useRef(null);
   useEffect(() => {
     if (!open) return undefined;
     const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
@@ -45,47 +50,84 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts }) {
     window.addEventListener('keydown', key);
     return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', key); };
   }, [open, view]);
+  // Keyboard: focus goes into the menu when it opens (and when a submenu opens); arrow keys move through its rows.
+  useEffect(() => { if (open) menu.current?.querySelector('button')?.focus(); }, [open, view]);
+  const arrows = (e) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    const rows = [...(menu.current?.querySelectorAll('button:not([disabled])') || [])];
+    if (!rows.length) return;
+    e.preventDefault();
+    const at = rows.indexOf(document.activeElement);
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : e.key === 'ArrowDown' ? (at + 1) % rows.length : (at - 1 + rows.length) % rows.length;
+    rows[next].focus();
+  };
   const choose = (next, close = true) => { onChange(next); if (close) { setOpen(false); setView(null); } };
   if (ready.length === 0) return <span className="chat-target"><button type="button" className="chat-connect" onClick={onAccounts}>Connect an AI</button></span>;
-  const auto = target.provider === 'auto';
-  // The button says what answers: "Auto", "Claude · Auto" or the model's own name ("Claude Sonnet 5.5").
+  const auto = target.provider === 'auto' && !onAgent;
+  // The button says what answers: "Auto", "Claude · Auto" or the model's own name ("Claude Sonnet 5.5"), or a saved agent.
   // Orqestra AI on Auto without a company is plain Auto: the person never has to think about "Orqestra AI".
-  const plainAuto = auto || (!chosenGroup && target.model === 'auto' && groups.some((g) => g.provider === target.provider && g.family));
-  const label = auto || (!chosenGroup && target.model === 'auto' && groups.some((g) => g.provider === target.provider && g.family)) ? 'Auto' : model && target.model !== 'auto' ? [modelLabel(model.id) || model.label, target.effort].filter(Boolean).join(' · ') : `${chosenGroup?.name || current?.name || 'Choose'} · Auto`;
+  const plainAuto = !onAgent && (auto || (!chosenGroup && target.model === 'auto' && groups.some((g) => g.provider === target.provider && g.family)));
+  const runsOn = target.provider === 'auto' ? 'Auto' : model && target.model !== 'auto' ? [modelLabel(model.id) || model.label, target.effort].filter(Boolean).join(' · ') : `${chosenGroup?.name || current?.name || 'Choose'} · Auto`;
+  const label = onAgent ? target.agentName : plainAuto ? 'Auto' : runsOn;
   const logoOf = (g) => vendorOf(g.models[0]?.id || null, g.family ? null : g.provider);
   const Check = ({ on }) => <span className="picker-check" aria-hidden="true">{on ? '✓' : ''}</span>;
+  const Robot = () => (Icon ? <Icon name="robot" size={16} className="picker-logo"/> : <span className="picker-logo-blank"/>);
   const inGroup = view ? groups.find((g) => g.key === view) : null;
   const short = (g, m) => { const full = modelLabel(m.id) || m.label; return full.startsWith(`${g.name} `) ? full.slice(g.name.length + 1) : full; };
+  const AgentRow = ({ row }) => <button type="button" role="menuitemradio" className="picker-agent" aria-checked={target.agentKey === row.key} onClick={() => choose({ ...row.target, agentTool: row.target.agentTool })}>
+    <Robot/>
+    <span className="picker-text"><strong>{row.name}</strong><small>{row.line}</small>{row.warning && <small className="picker-warning">{row.warning}</small>}</span>
+    <Check on={target.agentKey === row.key} />
+  </button>;
+  const AgentsGroup = ({ rows }) => (rows?.length ? <>
+    <div className="picker-line" />
+    <div className="picker-heading" role="presentation">Agents</div>
+    {rows.map((row) => <AgentRow key={row.key} row={row} />)}
+  </> : null);
   return (
     <span className="chat-target" ref={box}>
-      <button type="button" className={`picker-button ${open ? 'is-open' : ''}`} aria-label="Who answers" aria-haspopup="menu" aria-expanded={open} title={auto ? TOOL_INFO.auto : undefined} onClick={() => { setOpen(!open); setView(null); }}>
-        {!auto && chosenGroup && logoOf(chosenGroup) && <AILogo id={logoOf(chosenGroup)} size={14} className="picker-logo"/>}
+      {note && <span className="picker-note" role="status">{note}</span>}
+      <button type="button" className={`picker-button ${open ? 'is-open' : ''}`} aria-label={onAgent ? `Who answers: ${target.agentName}` : 'Who answers'} aria-haspopup="menu" aria-expanded={open} title={onAgent ? `${target.agentName} · ${model && target.model !== 'auto' ? `${current?.name} · ${runsOn}` : runsOn}` : auto ? TOOL_INFO.auto : undefined} onClick={() => { setOpen(!open); setView(null); }}>
+        {onAgent ? <Robot/> : !auto && chosenGroup && logoOf(chosenGroup) && <AILogo id={logoOf(chosenGroup)} size={14} className="picker-logo"/>}
         <span>{label}</span><span className="picker-chevron" aria-hidden="true">⌄</span>
       </button>
-      {open && !inGroup && <div className="picker-menu" role="menu" aria-label="Who answers">
+      {open && !inGroup && <div className="picker-menu" role="menu" aria-label="Who answers" ref={menu} onKeyDown={arrows}>
         <button type="button" role="menuitemradio" aria-checked={plainAuto} onClick={() => choose({ provider: 'auto', model: 'auto', effort: null })}>
           <span className="picker-text" title={TOOL_INFO.auto}><strong>Auto</strong><small>Picks the best AI for each message</small></span><Check on={plainAuto} />
         </button>
+        {agents.auto.length > 0 && <>
+          <div className="picker-heading" role="presentation">Agents <small>0rqestra picks the AI</small></div>
+          {agents.auto.map((row) => <AgentRow key={row.key} row={row} />)}
+        </>}
         <div className="picker-line" />
         {groups.map((g) => <button type="button" role="menuitem" key={g.key} className="picker-group" onClick={() => setView(g.key)}>
           {logoOf(g) ? <AILogo id={logoOf(g)} size={16} className="picker-logo"/> : <span className="picker-logo-blank"/>}
           <span className="picker-text" title={TOOL_INFO[g.provider] || ''}><strong>{g.name}</strong></span>
-          {chosenGroup?.key === g.key && <Check on />}<span className="picker-more" aria-hidden="true">›</span>
+          {!onAgent && chosenGroup?.key === g.key && <Check on />}<span className="picker-more" aria-hidden="true">›</span>
         </button>)}
       </div>}
-      {open && inGroup && <div className="picker-menu" role="menu" aria-label={inGroup.name}>
+      {open && inGroup && <div className="picker-menu" role="menu" aria-label={inGroup.name} ref={menu} onKeyDown={arrows}>
         <button type="button" className="picker-back" onClick={() => setView(null)}><span aria-hidden="true">‹</span>{inGroup.name}</button>
-        {!inGroup.noAuto && <button type="button" role="menuitemradio" aria-checked={chosenGroup?.key === inGroup.key && target.model === 'auto'} onClick={() => choose({ provider: inGroup.provider, model: 'auto', effort: null, ...(inGroup.family ? { family: inGroup.family } : {}) })}>
-          <span className="picker-text"><strong>Auto</strong><small>The best {inGroup.name} model for each message</small></span><Check on={chosenGroup?.key === inGroup.key && target.model === 'auto'} />
+        {!inGroup.noAuto && <button type="button" role="menuitemradio" aria-checked={!onAgent && chosenGroup?.key === inGroup.key && target.model === 'auto'} onClick={() => choose({ provider: inGroup.provider, model: 'auto', effort: null, ...(inGroup.family ? { family: inGroup.family } : {}) })}>
+          <span className="picker-text"><strong>Auto</strong><small>The best {inGroup.name} model for each message</small></span><Check on={!onAgent && chosenGroup?.key === inGroup.key && target.model === 'auto'} />
         </button>}
-        {inGroup.models.map((m) => <button type="button" role="menuitemradio" key={m.id} aria-checked={target.provider === inGroup.provider && target.model === m.id} onClick={() => choose({ provider: inGroup.provider, model: m.id, effort: null }, !m.efforts.length)}>
-          <span className="picker-text" title={modelInfo(m) || undefined}><strong>{short(inGroup, m)}</strong></span><Check on={target.provider === inGroup.provider && target.model === m.id} />
-        </button>)}
-        {model && inGroup.models.includes(model) && model.efforts.length > 0 && <div className="picker-effort" role="group" aria-label="Effort">
+        {inGroup.models.map((m) => {
+          const off = isModelOff(modelsOff, inGroup.provider, m.id);
+          const picked = !onAgent && target.provider === inGroup.provider && target.model === m.id;
+          const switchable = onToggleModel && m.id !== 'default' && m.id !== 'auto';
+          return <div key={m.id} className={`picker-model-row ${off ? 'is-off' : ''}`}>
+            <button type="button" role="menuitemradio" aria-checked={picked} aria-disabled={off || undefined} title={off ? 'Turned off in this project. Turn it on to pick it.' : modelInfo(m) || undefined} onClick={() => { if (!off) choose({ provider: inGroup.provider, model: m.id, effort: null }, !m.efforts.length); }}>
+              <span className="picker-text"><strong>{short(inGroup, m)}</strong>{off && <small>Off in this project</small>}</span><Check on={picked} />
+            </button>
+            {switchable && <button type="button" role="switch" className="picker-switch" aria-checked={!off} aria-label={`Use ${short(inGroup, m)} in this project`} title={off ? 'Turn on for this project' : 'Turn off for this project'} onClick={() => onToggleModel(inGroup.provider, m.id, off)}><i aria-hidden="true"/></button>}
+          </div>;
+        })}
+        {!onAgent && model && inGroup.models.includes(model) && model.efforts.length > 0 && <div className="picker-effort" role="group" aria-label="Effort">
           <span>Effort</span>
           <button type="button" className={!target.effort ? 'is-on' : ''} onClick={() => onChange({ ...target, effort: null })}>Default</button>
           {model.efforts.map((e) => <button type="button" key={e} className={target.effort === e ? 'is-on' : ''} onClick={() => onChange({ ...target, effort: e })}>{e}</button>)}
         </div>}
+        <AgentsGroup rows={agents.byGroup[inGroup.key]} />
       </div>}
     </span>
   );
@@ -235,6 +277,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
   return (
     <MarkdownImages.Provider value={projectId ? { projectId, base: '' } : null}>
     <div className={`message message-manager message-live message-${m.status}`}>
+      {m.agent?.name && <div className="message-agent"><Icon name="robot" size={14}/><span>{m.agent.name}</span></div>}
       <div className="message-body md-body">{(/^(Answering in chat:|The previous AI reached)/.test(m.routedReason || '')) && <p className="live-note" role="status">{m.routedReason}</p>}
         {(() => {
           // Work directly: steps fold into one line each, like Claude Code ("Ran 3 commands ›").

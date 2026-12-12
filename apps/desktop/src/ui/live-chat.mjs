@@ -196,6 +196,8 @@ export function newAssistant(id, target) {
   return {
     id, kind: 'assistant', text: '', status: 'streaming', startedAt: Date.now(), ...(target.model === 'auto' ? { auto: true } : {}),
     provider: target.provider, providerName: target.name, model: target.model, effort: target.effort,
+    // A saved agent answered (chosen in "Who answers"): the reply shows its name.
+    ...(target.agentKey && target.agentName ? { agent: { key: target.agentKey, name: target.agentName } } : {}),
   };
 }
 

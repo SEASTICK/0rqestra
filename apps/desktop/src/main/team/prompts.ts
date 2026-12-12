@@ -38,6 +38,28 @@ export function skillsText(skills: LoadedSkill[]): string {
   return `Skills for this task (follow them):\n${skills.map((s) => `### Skill: ${s.name}\n${body(s)}`).join("\n\n")}`;
 }
 
+// Which of an agent's skills a piece of work needs: the ones it names, else the one whose id the work's words spell out
+// ("write a landing-page" -> landing-page). Only then is a skill's full text loaded (skillsText); otherwise the agent
+// has just the short list. Team runs (runner.ts skills) and a saved agent answering in the chat use this same rule.
+export function neededSkills(own: readonly { id: string }[], words: string, named: readonly string[] = []): string[] {
+  if (named.length) return [...new Set(named)];
+  const spelled = ` ${words.toLowerCase().replace(/[^a-z0-9]+/g, " ")} `;
+  const hit = [...own].sort((a, b) => b.id.length - a.id.length || a.id.localeCompare(b.id)).find((skill) => skill.id.length >= 5 && spelled.includes(` ${skill.id.replace(/-/g, " ")} `));
+  return hit ? [hit.id] : [];
+}
+
+// A saved agent (Agents page) answering in the chat: who it is, its standing instructions (instructionsText, as in a
+// team run), the short list of its skills, and the full text of the skills this message needs (skillsText). The chat
+// keeps its own permissions: none of the team run's are given.
+export function chatAgentText(agent: AgentRef, skills: readonly { id: string; name: string; description: string }[], loaded: LoadedSkill[] = []): string {
+  return [
+    `You are ${agent.name}, the ${agent.role}: a saved agent in the app 0rqestra. The user chose you to answer in this chat, so answer as ${agent.name}, in your role. Earlier replies in the conversation may be from the Manager or another agent.`,
+    ...instructionsText(agent).filter((line) => line !== MATH_FORMAT),
+    ...(skills.length ? [`Your skills (the full instructions are given when a message needs one; the user can ask for one with /id):\n${skills.map((s) => `- ${s.name} (/${s.id}): ${s.description.slice(0, 160) || "no description"}`).join("\n")}`] : []),
+    ...(loaded.length ? [skillsText(loaded)] : []),
+  ].join("\n\n");
+}
+
 // Every role gets the same handoff format (handoff.ts); what is in it depends on the job. A worker
 // gets the requirements and the files it needs; a reviewer gets the requirements, the checks and
 // the change. Instructions are short and said once (Stage 3): they are paid for on every call.

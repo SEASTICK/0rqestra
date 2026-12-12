@@ -801,3 +801,49 @@ ul.reply-facts-plain{gap:4px}
 .vis-params label{text-align:left;width:100%}
 .vis-param-head{width:100%}
 .vis-plot3d{aspect-ratio:16/10}
+
+/* Sidebar: the collapsible Projects heading (toggle + New project) and the "Usage left" button above the profile. */
+.nav-projects-heading .nav-section-toggle{width:auto;flex:1;min-width:0;min-height:26px;border-radius:6px}
+.nav-projects-heading .nav-section-toggle:hover{filter:none}
+.nav-projects-heading .icon-button{color:var(--shell-muted)}
+.nav-tools{display:flex;align-items:center;padding:0 4px}
+.usage-button-wrap{position:relative}
+.usage-button{position:relative;width:32px;height:32px;border-radius:8px;color:var(--shell-muted)}
+.usage-button:hover,.usage-button.is-open{background:var(--shell-hover);color:var(--shell-text);filter:none}
+.usage-dot{position:absolute;top:4px;right:4px;width:9px;height:9px;border-radius:50%;border:2px solid var(--shell-side)}
+.usage-dot.is-warn{background:#d97706}
+.usage-dot.is-low{background:#dc2626}
+.usage-popup{position:absolute;left:0;bottom:calc(100% + 8px);width:272px;z-index:60;display:flex;flex-direction:column;gap:12px;background:var(--shell-card);color:var(--shell-text);border:1px solid var(--shell-line);border-radius:14px;padding:14px;box-shadow:var(--shell-pop);animation:shell-pop .16s ease-out both;transform-origin:bottom left;max-height:calc(100vh - 80px);overflow-y:auto}
+.usage-popup:focus{outline:none}
+.usage-popup-title{font-size:13.5px;font-weight:600}
+.usage-popup-empty{display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:var(--shell-muted)}
+.usage-popup-empty p{margin:0}
+.usage-popup .usage-window{grid-template-columns:52px 1fr 64px}
+.usage-window.is-warn .usage-left{color:light-dark(#b45309,#f59e0b)}
+.usage-window.is-low .usage-left{color:light-dark(#b91c1c,#f87171)}
+.usage-window.is-warn .usage-bar b{background:#d97706}
+.usage-window.is-low .usage-bar b{background:#dc2626}
+@media (prefers-reduced-motion:reduce){.usage-popup,.nav-chevron{animation:none!important;transition:none!important}}
+
+/* "Who answers": a model row with its on/off switch for this project, saved agents, and the notes that go with them. */
+.picker-model-row{display:flex;align-items:center;gap:4px;border-radius:9px}
+.picker-model-row:hover{background:var(--shell-hover)}
+.picker-model-row>button[role=menuitemradio]{display:flex;align-items:center;gap:10px;flex:1;min-width:0;text-align:left;padding:8px 10px;border-radius:9px;color:var(--shell-text)}
+.picker-model-row>button[role=menuitemradio]:hover{filter:none}
+.picker-model-row.is-off>button[role=menuitemradio]{color:var(--shell-muted);cursor:default}
+.picker-model-row.is-off .picker-text strong{color:var(--shell-muted)}
+.picker-switch{flex:0 0 auto;width:32px;height:20px;margin-right:8px;padding:0;border-radius:999px;background:light-dark(#d4d4d4,#4a4a4a);position:relative;transition:background .15s}
+.picker-switch i{position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .15s}
+.picker-switch[aria-checked=true]{background:var(--look-accent)}
+.picker-switch[aria-checked=true] i{transform:translateX(12px)}
+.picker-switch:hover{filter:brightness(.95)}
+.picker-heading{padding:8px 10px 4px;font-size:12px;font-weight:500;color:var(--shell-muted)}
+.picker-heading small{font-weight:400;margin-left:4px}
+.picker-menu>.picker-agent .picker-logo{color:var(--shell-muted)}
+.picker-warning{color:light-dark(#b45309,#f59e0b)!important}
+.picker-note{display:block;font-size:12px;color:var(--shell-muted);margin-right:8px;max-width:280px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.picker-button .picker-logo{color:var(--shell-muted)}
+.message-agent{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;color:var(--shell-text);margin:0 0 6px}
+.message-agent svg{color:var(--shell-muted)}
+.agent-model-off{display:block;color:light-dark(#b45309,#f59e0b)!important;font-size:12px;margin:4px 0 0}
+@media (prefers-reduced-motion:reduce){.picker-switch,.picker-switch i{transition:none}}
