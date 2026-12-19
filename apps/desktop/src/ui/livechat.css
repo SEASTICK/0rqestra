@@ -1456,3 +1456,25 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .preview-game-bar:hover{opacity:1}
 .preview-game-bar.is-locked{opacity:0;pointer-events:none}
 .preview-game-bar .preview-select{color:#fff;border-color:#ffffff40;background:transparent}
+
+/* Voice input in the message box (VoiceInput.jsx): the microphone button, the recording controls, and errors. */
+.composer-actions{display:flex;align-items:center;gap:6px;margin-left:auto}
+.composer{position:relative}
+.voice-input{display:inline-flex;align-items:center}
+.voice-button{width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;border-radius:7px;color:var(--shell-muted);touch-action:none}
+.voice-button:hover:not(:disabled){background:var(--shell-hover);color:var(--shell-text)}
+.voice-starting{color:var(--shell-accent);animation:voice-pulse 1s ease-in-out infinite}
+.voice-live{display:inline-flex;align-items:center;gap:6px;padding:0 2px 0 0;border:1px solid var(--shell-line);border-radius:9px;background:var(--shell-bg)}
+.voice-stop{background:var(--shell-accent);color:var(--shell-on-accent)}
+.voice-stop:hover:not(:disabled){background:var(--shell-accent);color:var(--shell-on-accent);filter:brightness(1.08)}
+.voice-meter{display:inline-flex;align-items:center;gap:2px;height:20px}
+.voice-meter i{display:block;width:2px;min-height:3px;border-radius:1px;background:var(--shell-accent);transition:height .08s linear}
+.voice-time{font-size:10.5px;font-variant-numeric:tabular-nums;color:var(--shell-text);min-width:28px}
+.voice-busy{display:inline-flex;align-items:center;gap:6px;font-size:10.5px;color:var(--shell-muted);padding-right:8px}
+.voice-spinner{width:11px;height:11px;border-radius:50%;border:1.5px solid var(--shell-line);border-top-color:var(--shell-accent);animation:voice-spin .8s linear infinite}
+.voice-error{position:absolute;left:8px;right:8px;bottom:calc(100% + 8px);z-index:30;display:flex;align-items:flex-start;gap:8px;padding:9px 10px;border-radius:9px;border:1px solid var(--shell-line);background:var(--shell-card);color:var(--shell-text);box-shadow:var(--shell-pop);font-size:11px;line-height:1.5}
+.voice-error>span{flex:1}
+.voice-error-action{font-size:11px;font-weight:600;color:var(--shell-accent);padding:0 2px}
+.voice-error-close{display:inline-flex;color:var(--shell-muted);padding:1px}
+@keyframes voice-pulse{50%{opacity:.45}}
+@keyframes voice-spin{to{transform:rotate(360deg)}}
