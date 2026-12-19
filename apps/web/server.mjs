@@ -59,7 +59,9 @@ const security = {
   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
 };
 const trustProxy = process.env.ORQESTRA_TRUST_PROXY === "1";
-const authLimit = new RateLimit({ limit: 20, windowMs: 60_000 });
+// Sign-in, sign-up, email and code requests per visitor a minute. A class behind one network address shares it: raise it for the event
+// (docs/klassrumsinloggning.md), then set it back.
+const authLimit = new RateLimit({ limit: Number(process.env.ORQESTRA_WEB_AUTH_PER_MINUTE) || 20, windowMs: 60_000 });
 // New accounts per visitor: a few an hour is plenty for a person, and slows down mass registration.
 const signupLimit = new RateLimit({ limit: Number(process.env.ORQESTRA_WEB_SIGNUPS_PER_HOUR || 5), windowMs: 3_600_000 });
 // Only what a browser request to the backend needs goes on; cookies and the site's own headers do not.

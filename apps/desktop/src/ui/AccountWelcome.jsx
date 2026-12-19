@@ -2,8 +2,8 @@
 // new password. The main
 // process does every step (main/teams); this page never sees a token. "Sign in" never creates an
 // account. The same forms are used on the Teams page.
-import React, { useEffect, useState } from 'react';
-import { MIN_PASSWORD, USERNAME_RULE, cleanError, cleanUsername, passwordErrors, registerErrors, secondsLeft } from './account-ui.mjs';
+import React, { useEffect, useRef, useState } from 'react';
+import { MIN_PASSWORD, USERNAME_RULE, cleanError, cleanUsername, createAutoRetry, passwordErrors, registerErrors, secondsLeft } from './account-ui.mjs';
 
 function useNow(active) {
   const [now, setNow] = useState(Date.now());
@@ -39,37 +39,51 @@ export function AccountForms({ api, view, onView, initialStep = 'sign_in', onBac
   const [fieldErrors, setFieldErrors] = useState({});
   const [tried, setTried] = useState(false);
   const [pending, setPending] = useState(false);
+  // A request refused because many people sign in at once is tried again by itself, a few times: { at, attempt, text }.
+  // Editing any field, pressing Cancel, switching step or submitting manually cancels any waiting retry.
+  const [retry, setRetry] = useState(null);
+  const runnerRef = useRef(null);
+  if (!runnerRef.current) runnerRef.current = createAutoRetry({ onRetry: setRetry, onPending: setPending });
+  const runner = runnerRef.current;
+  const cancelRetry = () => runner.cancel();
+  const edit = (setter, value) => { cancelRetry(); setter(value); };
   const codeStep = view?.status === 'code_sent';
-  const now = useNow(codeStep);
+  const now = useNow(codeStep || Boolean(retry));
   const wait = secondsLeft(view?.resendAt, now);
-  const go = (next) => { setError(''); setFieldErrors({}); setTried(false); setPassword(''); setConfirm(''); setStep(next); };
-  const run = async (fn) => {
-    setPending(true);
-    setError('');
-    setFieldErrors({});
-    try {
-      const v = await fn();
-      if (v && v.status) { setPassword(''); setConfirm(''); onView(v); }
-    } catch (e) {
-      const message = cleanError(e);
-      const field = step === 'register' && !codeStep ? fieldOf(message) : null;
-      if (field) setFieldErrors({ [field]: message }); else setError(message);
-    } finally { setPending(false); }
-  };
-  useEffect(() => { if (view?.pendingEmail) setEmail(view.pendingEmail); }, [view?.pendingEmail]);
+  const retryWait = retry ? secondsLeft(retry.at, now) : 0;
+  const go = (next) => { cancelRetry(); setError(''); setFieldErrors({}); setTried(false); setPassword(''); setConfirm(''); setStep(next); };
+  const back = onBack ? () => { cancelRetry(); onBack(); } : null;
+  const run = (fn) => runner.submit(fn, {
+    onStart: () => { setError(''); setFieldErrors({}); },
+    onSuccess: (v) => { if (v && v.status) { setPassword(''); setConfirm(''); onView(v); } },
+    onFailure: (message, plan) => {
+      const field = step === 'register' && !codeStep && !plan ? fieldOf(message) : null;
+      if (field) setFieldErrors({ [field]: message });
+      else setError(plan ? plan.text : message);
+    },
+  });
+  useEffect(() => () => runner.cancel({ silent: true }), [runner]);
+  const busy = retry && (
+    <p className="account-notice" role="status">{retry.text} Trying again in {Math.max(1, retryWait)} s. <button className="account-link" type="button" onClick={cancelRetry}>Cancel</button></p>
+  );
+  useEffect(() => {
+    runner.cancel();
+    if (view?.pendingEmail) setEmail(view.pendingEmail);
+  }, [runner, view?.status, view?.pendingEmail]);
   if (codeStep) {
     const mode = view.pendingMode;
     return (
-      <form className="account-form" onSubmit={(e) => { e.preventDefault(); run(async () => { const v = await api.verifyCode(code, { keep: view.rememberSession !== false && keep }); setCode(''); return v; }); }}>
+      <form className="account-form" onSubmit={(e) => { e.preventDefault(); cancelRetry(); void run(async () => { const v = await api.verifyCode(code, { keep: view.rememberSession !== false && keep }); setCode(''); return v; }); }}>
         <h2>Check your email</h2>
         <p className="account-lead">{mode === 'register' ? 'We sent a code to confirm ' : mode === 'recovery' ? 'We sent a code to reset the password of ' : 'We sent a one-time code to '}<strong>{view.pendingEmail}</strong>. It can take a minute to arrive; check spam too.</p>
-        <label className="account-field">Code<input autoFocus inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} placeholder="123456" maxLength={12} required/></label>
-        {view.rememberSession !== false && <label className="account-check"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)}/>Keep me logged in</label>}
+        <label className="account-field">Code<input autoFocus inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => edit(setCode, e.target.value)} placeholder="123456" maxLength={12} required/></label>
+        {view.rememberSession !== false && <label className="account-check"><input type="checkbox" checked={keep} onChange={(e) => edit(setKeep, e.target.checked)}/>Keep me logged in</label>}
+        {busy}
         {error && <p className="account-error" role="alert">{error}</p>}
         <div className="account-actions">
           <button className="button primary-button" type="submit" disabled={pending || !code.trim()}>{mode === 'register' ? 'Create account' : mode === 'recovery' ? 'Continue' : 'Sign in'}</button>
-          <button className="button" type="button" disabled={pending || wait > 0} onClick={() => run(() => api.resendCode())}>{wait > 0 ? `Send a new code (${wait} s)` : 'Send a new code'}</button>
-          <button className="button" type="button" disabled={pending} onClick={() => run(async () => { const v = await api.cancelCode(); go(mode === 'register' ? 'register' : mode === 'recovery' ? 'forgot' : 'sign_in'); return v; })}>Use another email</button>
+          <button className="button" type="button" disabled={pending || wait > 0} onClick={() => { cancelRetry(); void run(() => api.resendCode()); }}>{wait > 0 ? `Send a new code (${wait} s)` : 'Send a new code'}</button>
+          <button className="button" type="button" disabled={pending} onClick={() => { cancelRetry(); void run(async () => { const v = await api.cancelCode(); go(mode === 'register' ? 'register' : mode === 'recovery' ? 'forgot' : 'sign_in'); return v; }); }}>Use another email</button>
         </div>
       </form>
     );
@@ -80,23 +94,25 @@ export function AccountForms({ api, view, onView, initialStep = 'sign_in', onBac
     return (
       <form className="account-form" noValidate onSubmit={(e) => {
         e.preventDefault();
+        cancelRetry();
         setTried(true);
         if (Object.keys(registerErrors({ email, username, password, confirm })).length) return;
-        run(() => api.register(email.trim(), cleanUsername(username), password, confirm));
+        void run(() => api.register(email.trim(), cleanUsername(username), password, confirm));
       }}>
         <h2>Create your Orqestra account</h2>
         <p className="account-lead">We email you a code to confirm your address. Your account is separate from Claude Code and Codex.</p>
-        <Field label="Email" error={errs.email}><input autoFocus type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" maxLength={254} aria-invalid={Boolean(errs.email)} required/></Field>
-        <Field label="Username" error={errs.username}><input autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. alex_k" maxLength={25} spellCheck={false} aria-invalid={Boolean(errs.username)} required/></Field>
+        <Field label="Email" error={errs.email}><input autoFocus type="email" autoComplete="email" value={email} onChange={(e) => edit(setEmail, e.target.value)} placeholder="you@example.com" maxLength={254} aria-invalid={Boolean(errs.email)} required/></Field>
+        <Field label="Username" error={errs.username}><input autoComplete="username" value={username} onChange={(e) => edit(setUsername, e.target.value)} placeholder="e.g. alex_k" maxLength={25} spellCheck={false} aria-invalid={Boolean(errs.username)} required/></Field>
         {!errs.username && <p className="account-hint">Friends find you by this exact name. 3 to 24 lower-case letters, digits or _. Your email stays private.</p>}
-        <Field label="Password" error={errs.password}><input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} maxLength={200} aria-invalid={Boolean(errs.password)} required/></Field>
+        <Field label="Password" error={errs.password}><input type="password" autoComplete="new-password" value={password} onChange={(e) => edit(setPassword, e.target.value)} maxLength={200} aria-invalid={Boolean(errs.password)} required/></Field>
         {!errs.password && <p className="account-hint">At least {MIN_PASSWORD} characters.</p>}
-        <Field label="Confirm password" error={errs.confirm}><input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} maxLength={200} aria-invalid={Boolean(errs.confirm)} required/></Field>
+        <Field label="Confirm password" error={errs.confirm}><input type="password" autoComplete="new-password" value={confirm} onChange={(e) => edit(setConfirm, e.target.value)} maxLength={200} aria-invalid={Boolean(errs.confirm)} required/></Field>
+        {busy}
         {error && <p className="account-error" role="alert">{error}</p>}
         <div className="account-actions">
           <button className="button primary-button" type="submit" disabled={pending}>Register</button>
           <button className="button" type="button" onClick={() => go('sign_in')}>I already have an account</button>
-          {onBack && <button className="button" type="button" onClick={onBack}>Back</button>}
+          {back && <button className="button" type="button" onClick={back}>Back</button>}
         </div>
         {view?.signInWith?.includes('google') && <GoogleButton api={api} onView={onView}/>}
       </form>
@@ -104,10 +120,11 @@ export function AccountForms({ api, view, onView, initialStep = 'sign_in', onBac
   }
   if (step === 'forgot') {
     return (
-      <form className="account-form" onSubmit={(e) => { e.preventDefault(); run(() => api.resetPassword(email)); }}>
+      <form className="account-form" onSubmit={(e) => { e.preventDefault(); cancelRetry(); void run(() => api.resetPassword(email)); }}>
         <h2>Reset your password</h2>
         <p className="account-lead">We email you a code; then you choose a new password. Use this too if you made your account with email codes only.</p>
-        <label className="account-field">Email<input autoFocus type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" maxLength={254} required/></label>
+        <label className="account-field">Email<input autoFocus type="email" autoComplete="email" value={email} onChange={(e) => edit(setEmail, e.target.value)} placeholder="you@example.com" maxLength={254} required/></label>
+        {busy}
         {error && <p className="account-error" role="alert">{error}</p>}
         <div className="account-actions">
           <button className="button primary-button" type="submit" disabled={pending || !email.trim()}>Send code</button>
@@ -117,18 +134,19 @@ export function AccountForms({ api, view, onView, initialStep = 'sign_in', onBac
     );
   }
   return (
-    <form className="account-form" onSubmit={(e) => { e.preventDefault(); run(() => api.signIn(email, password, { keep: view.rememberSession !== false && keep })); }}>
+    <form className="account-form" onSubmit={(e) => { e.preventDefault(); cancelRetry(); void run(() => api.signIn(email, password, { keep: view.rememberSession !== false && keep })); }}>
       <h2>Sign in to Orqestra</h2>
       <p className="account-lead">Enter your email and password.</p>
-      <label className="account-field">Email<input autoFocus type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" maxLength={254} required/></label>
-      <label className="account-field">Password<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} maxLength={200} required/></label>
+      <label className="account-field">Email<input autoFocus type="email" autoComplete="email" value={email} onChange={(e) => edit(setEmail, e.target.value)} placeholder="you@example.com" maxLength={254} required/></label>
+      <label className="account-field">Password<input type="password" autoComplete="current-password" value={password} onChange={(e) => edit(setPassword, e.target.value)} maxLength={200} required/></label>
       <button className="account-link" type="button" onClick={() => go('forgot')}>Forgot password?</button>
-      {view.rememberSession !== false && <label className="account-check"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)}/>Keep me logged in</label>}
+      {view.rememberSession !== false && <label className="account-check"><input type="checkbox" checked={keep} onChange={(e) => edit(setKeep, e.target.checked)}/>Keep me logged in</label>}
+      {busy}
       {error && <p className="account-error" role="alert">{error}</p>}
       <div className="account-actions">
         <button className="button primary-button" type="submit" disabled={pending || !email.trim() || !password}>Sign in</button>
         <button className="button" type="button" onClick={() => go('register')}>Register</button>
-        {onBack && <button className="button" type="button" onClick={onBack}>Back</button>}
+        {back && <button className="button" type="button" onClick={back}>Back</button>}
       </div>
       {view?.signInWith?.includes('google') && <GoogleButton api={api} onView={onView}/>}
     </form>

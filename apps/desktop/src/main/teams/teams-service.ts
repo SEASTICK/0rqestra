@@ -249,9 +249,9 @@ interface ProjectInviteRow { invite_id: string; project_id: string; team_id: str
 interface TeamInviteRow { invite_id: string; team_id: string; team_name: string; user_id: string; username: string; direction: string }
 
 const MESSAGES: Record<string, string> = {
-  otp_expired: "That code is wrong or has expired. Check the newest email, or ask for a new code.",
-  over_email_send_rate_limit: "The Teams server has sent as many emails as it may for now. Supabase's built-in email allows only a few per hour: wait, or ask the server's owner to set up custom SMTP.",
-  over_request_rate_limit: "Too many attempts. Wait a minute and try again.",
+  otp_expired: "That code is wrong or has expired. Type it again from the newest email, or press \"Send a new code\".",
+  over_email_send_rate_limit: "Many people are signing up right now, so email is slow. Wait a few minutes and try again.",
+  over_request_rate_limit: "Many people are signing in right now. Wait a minute and try again.",
   email_address_invalid: "That email address is not accepted.",
   signup_disabled: "This Teams server does not allow new accounts. Ask its owner to allow email sign-up.",
   email_provider_disabled: "Email sign-in is turned off on this Teams server.",
@@ -323,11 +323,28 @@ const FRIEND_INVITE_MESSAGES: Record<string, string> = {
   invite_revoked: "The team owner withdrew that invitation.",
 };
 
+// How long the account screens wait before they retry a request that was refused for volume (nothing was sent).
+export const BUSY_RETRY_SECONDS = 30;
+const BUSY_NEW_ACCOUNTS = "Too many accounts were made from this network in the last hour. Try again in an hour, or from another network.";
+
+// A refusal for volume (Supabase's email and request limits, our web server's limit per visitor): a retry is safe,
+// because nothing was sent or checked. The wording ends in "We will retry in N seconds." and the account screens count
+// down and retry on their own (account-ui.mjs). The same words for every address, so they say nothing about accounts.
+// A limit that lasts an hour (new accounts from one network) is not retried.
+export function busyNotice(error: unknown): { seconds: number; message: string } | null {
+  if (!(error instanceof SupabaseError) || error.status !== 429 || /new accounts/i.test(error.message)) return null;
+  const wait = /after (\d{1,4}) seconds?/i.exec(error.message);
+  if (wait) return { seconds: Number(wait[1]), message: `Email for one address is limited to one every minute. We will retry in ${wait[1]} seconds.` };
+  const email = error.code === "over_email_send_rate_limit";
+  return { seconds: BUSY_RETRY_SECONDS, message: `${email ? "Many people are signing up right now, so email is slow." : "Many people are signing in right now."} We will retry in ${BUSY_RETRY_SECONDS} seconds.` };
+}
+
 export function friendlyError(error: unknown): string {
   if (error instanceof SupabaseError) {
+    // Before the lookups below: the web server's own 429 says "too_many_requests", which is also the code of the friend-request limit.
+    if (error.status === 429) return /new accounts/i.test(error.message) ? BUSY_NEW_ACCOUNTS : (error.code.startsWith("over_") ? MESSAGES[error.code] : undefined) ?? MESSAGES.over_request_rate_limit!;
     const known = MESSAGES[error.message] ?? MESSAGES[error.code];
     if (known) return known;
-    if (error.status === 429) return MESSAGES.over_request_rate_limit!;
     if (error.code === "42501") return "You do not have permission to do that in this team.";
     if (error.code === "network") return error.message;
     return `The Teams server refused: ${error.message}`;
@@ -1214,7 +1231,7 @@ export class TeamsService {
         }
         return this.codeSent(email, "register", null);
       }
-      throw new Error(friendlyError(error), { cause: error });
+      this.authFailed(error);
     }
     return this.signedIn(checked, null, options.keep !== false);
   }
@@ -1262,8 +1279,7 @@ export class TeamsService {
     try {
       session = await this.api().verifyCode(this.pendingEmail, code, mode === "recovery" ? "recovery" : "email");
     } catch (error) {
-      this.noteNetwork(error);
-      throw new Error(friendlyError(error), { cause: error });
+      this.authFailed(error);
     }
     const wanted = mode === "register" ? this.pendingUsername : null;
     const view = await this.signedIn(session, wanted, keep);
@@ -1308,8 +1324,7 @@ export class TeamsService {
     try {
       free = await this.api().rpc<boolean>(null, "username_available", { p_username: username });
     } catch (error) {
-      this.noteNetwork(error);
-      throw new Error(friendlyError(error), { cause: error });
+      this.authFailed(error);
     }
     if (free !== true) throw new Error(MESSAGES.username_taken);
   }
@@ -1317,12 +1332,18 @@ export class TeamsService {
   // A failed email request: Supabase's own wait ("…only request this after 42 seconds") becomes the cooldown.
   private emailFailed(error: unknown, email: string): never {
     this.noteNetwork(error);
-    const wait = error instanceof SupabaseError ? /after (\d+) seconds?/i.exec(error.message) : null;
-    if (wait) this.resendAt = this.now() + Number(wait[1]) * 1000;
+    const busy = busyNotice(error);
+    if (busy) this.resendAt = this.now() + busy.seconds * 1000;
     if (error instanceof SupabaseError && (error.code === "otp_disabled" || /signups not allowed/i.test(error.message))) {
       throw new Error(`There is no Orqestra account for ${email}. Choose Register to make one.`, { cause: error });
     }
-    throw new Error(wait ? `You can ask for a new code in ${wait[1]} seconds.` : friendlyError(error), { cause: error });
+    throw new Error(busy ? busy.message : friendlyError(error), { cause: error });
+  }
+
+  // A refused sign-in or code check: a limit for volume says when the screen retries, anything else is plain.
+  private authFailed(error: unknown): never {
+    this.noteNetwork(error);
+    throw new Error(busyNotice(error)?.message ?? friendlyError(error), { cause: error });
   }
 
   private codeSent(email: string, mode: CodeMode, username: string | null): TeamsView {
