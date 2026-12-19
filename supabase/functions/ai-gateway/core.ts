@@ -1288,9 +1288,16 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
   };
 
   const abort = new AbortController();
-  deps.signal?.addEventListener("abort", () => abort.abort(), { once: true });
+  if (deps.signal?.aborted) abort.abort();
+  else deps.signal?.addEventListener("abort", () => abort.abort(), { once: true });
   const wire = wireOf(rate);
   const call = providerRequest(rate, key, req, wire === "responses" ? { safetyId: await safetyIdOf(user) } : wire === "cloudflare" ? { cloudflareAccountId: config.cloudflareAccountId } : {});
+  // The request may have been cancelled while reserving credit or preparing the provider request.
+  // Release the reservation without contacting the provider or estimating any token usage.
+  if (abort.signal.aborted) {
+    await settle("cancelled", none, 0);
+    return error(502, "provider_error", "The request was cancelled before it was sent. Nothing was charged.");
+  }
   const now = deps.now ?? Date.now;
   const started = now();
   let res: Awaited<ReturnType<Fetch>>;

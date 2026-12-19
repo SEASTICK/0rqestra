@@ -734,17 +734,20 @@ describe("the Responses API", () => {
     const { db, settled } = fakeDb();
     let clock = 1_000_000;
     const signal = new AbortController();
+    let connected = () => {};
+    const ready = new Promise<void>((resolve) => { connected = resolve; });
     const fetch: Fetch = async (_url, init) => {
       const body = new ReadableStream<Uint8Array>({
         start(c) {
           c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: "response.created", response: { id: "r" } })}\n\n`));
           init.signal!.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
+          connected();
         },
       });
       return { ok: true, status: 200, body };
     };
     const r = handle("u1", respAsk, { config: respConfig(), db, fetch, sleep: noSleep, signal: signal.signal, now: () => clock });
-    await new Promise((done) => setTimeout(done, 10));
+    await ready;
     clock += 3000;
     signal.abort();
     await r;
@@ -756,14 +759,66 @@ describe("the Responses API", () => {
     const { db, settled } = fakeDb();
     let clock = 0;
     const signal = new AbortController();
-    const fetch: Fetch = async (_url, init) => ({ ok: true, status: 200, body: new ReadableStream<Uint8Array>({ start(c) { init.signal!.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError"))); } }) });
+    let connected = () => {};
+    const ready = new Promise<void>((resolve) => { connected = resolve; });
+    const fetch: Fetch = async (_url, init) => ({ ok: true, status: 200, body: new ReadableStream<Uint8Array>({ start(c) { init.signal!.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError"))); connected(); } }) });
     const r = handle("u1", respAsk, { config: respConfig(), db, fetch, sleep: noSleep, signal: signal.signal, now: () => clock });
-    await new Promise((done) => setTimeout(done, 10));
+    await ready;
     clock += 3_600_000;
     signal.abort();
     await r;
     expect(settled[0]!.usage.output).toBe(1000);
   });
+  it("a request cancelled before the provider starts releases its hold without contacting the provider", async () => {
+    const { db, reserved, settled, left } = fakeDb();
+    const signal = new AbortController();
+    const reserve = db.reserve;
+    db.reserve = async (...args) => {
+      const hold = await reserve(...args);
+      signal.abort();
+      return hold;
+    };
+    let calls = 0;
+    const fetch: Fetch = async () => { calls++; throw new Error("unexpected provider call"); };
+    await handle("u1", respAsk, { config: respConfig(), db, fetch, sleep: noSleep, signal: signal.signal });
+    expect(calls).toBe(0);
+    expect(reserved).toHaveLength(1);
+    expect(settled).toHaveLength(1);
+    expect(settled[0]).toMatchObject({ outcome: "cancelled", cost: 0, charged: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } });
+    expect(left()).toBe(1_000_000);
+  });
+  it("retries zero-cost cancellation of the same hold without contacting the provider", async () => {
+    for (const failures of [2, 99]) {
+      const { db, reserved, settled, left } = fakeDb(1_000_000, { settleFailures: failures });
+      const signal = new AbortController();
+      const reserve = db.reserve;
+      db.reserve = async (...args) => {
+        const hold = await reserve(...args);
+        signal.abort();
+        return hold;
+      };
+      const settle = db.settle;
+      const attempts: Parameters<Database["settle"]>[] = [];
+      db.settle = async (...args) => {
+        attempts.push(args);
+        return settle(...args);
+      };
+      let calls = 0;
+      const fetch: Fetch = async () => { calls++; throw new Error("unexpected provider call"); };
+      const r = await handle("u1", respAsk, { config: respConfig(), db, fetch, sleep: noSleep, signal: signal.signal });
+      expect(r.status).toBe(502);
+      expect(calls).toBe(0);
+      expect(reserved).toHaveLength(1);
+      expect(attempts).toHaveLength(3);
+      for (const attempt of attempts) {
+        expect(attempt).toEqual(["h1", "cancelled", { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, 0, 0, { estimated: false, status: null }]);
+      }
+      // A lost settlement is not a confirmed refund. The database expires the remaining hold later.
+      expect(settled).toHaveLength(failures === 2 ? 1 : 0);
+      expect(left()).toBe(failures === 2 ? 1_000_000 : 1_000_000 - reserved[0]!.micros);
+    }
+  });
+
 });
 
 
