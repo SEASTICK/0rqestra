@@ -138,7 +138,7 @@ Gör i den här ordningen. Stoppa vid första avvikelse.
    samma versioner av funktionerna som återställningsfilen lägger tillbaka:
 
    ```sql
-   select p.proname, md5(p.prosrc) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   select p.proname, md5(replace(p.prosrc, chr(13), '')) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and p.proname in ('gateway_account', 'gateway_reserve', 'my_ai_billing') order by 1;
    ```
 
@@ -149,6 +149,11 @@ Gör i den här ordningen. Stoppa vid första avvikelse.
    | `my_ai_billing` | `6b7d486489322f2cbb57d6115c2111f1` |
 
    Om en rad avviker körs inget. Claude Code tar då fram en ny återställningsfil.
+
+   Frågan bortser från vagnreturer (`chr(13)`). I Commercial är `gateway_reserve` sparad med Windows-radslut (CRLF), så
+   utan `replace` blir md5 `7de61b3824449005e1e009293cdd50c0`. Med `replace` blir den `e0a928786df74e89b5597325ab1d1de2`,
+   alltså samma källkod som `20261208220000` och som återställningsfilen lägger tillbaka (kontrollerat 17 dec, läsning
+   i SQL-redigeraren).
 4. Kör trafikskyddets md5-fråga ovan och spara svaret.
 5. Först därefter: Philip skriver "godkänd migrering Commercial", och blocken körs enligt tabellen.
 
