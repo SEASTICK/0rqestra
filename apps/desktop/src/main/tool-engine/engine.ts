@@ -686,6 +686,11 @@ export class ToolEngine {
       this.notesSeen.set(agent.id, notesSeen);
       this.persist();
       if (!turn.toolCalls.length) {
+        if (agent.children.size) {
+          if (nudges++ >= 3) return end({ status: "blocked", summary: "Subtask results were not collected; the integrated work is not verified." });
+          messages.push({ role: "user", content: "Collect the remaining subtask results using wait_for_agents before finishing. Integrate their work and report any outstanding failures." });
+          continue;
+        }
         // An answer without tools: taken as the summary, unless it was cut off or empty.
         if (turn.finish !== "length" && turn.text.trim() && (agent.kind !== "reviewer" || nudges >= 1)) return end({ status: "done", summary: turn.text.trim() });
         if (nudges++ >= 3) return end({ status: "blocked", summary: lastText || `${agent.name} stopped without a result.` });
@@ -698,6 +703,11 @@ export class ToolEngine {
       for (const call of turn.toolCalls) {
         if (finished) {
           messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: "Not run: you already called finish." });
+          continue;
+        }
+        if (call.name === "finish" && agent.children.size && finishStatus(call.arguments) !== "blocked") {
+          messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: "Not finished: collect the remaining subtask results with wait_for_agents, integrate the work and handle outstanding failures, or finish with status blocked." });
+          if (nudges++ >= 3) finished = { status: "blocked", summary: "Subtask results were not collected; the integrated work is not verified." };
           continue;
         }
         // A reviewer may finish on failing tests: that is its verdict.
