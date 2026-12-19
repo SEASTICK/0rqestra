@@ -12,7 +12,13 @@ export function appShortcut(e) {
   return null;
 }
 
-const KEYS = { search: ['K'], newChat: ['Shift', 'O'], sidebar: ['B'] };
+// Ctrl+Shift+M (Cmd on a Mac) starts or stops voice input. Only the microphone button listens for it, so the
+// keys stay free while the app has no transcriber and the button is hidden (VoiceInput.jsx).
+export function isDictateShortcut(e) {
+  return Boolean((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && String(e.key || '').toLowerCase() === 'm');
+}
+
+const KEYS = { search: ['K'], newChat: ['Shift', 'O'], sidebar: ['B'], dictate: ['Shift', 'M'] };
 export function shortcutLabel(name, mac = isMac()) {
   return [mac ? '⌘' : 'Ctrl', ...(KEYS[name] || [])].join(mac ? '' : '+');
 }
