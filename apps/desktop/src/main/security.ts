@@ -119,3 +119,19 @@ export function previewPermission(permission: string, requestingUrl: string | un
   if (permission === "fullscreen") return protocol === "file:" && isRenderer(requestingUrl);
   return false;
 }
+
+// The microphone, for voice input in the chat (ui/VoiceInput.jsx): audio only, never the camera or the screen, and
+// only for the app's own page in the window's main frame. A preview page (orqestra-preview://, in a sandboxed frame)
+// never gets it. Electron passes `mediaTypes` when the page asks and `mediaType` when it checks.
+export interface MediaPermissionDetails {
+  isMainFrame?: boolean;
+  requestingUrl?: string;
+  mediaTypes?: readonly string[];
+  mediaType?: string;
+}
+export function microphonePermission(permission: string, details: MediaPermissionDetails | undefined, isRenderer: (url: string) => boolean): boolean {
+  if (permission !== "media" || details?.isMainFrame !== true || !details.requestingUrl) return false;
+  if (!isRenderer(details.requestingUrl)) return false;
+  const types = details.mediaTypes ?? (details.mediaType === undefined ? [] : [details.mediaType]);
+  return types.length > 0 && types.every((type) => type === "audio");
+}

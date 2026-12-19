@@ -10,6 +10,14 @@ contextBridge.exposeInMainWorld("orqestra", {
     settings: () => ipcRenderer.invoke("notifications:settings"),
     save: (replies: boolean) => ipcRenderer.invoke("notifications:save", replies),
   },
+  // Voice input (main/speech/): whether the system lets the app use the microphone, whether speech can be turned
+  // into text (Orqestra AI), and doing it.
+  speech: {
+    microphoneAccess: () => ipcRenderer.invoke("speech:microphone-access"),
+    status: () => ipcRenderer.invoke("speech:status"),
+    transcribe: (request: { audio: Uint8Array; mimeType: string; language?: string }) =>
+      ipcRenderer.invoke("speech:transcribe", { audio: request?.audio, mimeType: String(request?.mimeType ?? ""), ...(typeof request?.language === "string" ? { language: request.language } : {}) }),
+  },
   // Account sync (main/sync/sync-ipc.ts): the window reports its projects for the account its storage belongs to,
   // and receives what other devices of that account changed.
   sync: {

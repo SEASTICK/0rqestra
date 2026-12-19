@@ -17,6 +17,7 @@ import { registerCloudIpc } from "../../desktop/src/main/cloud/cloud-ipc";
 import { registerTeamsIpc, setCheckoutGrant, setProjectFolders, setSeedFolder, type TeamsWiring } from "../../desktop/src/main/teams/teams-ipc";
 import { OrqestraAI, withOrqestraAI } from "../../desktop/src/main/orqestra-ai/orqestra-ai";
 import { registerOrqestraAIIpc } from "../../desktop/src/main/orqestra-ai/orqestra-ai-ipc";
+import { registerSpeechIpc } from "../../desktop/src/main/speech/speech-ipc";
 import { setApprover } from "../../desktop/src/main/tool-engine/approvals";
 import { setCommandSandbox } from "../../desktop/src/main/tool-engine/command-sandbox";
 import { IntelligentRouter, RoutingTelemetry } from "../../desktop/src/main/intelligent-routing";
@@ -98,6 +99,9 @@ registerCloudIpc(fromPage, {
   userId: () => teams.service.currentUserId(),
 }, { web: true });
 // Stripe's pages open in the same tab; Stripe sends the person back to the app afterwards.
+// Voice input: the same gateway route as in the desktop app. (Whether the system allows the microphone is the
+// browser's question here, so speech:microphone-access stays desktop only.)
+registerSpeechIpc(fromPage, orqestraAI);
 registerOrqestraAIIpc(fromPage, orqestraAI, () => chatService.invalidate(), async (url) => {
   // tsconfig.main.json has no DOM types; this file still runs in the page.
   (globalThis as unknown as { location: { assign(href: string): void } }).location.assign(url);

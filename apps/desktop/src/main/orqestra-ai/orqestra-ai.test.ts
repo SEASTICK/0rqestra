@@ -407,3 +407,41 @@ describe("Settings → AI: the customer's data rules", () => {
     expect(ai.status().models.map((m) => m.id)).toEqual(["claude-x", "claude-fable-5-2"]);
   });
 });
+
+describe("voice input through Orqestra AI", () => {
+  const models = (transcription: boolean) => () => ({ text: JSON.stringify({ object: "list", data: [{ id: "claude-x", orqestra: {} }], orqestra: { transcription } }) });
+  const make = (routes: Record<string, Route>) => {
+    const gw = fakeGateway(routes);
+    return { ai: new OrqestraAI({ backend: () => BACKEND, token: async () => "tok", fetch: gw.fetch }), sent: gw.sent };
+  };
+
+  it("is ready only when the gateway says voice input is switched on", async () => {
+    const on = make({ "/models": models(true) });
+    await on.ai.refresh(true);
+    expect(on.ai.transcriptionReady()).toBe(true);
+    const off = make({ "/models": models(false) });
+    await off.ai.refresh(true);
+    expect(off.ai.transcriptionReady()).toBe(false);
+    expect(await off.ai.transcribe(new Uint8Array([1]), "audio/webm")).toMatchObject({ code: "not_ready" });
+    expect(off.sent.filter((s) => s.url.endsWith("/audio/transcriptions"))).toHaveLength(0);
+  });
+
+  it("sends the recording as base64 with the sign-in and returns the text", async () => {
+    const f = make({ "/models": models(true), "/audio/transcriptions": () => ({ text: JSON.stringify({ text: "Fix the login bug", charged_micros: 600 }) }) });
+    await f.ai.refresh(true);
+    const audio = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 255]);
+    expect(await f.ai.transcribe(audio, "audio/webm;codecs=opus", { language: "sv" })).toEqual({ text: "Fix the login bug" });
+    const sent = f.sent.find((s) => s.url === `${GATEWAY}/audio/transcriptions`)!;
+    expect(sent.headers.authorization).toBe("Bearer tok");
+    expect(sent.body).toEqual({ audio: Buffer.from(audio).toString("base64"), mime_type: "audio/webm;codecs=opus", language: "sv" });
+  });
+
+  it("passes on the gateway's refusal, and says so when it cannot be reached", async () => {
+    const broke = make({ "/models": models(true), "/audio/transcriptions": () => ({ status: 402, text: JSON.stringify({ error: { message: "Not enough Orqestra AI left to turn speech into text.", code: "no_credits" } }) }) });
+    await broke.ai.refresh(true);
+    expect(await broke.ai.transcribe(new Uint8Array([1]), "audio/webm")).toEqual({ error: "Not enough Orqestra AI left to turn speech into text.", code: "no_credits" });
+    const down = make({ "/models": models(true), "/audio/transcriptions": () => new Error("offline") });
+    await down.ai.refresh(true);
+    expect(await down.ai.transcribe(new Uint8Array([1]), "audio/webm")).toMatchObject({ code: "transcribe_failed" });
+  });
+});

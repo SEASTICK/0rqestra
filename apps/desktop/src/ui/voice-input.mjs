@@ -15,6 +15,8 @@ export const HOLD_MS = 450;
 const MESSAGES = {
   unsupported: 'Voice input does not work here.',
   denied: 'Microphone access is blocked. Allow it for Orqestra in your system or browser settings, then try again.',
+  denied_mac: 'Microphone access is off for Orqestra. Turn it on in System Settings → Privacy & Security → Microphone, then try again.',
+  denied_windows: 'Microphone access is off. Turn on "Let desktop apps access your microphone" in Windows Settings → Privacy & security → Microphone, then try again.',
   no_mic: 'No microphone was found. Connect one and try again.',
   busy: 'The microphone could not be started. Another app may be using it.',
   short: 'The recording was too short. Hold the button a little longer, or tap once to start and again to stop.',
@@ -97,7 +99,29 @@ export function transcriberFrom(api) {
   return typeof transcribe === 'function' ? (request) => transcribe(request) : null;
 }
 
-export function createRecorder({ mediaDevices, MediaRecorderImpl, AudioContextImpl, now = () => Date.now() }) {
+// Whether the button is shown: a transcriber that says it is ready (Orqestra AI with voice input switched on).
+export async function speechReady(api) {
+  if (!transcriberFrom(api)) return false;
+  if (typeof api.speech.status !== 'function') return true;
+  try {
+    return (await api.speech.status())?.ready === true;
+  } catch {
+    return false;
+  }
+}
+
+// The system's own microphone setting (main/speech/microphone.ts), asked before recording so the message can say
+// where to turn it on. The web version and Linux answer "unknown" or nothing; recording is then simply tried.
+export async function systemAccessError(api, platform) {
+  const ask = api?.speech?.microphoneAccess;
+  if (typeof ask !== 'function') return null;
+  let access;
+  try { access = await ask(); } catch { return null; }
+  if (access !== 'denied' && access !== 'restricted') return null;
+  return voiceError(/Mac/i.test(platform || '') ? 'denied_mac' : /Win/i.test(platform || '') ? 'denied_windows' : 'denied');
+}
+
+export function createRecorder({ mediaDevices, MediaRecorderImpl, AudioContextImpl, now = () => Date.now(), checkAccess = async () => null }) {
   let stream = null;
   let recorder = null;
   let context = null;
@@ -121,6 +145,8 @@ export function createRecorder({ mediaDevices, MediaRecorderImpl, AudioContextIm
   return {
     async start() {
       if (!mediaDevices?.getUserMedia || !MediaRecorderImpl) throw voiceError('unsupported');
+      const blocked = await checkAccess();
+      if (blocked) throw blocked;
       try {
         stream = await mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       } catch (error) {

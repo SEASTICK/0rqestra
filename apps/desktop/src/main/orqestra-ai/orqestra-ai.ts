@@ -277,6 +277,13 @@ export function messageContent(prompt: string, attachments: Attachment[], read: 
   return parts;
 }
 
+// Base64 without Buffer, so the same code runs in the web version.
+function base64Of(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
 export class OrqestraAI {
   private models: string[] = [];
   // Models the person switched off under Settings → AI: never offered, routed to or called.
@@ -288,6 +295,8 @@ export class OrqestraAI {
   private prices = new Map<string, number>();
   private inputPrices = new Map<string, number>();
   private state: AIState = "checking";
+  // Voice input in the chat: whether the gateway turns speech into text (GET /models, `orqestra.transcription`).
+  private transcription = false;
   private checkedAt = 0;
   private checking: Promise<void> | null = null;
   private readonly fetchImpl: FetchLike;
@@ -316,6 +325,7 @@ export class OrqestraAI {
       this.abilities = abilities;
       this.prices = prices;
       this.inputPrices = inputPrices;
+      this.transcription = false;
       this.checkedAt = this.now();
     };
     const backend = this.deps.backend();
@@ -330,7 +340,8 @@ export class OrqestraAI {
       // A gateway that is not deployed yet answers 404 from Supabase: the same as switched off.
       if (res.status === 401) return set("signed_out");
       if (!res.ok) return set(res.status >= 500 && res.status !== 503 ? "unreachable" : "not_enabled");
-      const list = (JSON.parse(text) as { data?: { id?: unknown; orqestra?: unknown }[] }).data ?? [];
+      const parsed = JSON.parse(text) as { data?: { id?: unknown; orqestra?: unknown }[]; orqestra?: { transcription?: unknown } };
+      const list = parsed.data ?? [];
       const abilities = new Map<string, ModelAbilities>();
       const prices = new Map<string, number>();
       const inputPrices = new Map<string, number>();
@@ -345,6 +356,7 @@ export class OrqestraAI {
       }
       const ids = [...abilities.keys()];
       set(ids.length ? "ready" : "not_enabled", ids, abilities, prices, inputPrices);
+      this.transcription = ids.length > 0 && parsed.orqestra?.transcription === true;
     } catch {
       set("unreachable");
     } finally {
@@ -476,6 +488,40 @@ export class OrqestraAI {
       };
     } catch {
       return { error: "The web search could not be reached.", code: "search_failed" };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  transcriptionReady(): boolean {
+    return this.state === "ready" && this.transcription;
+  }
+
+  // Speech to text for voice input (POST …/ai-gateway/audio/transcriptions, supabase/functions/ai-gateway/transcribe.ts).
+  // The recording goes to the gateway and the text comes back; nothing is kept here.
+  async transcribe(audio: Uint8Array, mimeType: string, opts: { language?: string; signal?: AbortSignal } = {}): Promise<{ text: string } | { error: string; code: string }> {
+    if (!this.transcriptionReady()) return { error: "Voice input is not switched on in Orqestra AI yet.", code: "not_ready" };
+    const backend = this.deps.backend();
+    const token = await this.deps.token().catch(() => null);
+    if (!backend || !token) return { error: "Sign in to Orqestra first.", code: "not_signed_in" };
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 60_000);
+    opts.signal?.addEventListener("abort", () => abort.abort(), { once: true });
+    try {
+      const res = await this.fetchImpl(`${gatewayUrl(backend)}/audio/transcriptions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}`, apikey: backend.publishableKey },
+        body: JSON.stringify({ audio: base64Of(audio), mime_type: mimeType, ...(opts.language ? { language: opts.language } : {}) }),
+        signal: abort.signal,
+      });
+      const json = JSON.parse(await res.text()) as Record<string, unknown>;
+      if (!res.ok) {
+        const e = (json.error ?? {}) as Record<string, unknown>;
+        return { error: typeof e.message === "string" ? e.message : `Turning speech into text failed (${res.status}).`, code: typeof e.code === "string" ? e.code : "transcribe_failed" };
+      }
+      return { text: typeof json.text === "string" ? json.text.slice(0, 20_000) : "" };
+    } catch {
+      return { error: "Orqestra AI could not be reached. Check your connection.", code: "transcribe_failed" };
     } finally {
       clearTimeout(timer);
     }

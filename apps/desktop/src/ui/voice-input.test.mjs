@@ -186,3 +186,34 @@ describe('helpers', () => {
     expect(micError(new Error('weird')).code).toBe('busy');
   });
 });
+
+describe('readiness and the system microphone setting', () => {
+  const api = (speech) => ({ speech: { transcribe: async () => ({ text: '' }), ...speech } });
+
+  it('shows the button only when Orqestra AI says voice input is on', async () => {
+    const { speechReady } = await import('./voice-input.mjs');
+    expect(await speechReady(undefined)).toBe(false);
+    expect(await speechReady(api({ status: async () => ({ ready: true }) }))).toBe(true);
+    expect(await speechReady(api({ status: async () => ({ ready: false }) }))).toBe(false);
+    expect(await speechReady(api({ status: async () => { throw new Error('desktop only'); } }))).toBe(false);
+    expect(await speechReady(api({}))).toBe(true);
+  });
+
+  it('says where to turn the microphone on when the system blocks it', async () => {
+    const { systemAccessError } = await import('./voice-input.mjs');
+    expect((await systemAccessError(api({ microphoneAccess: async () => 'denied' }), 'MacIntel')).message).toMatch(/System Settings/);
+    expect((await systemAccessError(api({ microphoneAccess: async () => 'restricted' }), 'Win32')).message).toMatch(/Windows Settings/);
+    expect((await systemAccessError(api({ microphoneAccess: async () => 'denied' }), 'Linux x86_64')).code).toBe('denied');
+    expect(await systemAccessError(api({ microphoneAccess: async () => 'granted' }), 'Win32')).toBeNull();
+    expect(await systemAccessError(api({ microphoneAccess: async () => { throw new Error('desktop only'); } }), 'Win32')).toBeNull();
+    expect(await systemAccessError(api({}), 'Win32')).toBeNull();
+  });
+
+  it('does not open the microphone when the system blocks it', async () => {
+    const mic = fakeMic();
+    const blocked = Object.assign(new Error('off'), { code: 'denied_windows' });
+    const rec = createRecorder({ mediaDevices: mic.mediaDevices, MediaRecorderImpl: mic.FakeRecorder, checkAccess: async () => blocked });
+    await expect(rec.start()).rejects.toBe(blocked);
+    expect(mic.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+  });
+});

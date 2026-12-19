@@ -2,9 +2,11 @@ import { ProjectDecisions } from "./team/communication";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type IpcMainEvent, type WebContents, type IpcMainInvokeEvent } from "electron";
-import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, nextZoom, previewPermission, ZOOM_MAX, ZOOM_MIN, zoomShortcut, type SenderInfo } from "./security";
+import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, microphonePermission, nextZoom, previewPermission, ZOOM_MAX, ZOOM_MIN, zoomShortcut, type MediaPermissionDetails, type SenderInfo } from "./security";
 import { runSmoke } from "./smoke";
 import { registerNotificationIpc } from "./notifications-ipc";
+import { registerMicrophoneIpc } from "./speech/microphone";
+import { registerSpeechIpc } from "./speech/speech-ipc";
 import { registerUpdateIpc, startUpdater } from "./update";
 import { setWorkFolder, createAdapters, registerChatIpc } from "./chat-ipc";
 import { registerTeamIpc } from "./team/team-ipc";
@@ -157,6 +159,7 @@ ipcMain.handle("app:get-info", (event) => {
 
 if (process.platform === "win32") app.setAppUserModelId(FLAVOR.appUserModelId);
 const replyNotifications = registerNotificationIpc(isFromMainWindow, () => mainWindow, FLAVOR.name);
+registerMicrophoneIpc(isFromMainWindow);
 registerUpdateIpc(isFromMainWindow);
 // Add AI: API providers and the user's own LLMs, beside the subscription tools.
 const connections = createConnectionService();
@@ -198,6 +201,7 @@ registerCloudIpc(isFromMainWindow, {
   preview: (run, token) => teams.service.cloudPreview(run, token),
   userId: () => (FLAVOR.flavor === "commercial" ? teams.service.currentUserId() : null),
 }, { web: false });
+registerSpeechIpc(isFromMainWindow, orqestraAI);
 registerOrqestraAIIpc(isFromMainWindow, orqestraAI, () => chatService.invalidate(), (url) => shell.openExternal(url));
 
 // The Tool Engine's questions (install packages, push, read a page on another site, delete a file): one at a time, in
@@ -258,12 +262,15 @@ if (!smoke) {
 }
 
 function createMainWindow(): void {
-  // Refused, except pointer lock for a preview page and fullscreen for the preview panel (security.ts).
+  // Refused, except pointer lock for a preview page, fullscreen for the preview panel and the microphone (audio
+  // only) for the app's own page (security.ts).
   const inMainWindow = (contents: WebContents | null) => Boolean(contents) && contents === mainWindow?.webContents;
+  const allowed = (permission: string, details: MediaPermissionDetails | undefined) =>
+    previewPermission(permission, details?.requestingUrl, isRendererUrl) || microphonePermission(permission, details, isRendererUrl);
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) =>
-    callback(inMainWindow(contents) && previewPermission(permission, details?.requestingUrl, isRendererUrl)));
+    callback(inMainWindow(contents) && allowed(permission, details)));
   session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
-    inMainWindow(contents) && previewPermission(permission, details?.requestingUrl, isRendererUrl));
+    inMainWindow(contents) && allowed(permission, details));
   handlePreviewScheme();
 
   // No File/Edit/View menu bar on Windows and Linux. (macOS needs its system menu; see update/index.ts.)

@@ -3,7 +3,7 @@
 // a button to cancel (Esc also cancels). The text then goes into the message box at the cursor, to be edited
 // before sending. Hidden while the app offers no transcriber (voice-input.mjs).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { MAX_RECORDING_MS, createRecorder, formatElapsed, releaseStops, transcribeRecording, transcriberFrom } from './voice-input.mjs';
+import { MAX_RECORDING_MS, createRecorder, formatElapsed, releaseStops, speechReady, systemAccessError, transcribeRecording, transcriberFrom } from './voice-input.mjs';
 import { isDictateShortcut, shortcutLabel } from './shortcuts.mjs';
 
 const BARS = 12;
@@ -12,9 +12,20 @@ const MIC = svg(<><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11
 const CHECK = svg(<path d="m5 12.5 4.5 4.5L19 7.5"/>);
 const CLOSE = svg(<path d="m6 6 12 12M6 18 18 6"/>);
 
+// Shown only while Orqestra AI turns speech into text; asked again when the window comes back into focus.
 export function VoiceInput(props) {
-  const [transcribe] = useState(() => transcriberFrom(typeof window === 'undefined' ? null : window.orqestra));
-  return transcribe ? <VoiceRecorder {...props} transcribe={transcribe}/> : null;
+  const api = typeof window === 'undefined' ? null : window.orqestra;
+  const [transcribe] = useState(() => transcriberFrom(api));
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!transcribe) return undefined;
+    let live = true;
+    const check = () => { void speechReady(api).then((ok) => { if (live) setReady(ok); }); };
+    check();
+    window.addEventListener('focus', check);
+    return () => { live = false; window.removeEventListener('focus', check); };
+  }, [api, transcribe]);
+  return transcribe && ready ? <VoiceRecorder {...props} transcribe={transcribe}/> : null;
 }
 
 function VoiceRecorder({ transcribe, onText, disabled }) {
@@ -58,6 +69,7 @@ function VoiceRecorder({ transcribe, onText, disabled }) {
       mediaDevices: navigator.mediaDevices,
       MediaRecorderImpl: window.MediaRecorder,
       AudioContextImpl: window.AudioContext,
+      checkAccess: () => systemAccessError(window.orqestra, navigator.platform || navigator.userAgent),
     });
     try {
       await rec.start();
