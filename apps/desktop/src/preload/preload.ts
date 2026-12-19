@@ -10,6 +10,10 @@ contextBridge.exposeInMainWorld("orqestra", {
     settings: () => ipcRenderer.invoke("notifications:settings"),
     save: (replies: boolean) => ipcRenderer.invoke("notifications:save", replies),
   },
+  // Voice input (main/speech/microphone.ts): whether the system lets the app use the microphone.
+  speech: {
+    microphoneAccess: () => ipcRenderer.invoke("speech:microphone-access"),
+  },
   // Account sync (main/sync/sync-ipc.ts): the window reports its projects for the account its storage belongs to,
   // and receives what other devices of that account changed.
   sync: {

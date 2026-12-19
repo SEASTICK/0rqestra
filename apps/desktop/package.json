@@ -44,7 +44,10 @@
     "mac": {
       "target": "dmg",
       "category": "public.app-category.developer-tools",
-      "icon": "assets/icon/icon.png"
+      "icon": "assets/icon/icon.png",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Orqestra uses the microphone only while you record a voice message in the chat."
+      }
     }
   }
 }

@@ -56,7 +56,8 @@ const security = {
   "referrer-policy": "no-referrer",
   "cross-origin-opener-policy": "same-origin",
   "strict-transport-security": "max-age=31536000",
-  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+  // The microphone is for voice input in the chat (ui/VoiceInput.jsx), on this site only.
+  "permissions-policy": "camera=(), microphone=(self), geolocation=(), payment=()",
 };
 const trustProxy = process.env.ORQESTRA_TRUST_PROXY === "1";
 const authLimit = new RateLimit({ limit: 20, windowMs: 60_000 });
