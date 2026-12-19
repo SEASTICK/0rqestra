@@ -1,8 +1,8 @@
 // The subscription tools on the AI accounts page (AddAI.jsx): from installing the official tool to a working
 // Manager chat. The main process does every step (main/accounts/accounts-ipc.ts); this shows what comes back.
 import React, { useEffect, useState } from 'react';
-import { activityText, agentChoices, canUse, detailLine, elapsed, mainAction, subtitle } from './account-setup.mjs';
-import { setupSteps } from './ai-plans.mjs';
+import { activityText, agentChoices, canUse, detailLine, elapsed, explainFailure, mainAction, planNotice, subtitle } from './account-setup.mjs';
+import { planInfo, setupSteps } from './ai-plans.mjs';
 
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -13,7 +13,7 @@ function CommandFallback({ account, kind, api, notify }) {
   };
   return (
     <details className="setup-fallback">
-      <summary>{kind === 'install' ? 'Install it yourself' : 'Sign in yourself'}</summary>
+      <summary>{kind === 'install' ? 'Install it by hand instead' : 'Sign in by hand instead'}</summary>
       <div className="setup-command"><code>{command}</code><button type="button" className="button" onClick={copy}>Copy</button></div>
     </details>
   );
@@ -87,16 +87,19 @@ export function AccountDetail({ account, api, now, notify, refresh, use }) {
     setPending(true);
     try { await fn(); } catch (error) { notify?.(message(error)); } finally { setPending(false); }
   };
-  const onMain = () => {
-    if (action.kind === 'install') return run(() => api.install(account.provider));
-    if (action.kind === 'signIn') return run(() => api.signIn(account.provider));
-    if (action.kind === 'test') return run(() => api.test(account.provider));
-    if (action.kind === 'cancel') return run(() => api.cancel(account.provider));
-    if (action.kind === 'refresh') return run(refresh);
+  const doAction = (kind) => {
+    if (kind === 'install') return run(() => api.install(account.provider));
+    if (kind === 'signIn') return run(() => api.signIn(account.provider));
+    if (kind === 'test') return run(() => api.test(account.provider));
+    if (kind === 'cancel') return run(() => api.cancel(account.provider));
+    if (kind === 'refresh') return run(refresh);
     return undefined;
   };
   const activity = account.activity;
-  const line = account.error?.message || (activity ? '' : detailLine(account));
+  const failure = activity ? null : explainFailure(account);
+  // The tool's own words stay out of the way: a plain line first, the raw message only under "Technical details".
+  const line = account.error?.advice || (activity || failure ? '' : detailLine(account));
+  const technical = account.error?.message || failure?.details || '';
   const canWindow = account.installed && account.canOpenTerminal && !activity && account.provider !== 'gemini' && (account.error || ['signed_out', 'api_key'].includes(account.setup));
   const models = (account.models || []).map((m) => m.label).filter(Boolean);
   const facts = [
@@ -106,9 +109,11 @@ export function AccountDetail({ account, api, now, notify, refresh, use }) {
   ].filter(Boolean);
   return (
     <div className="ai-detail-body">
+      {failure && <div className="ai-detail-line setup-error-line" role="alert"><strong>{failure.title}</strong><span>{failure.text}</span></div>}
       {line && <p className={`ai-detail-line ${account.error ? 'setup-error-line' : ''}`} role={account.error ? 'alert' : undefined}>{line}</p>}
-      {account.error?.advice && <p className="ai-detail-hint">{account.error.advice}</p>}
-      <SetupSteps account={account}/>
+      {technical && <details className="setup-fallback"><summary>Technical details</summary><pre className="setup-log">{technical}</pre></details>}
+      <PlanInfo account={account}/>
+      <SetupSteps account={account} pending={pending || Boolean(activity)} onAction={doAction}/>
       {activity && (
         <div className="setup-activity" role="status" aria-live="polite">
           <div className="setup-activity-head"><span className="setup-spinner" aria-hidden="true"/><span>{activityText(account)}</span><em>{elapsed(now - activity.startedAt)}</em></div>
@@ -121,10 +126,7 @@ export function AccountDetail({ account, api, now, notify, refresh, use }) {
         <blockquote className="setup-answer">{account.lastTest.text}</blockquote>
       )}
       <div className="setup-actions">
-        <button type="button" className={`button ${action.kind === 'cancel' ? '' : 'primary-button'}`} disabled={pending || action.kind === 'busy'} onClick={onMain}>{action.label}</button>
-        {account.setup === 'failed' && !account.checkFailed && !activity && (
-          <button type="button" className="button" disabled={pending} onClick={() => run(() => api.signIn(account.provider))}>Sign in again</button>
-        )}
+        {activity && <button type="button" className="button" disabled={pending || action.kind === 'busy'} onClick={() => doAction(action.kind)}>{action.label}</button>}
         {canWindow && <button type="button" className="button" disabled={pending} onClick={() => run(() => api.openTerminal(account.provider, 'signIn'))}>Sign in in a window</button>}
         {account.setup === 'missing' && account.canOpenTerminal && !activity && (
           <button type="button" className="button" disabled={pending} onClick={() => run(() => api.openTerminal(account.provider, 'install'))}>Install in a window</button>
@@ -152,11 +154,25 @@ export function AccountDetail({ account, api, now, notify, refresh, use }) {
   );
 }
 
-// The way there, step by step: an account with the right plan (with links to make one), the tool, the sign-in, a test.
-function SetupSteps({ account }) {
+// Which account and plan to have first, with links to make or change them, and whose usage this is.
+function PlanInfo({ account }) {
+  const info = planInfo(account);
+  if (!info || account.setup === 'signed_in') return account.setup === 'signed_in' ? <p className="ai-detail-hint">{planNotice(account)}</p> : null;
+  const open = (url) => window.orqestra?.chat?.openLink?.(url);
+  return (
+    <div className="ai-plan-info">
+      <strong>{info.account}</strong>
+      <small>{info.text}</small>
+      <small>{planNotice(account)}</small>
+      <span className="ai-step-links">{info.links.map((l) => <button key={l.url} type="button" className="link-button" onClick={() => open(l.url)}>{l.label} ↗</button>)}</span>
+    </div>
+  );
+}
+
+// The way there, step by step: Install, Sign in, Test connection. The step to do now has its one button.
+function SetupSteps({ account, pending, onAction }) {
   const steps = setupSteps(account);
   if (!steps.length) return null;
-  const open = (url) => window.orqestra?.chat?.openLink?.(url);
   return (
     <ol className="ai-steps" aria-label="Steps">
       {steps.map((s, i) => (
@@ -165,7 +181,7 @@ function SetupSteps({ account }) {
           <div>
             <strong>{s.title}</strong>
             <small>{s.text}</small>
-            {s.links && s.state !== 'done' && <span className="ai-step-links">{s.links.map((l) => <button key={l.url} type="button" className="link-button" onClick={() => open(l.url)}>{l.label} ↗</button>)}</span>}
+            {s.action && <button type="button" className="button primary-button ai-step-action" disabled={pending} onClick={() => onAction(s.action.kind)}>{s.action.label}</button>}
           </div>
         </li>
       ))}

@@ -284,6 +284,51 @@ describe("testing the connection", () => {
   });
 });
 
+describe("the states a person can be in, from nothing installed to an expired sign-in", () => {
+  it("walks nothing installed, installed, signed in and tested, with the next step each time", async () => {
+    const t = setup();
+    await t.service.refresh();
+    expect(t.card("claude")).toMatchObject({ setup: "missing" });
+    t.adapters.claude.current = status("claude", SIGNED_OUT);
+    await t.service.refresh();
+    expect(t.card("claude")).toMatchObject({ setup: "signed_out", installed: true });
+    t.adapters.claude.current = status("claude", SUBSCRIPTION);
+    await t.service.refresh();
+    expect(t.card("claude")).toMatchObject({ setup: "signed_in", lastTest: null });
+    await t.service.test("claude");
+    expect(t.card("claude")).toMatchObject({ setup: "signed_in", lastTest: { ok: true } });
+  });
+
+  it("keeps a usage-limit failure on the card, with its reason, while the tool stays signed in", async () => {
+    const t = setup({ claude: SUBSCRIPTION });
+    await t.service.refresh();
+    t.adapters.claude.answer = [{ type: "failed", reason: "usage_limit", message: "5-hour limit reached", text: "" }];
+    await t.service.test("claude");
+    expect(t.card("claude")).toMatchObject({ setup: "failed", signedIn: true, lastTest: { ok: false, reason: "usage_limit" } });
+  });
+
+  it("turns an expired session into a sign-in problem, and keeps it even while the tool still says it is signed in", async () => {
+    const t = setup({ claude: SUBSCRIPTION });
+    await t.service.refresh();
+    t.adapters.claude.answer = [{ type: "failed", reason: "provider_error", message: "Failed to authenticate: OAuth session expired", text: "" }];
+    await t.service.test("claude");
+    expect(t.card("claude")).toMatchObject({ setup: "failed", lastTest: { ok: false, reason: "not_signed_in" } });
+    // Signing in again clears it.
+    t.adapters.claude.current = status("claude", { ...SUBSCRIPTION, plan: "pro" });
+    t.adapters.claude.answer = [{ type: "started", model: "claude-test" }, { type: "completed", text: "Back again.", usage: null, limits: [] }];
+    await t.service.test("claude");
+    expect(t.card("claude")).toMatchObject({ setup: "signed_in", lastTest: { ok: true } });
+  });
+
+  it("does not call an ordinary provider error a sign-in problem", async () => {
+    const t = setup({ codex: SUBSCRIPTION });
+    await t.service.refresh();
+    t.adapters.codex.answer = [{ type: "failed", reason: "provider_error", message: "The model is overloaded", text: "" }];
+    await t.service.test("codex");
+    expect(t.card("codex")).toMatchObject({ setup: "failed", lastTest: { reason: "provider_error" } });
+  });
+});
+
 describe("official commands and the terminal", () => {
   it("uses the providers' documented commands", () => {
     expect(officialCommands("claude", "win32", null, null)).toMatchObject({ install: "irm https://claude.ai/install.ps1 | iex", signIn: "claude auth login" });

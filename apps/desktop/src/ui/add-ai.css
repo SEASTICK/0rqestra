@@ -216,3 +216,8 @@
 .customer-usage-details[open]>summary{margin-bottom:12px}
 @media(max-width:900px){.customer-billing-grid{grid-template-columns:1fr}.customer-plan-chooser,.customer-routing{grid-column:1;grid-row:auto}}
 @media(max-width:640px){.customer-billing-grid .billing-card{padding:16px}.customer-plan-grid{grid-template-columns:1fr}.customer-plan-price{min-height:0}}
+.ai-step-action{align-self:flex-start;margin-top:6px}
+.ai-plan-info{display:flex;flex-direction:column;gap:3px;padding:9px 10px;margin:4px 0;border-radius:10px;border:1px solid var(--shell-line)}
+.ai-plan-info strong{font-size:13px;font-weight:600}
+.ai-plan-info small{font-size:12.5px;line-height:1.5;color:var(--shell-muted)}
+.setup-error-line{display:flex;flex-direction:column;gap:2px}

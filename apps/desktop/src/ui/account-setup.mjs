@@ -44,7 +44,30 @@ export function mainAction(account) {
     case 'failed':
       if (account.checkFailed) return { kind: 'refresh', label: 'Check again' };
       return { kind: 'test', label: 'Test again' };
-    default: return { kind: 'test', label: 'Test' };
+    default: return { kind: 'test', label: 'Test connection' };
+  }
+}
+
+// Whose plan pays: said once, plainly, wherever a tool is connected or tested.
+export function planNotice(account) {
+  const plan = PLAN[account.provider] || account.name;
+  return `Orqestra uses your own ${plan} account. What it does counts against your ${plan} plan and its usage limits, like using ${plan} directly. Orqestra adds no charge.`;
+}
+
+// A failed connection test in plain words, with the one thing to do next (null when nothing failed).
+// The tool's own message is returned as `details` only, to show on request.
+export function explainFailure(account) {
+  if (account.setup !== 'failed') return null;
+  const name = PLAN[account.provider] || account.name;
+  const details = account.lastTest?.message || account.problem || '';
+  if (account.checkFailed) return { title: 'Orqestra could not check this tool', text: 'Close and reopen Orqestra if this keeps happening.', action: { kind: 'refresh', label: 'Check again' }, details };
+  switch (account.lastTest?.reason) {
+    case 'not_signed_in': return { title: 'Your sign-in has expired', text: `${name} asked you to sign in again. This happens now and then, and your projects are not affected.`, action: { kind: 'signIn', label: 'Sign in again' }, details };
+    case 'usage_limit': return { title: `Your ${name} plan has no usage left right now`, text: 'Your plan limit resets after a while. Try again later, or connect another AI in the meantime.', action: { kind: 'test', label: 'Test connection again' }, details };
+    case 'timeout': return { title: `${name} did not answer in time`, text: 'Check your internet connection, then test again.', action: { kind: 'test', label: 'Test connection again' }, details };
+    case 'not_subscription': return { title: `This is not a ${name} subscription`, text: `Sign in with your ${name} account instead of an API key.`, action: { kind: 'signIn', label: 'Sign in' }, details };
+    case 'not_installed': return { title: 'The tool is missing', text: 'It may have been removed from this computer.', action: { kind: 'install', label: 'Install' }, details };
+    default: return { title: 'The test did not work', text: `Something went wrong while talking to ${name}. Wait a minute and test again. If it keeps failing, your plan may not include this tool.`, action: { kind: 'test', label: 'Test connection again' }, details };
   }
 }
 
@@ -83,7 +106,7 @@ export function shortLine(account) {
 
 export function sourceLabel(source) {
   return {
-    native: 'official installer', winget: 'WinGet', npm: 'npm', homebrew: 'Homebrew', path: 'on PATH', override: 'custom path',
+    native: 'official installer', winget: 'WinGet', npm: 'npm', homebrew: 'Homebrew', path: 'found on this computer', override: 'custom location',
   }[source] || null;
 }
 
@@ -97,7 +120,7 @@ export function stateLine(account) {
   const plan = PLAN[account.provider] || '';
   switch (account.setup) {
     case 'missing':
-      if (account.provider === 'gemini') return 'Antigravity CLI (agy) is not installed. Orqestra installs it with Google\'s own installer, and then you sign in with your Google account (choose Google OAuth), for example with Google AI Pro.';
+      if (account.provider === 'gemini') return 'Antigravity is not installed. Orqestra installs it with Google\'s own installer, and then you sign in with your Google account (choose Google OAuth), for example with Google AI Pro.';
       return `${account.name} is not installed. Orqestra installs it with ${VENDOR[account.provider]}'s official installer, and then you sign in with your ${plan} subscription.`;
     case 'signed_out':
       if (account.provider === 'gemini') return `${account.name} is installed but not signed in. Sign in opens ${account.name}'s own sign-in in a window; your password and tokens stay with ${VENDOR[account.provider]}.`;

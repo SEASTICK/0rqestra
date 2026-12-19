@@ -41,23 +41,36 @@ export const AI_PLANS = {
   },
 };
 
-// The steps for one AI and where the person is: done, the current step, or still to come.
+// The three steps to a working AI, and where the person is. Each has a state (done, current, problem or todo), a plain
+// sentence, and, while it is the one to do, its single action ({ kind, label }, run by AccountsSetup.jsx).
+// What account and plan the tool needs is `planInfo`, shown above the steps.
 export function setupSteps(account) {
   const info = AI_PLANS[account?.provider];
   if (!info) return [];
   const installed = account.setup !== 'missing';
-  const signedIn = account.setup === 'signed_in' || (account.setup === 'failed' && !account.checkFailed);
+  const signedIn = account.setup === 'signed_in' || (account.setup === 'failed' && !account.checkFailed && account.lastTest?.reason !== 'not_signed_in');
   const tested = account.setup === 'signed_in' && Boolean(account.lastTest?.ok);
-  // A test that failed because of the account's plan sends the person back to the first step.
   const planIssue = failureAdvice(account);
+  const failed = account.setup === 'failed';
+  const expired = failed && account.lastTest?.reason === 'not_signed_in';
   const steps = [
-    { id: 'account', title: info.account, text: planIssue || info.plan, done: signedIn && !planIssue, problem: Boolean(planIssue), links: planIssue ? [{ label: account.provider === 'copilot' ? 'Turn on Copilot Free' : 'See the plans', url: info.planLink }] : [{ label: 'Create an account', url: info.signUp }, ...(info.planLink !== info.signUp ? [{ label: account.provider === 'copilot' ? 'Turn on Copilot Free' : 'See the plans', url: info.planLink }] : [])] },
-    { id: 'install', title: 'Install the tool', text: installed ? 'Installed on this computer.' : 'Orqestra installs it with the official installer.', done: installed },
-    { id: 'signIn', title: 'Sign in', text: signedIn ? 'Signed in.' : 'A browser opens where you sign in with the account.', done: signedIn },
-    { id: 'test', title: 'Test that it answers', text: tested ? 'It answered.' : account.setup === 'failed' ? 'The last test did not work.' : 'Orqestra sends a short message and waits for the answer.', done: tested },
+    { id: 'install', title: 'Install', done: installed && !account.checkFailed, problem: failed && account.checkFailed, text: installed ? 'Installed on this computer.' : 'Orqestra installs the official app for you. It takes a minute or two.', action: { kind: account.checkFailed ? 'refresh' : 'install', label: account.checkFailed ? 'Check again' : 'Install' } },
+    { id: 'signIn', title: 'Sign in', done: installed && signedIn, problem: expired, text: expired ? 'Your sign-in has expired. Sign in again to carry on.' : signedIn ? 'Signed in.' : 'A web page opens where you sign in with your account. Orqestra never sees your password.', action: { kind: 'signIn', label: expired || account.setup === 'api_key' ? 'Sign in again' : 'Sign in' } },
+    { id: 'test', title: 'Test connection', done: tested, problem: failed && !expired && !account.checkFailed && signedIn, text: planIssue || (tested ? 'It answered. You are ready.' : failed && signedIn ? 'The last test did not work.' : 'Orqestra sends one tiny message and shows the answer.'), action: { kind: 'test', label: failed ? 'Test connection again' : 'Test connection' } },
   ];
   const current = steps.findIndex((s) => !s.done);
-  return steps.map((s, i) => ({ ...s, state: s.done ? 'done' : i === current ? 'current' : 'todo' }));
+  return steps.map((s, i) => {
+    const state = s.done ? 'done' : s.problem ? 'problem' : i === current ? 'current' : 'todo';
+    return { ...s, state, problem: Boolean(s.problem), action: state === 'current' || state === 'problem' ? s.action : null };
+  });
+}
+
+// The account and plan to have before the steps, with links to make or change them.
+export function planInfo(account) {
+  const info = AI_PLANS[account?.provider];
+  if (!info) return null;
+  const planOnly = info.planLink !== info.signUp;
+  return { account: info.account, text: failureAdvice(account) || info.plan, links: [{ label: 'Create an account', url: info.signUp }, ...(planOnly ? [{ label: account.provider === 'copilot' ? 'Turn on Copilot Free' : 'See the plans', url: info.planLink }] : [])] };
 }
 
 // A test that failed because the account's plan does not include the tool, in plain words (null otherwise). Kimi Code
