@@ -38,12 +38,14 @@ module.exports = async ({ win, shot, log, check, signal, waitFor, until }) => {
   await win.keyboard.press("Escape").catch(() => {});
   await L.dismissFirstRun(win);
   // The sidebar has a "New project" button and a plus icon with the same name; both open the same wizard:
-  // name, where the files live (0rqestra Cloud), repository (none), friends and team (skipped), Create.
+  // quick step ("Advanced options"), then name, where the files live (0rqestra Cloud), repository (none), friends and team (skipped), Create.
   await win.getByRole("button", { name: "New project" }).first().click();
   const wizard = win.locator("form.new-project-wizard");
   await wizard.waitFor({ timeout: 30000 });
   const next = () => wizard.getByRole("button", { name: "Next", exact: true }).click();
   await wizard.getByLabel("Project name").fill(name);
+  const advanced = wizard.getByRole("button", { name: "Advanced options", exact: true });
+  if (await advanced.isVisible().catch(() => false)) await advanced.click();
   await next();
   await wizard.locator('[data-choice="cloud"]').click();
   await next();
@@ -75,12 +77,12 @@ module.exports = async ({ win, shot, log, check, signal, waitFor, until }) => {
 
   // 3. Invite B from Access.
   await L.openProject(win, name);
-  // Access is in the project's ⋯ menu in the sidebar ("Access…"); older versions had a button.
-  const accessButton = win.getByRole("button", { name: /^Access/ });
+  // Sharing is in the project's ⋯ menu in the sidebar ("Add a teammate…", earlier "Access…"); older versions had a button.
+  const accessButton = win.getByRole("button", { name: /^(Access|Add a teammate)/ });
   if (await accessButton.count()) await accessButton.first().click();
   else {
     await win.getByRole("button", { name: `More for ${name}` }).first().click();
-    await win.getByRole("menuitem", { name: /^Access/ }).first().click();
+    await win.getByRole("menuitem", { name: /^(Access|Add a teammate)/ }).first().click();
   }
   await win.waitForTimeout(1500);
   const dialog = win.locator("[role=dialog]").last();

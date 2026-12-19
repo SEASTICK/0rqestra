@@ -6,7 +6,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FolderMenu } from './FolderMenu.jsx';
 import { filterRepos } from './github-repos.mjs';
-import { NEW_STATE, REPO_ONLY_STEPS, STEPS, canGoNext, createPlan, drive, moveChoice, repoChoices, repoNameFrom, repoNameProblem, retryFailed, runOutcome, skipFailed, startRun, stepProblem, storageChoices, summary, syncNote } from './new-project.mjs';
+import { NEW_STATE, REPO_ONLY_STEPS, STEPS, canGoNext, createPlan, drive, moveChoice, quickNote, quickProblem, quickState, repoChoices, repoNameFrom, repoNameProblem, retryFailed, runOutcome, skipFailed, startRun, stepProblem, storageChoices, summary, syncNote } from './new-project.mjs';
 
 const errorText = (e) => String(e?.message || e || 'That did not work.').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -43,7 +43,10 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, te
   const repoOnly = mode === 'repo';
   const steps = repoOnly ? REPO_ONLY_STEPS : STEPS;
   const [index, setIndex] = useState(0);
-  const [s, setS] = useState(() => (repoOnly ? { ...NEW_STATE, name: project?.name || '', storage: 'local', repoName: repoNameFrom(project?.name) } : web ? { ...NEW_STATE, repo: 'none' } : NEW_STATE));
+  // New project: one step, a name. "Advanced options" opens the full steps, with the safe choices already picked.
+  const [advanced, setAdvanced] = useState(false);
+  const quick = !repoOnly && !advanced;
+  const [s, setS] = useState(() => (repoOnly ? { ...NEW_STATE, name: project?.name || '', storage: 'local', repoName: repoNameFrom(project?.name) } : quickState()));
   const set = (patch) => setS((x) => ({ ...x, ...patch }));
   const step = steps[index];
   const access = typeof window !== 'undefined' ? window.orqestra?.access : null;
@@ -110,6 +113,7 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, te
     void go(startRun(plan));
   };
 
+  const openAdvanced = () => { setIndex(0); setAdvanced(true); };
   const shownRepos = useMemo(() => filterRepos(repos, query), [repos, query]);
   const storage = storageChoices({ teams: teamsStatus, web });
   const repoCards = repoChoices({ github: gh.status, storage: s.storage || 'local', folder: s.folder, web });
@@ -134,6 +138,24 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, te
     </div>;
   }
 
+  if (quick) {
+    const bad = quickProblem(s);
+    return <form className="new-project-wizard new-project-quick" onSubmit={(e) => { e.preventDefault(); if (!bad) create(); }}>
+      <div className="dialog-heading"><span className="dialog-icon"><Icon name="folder" size={21}/></span><button className="icon-button" type="button" aria-label="Close new project" onClick={onClose}><Icon name="close"/></button></div>
+      <h2 id="dialog-title" tabIndex={-1} ref={heading}>Room for your next idea.</h2>
+      <div className="form-fields">
+        <label>Project name<input value={s.name} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Padel booking" maxLength={50} required autoFocus/></label>
+        <label>Short description <span className="optional">Optional</span><input value={s.description} onChange={(e) => set({ description: e.target.value })} placeholder="What it is, in a sentence" maxLength={200}/></label>
+      </div>
+      <p className="agent-muted">{quickNote(web)}</p>
+      <div className="dialog-footer">
+        <button className="provider-text-link" type="button" onClick={openAdvanced}>Advanced options</button>
+        <button className="button" type="button" onClick={onClose}>Cancel</button>
+        <button className="button primary-button" type="submit" disabled={Boolean(bad)}>Create project</button>
+      </div>
+    </form>;
+  }
+
   return <form className="new-project-wizard" onSubmit={(e) => { e.preventDefault(); if (step.id === 'create') create(); else next(); }}>
     <div className="dialog-heading"><span className="dialog-icon"><Icon name="folder" size={21}/></span><button className="icon-button" type="button" aria-label={repoOnly ? 'Close Add repository' : 'Close new project'} onClick={onClose}><Icon name="close"/></button></div>
     <ol className="wizard-steps" aria-label="Steps">{steps.map((x, i) => <li key={x.id} className={i === index ? 'is-current' : i < index ? 'is-done' : ''} aria-current={i === index ? 'step' : undefined}><span>{i < index ? '✓' : i + 1}</span>{x.title}</li>)}</ol>
@@ -145,14 +167,14 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, te
     </div>}
 
     {step.id === 'storage' && <div className="form-fields">
-      <Cards label="Where the project's files live" choices={storage} value={s.storage} onChange={(v) => set({ storage: v, ...(v !== 'local' ? { folder: null } : {}) })} Icon={Icon} renderExtra={(c) => (!c.available && c.signIn ? <div className="wizard-fix"><button type="button" className="button" onClick={onSignIn}>Sign in</button></div> : null)}/>
+      <Cards label="Where your work is saved" choices={storage} value={s.storage} onChange={(v) => set({ storage: v, ...(v !== 'local' ? { folder: null } : {}) })} Icon={Icon} renderExtra={(c) => (!c.available && c.signIn ? <div className="wizard-fix"><button type="button" className="button" onClick={onSignIn}>Sign in</button></div> : null)}/>
       {s.storage === 'local' && !web && <div className="wizard-folder">
-        <span><small>Files go in</small><code title={s.folder?.path || defaultPath || ''}>{s.folder?.path || defaultPath || 'Orqestra’s projects folder'}</code>{s.folder?.git && <em>git checkout{s.folder.repo ? ` of ${s.folder.repo}` : ''}</em>}</span>
+        <span><small>Saved in</small><code title={s.folder?.path || defaultPath || ''}>{s.folder?.path || defaultPath || 'Orqestra’s projects folder'}</code>{s.folder?.git && <em>GitHub project{s.folder.repo ? ` ${s.folder.repo}` : ''}</em>}</span>
         <FolderMenu className="button" menuLabel="Choose the project's folder" onPick={(choice) => set({ folder: choice, ...(s.repo === 'new-github' && choice.repo ? { repo: null } : {}), existing: null })}>Change folder…</FolderMenu>
         {s.folder && <button type="button" className="provider-text-link" onClick={() => set({ folder: null, existing: null })}>Use the default</button>}
       </div>}
       {s.storage === 'server' && <label>Workspace server<input value={s.endpoint} onChange={(e) => set({ endpoint: e.target.value })} placeholder="https://workspace.example.com" maxLength={200}/></label>}
-      {(s.storage === 'cloud' || s.storage === 'server') && <p className="agent-muted">You become the project's owner. Only you, and admins you authorize, can change where its files live. Friends you invite join it automatically.</p>}
+      {(s.storage === 'cloud' || s.storage === 'server') && <p className="agent-muted">You become the project's owner. Only you, and admins you authorize, can change where its files live. Teammates you add join it automatically.</p>}
     </div>}
 
     {step.id === 'repo' && <div className="form-fields">
@@ -179,7 +201,7 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, te
     </div>}
 
     {step.id === 'team' && <div className="form-fields">
-      <label className="folder-option"><input type="checkbox" checked={s.invite} disabled={teamsStatus !== 'signed_in'} onChange={(e) => set({ invite: e.target.checked })}/><span><strong>Invite friends</strong><small>{teamsStatus === 'signed_in' ? 'The invite dialog opens when the project is ready: choose friends and what they may do.' : 'Sign in to your Orqestra account to invite friends. You can invite them later from the project’s ⋯ → Access.'}</small></span></label>
+      <label className="folder-option"><input type="checkbox" checked={s.invite} disabled={teamsStatus !== 'signed_in'} onChange={(e) => set({ invite: e.target.checked })}/><span><strong>Add a teammate</strong><small>{teamsStatus === 'signed_in' ? 'The invite dialog opens when the project is ready: choose friends and what they may do.' : 'Sign in to your Orqestra account to add a teammate. You can do it later from the project’s ⋯ menu → Add a teammate.'}</small></span></label>
       <div className="wizard-visibility" role="radiogroup" aria-label="Starting team">
         <label className={`folder-option ${s.team === 'none' ? 'is-on' : ''}`}><input type="radio" name="team" checked={s.team === 'none'} onChange={() => set({ team: 'none' })}/><span><strong>Just the Manager</strong><small>Chat with the Manager; add a team any time.</small></span></label>
         <label className={`folder-option ${s.team === 'starter' ? 'is-on' : ''} ${teamReady ? '' : 'is-off'}`}><input type="radio" name="team" disabled={!teamReady} checked={s.team === 'starter'} onChange={() => set({ team: 'starter' })}/><span><strong>A starting team</strong><small>{teamReady ? 'A Planner, two Builders and a Reviewer on your connected AIs.' : 'Connect Claude Code, Codex, Gemini, Copilot or Kimi first, in AI accounts.'}</small></span></label>

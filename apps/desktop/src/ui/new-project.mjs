@@ -4,15 +4,22 @@
 
 export const STEPS = [
   { id: 'name', title: 'Name' },
-  { id: 'storage', title: 'Where the files live' },
-  { id: 'repo', title: 'Repository' },
-  { id: 'team', title: 'Friends and team' },
+  { id: 'storage', title: 'Where your work is saved' },
+  { id: 'repo', title: 'GitHub (optional)' },
+  { id: 'team', title: 'Teammates and AI team' },
   { id: 'create', title: 'Create' },
 ];
 // "Add repository" on an existing project: the same repository step, then Create.
 export const REPO_ONLY_STEPS = [STEPS[2], STEPS[4]];
 
 export const NEW_STATE = { name: '', description: '', storage: null, folder: null, endpoint: '', repo: null, existing: null, owner: null, repoName: '', repoNameTouched: false, visibility: null, nameFree: null, invite: false, team: 'none' };
+
+// The one-step dialog (Create project): only a name is asked. What is not asked gets the safe choice, the same state
+// the full steps would give for "This computer", "No repository" and "Just the Manager", so what is stored is unchanged.
+export const SAFE_DEFAULTS = { storage: 'local', repo: 'none', team: 'none', invite: false };
+export const quickState = (name = '', description = '') => ({ ...NEW_STATE, ...SAFE_DEFAULTS, name, description });
+export const quickProblem = (s) => (String(s.name || '').trim() ? null : 'Enter a project name.');
+export const quickNote = (web) => `Your work is saved ${web ? 'in this browser' : 'in a folder on this computer'}. Add a teammate or connect GitHub any time from the project’s ⋯ menu.`;
 
 const HTTPS = /^https:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?\/?$/;
 export const REPO_NAME = /^[A-Za-z0-9_.-]{1,100}$/;
@@ -50,7 +57,7 @@ export function githubProblem(github) {
 }
 
 // In the web app there is no folder and no GitHub CLI: the repository step offers only what works there.
-export const WEB_REPO_NOTE = 'You can add a GitHub repository later from the desktop app: the project’s ⋯ menu → Add repository.';
+export const WEB_REPO_NOTE = 'You can add a GitHub repository later from the desktop app: the project’s ⋯ menu → Connect GitHub.';
 
 // Step 3's choices. checkout: the chosen folder's git state ({ git, repo }) or null.
 export function repoChoices({ github = null, storage = 'local', folder = null, web = false } = {}) {
@@ -59,10 +66,10 @@ export function repoChoices({ github = null, storage = 'local', folder = null, w
   const hasRemote = Boolean(folder?.repo);
   const isRepo = Boolean(folder?.git);
   return [
-    { id: 'new-github', label: 'Create a new GitHub repository', detail: 'Created under your account or an organization; the folder becomes its first commit.', icon: 'plus', available: !gh && !hasRemote, reason: gh || (hasRemote ? `This folder is already a checkout of ${folder.repo}. Use “Add an existing repository”.` : null), fix: gh && github ? (github.installed ? 'signIn' : 'install') : null },
-    { id: 'existing', label: 'Add an existing repository', detail: hasRemote ? `This folder is a checkout of ${folder.repo}: use it.` : 'Clone one of your GitHub repositories.', icon: 'code', available: hasRemote || (!gh && storage === 'local' && !folder), reason: hasRemote ? null : gh || (storage !== 'local' ? 'Cloning goes to a folder on this computer; choose “This computer” in step 2.' : folder ? 'A folder is already chosen in step 2. Clear it to clone a repository instead.' : null), fix: !hasRemote && gh && github ? (github.installed ? 'signIn' : 'install') : null },
-    { id: 'local-git', label: 'Local git only', detail: isRepo ? 'This folder already has version history; it is kept as it is.' : 'Version history in the folder (git init), nothing on GitHub.', icon: 'clock', available: true, reason: null },
-    { id: 'none', label: 'No repository', detail: 'Skip it. You can add one later from the project’s ⋯ menu → Add repository.', icon: 'close', available: true, reason: null },
+    { id: 'new-github', label: 'Create a new project on GitHub', detail: 'Created under your account or an organization. What is in the folder is uploaded to it.', icon: 'plus', available: !gh && !hasRemote, reason: gh || (hasRemote ? `This folder is already connected to ${folder.repo} on GitHub. Use “Use a project from GitHub”.` : null), fix: gh && github ? (github.installed ? 'signIn' : 'install') : null },
+    { id: 'existing', label: 'Use a project from GitHub', detail: hasRemote ? `This folder is connected to ${folder.repo} on GitHub: use it.` : 'Copy one of your GitHub projects to this computer.', icon: 'code', available: hasRemote || (!gh && storage === 'local' && !folder), reason: hasRemote ? null : gh || (storage !== 'local' ? 'Cloning goes to a folder on this computer; choose “This computer” in step 2.' : folder ? 'A folder is already chosen in step 2. Clear it to clone a repository instead.' : null), fix: !hasRemote && gh && github ? (github.installed ? 'signIn' : 'install') : null },
+    { id: 'local-git', label: 'Keep history on this computer only', detail: isRepo ? 'This folder already has a saved history of changes; it is kept as it is.' : 'Starts a history of changes in the folder. Nothing goes to GitHub.', icon: 'clock', available: true, reason: null },
+    { id: 'none', label: 'No GitHub', detail: 'Skip it. You can connect GitHub later from the project’s ⋯ menu → Connect GitHub.', icon: 'close', available: true, reason: null },
   ];
 }
 
@@ -112,15 +119,15 @@ export function summary(s, ctx = {}) {
   const rows = [];
   if (!ctx.repoOnly) {
     rows.push(['Name', s.description.trim() ? `${s.name.trim()} — ${s.description.trim()}` : s.name.trim()]);
-    rows.push(['Files', s.storage === 'local' ? `This computer: ${s.folder?.path || ctx.defaultPath || 'Orqestra’s projects folder'}` : s.storage === 'server' ? `Your own server: ${s.endpoint.trim()}` : STORAGE_TEXT[s.storage] || '—']);
+    rows.push(['Saved in', s.storage === 'local' ? `This computer: ${s.folder?.path || ctx.defaultPath || 'Orqestra’s projects folder'}` : s.storage === 'server' ? `Your own server: ${s.endpoint.trim()}` : STORAGE_TEXT[s.storage] || '—']);
   }
-  if (s.repo === 'new-github') rows.push(['Repository', `Create ${s.visibility === 'public' ? 'PUBLIC' : 'PRIVATE'} repository github.com/${s.owner}/${s.repoName}, connect it as the remote, commit what is in the folder and push it.`]);
-  else if (s.repo === 'existing') rows.push(['Repository', s.existing?.kind === 'remote' ? `Use the folder’s existing remote (${s.existing.fullName}).` : `Clone ${s.existing?.fullName} to this computer.`]);
-  else if (s.repo === 'local-git') rows.push(['Repository', 'Local git only (git init). Nothing is sent to GitHub.']);
-  else rows.push(['Repository', 'None for now.']);
+  if (s.repo === 'new-github') rows.push(['GitHub', `Create ${s.visibility === 'public' ? 'PUBLIC' : 'PRIVATE'} repository github.com/${s.owner}/${s.repoName}, connect it as the remote, commit what is in the folder and push it.`]);
+  else if (s.repo === 'existing') rows.push(['GitHub', s.existing?.kind === 'remote' ? `Use the folder’s existing remote (${s.existing.fullName}).` : `Clone ${s.existing?.fullName} to this computer.`]);
+  else if (s.repo === 'local-git') rows.push(['GitHub', 'None. A history of changes is kept on this computer only.']);
+  else rows.push(['GitHub', 'None for now.']);
   if (!ctx.repoOnly) {
-    rows.push(['Team', s.team === 'starter' ? 'A starting team: Planner, two Builders and a Reviewer.' : 'Just the Manager (add a team any time).']);
-    rows.push(['Friends', s.invite ? 'Open the invite dialog when the project is ready.' : 'No invites now.']);
+    rows.push(['AI team', s.team === 'starter' ? 'A starting team: Planner, two Builders and a Reviewer.' : 'Just the Manager (add a team any time).']);
+    rows.push(['Teammates', s.invite ? 'Open the invite dialog when the project is ready.' : 'No invites now.']);
   }
   return rows;
 }
@@ -129,12 +136,12 @@ export function summary(s, ctx = {}) {
 export function createPlan(s, ctx = {}) {
   const steps = [];
   if (!ctx.repoOnly) {
-    if (s.storage === 'local' && !(s.repo === 'existing' && s.existing?.kind === 'clone')) steps.push({ id: 'folder', label: s.folder ? 'Use the folder' : 'Create folder' });
+    if (s.storage === 'local' && !(s.repo === 'existing' && s.existing?.kind === 'clone')) steps.push({ id: 'folder', label: s.folder ? 'Use the folder' : 'Create the project folder' });
     if (s.storage === 'cloud' || s.storage === 'server') steps.push({ id: 'storage', label: s.storage === 'cloud' ? 'Set up storage in Orqestra Cloud' : 'Set up storage on your server' });
   }
   if (s.repo === 'new-github') { steps.push({ id: 'repo', label: `Create github.com/${s.owner}/${s.repoName}` }); steps.push({ id: 'push', label: 'First commit and push' }); }
   else if (s.repo === 'existing') steps.push({ id: 'repo', label: s.existing?.kind === 'remote' ? 'Use the existing remote' : `Clone ${s.existing?.fullName}` });
-  else if (s.repo === 'local-git') steps.push({ id: 'repo', label: 'Start version history (git init)' });
+  else if (s.repo === 'local-git') steps.push({ id: 'repo', label: 'Start a history of changes' });
   if (!ctx.repoOnly && s.team === 'starter') steps.push({ id: 'team', label: 'Add the starting team' });
   if (!ctx.repoOnly && s.invite) steps.push({ id: 'invites', label: 'Invite friends' });
   return steps;
@@ -194,7 +201,7 @@ export async function drive(run, exec, onUpdate = () => {}) {
 export function runOutcome(run) {
   const skipped = run.steps.filter((s) => s.status === 'skipped');
   if (!skipped.length) return null;
-  return `The project was created without: ${skipped.map((s) => s.label).join(', ')}. ${skipped.some((s) => s.id === 'repo' || s.id === 'push') ? 'Add a repository later from the project’s ⋯ menu.' : ''}`.trim();
+  return `The project was created without: ${skipped.map((s) => s.label).join(', ')}. ${skipped.some((s) => s.id === 'repo' || s.id === 'push') ? 'Connect GitHub later from the project’s ⋯ menu.' : ''}`.trim();
 }
 
 // Arrow keys move the choice in a group of cards (radio group), skipping unavailable ones.

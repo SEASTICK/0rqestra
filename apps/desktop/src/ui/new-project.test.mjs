@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NEW_STATE, REPO_ONLY_STEPS, STEPS, canGoNext, createPlan, drive, moveChoice, repoChoices, repoNameFrom, retryFailed, runOutcome, skipFailed, startRun, stepProblem, storageChoices, summary, syncNote } from './new-project.mjs';
+import { NEW_STATE, REPO_ONLY_STEPS, SAFE_DEFAULTS, STEPS, quickNote, quickProblem, quickState, canGoNext, createPlan, drive, moveChoice, repoChoices, repoNameFrom, retryFailed, runOutcome, skipFailed, startRun, stepProblem, storageChoices, summary, syncNote } from './new-project.mjs';
 
 const signedIn = { installed: true, signedIn: true };
 const ctx = { teams: 'signed_in', github: signedIn };
@@ -28,7 +28,7 @@ describe('wizard steps', () => {
     // Going back is only a smaller step index; every rule reads the same state again.
     expect(stepProblem('storage', s, ctx)).toBeNull();
     expect(stepProblem('repo', s, ctx)).toBeNull();
-    expect(summary(s, ctx).map(([k]) => k)).toEqual(['Name', 'Files', 'Repository', 'Team', 'Friends']);
+    expect(summary(s, ctx).map(([k]) => k)).toEqual(['Name', 'Saved in', 'GitHub', 'AI team', 'Teammates']);
   });
 
   it('shows unavailable storage with its reason and a way to sign in', () => {
@@ -81,8 +81,8 @@ describe('the repository step', () => {
   it('detects an existing checkout and offers its remote instead of a new repository', () => {
     const folder = { id: 'f1', path: 'C:\\code\\0rqestra', git: true, repo: 'SEASTICK/0rqestra' };
     const cards = repoChoices({ github: signedIn, storage: 'local', folder });
-    expect(cards[0]).toMatchObject({ id: 'new-github', available: false, reason: expect.stringMatching(/already a checkout of SEASTICK\/0rqestra/) });
-    expect(cards[1]).toMatchObject({ id: 'existing', available: true, detail: expect.stringMatching(/checkout of SEASTICK\/0rqestra/) });
+    expect(cards[0]).toMatchObject({ id: 'new-github', available: false, reason: expect.stringMatching(/already connected to SEASTICK\/0rqestra on GitHub/) });
+    expect(cards[1]).toMatchObject({ id: 'existing', available: true, detail: expect.stringMatching(/connected to SEASTICK\/0rqestra on GitHub/) });
     // Even without gh: the remote is already there.
     expect(repoChoices({ github: { installed: false, signedIn: false }, folder })[1].available).toBe(true);
     const s = { ...NEW_STATE, name: 'x', storage: 'local', folder, repo: 'existing', existing: { kind: 'remote', fullName: 'SEASTICK/0rqestra' } };
@@ -92,8 +92,8 @@ describe('the repository step', () => {
 
   it('local git only runs git init and nothing on GitHub', () => {
     const s = { ...NEW_STATE, name: 'x', storage: 'local', repo: 'local-git' };
-    expect(createPlan(s)).toEqual([{ id: 'folder', label: 'Create folder' }, { id: 'repo', label: 'Start version history (git init)' }]);
-    expect(summary(s)[2][1]).toMatch(/Nothing is sent to GitHub/);
+    expect(createPlan(s)).toEqual([{ id: 'folder', label: 'Create the project folder' }, { id: 'repo', label: 'Start a history of changes' }]);
+    expect(summary(s)[2][1]).toMatch(/None\. A history of changes is kept on this computer only/);
   });
 
   it('spells out exactly what will be created on GitHub before Create', () => {
@@ -109,7 +109,7 @@ describe('the repository step', () => {
     const s = { ...NEW_STATE, name: 'Old project', storage: 'local', repo: 'local-git' };
     expect(createPlan(s, { repoOnly: true }).map((p) => p.id)).toEqual(['repo']);
     expect(canGoNext(REPO_ONLY_STEPS, 0, s, { github: signedIn, repoOnly: true })).toBe(true);
-    expect(summary(s, { repoOnly: true }).map(([k]) => k)).toEqual(['Repository']);
+    expect(summary(s, { repoOnly: true }).map(([k]) => k)).toEqual(['GitHub']);
   });
 });
 
@@ -138,7 +138,53 @@ describe('creating', () => {
     expect(run.steps.map((x) => x.status)).toEqual(['done', 'skipped', 'skipped', 'done']);
     expect(ran).toEqual(['folder', 'repo', 'team']);
     expect(run.done).toBe(true);
-    expect(runOutcome(run)).toMatch(/without: Create github.com\/a\/b, First commit and push\. Add a repository later/);
+    expect(runOutcome(run)).toMatch(/without: Create github.com\/a\/b, First commit and push\. Connect GitHub later/);
   });
 });
 
+
+describe('the one-step dialog', () => {
+  it('asks only for a name: nothing else is needed to create', () => {
+    expect(quickProblem(quickState(''))).toBe('Enter a project name.');
+    expect(quickProblem(quickState('   '))).toBe('Enter a project name.');
+    expect(quickProblem(quickState('Padel booking'))).toBeNull();
+    expect(quickProblem(quickState('Padel booking', 'A booking site'))).toBeNull();
+  });
+
+  it('gives every skipped choice its safe default: this computer, no repository, Manager only, no invites', () => {
+    expect(SAFE_DEFAULTS).toEqual({ storage: 'local', repo: 'none', team: 'none', invite: false });
+    const s = quickState('Padel booking', 'A booking site');
+    expect(s).toMatchObject({ name: 'Padel booking', description: 'A booking site', storage: 'local', repo: 'none', team: 'none', invite: false, folder: null, existing: null });
+    // Nothing that reaches outside the computer is set.
+    expect(s).toMatchObject({ owner: null, visibility: null, endpoint: '' });
+  });
+
+  it('stores exactly what the full steps store for those same choices', () => {
+    const full = { ...NEW_STATE, name: 'Padel booking', storage: 'local', repo: 'none', team: 'none' };
+    const quick = quickState('Padel booking');
+    expect(createPlan(quick, ctx)).toEqual(createPlan(full, ctx));
+    expect(createPlan(quick, ctx)).toEqual([{ id: 'folder', label: 'Create the project folder' }]);
+    expect(summary(quick, ctx)).toEqual(summary(full, ctx));
+    // The same state passes every step of the full wizard, so "Advanced options" starts from it without any blocked step.
+    for (const step of ['name', 'storage', 'repo']) expect(stepProblem(step, quick, ctx)).toBeNull();
+    expect(canGoNext(STEPS, 0, quick, ctx)).toBe(true);
+  });
+
+  it('works without GitHub or an account, and in the web app', () => {
+    const offline = { teams: null, github: { installed: false, signedIn: false } };
+    expect(stepProblem('repo', quickState('x'), offline)).toBeNull();
+    expect(stepProblem('storage', quickState('x'), { ...offline, web: true })).toBeNull();
+    expect(stepProblem('repo', quickState('x'), { ...offline, web: true })).toBeNull();
+  });
+
+  it('says in plain words where the work is saved and where the rest is', () => {
+    expect(quickNote(false)).toBe('Your work is saved in a folder on this computer. Add a teammate or connect GitHub any time from the project’s ⋯ menu.');
+    expect(quickNote(true)).toMatch(/in this browser/);
+  });
+
+  it('uses plain English in the steps and choices', () => {
+    expect(STEPS.map((x) => x.title)).toEqual(['Name', 'Where your work is saved', 'GitHub (optional)', 'Teammates and AI team', 'Create']);
+    const words = [...STEPS.map((x) => x.title), ...repoChoices({ github: signedIn }).flatMap((c) => [c.label, c.detail]), ...summary(quickState('x'), ctx).flat()].join(' ');
+    expect(words).not.toMatch(/\b(git init|checkout|remote|repository)\b/i);
+  });
+});
