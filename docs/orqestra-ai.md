@@ -307,3 +307,18 @@ Apply the commercial-only Kimi accounting migration in order with the other prov
 ## Cohere Command A+ (isolated trial)
 
 `command-a-plus-05-2026` uses the native V2 chat stream. Only the server-side trial flag and dedicated auth test UUID allowlist can enable it. It is not a production or shared-project model. See docs/deploy-commercial-providers.md for the isolated evaluation procedure. Text only; thinking is disabled, output capped at 2048 tokens, and usage comes from message-end. Verify using synthetic prompts and the free trial key. No additional payments or automatic upgrades. Do not enable for customers. Cohere's public documentation describes trial/evaluation use and production through Model Vault: https://docs.cohere.com/docs/command-a-plus.
+
+## Voice input: speech to text (December 2026)
+
+Status: **built, not switched on.** Deploying the function and turning this on wait for Philip's approval of the cost.
+
+`POST …/ai-gateway/audio/transcriptions` (`supabase/functions/ai-gateway/transcribe.ts`) turns a short voice message from the chat's microphone button into text. The app sends `{ audio: <base64>, mime_type, language?, project_id? }`. The gateway checks that it is audio (WebM, Ogg, MP4, WAV or MP3, by its first bytes, at most 4 MB) and sends it to OpenAI's `/v1/audio/transcriptions` with Orqestra's `OPENAI_API_KEY`. It returns `{ text, model, charged_micros }`.
+
+- **Cost:** gpt-4o-mini-transcribe is billed per token: USD 3 per million audio tokens, 1.25 per million text tokens and 5 per million output tokens. That is about USD 0.003 a minute (an estimate from those prices, not measured). WAV files must be uncompressed PCM/IEEE-float of at most 150 seconds; for compressed containers the hold scales conservatively from a 150-second floor with byte size so low-bitrate files stay covered. The person pays the real token cost times `GATEWAY_MARKUP`, from their credits. Without token counts in the answer, the hold is charged and marked `estimated` for follow-up; settlement retries up to three times on the same hold.
+- **Nothing is stored:** the audio is held in memory for one request and is not logged. OpenAI's API data handling applies to what it receives.
+- **To switch it on** (Philip, after approving the cost; the commands are typed in a terminal, never put in git or chat):
+  1. `supabase functions deploy ai-gateway`
+  2. `supabase secrets set GATEWAY_TRANSCRIBE_ENABLED=true`
+
+  Optional: `GATEWAY_TRANSCRIBE_MODEL=gpt-4o-transcribe` (twice the price). No migration is needed: the provider is `openai`.
+- `GET …/models` answers `orqestra.transcription: true` when it is on. The app shows the microphone button only then.

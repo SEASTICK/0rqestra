@@ -3,6 +3,7 @@
 //   GET  …/ai-gateway/models            the models offered
 //   POST …/ai-gateway/chat/completions  one request, streamed ("stream": true) or not
 //   POST …/ai-gateway/search            a web search for any model (search.ts; GATEWAY_SEARCH_ENABLED=true)
+//   POST …/ai-gateway/audio/transcriptions  speech to text for voice input (transcribe.ts; GATEWAY_TRANSCRIBE_ENABLED=true)
 // Not deployed until Philip says so; then (typed in a terminal, never in git or chat):
 //   supabase secrets set GATEWAY_RATES='{"<model>":{"provider":"anthropic","input":<USD per 1M>,"output":<USD per 1M>}}'
 //   supabase secrets set ANTHROPIC_API_KEY=… OPENAI_API_KEY=…
@@ -16,6 +17,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 import { cloudRunOf, configFrom, handle, modelList, type Database, type Fetch } from "./core.ts";
 import { handleSearch, searchConfig } from "./search.ts";
+import { handleTranscribe, transcribeConfig, type TranscribeFetch } from "./transcribe.ts";
 
 declare const Deno: { env: { get(name: string): string | undefined }; serve(handler: (req: Request) => Promise<Response>): void };
 
@@ -28,7 +30,8 @@ Deno.serve(async (req) => {
   const models = req.method === "GET" && path.endsWith("/models");
   const chat = req.method === "POST" && path.endsWith("/chat/completions");
   const search = req.method === "POST" && path.endsWith("/search");
-  if (!models && !chat && !search) return refuse(404, "not_found", "Unknown path.");
+  const transcription = req.method === "POST" && path.endsWith("/audio/transcriptions");
+  if (!models && !chat && !search && !transcription) return refuse(404, "not_found", "Unknown path.");
   const url = env("SUPABASE_URL");
   const anon = env("SUPABASE_ANON_KEY");
   const service = env("SUPABASE_SERVICE_ROLE_KEY");
@@ -50,7 +53,9 @@ Deno.serve(async (req) => {
     userId = data.user.id;
   }
   const config = configFrom(env);
-  if (models) return json(200, modelList(config, userId));
+  const transcribe = config.enabled ? transcribeConfig(env, config.keys) : null;
+  // The app shows the microphone button only when voice input is switched on.
+  if (models) return json(200, { ...modelList(config, userId), orqestra: { transcription: Boolean(transcribe) } });
 
   const rpc = async <T>(fn: string, args: Record<string, unknown>): Promise<T> => {
     const r = await admin.rpc(fn, args);
@@ -73,6 +78,10 @@ Deno.serve(async (req) => {
     if (search) {
       const found = await handleSearch(userId, body, { config, db, run, fetch: fetch as unknown as Fetch, signal: req.signal, search: searchConfig(env, config) });
       return json(found.status, "body" in found ? found.body : {});
+    }
+    if (transcription) {
+      const heard = await handleTranscribe(userId, body, { config, db, run, transcribe, fetch: fetch as unknown as TranscribeFetch, signal: req.signal });
+      return json(heard.status, "body" in heard ? heard.body : {});
     }
     const reply = await handle(userId, body, { config, db, run, fetch: fetch as unknown as Fetch, signal: req.signal });
     if ("stream" in reply) return new Response(reply.stream, { status: reply.status, headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
