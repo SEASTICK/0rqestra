@@ -228,6 +228,8 @@ describe.skipIf(!enabled)("shared app nodes and members' control of hosting, in 
     const sql = (f: string) => fs.readFileSync(path.resolve(f), "utf8");
     // The ticket function of 20261222100000 reads the request table, so it goes first and comes back last.
     // The two of 2026-12-23 change what these made, so they come off before everything else and go on last.
+    // The testers of 20261224100000 hang on the hosted projects and on the owner guard: off first, on last.
+    await db.psql(sql("supabase/deploy/rollback-20261224100000_hosting_testers.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261223110000_project_deletion.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261223100000_project_leave_and_transfer.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261222100000_hosting_workspace.sql"));
@@ -239,6 +241,7 @@ describe.skipIf(!enabled)("shared app nodes and members' control of hosting, in 
     await db.psql(sql("supabase/migrations/20261222100000_hosting_workspace.sql"));
     await db.psql(sql("supabase/migrations/20261223100000_project_leave_and_transfer.sql"));
     await db.psql(sql("supabase/migrations/20261223110000_project_deletion.sql"));
+    await db.psql(sql("supabase/migrations/20261224100000_hosting_testers.sql"));
     await db.psql("update private.hosting_settings set enabled = true");
     expect(await upsert(A)).toMatchObject({ created: true });
   });

@@ -93,7 +93,7 @@ det är dina steg.
 
 ### 1a. Ta bort releasen från GitHub
 
-1. Öppna `https://github.com/SEASTICK/0rqestra/releases/tag/commercial-v0.1.46`.
+1. Öppna `https://github.com/0rqestra/0rqestra/releases/tag/commercial-v0.1.46`.
 2. Klicka på pennan (**Edit**).
 3. Längst ner: kryssa i **Set as a pre-release** är inte nog. Välj i stället **Save as draft** (då syns den inte för
    någon utom dig), eller **Delete** (då är den borta för gott).
@@ -418,7 +418,7 @@ curl -s -o /dev/null -w "%{http_code}\n" https://<ref>.supabase.co/functions/v1/
 
 ### 6a. Berätta för bygget vilken backend kundappen ska ha
 
-På GitHub: `https://github.com/SEASTICK/0rqestra/settings/variables/actions` → fliken **Variables** (inte Secrets) →
+På GitHub: `https://github.com/0rqestra/0rqestra/settings/variables/actions` → fliken **Variables** (inte Secrets) →
 **New repository variable**, två gånger:
 
 | Name | Value |
@@ -430,7 +430,7 @@ Bygget vägrar om någon av dem saknas, och vägrar om adressen är Dev-projekte
 
 ### 6b. Bygg och släpp
 
-1. `https://github.com/SEASTICK/0rqestra/actions` → **Publish 0rqestra release** → **Run workflow**.
+1. `https://github.com/0rqestra/0rqestra/actions` → **Publish 0rqestra release** → **Run workflow**.
 2. **Branch:** `main`. **channel:** `commercial`. Låt **approved_by_starter** vara av.
 3. **Run workflow**, och vänta tills bygget är grönt (Windows och macOS).
 4. Kundappen publiceras som pre-release under `/commercial`, enligt [release.md](release.md).

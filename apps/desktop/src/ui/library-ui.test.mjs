@@ -39,3 +39,11 @@ describe('the Files button', () => {
   });
 });
 
+
+describe('after a change in Files', () => {
+  it('reads the products again, so a new app gets its box without switching projects', () => {
+    const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8');
+    expect(read('./App.jsx')).toContain('<LibraryPanel project={project} Icon={Icon} onChanged={()=>refreshProducts(project.id,false)}');
+    expect(read('./LibraryPanel.jsx')).toContain('await load(); onChanged?.(); return r;');
+  });
+});

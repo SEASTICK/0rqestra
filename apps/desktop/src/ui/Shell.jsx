@@ -13,7 +13,7 @@ import { MOTIONS, MOTION_LABEL, MOTION_HELP } from './work-pulse.mjs';
 import { browserNotificationNote, isWebApp, platformLabel, replyNoticesOn, settingsTabs, shownTab, storageNote } from './settings-ui.mjs';
 import { HELP_SHORTCUTS, shortcutKeys } from './shortcuts.mjs';
 
-const ISSUES_URL = 'https://github.com/SEASTICK/0rqestra/issues';
+const ISSUES_URL = 'https://github.com/0rqestra/0rqestra/issues';
 const RELEASES_URL = 'https://github.com/SEASTICK/0rqestra-realeases/releases';
 
 const PATHS = {

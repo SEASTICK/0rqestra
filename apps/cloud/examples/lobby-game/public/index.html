@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lit square</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 32rem; margin: 1rem auto; padding: 0 1rem; }
+  #grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+  #grid button { aspect-ratio: 1; }
+  #grid button.lit { background: #7c3aed; }
+  [hidden] { display: none !important; }
+</style>
+<h1>Lit square</h1>
+<p id="status" role="status">Connecting…</p>
+<form id="hello" hidden><input id="name" maxlength="20" placeholder="Your name" aria-label="Your name"> <button>Play</button></form>
+<section id="hall" hidden>
+  <p><button id="match">Find a game</button> <button id="create">New lobby</button></p>
+  <ul id="lobbies"></ul>
+</section>
+<section id="room" hidden>
+  <h2 id="title"></h2>
+  <ul id="players"></ul>
+  <p><button id="start">Start round</button> <button id="leave">Leave</button></p>
+  <div id="grid"></div>
+  <ul id="chat"></ul>
+  <form id="talk"><input id="say" maxlength="200" aria-label="Message"> <button>Send</button></form>
+</section>
+<h2>Leaderboard</h2>
+<ol id="board"></ol>
+<script type="module" src="app.js"></script>

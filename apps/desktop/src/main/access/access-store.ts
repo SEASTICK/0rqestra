@@ -6,16 +6,19 @@ import { AccessDenied, liveRoot, relativeParts, resolveForRead } from "./paths";
 // Computer access, per project, kept on this computer only (userData/access/access.json; never sent
 // to Teams or anywhere else). A project has folders the user granted, with whether agents may write
 // there; each agent (by its permanent key) has its own permissions in that project; and the project
-// has commands the user approved, each with its working folder. Nothing is allowed by default.
+// has commands the user approved, each with its working folder. Nothing is allowed by default, except in
+// the project's own 0rqestra workspace (this computer's copy of a cloud project): there every agent
+// without ticks of its own may read, run approved checks and have reviewed changes applied.
 // The file is read again on every check, so a revoke takes effect at once, also during a run.
 
 export interface FolderGrant { id: string; path: string; write: boolean; addedAt: string }
 export interface AgentAccess { read: boolean; write: boolean; commands: boolean }
 export interface ApprovedCommand { id: string; label: string; command: string; folderId: string; cwd: string; approvedAt: string }
-interface ProjectAccess { folders: FolderGrant[]; agents: Record<string, AgentAccess>; commands: ApprovedCommand[]; localChecks?: boolean }
+interface ProjectAccess { folders: FolderGrant[]; agents: Record<string, AgentAccess>; commands: ApprovedCommand[]; localChecks?: boolean; defaultsOff?: boolean }
 interface AccessFile { version: 1; projects: Record<string, ProjectAccess> }
 
 export const NO_ACCESS: AgentAccess = { read: false, write: false, commands: false };
+const OWN_ACCESS: AgentAccess = { read: true, write: true, commands: true };
 const PROJECT_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const AGENT_KEY = /^[A-Za-z0-9_:.-]{1,160}$/;
 const MAX_FOLDERS = 20;
@@ -24,6 +27,8 @@ const MAX_COMMANDS = 20;
 export interface AccessView {
   folders: (FolderGrant & { available: boolean; problem: string | null })[];
   agents: Record<string, AgentAccess>;
+  // What an agent with no ticks of its own may do, when the project has its own 0rqestra workspace.
+  defaultAccess: AgentAccess | null;
   commands: (ApprovedCommand & { folderPath: string; cwdPath: string })[];
   // Team agents may run the project's install, type check and tests on this computer when Docker is not available
   // (team/project-checks.ts). Off by default; not a sandbox.
@@ -33,8 +38,18 @@ export interface AccessView {
 export class AccessStore {
   private readonly file: string;
 
-  constructor(dataDir: string) {
+  constructor(dataDir: string, private readonly ownWorkspace: (projectId: string) => string | null = () => null) {
     this.file = path.join(dataDir, "access", "access.json");
+  }
+
+  // Whether a granted folder is the project's own 0rqestra workspace (asked every time: links change).
+  private isOwn(projectId: string, folderPath: string): boolean {
+    try {
+      const own = this.ownWorkspace(projectId);
+      return Boolean(own) && fs.realpathSync.native(own!).toLowerCase() === folderPath.toLowerCase();
+    } catch {
+      return false;
+    }
   }
 
   private read(): AccessFile {
@@ -87,6 +102,7 @@ export class AccessStore {
         }
       }),
       agents: { ...p.agents },
+      defaultAccess: !p.defaultsOff && p.folders.some((f) => this.isOwn(projectId, f.path)) ? { ...OWN_ACCESS } : null,
       commands: p.commands.map((c) => ({ ...c, folderPath: folderPath(c.folderId), cwdPath: c.cwd ? path.join(folderPath(c.folderId), ...c.cwd.split("/")) : folderPath(c.folderId) })),
       localChecks: p.localChecks === true,
     };
@@ -144,15 +160,16 @@ export class AccessStore {
       const next = { read: v.read === true, write: v.write === true, commands: v.commands === true };
       // Writing and running checks need reading.
       if (next.write || next.commands) next.read = true;
-      if (!next.read && !next.write && !next.commands) delete p.agents[agentKey];
-      else p.agents[agentKey] = next;
+      // Kept also when nothing is ticked: the agent then has no access, not the default.
+      p.agents[agentKey] = next;
     });
   }
 
-  // "Revoke all": every agent loses access in this project; the folders stay listed.
+  // "Revoke all": every agent loses access in this project, also agents hired later; the folders stay listed.
   revokeAgents(projectId: string): AccessView {
     return this.change(projectId, (p) => {
       p.agents = {};
+      p.defaultsOff = true;
     });
   }
 
@@ -191,10 +208,15 @@ export class AccessStore {
     this.write(data);
   }
 
-  // What an agent may do in a project, now.
-  agent(projectId: string, agentKey: string | undefined): AgentAccess {
+  // What an agent may do in a project, now: in one folder, or (without a folder) anywhere in it. An agent
+  // with ticks of its own has those in every folder; one without has the project's own workspace only.
+  agent(projectId: string, agentKey: string | undefined, folderPath?: string): AgentAccess {
     if (!agentKey) return NO_ACCESS;
-    return this.project(projectId).agents[agentKey] ?? NO_ACCESS;
+    const p = this.project(projectId);
+    const ticked = p.agents[agentKey];
+    if (ticked) return ticked;
+    const folders = folderPath === undefined ? p.folders.map((f) => f.path) : [folderPath];
+    return !p.defaultsOff && folders.some((f) => this.isOwn(projectId, f)) ? OWN_ACCESS : NO_ACCESS;
   }
 }
 

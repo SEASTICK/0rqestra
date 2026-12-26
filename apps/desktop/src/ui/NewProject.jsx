@@ -7,7 +7,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { connectFirst } from './flavor-ui.mjs';
 import { FolderMenu } from './FolderMenu.jsx';
 import { filterRepos } from './github-repos.mjs';
-import { NEW_STATE, REPO_ONLY_STEPS, STEPS, canGoNext, createPlan, drive, moveChoice, quickChoices, quickProblem, quickState, repoChoices, repoNameFrom, repoNameProblem, retryFailed, runOutcome, skipFailed, startRun, stepProblem, storageChoices, summary, syncNote } from './new-project.mjs';
+import { NEW_STATE, PLATFORMS, PROJECT_TYPES, REPO_ONLY_STEPS, STEPS, canGoNext, createPlan, drive, moveChoice, quickChoices, quickProblem, quickState, repoChoices, repoNameFrom, repoNameProblem, retryFailed, runOutcome, skipFailed, startRun, stepProblem, storageChoices, summary, syncNote, togglePlatform, projectConfig, infrastructureSummary } from './new-project.mjs';
 
 const errorText = (e) => String(e?.message || e || 'That did not work.').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -120,6 +120,13 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, co
   const repoCards = repoChoices({ github: gh.status, storage: s.storage || 'local', folder: s.folder, web });
   const ghFixButton = (c) => !c.available && c.fix ? <div className="wizard-fix"><button type="button" className="button" disabled={gh.waiting === c.fix} onClick={() => gh.fix(c.fix)}>{gh.waiting === c.fix ? (c.fix === 'install' ? 'Waiting for the install…' : 'Waiting for the sign-in…') : c.fix === 'install' ? 'Install GitHub CLI' : 'Sign in to GitHub'}</button><button type="button" className="provider-text-link" onClick={gh.load}>Check again</button></div> : null;
 
+  // Type and platforms: asked with the name. Neither limits what can be built later.
+  const kind = <>
+    <label>Project type <span className="optional">Optional</span><select value={s.type} onChange={(e) => set({ type: e.target.value })}><option value="">Not sure yet</option>{Object.entries(PROJECT_TYPES).map(([id, type]) => <option key={id} value={id}>{type.label}</option>)}</select></label>
+    <fieldset className="wizard-platforms"><legend>Platforms</legend>{Object.entries(PLATFORMS).map(([id, label]) => <label key={id}><input type="checkbox" checked={s.platforms.includes(id)} onChange={() => set({ platforms: togglePlatform(s.platforms, id) })}/> {label}</label>)}</fieldset>
+    {s.type && <p className="wizard-gets">{infrastructureSummary(projectConfig(s)).join(' ')}</p>}
+  </>;
+
   if (run) {
     const failed = run.steps.find((x) => x.status === 'failed');
     return <div className="new-project-wizard" aria-live="polite">
@@ -147,6 +154,7 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, co
       <div className="form-fields">
         <label>Project name<input value={s.name} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Padel booking" maxLength={50} required autoFocus/></label>
         <label>Short description <span className="optional">Optional</span><input value={s.description} onChange={(e) => set({ description: e.target.value })} placeholder="What it is, in a sentence" maxLength={200}/></label>
+        {kind}
       </div>
       <button type="button" className="quick-options" onClick={openAdvanced} title="Change where the files are saved, connect GitHub or add teammates. You can also do it later from the project’s ⋯ menu.">
         <span className="quick-options-icon"><Icon name="settings" size={16}/></span>
@@ -168,6 +176,7 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, co
     {step.id === 'name' && <div className="form-fields">
       <label>Project name<input value={s.name} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Padel booking" maxLength={50} required autoFocus/></label>
       <label>Short description <span className="optional">Optional</span><input value={s.description} onChange={(e) => set({ description: e.target.value })} placeholder="What it is, in a sentence" maxLength={200}/></label>
+      {kind}
     </div>}
 
     {step.id === 'storage' && <div className="form-fields">

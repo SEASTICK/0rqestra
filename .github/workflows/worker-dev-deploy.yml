@@ -1,0 +1,152 @@
+name: Deploy Dev hosting worker
+
+# The DEV hosting worker (orqestra-worker-dev) on orqestra-worker-1, apart from the Commercial worker's deploy (worker-deploy.yml):
+# its own user, key and GitHub environment. Set up once with apps/cloud/deploy/setup-dev-ci.sh.
+# - A push that changes apps/cloud/deploy/dev-release asks for what its first line says: deploy, rollback, status, verify
+#   or drill (deploys a build made to fail at start, to see that the machine goes back by itself).
+# - The job that holds the key waits for a REQUIRED REVIEWER of the environment worker-dev. Keep that rule: the Dev worker runs
+#   as root with Docker on the machine the Commercial worker is on, so approving a deploy is trusting that build with both.
+# - Secrets of the environment worker-dev (never repository secrets): DEV_WORKER_DEPLOY_KEY and DEV_WORKER_KNOWN_HOSTS.
+
+on:
+  push:
+    branches: [main, claude/cool-rubin-opoum1]
+    paths: ['apps/cloud/deploy/dev-release']
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do
+        type: choice
+        options: [status, verify, deploy, rollback, drill]
+        default: status
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: worker-dev
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      action: ${{ steps.request.outputs.action }}
+      sha: ${{ steps.build.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Without a required reviewer a pushed change could use the key by itself, so nothing goes on then.
+      - name: The environment worker-dev has a required reviewer and no administrator bypass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          n=$(gh api "repos/$GITHUB_REPOSITORY/environments/worker-dev" --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]] | length' || echo 0)
+          [[ "$n" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Set Required reviewers on the environment worker-dev first."; exit 1; }
+          bypass=$(gh api "repos/$GITHUB_REPOSITORY/environments/worker-dev" --jq '.can_admins_bypass' || echo unknown)
+          [ "$bypass" = false ] || { echo "::error::Turn off 'Allow administrators to bypass configured protection rules' on the environment worker-dev."; exit 1; }
+      - name: What is asked for
+        id: request
+        env:
+          ASKED: ${{ inputs.action }}
+        run: |
+          set -euo pipefail
+          action="${ASKED:-$(head -n 1 apps/cloud/deploy/dev-release | tr -d '\r')}"
+          case "$action" in deploy|rollback|status|verify|drill) echo "action=$action" >> "$GITHUB_OUTPUT" ;; *) echo "::error::unknown action"; exit 1 ;; esac
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.request.outputs.action == 'deploy' || steps.request.outputs.action == 'drill'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Test and build worker.cjs
+        id: build
+        if: steps.request.outputs.action == 'deploy' || steps.request.outputs.action == 'drill'
+        run: |
+          set -euo pipefail
+          npm ci
+          npx vitest run apps/cloud/src
+          npm --prefix apps/cloud run build
+          if [ "${{ steps.request.outputs.action }}" = drill ]; then
+            printf '\nif (process.env.ORQ_WORKER_ID) process.exit(1);\n' >> apps/cloud/dist/worker.cjs
+          fi
+          sha=$(sha256sum apps/cloud/dist/worker.cjs | cut -d' ' -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          printf '**%s** from commit `%s`\n\nworker.cjs sha256 `%s`\n' "${{ steps.request.outputs.action }}" "$GITHUB_SHA" "$sha" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: steps.request.outputs.action == 'deploy' || steps.request.outputs.action == 'drill'
+        with:
+          name: worker-dev
+          path: apps/cloud/dist/worker.cjs
+          retention-days: 30
+
+  dev:
+    name: ${{ needs.build.outputs.action }} on the Dev worker
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: worker-dev
+    env:
+      HAS_KEY: ${{ secrets.DEV_WORKER_DEPLOY_KEY != '' && secrets.DEV_WORKER_KNOWN_HOSTS != '' }}
+      # Only yes or no, never a value: which of the two is missing, and whether one was saved as a variable instead.
+      SEES_KEY: ${{ secrets.DEV_WORKER_DEPLOY_KEY != '' }}
+      SEES_HOSTS: ${{ secrets.DEV_WORKER_KNOWN_HOSTS != '' }}
+      AS_VARIABLE: ${{ vars.DEV_WORKER_DEPLOY_KEY != '' || vars.DEV_WORKER_KNOWN_HOSTS != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: needs.build.outputs.action == 'deploy' || needs.build.outputs.action == 'drill'
+        with:
+          name: worker-dev
+          path: ${{ runner.temp }}/worker
+      - name: Dev deploy key not set up yet
+        if: env.HAS_KEY != 'true'
+        run: |
+          echo "::error::Nothing was sent. Seen as secrets of worker-dev: DEV_WORKER_DEPLOY_KEY=$SEES_KEY DEV_WORKER_KNOWN_HOSTS=$SEES_HOSTS."
+          if [ "$AS_VARIABLE" = true ]; then echo "::error::One is saved as a VARIABLE, which is not protected. Delete it, make a new key and save both as secrets."; fi
+          exit 1
+      - name: ${{ needs.build.outputs.action }}
+        if: env.HAS_KEY == 'true'
+        env:
+          KEY: ${{ secrets.DEV_WORKER_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEV_WORKER_KNOWN_HOSTS }}
+          HOST: 161.35.194.152
+          DEPLOY_USER: orqworker-dev-deploy
+          ACTION: ${{ needs.build.outputs.action }}
+          SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          set -euo pipefail
+          remote() { bash .github/scripts/worker-remote.sh "$@"; }
+          built="$RUNNER_TEMP/worker/worker.cjs"
+          if [ "$ACTION" = deploy ] || [ "$ACTION" = drill ]; then
+            echo "$SHA  $built" | sha256sum -c -
+          fi
+          case "$ACTION" in
+            deploy) remote deploy "$built"; remote verify ;;
+            drill)
+              before=$(remote status | grep '^Dev release:')
+              if remote deploy "$built" > "$RUNNER_TEMP/drill" 2>&1; then cat "$RUNNER_TEMP/drill"; echo "::error::the broken build was accepted"; exit 1; fi
+              cat "$RUNNER_TEMP/drill"
+              grep -q 'back on' "$RUNNER_TEMP/drill"
+              [ "$(remote status | grep '^Dev release:')" = "$before" ]
+              remote verify ;;
+            verify)
+              remote verify
+              # The key must not be able to do anything else.
+              . .github/scripts/deploy-key.sh
+              umask 077
+              write_key "$RUNNER_TEMP/key"
+              printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+              for asked in 'id' 'cat /etc/orqestra/worker-dev.env' 'status; id'; do
+                out=$(ssh -i "$RUNNER_TEMP/key" -o IdentitiesOnly=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o StrictHostKeyChecking=yes -o BatchMode=yes "$DEPLOY_USER@$HOST" "$asked" 2>&1 < /dev/null) && { echo "::error::allowed: $asked"; exit 1; }
+                grep -q '^refused' <<< "$out" || { echo "::error::not refused as expected: $asked"; exit 1; }
+                echo "refused, as it should be: $asked"
+              done
+              rm -f "$RUNNER_TEMP/key" ;;
+            *) remote "$ACTION" ;;
+          esac

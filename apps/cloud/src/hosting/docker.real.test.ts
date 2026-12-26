@@ -145,6 +145,71 @@ describe.skipIf(!enabled)("the Hosting Controller against real Docker", () => {
     expect(controller.status("secrets_1").state).toBe("stopped");
   }, 60_000);
 
+  it("runs the lobby game example in the same locked box, and two players play a round through it", async () => {
+    const dir = path.resolve(__dirname, "../../examples/lobby-game");
+    const plan = detectHosting({ packageJson: JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as unknown, files: fs.readdirSync(dir) });
+    const s = await controller.deploy("lobby_1", dir, plan);
+    expect([s.lastError, s.state]).toEqual([null, "running"]);
+    const url = `http://${s.current!.address}:${s.current!.port}`;
+    try {
+      const join = async (name: string) => ((await (await fetch(`${url}/api/join`, { method: "POST", body: JSON.stringify({ name }) })).json()) as { token: string }).token;
+      const [ann, bo] = [await join("Ann"), await join("Bo")];
+      const act = async (token: string, type: string, more: object = {}) => (await fetch(`${url}/api/act`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ type, ...more }) })).status;
+      // The first line of a player's stream is what they see now.
+      const see = async (token: string) => {
+        const gone = new AbortController();
+        const res = await fetch(`${url}/api/events`, { headers: { authorization: `Bearer ${token}` }, signal: gone.signal });
+        const reader = res.body!.getReader();
+        let text = "";
+        while (!text.includes("\n")) text += Buffer.from((await reader.read()).value!).toString();
+        gone.abort();
+        return JSON.parse(text.split("\n")[0]!) as { lobby: { target: number | null; winner: string | null }; leaderboard: unknown[] };
+      };
+      expect([await act(ann, "match"), await act(bo, "match"), await act(ann, "start")]).toEqual([200, 200, 200]);
+      for (let i = 0; i < 5; i++) await act(bo, "play", { square: (await see(bo)).lobby.target! });
+      const end = await see(ann);
+      expect([end.lobby.winner, end.leaderboard]).toEqual(["Bo", [{ name: "Bo", wins: 1 }]]);
+    } finally {
+      await controller.purge("lobby_1");
+    }
+  }, 120_000);
+
+  it("pauses a project nobody uses and starts it again on the next visit, in a real container", async () => {
+    let clock = Date.now();
+    const napper = new HostingController({ docker: dockerCli(), root: path.join(tmp, "nap"), worker: WORKER, healthAttempts: 30, healthEveryMs: 500, idleStopMs: 60_000, now: () => clock });
+    const { dir, plan } = planOf("secrets");
+    expect((await napper.deploy("nap_1", dir, plan)).state).toBe("running");
+    clock += 61_000;
+    await napper.tick();
+    expect(napper.status("nap_1")).toMatchObject({ state: "stopped", asleep: true, current: null });
+    const began = Date.now();
+    expect(await napper.wake("nap_1")).toBe(true);
+    console.log(`woke in ${Date.now() - began} ms`);
+    const live = napper.status("nap_1").current!;
+    const usage = await napper.usage("nap_1");
+    console.log(`usage ${JSON.stringify(usage)}`);
+    expect(usage!.memoryMb).toBeGreaterThan(0);
+    expect(usage!.cpuPercent).toBeGreaterThanOrEqual(0);
+    expect((await get(live.address!, live.port, "/")).status).toBeLessThan(500);
+    await napper.purge("nap_1");
+  }, 120_000);
+
+  it("never serves what a build linked to outside its own folder", async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "orq-outside-"));
+    fs.writeFileSync(path.join(outside, "index.html"), "THE-WORKER-ONLY-FILE");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-evil-"));
+    fs.writeFileSync(path.join(dir, "package.json"), "{}");
+    try {
+      const s = await controller.deploy("evil_1", dir, { framework: "vite", install: null, build: ["ln", "-s", outside, "dist"], start: null, port: 8080, staticDir: "dist", source: "auto", reason: "test" });
+      expect(s.current).toBeNull();
+      expect(s.lastError).toMatch(/inside the project/);
+    } finally {
+      await controller.purge("evil_1");
+      fs.rmSync(outside, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   describe("a deleted project (purge)", () => {
     const names = (key: string) => sh("ps", "-a", "--filter", `label=dev.orqestra.project=${key}`, "--format", "{{.Names}}").stdout.trim();
     const nets = (key: string) => sh("network", "ls", "--filter", `label=dev.orqestra.project=${key}`, "--format", "{{.Name}}").stdout.trim();

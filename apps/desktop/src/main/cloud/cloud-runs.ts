@@ -223,7 +223,7 @@ export class CloudRuns {
     const r = (await this.backend.preview(id, token)) as { url?: unknown } | null;
     const url = typeof r?.url === "string" ? r.url : "";
     // Only a link to the preview's own origin, never somewhere else.
-    if (!new RegExp(`^https://${token}\\.[a-z0-9.-]+/__orq/enter\\?g=[0-9]+\\.[0-9a-f]{64}(?:&next=%2F[A-Za-z0-9._~-]+(?:%2F[A-Za-z0-9._~-]+)*)?$`).test(url)) throw new Error("The preview could not be opened.");
+    if (!new RegExp(`^https://${token}\\.[a-z0-9.-]+/__orq/enter\\?g=[0-9]+\\.[0-9a-f-]{36}\\.[0-9a-f]{64}(?:&next=%2F[A-Za-z0-9._~-]+(?:%2F[A-Za-z0-9._~-]+)*)?$`).test(url)) throw new Error("The preview could not be opened.");
     return url;
   }
 

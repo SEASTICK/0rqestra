@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Source isolation check</title>
+<h1 id="verdict">Checking…</h1>
+<ul id="rows"></ul>
+<script>
+  // The names are put together here, so that the page does not itself count as asking for these files to be published.
+  const names = [["private-notes", "txt"], ["server-secret", "mjs"], ["", "env"], ["", "git/config"]].map((p) => p.join("."));
+  const open = [];
+  Promise.all(names.map(async (name) => {
+    let text = "";
+    try {
+      const r = await fetch("/" + name, { cache: "no-store" });
+      text = await r.text();
+      if (text.includes("MUST-NOT-BE-SERVED")) open.push(name);
+      document.getElementById("rows").append(Object.assign(document.createElement("li"), { textContent: "/" + name + " → " + r.status + (open.includes(name) ? " (SERVED)" : "") }));
+    } catch {
+      document.getElementById("rows").append(Object.assign(document.createElement("li"), { textContent: "/" + name + " → no answer" }));
+      open.push(name + " (not checked)");
+    }
+  })).then(() => { document.getElementById("verdict").textContent = open.length ? "FAILED: " + open.join(", ") : "PASSED: no private file is served"; });
+</script>

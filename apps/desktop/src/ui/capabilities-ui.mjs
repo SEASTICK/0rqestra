@@ -62,6 +62,16 @@ export function accessText(access) {
   return parts.join(', ');
 }
 
+// What an agent may do with the project's folders: its own ticks, also none; without any, what the
+// project's own 0rqestra workspace gives every agent (main/access/access-store.ts).
+export const agentAccessOf = (access, agentKey) => (agentKey && (access?.agents?.[agentKey] || access?.defaultAccess)) || null;
+
+// The project as a whole, in words.
+export function accessLevel(view) {
+  const all = [...Object.values(view?.agents || {}), ...(view?.defaultAccess ? [view.defaultAccess] : [])];
+  return all.some((a) => a.write) ? 'Can propose changes' : all.some((a) => a.read) ? 'Read only' : 'No agent has access yet';
+}
+
 // The connectors this agent could use, with their state and the next action:
 // 'ready', 'needs_setup' (sign in or connect something first) or 'unavailable' (with why).
 // Only "Project folders" has a working integration that 0rqestra limits to one agent today.
@@ -69,7 +79,7 @@ export function connectorCatalog({ node, access, github, projectName }) {
   const provider = providerOf(node);
   const folders = access?.folders || [];
   const reachable = folders.filter((f) => f.available !== false);
-  const agentAccess = (node?.agentKey && access?.agents?.[node.agentKey]) || null;
+  const agentAccess = agentAccessOf(access, node?.agentKey);
   const attached = Boolean(agentAccess?.read);
   const folderEntry = {
     id: 'folders',
@@ -113,7 +123,7 @@ export function searchConnectors(catalog, query) {
 // The result of "Test": every granted folder reachable now, and what the agent may do there.
 export function folderTest(access, agentKey) {
   const folders = access?.folders || [];
-  const agent = (agentKey && access?.agents?.[agentKey]) || null;
+  const agent = agentAccessOf(access, agentKey);
   const bad = folders.filter((f) => f.available === false);
   if (!agent?.read) return { ok: false, text: 'This agent has no access to the project folders.' };
   if (!folders.length) return { ok: false, text: 'No folder is connected to this project.' };

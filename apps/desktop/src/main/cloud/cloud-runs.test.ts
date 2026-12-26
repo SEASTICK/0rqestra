@@ -24,7 +24,7 @@ function fakeBackend(rows: Record<string, unknown[]>, calls: { fn: string; args?
       calls.push({ fn: "download", args: name });
       return Buffer.from("<h1>hello</h1>");
     },
-    preview: async (run, token) => ({ url: `https://${token}.preview.example.com/__orq/enter?g=123.${"f".repeat(64)}` }),
+    preview: async (run, token) => ({ url: `https://${token}.preview.example.com/__orq/enter?g=123.00000000-0000-4000-8000-00000000000a.${"f".repeat(64)}` }),
     userId: () => USER,
   };
 }

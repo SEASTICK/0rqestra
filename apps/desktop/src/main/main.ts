@@ -20,6 +20,7 @@ import { registerSyncIpc } from "./sync/sync-ipc";
 import { registerCloudIpc } from "./cloud/cloud-ipc";
 import { SharedArtifacts } from "./hosting/artifacts";
 import { HostedWindows } from "./hosting/hosted-windows";
+import type { HostedPanel } from "./hosting/hosting-client";
 import { registerHostingIpc } from "./hosting/hosting-ipc";
 import { sharedProductsFor } from "./hosting/shared-products";
 import { openLoopback } from "./teams/oauth-loopback";
@@ -230,12 +231,19 @@ if (FLAVOR.flavor !== "commercial" && teams.liveUrl) {
   hostedWindows = new HostedWindows({ url: teams.liveUrl.replace(LIVE_PATH, HOSTING_PATH), getToken: () => teams.service.accessToken(), userId: () => teams.service.currentUserId(), icon: iconFile });
 }
 const showHosted = hostedWindows?.show.bind(hostedWindows);
+const showPlayer = (owner: string, project: string, name: string) => hostedWindows!.show(owner, project, name, true);
+const hostedPanel: HostedPanel = {
+  show: async (owner, project, at) => { if (mainWindow) await hostedWindows!.showPanel(mainWindow, owner, project, at); },
+  move: (at) => hostedWindows?.movePanel(at),
+  reload: () => hostedWindows?.reloadPanel(),
+  close: () => hostedWindows?.closePanel(),
+};
 registerHostingIpc(isFromMainWindow, {
   rpc: (fn, args) => teams.service.hostingRpc(fn, args),
   select: (table, query) => teams.service.hostingSelect(table, query),
   open: (owner, project) => teams.service.hostingOpen(owner, project),
   userId: () => teams.service.currentUserId(),
-}, { openExternal: (url) => shell.openExternal(url), ...(showHosted ? { show: showHosted } : {}) }, sharedArtifacts);
+}, { openExternal: (url) => shell.openExternal(url), ...(showHosted ? { show: showHosted, showPlayer, panel: hostedPanel } : {}) }, sharedArtifacts);
 registerSpeechIpc(isFromMainWindow, orqestraAI);
 registerOrqestraAIIpc(isFromMainWindow, orqestraAI, () => chatService.invalidate(), (url) => shell.openExternal(url));
 
@@ -261,7 +269,7 @@ setLivePreviewDir((sharedProjectId) => teams.live.previewCopy(sharedProjectId));
 teamNow = (projectId) => [teams.service.teamNow(projectId), accessService()?.overview(projectId) ?? null].filter(Boolean).join("\n\n") || null;
 // Computer access stays on this computer; Teams only answers which checkout is linked and what is reserved.
 registerFolderIpc(isFromMainWindow);
-const access = registerAccessIpc(isFromMainWindow, () => mainWindow, { linkFor: (id) => teams.service.linkFor(id), reservedByOthers: (id, paths) => teams.service.reservedByOthers(id, paths) });
+const access = registerAccessIpc(isFromMainWindow, () => mainWindow, { linkFor: (id) => teams.service.linkFor(id), ownFolder: (id) => teams.service.ownFolder(id), reservedByOthers: (id, paths) => teams.service.reservedByOthers(id, paths) });
 // Universal Workspace: each project's places for its files (registry) and the folder each purpose
 // works in (resolver). Computer access still decides what agents may read and change.
 const workspaces = new Workspaces(app.getPath("userData"), {
@@ -290,7 +298,7 @@ registerDocsIpc(isFromMainWindow, () => mainWindow, (id) => {
   const r = workspaces.resolver.resolve(id, "direct");
   return r.source === "app" ? null : r.dir;
 });
-registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration, sharedProductsFor(sharedArtifacts, (id) => teams.service.linkFor(id)), orqestraAI ? (projectId) => teamWebSearch((query, context, opts) => orqestraAI.webSearch(query, context, opts), () => webSearchAllowed(projectId)) : undefined);
+registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration, sharedProductsFor(sharedArtifacts, (id) => teams.service.linkFor(id), (id) => teams.service.workspaceFor(id)), orqestraAI ? (projectId) => teamWebSearch((query, context, opts) => orqestraAI.webSearch(query, context, opts), () => webSearchAllowed(projectId)) : undefined, (id) => teams.service.ownFolder(id));
 
 if (!smoke) {
   app.on("window-all-closed", () => app.quit());

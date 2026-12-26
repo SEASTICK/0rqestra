@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Docker } from "../docker";
-import { HostingController, HostingError, type HostEvent } from "./controller";
+import { HostingController, parseStats, HostingError, type HostEvent } from "./controller";
 import { detectHosting } from "./detect";
 
 // The controller against a scripted docker: it checks the calls and the states, not the isolation (host-box.test.ts and the
@@ -172,7 +172,7 @@ describe("the Hosting Controller", () => {
     const plan = detectHosting({ packageJson: null, files: ["index.html"] });
     const s = await make().deploy("site", src, plan);
     expect(s).toMatchObject({ state: "running" });
-    expect(s.current).toMatchObject({ kind: "files", address: null, root: path.join(tmp, "hosting", "site", "v1", ".") });
+    expect(s.current).toMatchObject({ kind: "files", address: null, root: path.join(tmp, "hosting", "site", "v1", ".orq-public") });
     expect(calls.some((a) => a[0] === "run")).toBe(false);
   });
 
@@ -316,10 +316,13 @@ describe("the Hosting Controller", () => {
     await c.tick();
     expect(c.status("busy").state).toBe("running");
     expect(c.status("idle")).toMatchObject({ state: "stopped" });
-    expect(c.status("idle").lastError).toMatch(/Stopped after 10 minutes without visitors/);
+    expect(c.status("idle")).toMatchObject({ asleep: true, lastError: null });
     expect(calls.some((a) => a[0] === "rm" && a.at(-1) === "orq-host-idle-v1")).toBe(true);
-    // It starts again by hand, and the idle clock starts from then.
-    expect((await c.start("idle")).state).toBe("running");
+    // A visit starts it again, once however many come at the same time, and the idle clock starts from then.
+    calls.length = 0;
+    expect(await Promise.all([c.wake("idle"), c.wake("idle")])).toEqual([true, true]);
+    expect(calls.filter((a) => a[0] === "run")).toHaveLength(1);
+    expect(c.status("idle")).not.toHaveProperty("asleep");
     now += 60_000;
     await c.tick();
     expect(c.status("idle").state).toBe("running");
@@ -329,6 +332,42 @@ describe("the Hosting Controller", () => {
     now += 365 * 24 * 3_600_000;
     await never.tick();
     expect(never.status("old").state).toBe("running");
+  });
+
+  it("wakes only what was paused for being idle, also after a restart of the worker", async () => {
+    const c = make({ idleStopMs: 60_000, maxProjects: 1 });
+    await c.deploy("padel", project("padel", { "package.json": "{}", "server.js": "x" }), nodePlan);
+    now += 61_000;
+    await c.tick();
+    const after = make({ idleStopMs: 60_000, maxProjects: 1 });
+    after.restore(JSON.parse(JSON.stringify(c.snapshot())));
+    expect(after.status("padel")).toMatchObject({ state: "stopped", asleep: true });
+    // No room on the machine: it stays paused, to be woken later.
+    await after.deploy("other", project("other", { "package.json": "{}", "server.js": "x" }), nodePlan);
+    expect(await after.wake("padel")).toBe(false);
+    expect(after.status("padel").asleep).toBe(true);
+    await after.stop("other");
+    expect(await after.wake("padel")).toBe(true);
+    // Stopped by a person: a visit does not start it.
+    await after.stop("padel");
+    expect(await after.wake("padel")).toBe(false);
+    expect(await after.wake("never")).toBe(false);
+  });
+
+  it("says what a running project takes, and leaves out what it cannot read", async () => {
+    expect(parseStats("0.60%;12.3MiB / 512MiB\n")).toEqual({ cpuPercent: 1, memoryMb: 12 });
+    expect(parseStats("134.00%;1.5GiB / 2GiB")).toEqual({ cpuPercent: 134, memoryMb: 1536 });
+    expect(parseStats("--;-- / --")).toEqual({});
+    const c = make();
+    await c.deploy("padel", project("padel", { "package.json": "{}", "server.js": "x" }), nodePlan);
+    const real = docker.run;
+    docker.run = (args, o) => (args[0] === "stats" ? res(1) : real(args, o));
+    const unread = await c.usage("padel");
+    expect(unread).toMatchObject({ diskMb: 1 });
+    expect(unread).not.toHaveProperty("cpuPercent");
+    await c.stop("padel");
+    expect(await c.usage("padel")).toBeNull();
+    expect(await c.usage("never")).toBeNull();
   });
 
   it("removes hosting containers it does not know, and only those", async () => {

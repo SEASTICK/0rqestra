@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { unifiedDiff } from "../team/diff";
 import { fileVersion, inside, readFiles } from "../team/workspace";
-import { AccessStore, type AgentAccess } from "./access-store";
+import { AccessStore, NO_ACCESS, type AgentAccess } from "./access-store";
 import { AccessDenied, liveRoot, relativeParts, resolveForRead, writeInside } from "./paths";
 import { ChangeLedger, type ChangeEntry, type TaskOutcome } from "./change-ledger";
 import { gitRunner } from "../teams/git-checkout";
@@ -175,7 +175,7 @@ export class AccessService {
   // App-owned project files are authorized by the run's approved task scope. Computer grants
   // authorize separate folders and are never consulted as a fallback for these references.
   private grantedWorkspace(projectId: string, workspace: string, grant: WorkspaceGrant): boolean {
-    return this.store.agent(projectId, grant.agentKey).read &&
+    return this.store.agent(projectId, grant.agentKey, workspace).read &&
       this.store.project(projectId).folders.some((f) => f.id === grant.folderId && f.path === workspace);
   }
 
@@ -264,34 +264,43 @@ export class AccessService {
       describe: (agentKey) => this.describe(projectId, agentKey),
       read: (agentKey, agentName, ref) => this.read(projectId, agentKey, agentName, ref),
       search: (agentKey, agentName, query) => this.search(projectId, agentKey, agentName, query),
-      folders: (agentKey) => (this.store.agent(projectId, agentKey).read ? this.store.project(projectId).folders.map((f) => ({ id: f.id, path: f.path })) : []),
-      checks: (agentKey) => this.store.agent(projectId, agentKey).commands
-        ? this.store.project(projectId).commands.map(({ id, label }) => ({ id, label })) : [],
+      folders: (agentKey) => this.readableFolders(projectId, agentKey).map((f) => ({ id: f.id, path: f.path })),
+      checks: (agentKey) => this.store.project(projectId).commands
+        .filter((c) => this.inFolder(projectId, agentKey, c.folderId).commands)
+        .map(({ id, label }) => ({ id, label })),
       check: (agentKey, agentName, commandId) => this.check(projectId, agentKey, agentName, commandId, runId),
     };
   }
 
+  private readableFolders(projectId: string, agentKey: string | undefined) {
+    return this.store.project(projectId).folders.filter((f) => this.store.agent(projectId, agentKey, f.path).read);
+  }
+
+  private inFolder(projectId: string, agentKey: string | undefined, folderId: string): AgentAccess {
+    const folder = this.store.project(projectId).folders.find((f) => f.id === folderId);
+    return folder ? this.store.agent(projectId, agentKey, folder.path) : NO_ACCESS;
+  }
+
   describe(projectId: string, agentKey: string | undefined): string | null {
-    const access = this.store.agent(projectId, agentKey);
-    if (!access.read) return null;
+    const folders = this.readableFolders(projectId, agentKey);
+    if (!folders.length) return null;
     const p = this.store.project(projectId);
-    if (!p.folders.length) return null;
     const lines = [
       "## Computer access (granted by the user on this computer)",
       "You may read these folders. To read a file or list a folder, ask with a need of kind \"computer\" whose ref is the folder id, a slash and the path inside it, for example:",
-      `<orqestra-need>{"kind":"computer","ref":"${p.folders[0]!.id}/README.md","why":"to see how the project is set up"}</orqestra-need>`,
+      `<orqestra-need>{"kind":"computer","ref":"${folders[0]!.id}/README.md","why":"to see how the project is set up"}</orqestra-need>`,
       "Use the folder id alone to list the folder. Only paths inside these folders are given; anything else is refused.",
-      `Read only the lines you need by ending the ref with #L<from>-<to> (at most ${RANGE_LINES} lines, numbered), for example "${p.folders[0]!.id}/README.md#L1-40".`,
+      `Read only the lines you need by ending the ref with #L<from>-<to> (at most ${RANGE_LINES} lines, numbered), for example "${folders[0]!.id}/README.md#L1-40".`,
       "To find code, search file names and lines with a need of kind \"search\" whose ref is a word, a symbol or part of a file name; you get matching paths with line numbers. Several needs can go in one answer.",
-      ...p.folders.map((f) => `- ${f.id}: ${f.path}`),
+      ...folders.map((f) => `- ${f.id}: ${f.path}`),
     ];
-    if (access.write) {
-      const writable = p.folders.filter((f) => f.write);
+    if (folders.some((f) => this.store.agent(projectId, agentKey, f.path).write)) {
+      const writable = folders.filter((f) => f.write && this.store.agent(projectId, agentKey, f.path).write);
       lines.push(writable.length
         ? `Your delivered files may be applied to ${writable.map((f) => f.id).join(", ")} after the user reviews a diff. Deliver them as usual; you never write those folders directly.`
         : "No folder accepts changes yet, so your files stay in the project workspace.");
     }
-    if (access.commands && p.commands.length) {
+    if (p.commands.some((c) => this.inFolder(projectId, agentKey, c.folderId).commands)) {
       lines.push("You may run these checks the user approved. Ask with a need of kind \"check\" whose ref is the check id; you get its output and exit code:");
       lines.push("Request /tools with a file need to discover permitted checks.");
     }
@@ -312,6 +321,7 @@ export class AccessService {
     const rel = slash < 0 ? "" : plain.slice(slash + 1);
     const folder = this.store.project(projectId).folders.find((f) => f.id === folderId);
     if (!folder) return deny(`"${folderId}" is not a granted folder.`);
+    if (!this.store.agent(projectId, agentKey, folder.path).read) return deny(`${agentName} has no read access to "${folderId}" in this project.`);
     try {
       const real = resolveForRead(folder.path, rel);
       const st = fs.statSync(real);
@@ -356,7 +366,7 @@ export class AccessService {
     const hits: string[] = [];
     const files: string[] = [];
     let scanned = 0;
-    for (const folder of this.store.project(projectId).folders) {
+    for (const folder of this.readableFolders(projectId, agentKey)) {
       let root: string;
       try { root = liveRoot(folder.path); } catch { continue; }
       for (const { relative, file } of this.searchableFiles(root, SEARCH_FILES - scanned)) {
@@ -412,6 +422,7 @@ export class AccessService {
     if (!command) return deny(`"${commandId}" is not an approved check.`);
     const folder = p.folders.find((f) => f.id === command.folderId);
     if (!folder) return deny(`The folder for ${command.label} is no longer granted.`);
+    if (!this.store.agent(projectId, agentKey, folder.path).commands) return deny(`${agentName} may not run ${command.label} in this project.`);
     let cwd: string;
     try {
       cwd = resolveForRead(folder.path, command.cwd);
@@ -443,7 +454,7 @@ export class AccessService {
       // Revoking access, or removing the check, stops it.
       const watch = setInterval(() => {
         const now = this.store.project(projectId);
-        if (!this.store.agent(projectId, agentKey).commands || !now.commands.some((c) => c.id === commandId) || !now.folders.some((f) => f.id === folder.id)) kill("Stopped: access was revoked.");
+        if (!now.commands.some((c) => c.id === commandId) || !this.inFolder(projectId, agentKey, folder.id).commands) kill("Stopped: access was revoked.");
       }, 500);
       child.on("error", (error) => { out += `\n${error.message}`; });
       child.on("close", (code) => { clearTimeout(timer); clearInterval(watch); resolve({ code, out, ended }); });
@@ -461,7 +472,7 @@ export class AccessService {
     const stop = new AbortController();
     const watch = setInterval(() => {
       const now = this.store.project(projectId);
-      if (!this.store.agent(projectId, agentKey).commands || !now.commands.some((c) => c.id === commandId) || !now.folders.some((f) => f.id === folderId)) stop.abort();
+      if (!now.commands.some((c) => c.id === commandId) || !this.inFolder(projectId, agentKey, folderId).commands) stop.abort();
     }, 500);
     try {
       const r = await sandboxedRunner(sandbox)(commandLine, { cwd, timeoutMs: CHECK_TIMEOUT_MS, signal: stop.signal });
@@ -469,6 +480,22 @@ export class AccessService {
     } finally {
       clearInterval(watch);
     }
+  }
+
+  // What became of the latest delivery of a file, for bringing a cloud project's shared files into the run folder
+  // (workspace/run-folder.ts): "pending" waits for review; "applied" means the run folder still holds exactly what
+  // was applied to the shared copy, so what others did to it since may replace it.
+  deliveryState(projectId: string, rel: string, shared: string): "pending" | "applied" | null {
+    const key = rel.toLowerCase();
+    let latest: ChangeEntry | undefined;
+    for (const e of this.ledger.entries(projectId)) {
+      if (e.state !== "dismissed" && e.path.toLowerCase() === key && (!latest || e.seq > latest.seq)) latest = e;
+    }
+    if (!latest) return null;
+    if (latest.state === "pending") return "pending";
+    if (!latest.appliedTo || path.resolve(latest.appliedTo) !== path.resolve(shared)) return null;
+    const [now] = readFiles(this.workspaceFor(projectId), [rel], Number.MAX_SAFE_INTEGER);
+    return now && sha(now.content) === latest.hash ? "applied" : null;
   }
 
   // ---- Applying delivered files to a granted folder -----------------------------------------
@@ -612,7 +639,7 @@ export class AccessService {
       }
       if (!delivered) problem = problem ?? "The delivered file is no longer in the workspace.";
       if (!folder.write) problem = problem ?? `${folder.path} is read-only for agents. Allow changes there first.`;
-      problem = problem ?? this.authorIssue(projectId, file, this.store.agent(projectId, file.agentKey)) ?? reserved;
+      problem = problem ?? this.authorIssue(projectId, file, this.store.agent(projectId, file.agentKey, folder.path)) ?? reserved;
       const same = delivered && current === delivered.content;
       if (delivered && !problem && !same) preview.items.set(file.path.toLowerCase(), { hash: current === null ? null : sha(current), content: delivered.content, pending: file, delivered: null });
       return {
@@ -696,7 +723,7 @@ export class AccessService {
       if (!problem && !folder) problem = "No folder on this computer accepts changes for this project yet.";
       if (!problem && folder && !folder.write) problem = `${folder.path} is read-only for agents. Allow changes there in Computer access first.`;
       if (!problem && verification.state === "blocked") problem = `Its task did not pass: ${verification.note}`;
-      if (!problem) problem = this.authorIssue(projectId, entry, this.store.agent(projectId, entry.agentKey)) ?? reserved;
+      if (!problem) problem = this.authorIssue(projectId, entry, this.store.agent(projectId, entry.agentKey, folder?.path)) ?? reserved;
       const same = Boolean(delivered && folder && current === delivered.content);
       if (status !== "replaced") status = problem ? "blocked" : same ? "same" : "ready";
       if (status === "ready" && delivered) {
@@ -777,7 +804,7 @@ export class AccessService {
       if (!delivered || delivered.content !== item.content) { fail("The workspace file changed after the diff was shown."); stale = stale ?? "Refresh the review."; continue; }
       const verification = verificationOf(record.tasks[entry.taskId]);
       if (verification.state === "blocked") { fail(`Its task did not pass: ${verification.note}`); continue; }
-      const issue = this.authorIssue(projectId, item.pending, this.store.agent(projectId, item.pending.agentKey));
+      const issue = this.authorIssue(projectId, item.pending, this.store.agent(projectId, item.pending.agentKey, folder.path));
       if (issue) { fail(issue); continue; }
       if (reserved) { fail(reserved); continue; }
       try {
@@ -822,7 +849,7 @@ export class AccessService {
       };
       if (!folder) { fail("The folder is no longer granted."); continue; }
       if (!folder.write) { fail(`${folder.path} is read-only for agents now.`); continue; }
-      const issue = this.authorIssue(projectId, item.pending, this.store.agent(projectId, item.pending.agentKey));
+      const issue = this.authorIssue(projectId, item.pending, this.store.agent(projectId, item.pending.agentKey, folder.path));
       if (issue) { fail(issue); continue; }
       if (reserved) { fail(reserved); continue; }
       try {

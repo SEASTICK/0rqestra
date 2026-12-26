@@ -28,7 +28,7 @@
 #   7. deletes the private keys.
 # Running it again replaces the keys (the old ones stop working). No database, no paid resource and no Live server.
 set -euo pipefail
-REPO="${REPO:-SEASTICK/0rqestra}"
+REPO="${REPO:-0rqestra/0rqestra}"
 WEB_HOST="${WEB_HOST:-201.79.3.175}"
 WORKER_HOST="${WORKER_HOST:-161.35.194.152}"
 MODE="${1:-all}"

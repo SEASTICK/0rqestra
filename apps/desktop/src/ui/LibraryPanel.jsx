@@ -9,7 +9,7 @@ import { addedText, crumbs, parentOf, readDropped, sizeText } from './library-ui
 
 const errorText = (e) => String(e?.message || e || 'That did not work.').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
-export function LibraryPanel({ project, Icon, onClose }) {
+export function LibraryPanel({ project, Icon, onChanged, onClose }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.library : null;
   const [folder, setFolder] = useState('');
   const [listing, setListing] = useState(null);
@@ -32,7 +32,7 @@ export function LibraryPanel({ project, Icon, onClose }) {
 
   const act = async (fn, message) => {
     setBusy(true); setDone('');
-    try { const r = await fn(); setDone(typeof message === 'function' ? message(r) : message); await load(); return r; } catch (e) { setProblem(errorText(e)); return null; } finally { setBusy(false); }
+    try { const r = await fn(); setDone(typeof message === 'function' ? message(r) : message); await load(); onChanged?.(); return r; } catch (e) { setProblem(errorText(e)); return null; } finally { setBusy(false); }
   };
   const addFiles = async (fileList) => {
     const { files, skipped } = await readDropped(fileList);

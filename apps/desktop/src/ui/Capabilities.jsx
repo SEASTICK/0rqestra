@@ -7,7 +7,7 @@
 // unavailable with the reason, and provider setup commands stay under Advanced.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessToggles } from './ComputerAccess.jsx';
-import { accessText, connectorCatalog, folderTest, providerOf, searchConnectors, searchSkills, skillRows } from './capabilities-ui.mjs';
+import { accessText, agentAccessOf, connectorCatalog, folderTest, providerOf, searchConnectors, searchSkills, skillRows } from './capabilities-ui.mjs';
 
 const errorText = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const STATE_TONE = { ready: 'good', on: 'good', needs_setup: 'warn', off: 'muted', missing: 'warn', unavailable: 'muted' };
@@ -225,7 +225,7 @@ export function CapabilitiesTab({ node, graph, projectId, Icon, notify, onPatchN
             <button type="button" className="cap-link" onClick={() => run(async () => { const v = await accessApi.view(projectId); setAccess(v); setTest(folderTest(v, key)); })}>Test</button>
             <button type="button" className="cap-link cap-danger" disabled={busy} onClick={() => setFolderAccess({ read: false, write: false, commands: false }, `${node.name} no longer has access to the project folders.`)}>Remove</button>
           </span>
-          {managing && <div className="cap-row-extra"><AccessToggles name={node.name} access={access?.agents?.[key] || folders.defaultAccess} busy={busy} onChange={(v) => setFolderAccess(v, `Saved for ${node.name}: ${accessText(v)}.`)}/></div>}
+          {managing && <div className="cap-row-extra"><AccessToggles name={node.name} access={agentAccessOf(access, key) || folders.defaultAccess} busy={busy} onChange={(v) => setFolderAccess(v, `Saved for ${node.name}: ${accessText(v)}.`)}/></div>}
           {test && <p className={`cap-row-extra cap-test ${test.ok ? 'is-ok' : 'is-bad'}`} role="status">{test.ok ? 'Connection works. ' : 'Problem: '}{test.text}</p>}
         </li>}
         {!folders.attached && <li className="cap-empty">No connectors on {node.name}. Add one to let it read the project’s folders.</li>}

@@ -42,6 +42,8 @@ export function hostControls(view, { where = 'remote', canEdit = true, hasFiles 
     restart: remote && control && (s === 'running' || s === 'failed') && !busy,
     deploy: remote && control && !busy,
     share: remote && owned && live && !inApp,
+    // Testers are the owner's to invite, where the app is seen in a window here.
+    testers: remote && owned && live && inApp,
     copyLink: remote && owned && live && !inApp,
     // Opening asks the database whether this person may; it is offered to everyone who sees the project.
     open: remote && live,
@@ -60,10 +62,23 @@ export function hostControls(view, { where = 'remote', canEdit = true, hasFiles 
 
 // How a product of the project is hosted (the props of HostingBar): a shared one under its own name, the same for every member, and `root`, the folder it lies in, so
 // that a deploy puts that product on the server and not the rest of the project. null for what cannot be hosted, such as a report.
+// An app with nothing to run on this computer: a shared node without files here, or one that is only in the project's cloud copy.
+export const runsElsewhere = (product) => Boolean(product?.shared?.remoteOnly || product?.cloudOnly);
+
 export function hostedProduct(product) {
   if (!product?.projectId || !['web', 'app'].includes(product.kind)) return null;
   const { sharedProjectId, key } = product.shared ?? {};
   return { projectId: product.shared ? `${sharedProjectId}-${key}` : product.projectId, shared: product.shared ? { sharedProjectId, key } : null, root: product.folder || null };
+}
+
+// What the preview panel shows while "Remote" is chosen, for an app this window can show itself: the running app on Orqestra's servers,
+// or why there is none. A paused app is not shown: looking at a project must not start it. Null keeps the copy on this computer:
+// "Local" chosen, nothing deployed yet, or an app opened in a browser.
+export function remoteStage(view, where = 'remote') {
+  const s = state(view);
+  if (where !== 'remote' || view?.inApp !== true || s === 'not_deployed') return null;
+  const live = (s === 'running' && !view.asleep) || (s === 'updating' && view.version != null);
+  return { live, version: live ? view.version ?? null : null, line: hostLine(view) };
 }
 
 // The one line under the project's name: the state, and the reason when something went wrong.
@@ -73,6 +88,7 @@ export function hostLine(status) {
     const why = String(status?.lastError || '').trim().slice(0, 240);
     return why ? `${HOST_LABEL[s]}: ${why}` : HOST_LABEL[s];
   }
+  if (s === 'running' && status?.asleep) return 'Paused to save resources · starts when someone opens it';
   if (s === 'running' && status?.version) return `${HOST_LABEL[s]} · version ${status.version}`;
   return HOST_LABEL[s];
 }
@@ -109,6 +125,24 @@ export function sourceNote(status, live) {
     else notes.push({ level: 'info', text: `Built from workspace version ${built}; this computer has read up to ${head}.` });
   }
   return notes;
+}
+
+// Whether an app that was never deployed is started without anyone pressing Deploy: in a project made for 0rqestra Cloud (`wanted`: the
+// project's owner), once its files are in the workspace and nothing here waits to be sent. A request that was made or refused is not repeated.
+export function startsByItself(view, live, { wanted = false, canEdit = true, shared = null } = {}) {
+  if (!wanted || !canEdit || !shared || view?.state !== 'not_deployed' || view.pending || view.lastError) return false;
+  // The sync state, not `head`: the Live view reads its change list only while it is on, and it is off in a new project.
+  const sync = live?.sync;
+  return Boolean(sync) && sync.files > 0 && !sync.pending && !sync.conflicts;
+}
+
+// What the running app takes of the server, against its limits. A figure the worker could not read is left out.
+export function usageLine(status) {
+  const u = status?.state === 'running' && !status.asleep ? status.usage : null;
+  if (!u) return null;
+  const of = (used, limit, unit) => (Number.isFinite(used) && Number.isFinite(limit) ? `${used} of ${limit} ${unit}` : null);
+  const parts = [Number.isFinite(u.cpuPercent) ? `CPU ${u.cpuPercent}%` : null, of(u.memoryMb, u.memoryLimitMb, 'MB') && `Memory ${of(u.memoryMb, u.memoryLimitMb, 'MB')}`, of(u.diskMb, u.diskLimitMb, 'MB') && `Disk ${of(u.diskMb, u.diskLimitMb, 'MB')}`];
+  return parts.filter(Boolean).join(' · ') || null;
 }
 
 // The address to show and copy, only while it works and only when it is a https address we recognise.

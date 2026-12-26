@@ -28,7 +28,7 @@ const MIGRATION = path.resolve("supabase/migrations/20261222110000_dev_hosting_w
 const HEARTBEAT = path.resolve("supabase/migrations/20261222150000_hosting_worker_heartbeat.sql");
 const HEARTBEAT_BACK = path.resolve("supabase/deploy/rollback-20261222150000_hosting_worker_heartbeat.sql");
 // The five of the hosting worker, the one that gives it a project's secrets (20261222120000), the one it saves logs with (20261222130000) the one that opens a Cloud workspace (20261222140000), and the two it removes a deleted project with (20261223110000).
-const HOSTING_FUNCTIONS = ["hosting_check", "hosting_claim", "hosting_finish", "hosting_log_put", "hosting_purge_claim", "hosting_purge_finish", "hosting_report", "hosting_secrets_for_project", "hosting_workspace_open", "hosting_workspace_ticket"];
+const HOSTING_FUNCTIONS = ["hosting_auto_deploy", "hosting_check", "hosting_claim", "hosting_finish", "hosting_log_put", "hosting_purge_claim", "hosting_purge_finish", "hosting_report", "hosting_secrets_for_project", "hosting_workspace_open", "hosting_workspace_ticket"];
 
 const lastLine = (out: string) => out.split(/\r?\n/).filter(Boolean).pop() ?? "null";
 const claims = (sub: string, worker: string) => JSON.stringify({ sub, role: "hosting_worker", worker_id: worker });
@@ -168,7 +168,7 @@ describe.skipIf(!enabled)("the Dev hosting worker's role, in PostgreSQL", () => 
     await ask();
     // The secrets migration grants the role one more function, so it goes first and comes back last.
     // The two of 2026-12-23 change what these made, so they come off before everything else and go on last.
-    for (const f of ["20261223110000_project_deletion", "20261223100000_project_leave_and_transfer"]) await db.psql(fs.readFileSync(path.resolve(`supabase/deploy/rollback-${f}.sql`), "utf8"));
+    for (const f of ["20261224120000_hosting_auto_deploy", "20261224100000_hosting_testers", "20261223110000_project_deletion", "20261223100000_project_leave_and_transfer"]) await db.psql(fs.readFileSync(path.resolve(`supabase/deploy/rollback-${f}.sql`), "utf8"));
     await db.psql(fs.readFileSync(path.resolve("supabase/deploy/rollback-20261222130000_hosting_logs.sql"), "utf8"));
     await db.psql(fs.readFileSync(path.resolve("supabase/deploy/rollback-20261222120000_hosting_secrets.sql"), "utf8"));
     await db.psql(fs.readFileSync(path.resolve("supabase/deploy/rollback-20261222110000_dev_hosting_worker.sql"), "utf8"));
@@ -179,7 +179,7 @@ describe.skipIf(!enabled)("the Dev hosting worker's role, in PostgreSQL", () => 
     await db.psql(fs.readFileSync(MIGRATION, "utf8"));
     await db.psql(fs.readFileSync(path.resolve("supabase/migrations/20261222120000_hosting_secrets.sql"), "utf8"));
     await db.psql(fs.readFileSync(path.resolve("supabase/migrations/20261222130000_hosting_logs.sql"), "utf8"));
-    for (const f of ["20261223100000_project_leave_and_transfer", "20261223110000_project_deletion", "20261223130000_hosting_secrets_volatile", "20261223140000_hosting_secrets_list_volatile"]) await db.psql(fs.readFileSync(path.resolve(`supabase/migrations/${f}.sql`), "utf8"));
+    for (const f of ["20261223100000_project_leave_and_transfer", "20261223110000_project_deletion", "20261223130000_hosting_secrets_volatile", "20261223140000_hosting_secrets_list_volatile", "20261224100000_hosting_testers", "20261224120000_hosting_auto_deploy"]) await db.psql(fs.readFileSync(path.resolve(`supabase/migrations/${f}.sql`), "utf8"));
     expect(lastLine(await db.psql("select count(*) from pg_roles where rolname = 'hosting_worker'"))).toBe("1");
   });
 

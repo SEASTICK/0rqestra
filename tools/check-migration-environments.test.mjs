@@ -16,7 +16,7 @@ describe('migration environments', () => {
   it('keeps gateway, account sync, billing and voice migrations Commercial-only and the Phase 7 prototype Dev-only', () => {
     const { migrations } = JSON.parse(readFileSync(join(dir, '..', 'migration-environments.json'), 'utf8'));
     for (const [file, entry] of Object.entries(migrations)) {
-      const expected = file === '20261206171811_shared_orchestration_resources.sql' || file === '20261222110000_dev_hosting_worker.sql' || file === '20261222150000_hosting_worker_heartbeat.sql'
+      const expected = file === '20261206171811_shared_orchestration_resources.sql' || file === '20261222110000_dev_hosting_worker.sql' || file === '20261222150000_hosting_worker_heartbeat.sql' || file === '20261224100000_hosting_testers.sql' || file === '20261224120000_hosting_auto_deploy.sql' || file === '20261225100000_project_configs.sql'
         ? ['dev']
         : file.includes('_ai_gateway_') || ['20261211120000_account_sync.sql', '20261212100000_billing_stripe.sql', '20261213100000_beta_guard.sql', '20261214100000_cloud_runs.sql', '20261215100000_cloud_c1.sql', '20261216100000_cloud_production.sql', '20261221120000_hosting_files.sql', '20261218120000_admin_aal2.sql', '20261222210000_voice_request_idempotency.sql', '20261222220000_guest_chat.sql'].includes(file) ? ['commercial'] : ['dev', 'commercial'];
       expect(entry.environments, file).toEqual(expected);

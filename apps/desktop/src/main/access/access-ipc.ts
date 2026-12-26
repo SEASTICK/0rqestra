@@ -27,15 +27,16 @@ const PROJECT_ID = /^[A-Za-z0-9_-]{1,80}$/;
 export function registerAccessIpc(
   isTrusted: (event: IpcMainInvokeEvent) => boolean,
   getWindow: () => BrowserWindow | null,
-  // Teams: the checkout linked to a local project, and teammates' reservations over paths.
-  teams: { linkFor(localProjectId: string): { path: string } | null; reservedByOthers(localProjectId: string, paths: string[]): string | null },
+  // Teams: the checkout linked to a local project, the folder of its own 0rqestra workspace (if it has one),
+  // and teammates' reservations over paths.
+  teams: { linkFor(localProjectId: string): { path: string } | null; ownFolder(localProjectId: string): string | null; reservedByOthers(localProjectId: string, paths: string[]): string | null },
 ): AccessService {
   const base = () => app.getPath("userData");
   const send = (channel: string, payload: unknown) => {
     const w = getWindow();
     if (w && !w.isDestroyed()) w.webContents.send(channel, payload);
   };
-  const service = new AccessService(new AccessStore(base()), (projectId) => workspaceDir(base(), projectId, "team-run"), (event) => send("access:event", event), (projectId, paths) => teams.reservedByOthers(projectId, paths), {
+  const service = new AccessService(new AccessStore(base(), (projectId) => teams.ownFolder(projectId)), (projectId) => workspaceDir(base(), projectId, "team-run"), (event) => send("access:event", event), (projectId, paths) => teams.reservedByOthers(projectId, paths), {
     ledgerDir: path.join(base(), "access", "changes"),
     checkoutFor: (projectId) => teams.linkFor(projectId)?.path ?? null,
     onChanges: (projectId) => send("access:event", { projectId, kind: "changes" }),

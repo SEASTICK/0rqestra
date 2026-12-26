@@ -21,7 +21,7 @@ There are no bypass actors, so this also applies to admins and to the agents (wh
 account). Tags are not covered, so the release workflow is unaffected. Feature branches are not covered.
 
 Apply it: **Settings → Rules → Rulesets → New ruleset → Import a ruleset**, choose the JSON file, review,
-**Create**. Or with the owner's token: `gh api -X POST repos/SEASTICK/0rqestra/rulesets --input .github/rulesets/main-protection.json`.
+**Create**. Or with the owner's token: `gh api -X POST repos/0rqestra/0rqestra/rulesets --input .github/rulesets/main-protection.json`.
 To pause it without deleting it, set its enforcement to *Disabled*.
 
 When a check is renamed in `ci.yml`, update the ruleset too, or every PR waits for a check that never

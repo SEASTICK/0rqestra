@@ -5,8 +5,8 @@ import { hostingProjectFor } from "./artifacts";
 // person's own session, under the tables' row-level security. Nothing here reaches the hosting worker directly: a request is a
 // row the worker takes, and what the project is now is a row the worker writes.
 
-export type HostingRpc = "hosting_request" | "hosting_request_shared" | "hosting_set_access" | "hosting_create_link" | "hosting_revoke_all" | "hosting_secret_set" | "hosting_secret_delete" | "hosting_secrets_list";
-export type HostingTable = "hosting_status" | "hosted_projects" | "hosting_requests" | "hosting_logs";
+export type HostingRpc = "hosting_request" | "hosting_request_shared" | "hosting_set_access" | "hosting_create_link" | "hosting_revoke_all" | "hosting_secret_set" | "hosting_secret_delete" | "hosting_secrets_list" | "hosting_add_tester" | "hosting_remove_tester" | "hosting_testing";
+export type HostingTable = "hosting_status" | "hosted_projects" | "hosting_requests" | "hosting_logs" | "hosting_testers";
 
 export interface HostingBackend {
   rpc(fn: HostingRpc, args: Record<string, unknown>): Promise<unknown>;
@@ -34,6 +34,8 @@ const LINK = /^https:\/\/[a-z0-9.-]{3,200}\/__orq\/link\?k=[A-Za-z0-9_-]{20,128}
 export interface HostingView {
   project: string;
   state: string;
+  asleep?: boolean;
+  usage?: Record<string, number>;
   version: number | null;
   versions: number[];
   lastError: string | null;
@@ -67,6 +69,9 @@ function friendly(error: unknown): Error {
     [/unknown_hosted_project/, "Deploy the project first."],
     [/hosting_not_a_member/, "Only a member of that shared project can do that."],
     [/hosting_too_many_links/, "This project already has 20 open links. Revoke some first."],
+    [/hosting_testers_off/, "Testers are not switched on for this server yet."],
+    [/hosting_not_a_friend/, "Only a friend can be a tester."],
+    [/hosting_too_many_testers/, "A project can have 50 testers. Remove one first."],
     [/hosting_bad_ttl/, "A link can last from 5 minutes to 30 days."],
     [/hosting_secret_bad_name/, "That name cannot be used. Use capital letters, digits and _, and not a name that changes how the server runs (PATH, NODE_OPTIONS, *_PROXY and the like)."],
     [/hosting_secret_bad_value/, "A secret needs a value, up to 8 KB."],
@@ -77,11 +82,48 @@ function friendly(error: unknown): Error {
   return new Error(pairs.find(([re]) => re.test(m))?.[1] ?? "Hosting could not do that. Try again in a moment.");
 }
 
+// A project someone else asked the signed-in person to try (the Tester role). Opening it shows it, and nothing else of it.
+export interface Testing {
+  ownerId: string;
+  project: string;
+  name: string;
+  ownerName: string;
+}
+
+// The database has no testers until their migration is applied to this backend; to the window that means "not here yet".
+const missing = (e: unknown): boolean => /PGRST202|PGRST205|Could not find the (function|table)|does not exist/i.test(e instanceof Error ? e.message : String(e));
+
+export interface PanelPlace { x: number; y: number; width: number; height: number }
+export interface HostedPanel {
+  show(owner: string, project: string, at: PanelPlace | null): Promise<void>;
+  move(at: PanelPlace | null): void;
+  reload(): void;
+  close(): void;
+}
+
+function panelPlace(raw: unknown): PanelPlace {
+  const v = (raw ?? {}) as Record<string, unknown>;
+  const [x, y, width, height] = [v.x, v.y, v.width, v.height].map((n) => (typeof n === "number" && n >= 0 && n <= 100_000 ? Math.round(n) : null));
+  if (x == null || y == null || width == null || height == null) throw new Error("That is no place in the window.");
+  return { x, y, width, height };
+}
+
 export interface HostingOptions {
   openExternal: (url: string) => Promise<void> | void;
   // Shows a project in a window of the app (hosted-windows.ts). With it, a hosted project has no address on the internet.
   show?: (owner: string, project: string, name: string) => Promise<void>;
+  // One more window of the same project, as a separate player (multiplayer testing). Only where `show` is.
+  showPlayer?: (owner: string, project: string, name: string) => Promise<void>;
+  // The same page inside the app's own window, over the preview panel. Only where `show` is.
+  panel?: HostedPanel;
   random?: (n: number) => Buffer;
+}
+
+// The worker's figures for a running project: only the known ones, and only real numbers.
+function usageOf(u: Record<string, unknown>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const k of ["cpuPercent", "memoryMb", "memoryLimitMb", "diskMb", "diskLimitMb"]) if (typeof u[k] === "number" && Number.isFinite(u[k]) && (u[k] as number) >= 0) out[k] = u[k] as number;
+  return out;
 }
 
 export class Hosting {
@@ -134,6 +176,9 @@ export class Hosting {
       lastError: text(s.lastError, 300) || null,
       // eslint-disable-next-line no-control-regex
       log: (Array.isArray(s.log) ? s.log : []).slice(-100).map((l) => text(l, 400).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "")),
+      // Paused for being idle: opening it starts it.
+      ...(s.asleep === true ? { asleep: true } : {}),
+      ...(s.usage && typeof s.usage === "object" ? { usage: usageOf(obj(s.usage)) } : {}),
       url: !this.o.show && typeof row?.url === "string" && ADDRESS.test(row.url) ? row.url : null,
       inApp: Boolean(this.o.show),
       access: a === "private" || a === "shared" || a === "public" ? a : null,
@@ -202,15 +247,97 @@ export class Hosting {
     return { url: `${view.url}__orq/link?k=${secret}`, minutes };
   }
 
+  // Who may try the signed-in person's project: their ids, or null where this backend has no testers.
+  async testers(projectId: unknown): Promise<string[] | null> {
+    const project = this.project(projectId);
+    const me = this.me();
+    try {
+      const rows = await this.backend.select("hosting_testers", `select=user_id&owner_id=eq.${me}&project_id=eq.${project}&limit=50`);
+      return rows.map((r) => obj(r).user_id).filter((id): id is string => typeof id === "string" && UUID.test(id));
+    } catch (e) {
+      if (missing(e)) return null;
+      throw friendly(e);
+    }
+  }
+
+  async setTester(projectId: unknown, userId: unknown, tester: unknown, name?: unknown): Promise<void> {
+    const project = this.project(projectId);
+    const me = this.me();
+    if (typeof userId !== "string" || !UUID.test(userId)) throw new Error("Choose a friend.");
+    try {
+      // eslint-disable-next-line no-control-regex
+      if (tester === true) await this.backend.rpc("hosting_add_tester", { p_project: project, p_user: userId, p_name: text(name, 80).replace(/[\u0000-\u001f\u007f]/g, "").trim() || "Hosted project" });
+      else await this.backend.rpc("hosting_remove_tester", { p_owner: me, p_project: project, p_user: userId });
+    } catch (e) {
+      throw friendly(e);
+    }
+  }
+
+  // The projects the signed-in person may try.
+  async testing(): Promise<Testing[]> {
+    if (!this.backend.userId()) return [];
+    let rows: unknown;
+    try {
+      rows = await this.backend.rpc("hosting_testing", {});
+    } catch (e) {
+      if (missing(e)) return [];
+      throw friendly(e);
+    }
+    return (Array.isArray(rows) ? rows : []).map(obj).flatMap((r) =>
+      typeof r.owner_id === "string" && UUID.test(r.owner_id) && typeof r.project_id === "string" && PROJECT.test(r.project_id)
+        ? [{ ownerId: r.owner_id, project: r.project_id, name: text(r.name, 80) || "Hosted project", ownerName: text(r.owner_name, 80) }]
+        : []);
+  }
+
+  // Opens one of those, in a window of the app. The hosting worker asks the database whether it is still allowed, and keeps asking.
+  async openTesting(ownerId: unknown, projectId: unknown): Promise<void> {
+    const found = (await this.testing()).find((t) => t.ownerId === ownerId && t.project === projectId);
+    if (!found) throw new Error("You are no longer a tester of that project.");
+    if (!this.o.show) throw new Error("Testing a hosted project needs the desktop app.");
+    return this.o.show(found.ownerId, found.project, found.name);
+  }
+
   // Opens the project in the person's browser, as the person: through the hosting-open function, which asks the database whether this
   // person may open it (the owner, a member of the project it is shared with, or anyone if it is public). Only the owner has a fallback,
   // a link that lasts five minutes, for when that function is not switched on.
   // Where projects are seen inside the app, it opens in a window here instead (`name` is what the window is called), and the hosting worker asks the same question.
-  async open(projectId: unknown, name?: unknown): Promise<void> {
+  // The preview panel shows one project at a time. Asking whose it is takes a moment: a panel closed or changed meanwhile wins.
+  private panelAsk = 0;
+  private panelAt: PanelPlace | null = null;
+
+  async showPanel(projectId: unknown, at: unknown): Promise<void> {
+    const panel = this.o.panel;
+    if (!panel) throw new Error("This version cannot show the app here.");
+    const project = this.project(projectId);
+    this.panelAt = panelPlace(at);
+    const ask = ++this.panelAsk;
+    const view = await this.view(project);
+    if (ask !== this.panelAsk) return;
+    await panel.show(view.ownerId, project, this.panelAt);
+  }
+
+  movePanel(at: unknown): void {
+    this.panelAt = at === null ? null : panelPlace(at);
+    this.o.panel?.move(this.panelAt);
+  }
+
+  reloadPanel(): void {
+    this.o.panel?.reload();
+  }
+
+  closePanel(): void {
+    this.panelAsk++;
+    this.o.panel?.close();
+  }
+
+  async open(projectId: unknown, name?: unknown, another?: unknown): Promise<void> {
     const project = this.project(projectId);
     const view = await this.view(project);
-    // eslint-disable-next-line no-control-regex
-    if (this.o.show) return this.o.show(view.ownerId, project, text(name, 120).replace(/[\u0000-\u001f\u007f]/g, "").trim() || "Hosted project");
+    if (this.o.show) {
+      const show = another === true && this.o.showPlayer ? this.o.showPlayer : this.o.show;
+      // eslint-disable-next-line no-control-regex
+      return show(view.ownerId, project, text(name, 120).replace(/[\u0000-\u001f\u007f]/g, "").trim() || "Hosted project");
+    }
     let url: string | null;
     try {
       const r = (await this.backend.open(view.ownerId, project)) as { url?: unknown } | null;

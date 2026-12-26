@@ -1,0 +1,3 @@
+# /etc/sudoers.d/orqestra-dev-worker-ci (root:root 440, checked with visudo -c before it is installed).
+# The Dev worker's CI deploy user may run the trusted Dev tool as root in these four forms, nothing else.
+orqworker-dev-deploy ALL=(root) NOPASSWD: /usr/local/sbin/orqestra-dev-worker-ci deploy *, /usr/local/sbin/orqestra-dev-worker-ci rollback, /usr/local/sbin/orqestra-dev-worker-ci status, /usr/local/sbin/orqestra-dev-worker-ci verify

@@ -292,6 +292,11 @@ export class TeamService {
     }
   }
 
+  // Whether a team is at work in the project right now.
+  working(projectId: string): boolean {
+    return [...this.runs.values()].some((r) => r.projectId === projectId);
+  }
+
   start(raw: unknown, emit: TeamEmit, writeGuard?: { authorize(paths: string[]): Promise<void> }): string {
     return this.launch(this.prepare(raw), emit, writeGuard);
   }

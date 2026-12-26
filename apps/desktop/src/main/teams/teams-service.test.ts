@@ -177,6 +177,8 @@ describe("Teams, phase 1", () => {
     await expect(b.service.registerProject({ teamId: team.id, selectionId: wrong.id, localProjectId: "local-b", name: "x" })).rejects.toThrow(/Only the team owner/);
     const pickB = await b.service.inspectFolder(httpsClone);
     view = await b.service.linkCheckout({ sharedProjectId: project.id, selectionId: pickB.id, localProjectId: "local-b" });
+    // A checkout of the user's own is not the project's 0rqestra workspace: Computer access adds nothing there.
+    expect(b.service.ownFolder("local-b")).toBeNull();
     expect(view.teams[0]!.projects[0]!.link).toMatchObject({ localProjectId: "local-b", state: "linked", path: path.resolve((await readCheckout(httpsClone, gitRunner(() => process.env)) as { facts: { root: string } }).facts.root) });
 
     // The code cannot be used again.
@@ -215,6 +217,41 @@ describe("Teams, phase 1", () => {
     await again.service.refresh();
     expect(links.all()[0]!.path).toBe(mirrorPath);
     expect(again.service.workspaceFor("local-a")).toMatchObject({ sharedProjectId: made.sharedProjectId, kind: "managed", path: mirrorPath });
+  });
+
+  // A member who adds a shared Cloud project has no folder for it yet. The real grant
+  // (AccessService.grantCheckout) resolves the folder on disk, so the folder has to exist by then.
+  it("brings a member their copy when they add a Cloud project, not at a later refresh", async () => {
+    const remote = path.join(tmp, `remote-${crypto.randomUUID()}`);
+    const seed = path.join(tmp, `seed-${crypto.randomUUID()}`);
+    fs.mkdirSync(seed, { recursive: true });
+    fs.writeFileSync(path.join(seed, "index.html"), "<h1>hi</h1>");
+    const a = computer("wa", server, () => server.now, { workspaceDir: (id) => path.join(remote, "a", id), seedFolder: () => seed, autoSync: false });
+    const granted: [string, string][] = [];
+    const b = computer("wb", server, () => server.now, { workspaceDir: (id) => path.join(remote, "b", id), grantCheckout: (id, folder) => granted.push([id, fs.realpathSync.native(folder)]) });
+    await signIn(a.service, "ann@example.test");
+    await signIn(b.service, "bob@example.test");
+    const made = await a.service.createWorkspaceProject({ localProjectId: "local-a", name: "Cloud together", kind: "managed" });
+    await a.service.sendFriendRequest("bob_user");
+    await b.service.refreshSocial();
+    await b.service.respondFriend(b.service.view().friends[0]!.requestId, true);
+    await a.service.refreshSocial();
+    await a.service.startProjectTogether({ friendUserId: server.users.get("bob@example.test")!, sharedProjectId: made.sharedProjectId });
+    await b.service.refreshSocial();
+    await b.service.respondProjectInvite(b.service.view().projectInvites[0]!.id, true);
+
+    await b.service.linkWithoutCheckout(made.sharedProjectId, "local-b");
+
+    const copy = path.join(remote, "b", made.sharedProjectId, "files");
+    expect(granted.map(([id]) => id)).toEqual(["local-b"]);
+    expect(granted[0]![1]).toBe(fs.realpathSync.native(copy));
+    // The member's server apps are read from this copy (main.ts hands workspaceFor to the tree's product list).
+    expect(b.service.workspaceFor("local-b")).toMatchObject({ kind: "managed", path: copy });
+    // Computer access gives agents this copy by default.
+    expect(b.service.ownFolder("local-b")).toBe(copy);
+    expect(b.service.ownFolder("local-other")).toBeNull();
+    await vi.waitFor(() => expect(fs.readFileSync(path.join(copy, "index.html"), "utf8")).toBe("<h1>hi</h1>"));
+    await b.service.signOut();
   });
 
   it("leaves a link without a folder alone while the project has no ready workspace", async () => {
@@ -1671,6 +1708,39 @@ describe("Opening a shared project from an invitation", () => {
 });
 
 describe("Each member's own tree", () => {
+  // The window applies the tree the service holds for me, so an older one drops the agents just added to it.
+  it("keeps the tree saved while an older one was still being fetched", async () => {
+    const server = new FakeSupabase();
+    const real = server.fetch;
+    let release!: () => void;
+    let held!: () => void;
+    const isHeld = new Promise<void>((done) => { held = done; });
+    let slow = false;
+    server.fetch = async (url, init) => {
+      const answer = await real(url, init);
+      if (slow && init.method === "GET" && url.includes("/member_trees")) await new Promise<void>((done) => { release = done; held(); });
+      return answer;
+    };
+    const a = computer("race", server);
+    await signIn(a.service, "amy@example.test");
+    await a.service.createTeam("Team");
+    const me = a.service.view().userId!;
+    const team = server.teams[0]!;
+    const projectId = crypto.randomUUID();
+    server.projects.push({ id: projectId, team_id: team.id, name: "Game", repo_owner: "o", repo_name: "game", repo_key: "github.com/o/game" });
+    await a.service.refresh();
+    const before = { nodes: [{ id: "manager", role: "Manager" }], edges: [] };
+    const after = { nodes: [...before.nodes, { id: "new-developer", role: "Developer" }], edges: [] };
+    await a.service.saveTree(projectId, before, 0);
+    slow = true;
+    const fetching = a.service.refreshTrees(projectId);
+    await isHeld;
+    await a.service.saveTree(projectId, after, 1);
+    release();
+    await fetching;
+    expect(a.service.view().trees[projectId]!.members[me]).toMatchObject({ version: 2, graph: after });
+  });
+
   it("keeps the earlier shared tree as a read-only reference, assigned to nobody, and says when the server is older", async () => {
     const server = new FakeSupabase();
     const a = computer("ma", server);

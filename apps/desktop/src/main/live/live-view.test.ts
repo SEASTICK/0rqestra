@@ -6,6 +6,8 @@ import { gitRunner } from "../access/git";
 import { Clock, computer, settle, SimServer, tmpRoot } from "./live-sim.fixture";
 import { diffLines } from "./live-diff";
 import { liveExclusion, liveWithheld } from "./live-filter";
+// @ts-expect-error The window's code is plain JavaScript.
+import { startsByItself } from "../../ui/hosting-ui.mjs";
 
 const root = tmpRoot();
 afterAll(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
@@ -323,9 +325,28 @@ describe("the live view says how this computer stands against the workspace", ()
     const server = new SimServer(clock);
     const dir = path.join(root, "sync-pass");
     fs.mkdirSync(dir, { recursive: true });
-    const a = computer(dir, server, "a", { builder: true, syncState: () => ({ phase: "idle", pending: 3, conflicts: 2, readOnly: false, lastSyncAt: 5 }) });
+    const a = computer(dir, server, "a", { builder: true, syncState: () => ({ phase: "idle", pending: 3, conflicts: 2, readOnly: false, lastSyncAt: 5, files: 4 }) });
     await a.service.setMode("p", "watch");
     const v = await a.service.view("p", { refresh: false });
-    expect(v.sync).toEqual({ phase: "idle", pending: 3, conflicts: 2, readOnly: false, lastSyncAt: 5 });
+    expect(v.sync).toEqual({ phase: "idle", pending: 3, conflicts: 2, readOnly: false, lastSyncAt: 5, files: 4 });
+  });
+
+  it("lets a cloud app start for the first time in a new project, where the Live view is off", async () => {
+    const clock = new Clock();
+    const server = new SimServer(clock);
+    const dir = path.join(root, "first-start");
+    fs.mkdirSync(dir, { recursive: true });
+    const a = computer(dir, server, "a", { builder: true });
+    const owner = { wanted: true, shared: { sharedProjectId: "p", key: "k" } };
+    // What the hosting bar asks: the view without a refresh. A new project's Live view is off, so it has no head.
+    const bar = () => a.service.view("p", { refresh: false });
+    expect(startsByItself({ state: "not_deployed" }, await bar(), owner)).toBe(false);
+    const mirror = path.join(dir, "a-data", "files");
+    fs.mkdirSync(mirror, { recursive: true });
+    fs.writeFileSync(path.join(mirror, "index.html"), "<h1>Hello</h1>");
+    await a.sync!.sync({ settleMs: 0 });
+    const view = await bar();
+    expect([view.mode, view.head]).toEqual(["off", null]);
+    expect(startsByItself({ state: "not_deployed" }, view, owner)).toBe(true);
   });
 });

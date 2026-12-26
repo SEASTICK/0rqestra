@@ -180,6 +180,30 @@ if (require.main === module) (async () => {
 
     // It is seen here and nowhere else: each opens the one running game in a window of their own app.
     for (const c of wins) { const html = await bar(c).innerHTML(); check(`${c.name}: there is no address and no link to give anyone`, !/https?:|padel-1234|Share|Copy link/i.test(html) && /Open App/.test(html), html); }
+    // Under "Remote" the preview panel shows the running app too: a page of its own, lying over the panel.
+    const panel = (c) => c.app.evaluate(async ({ BrowserWindow }) => {
+      for (const w of BrowserWindow.getAllWindows()) {
+        for (const v of w.contentView.children) {
+          if (!v.webContents || v.webContents === w.webContents || !v.webContents.getURL().startsWith('http://127.0.0.1')) continue;
+          const read = (js) => v.webContents.executeJavaScript(js);
+          return { visible: v.getVisible(), bounds: v.getBounds(), url: v.webContents.getURL(), text: await read('document.body.innerText'), reach: await read('[typeof window.orqestra, typeof window.require].join()') };
+        }
+      }
+      return null;
+    });
+    for (const c of wins) check(`${c.name}: the preview panel shows the running game inside the app`, await until(async () => /You are player/.test((await panel(c))?.text ?? '')), await panel(c));
+    const inPanel = await panel(ada);
+    const stage = await ada.win.locator('.preview-hosted-place').boundingBox();
+    check('ada: it lies over the panel’s stage and has no way to the app', inPanel.visible && inPanel.reach === 'undefined,undefined' && Math.abs(inPanel.bounds.x - stage.x) <= 2 && Math.abs(inPanel.bounds.width - stage.width) <= 2, { inPanel, stage });
+    await ada.shot('05-panel-ada');
+    await click(ada, 'Open Files');
+    check('ada: a dialog over the panel takes the page away', await until(async () => (await panel(ada))?.visible === false), await panel(ada));
+    await ada.win.keyboard.press('Escape');
+    check('ada: and it is back when the dialog closes', await until(async () => (await panel(ada))?.visible === true), await panel(ada));
+    await click(ada, 'Local');
+    check('ada: Local takes the server’s page out of the panel', await until(async () => (await panel(ada)) === null), await panel(ada));
+    await click(ada, 'Remote');
+    check('ada: and Remote brings it back', await until(async () => /You are player/.test((await panel(ada))?.text ?? '')), await panel(ada));
     const hosted = {};
     const text = (c) => hosted[c.name].locator('body').innerText();
     for (const c of wins) {
@@ -192,9 +216,12 @@ if (require.main === module) (async () => {
       check(`${c.name}: the window is named after the project, not by the page`, await (await c.app.browserWindow(hosted[c.name])).evaluate((w) => w.getTitle()) === 'Padel game');
       await sandboxed(c, hosted[c.name], 'the hosted window');
     }
+    for (const c of wins) check(`${c.name}: with the app in its own window, the panel steps aside`, await until(async () => (await panel(c)) === null), await panel(c));
     check('both are in the same game, on one server', await until(async () => /2 playing/.test(await text(ada)) && /2 playing/.test(await text(ben))) && await srv('s.players.clients.size === 2'), [await text(ada), await text(ben)]);
+    // The panels were in the game first, so the windows are not players 1 and 2.
+    const adaPlayer = /You are player (\d+)/.exec(await text(ada))?.[1];
     await hosted.ada.getByRole('button', { name: 'Serve' }).click();
-    check('ben: what Ada does in it shows for him', await until(async () => /Player 1 served/.test(await text(ben))), await text(ben));
+    check('ben: what Ada does in it shows for him', await until(async () => new RegExp(`Player ${adaPlayer} served`).test(await text(ben))), await text(ben));
     await hosted.ada.screenshot({ path: path.join(DIR, '05-hosted-ada.png') });
     await hosted.ben.screenshot({ path: path.join(DIR, '05-hosted-ben.png') });
     const inside = await hosted.ben.evaluate(async (port) => ({
@@ -233,6 +260,14 @@ if (require.main === module) (async () => {
     check('ada: it comes back by itself when the project runs again', await until(async () => /You are player/.test(await text(ada)), 20000), await text(ada));
     await hosted.ben.reload();
     check('ben: and for him', await until(async () => /2 playing/.test(await text(ben))), await text(ben));
+    // Closing its own window gives the panel the app back; opening it again takes it.
+    await (await ada.app.browserWindow(hosted.ada)).evaluate((w) => w.destroy());
+    check('ada: closing that window brings the panel back', await until(async () => /You are player/.test((await panel(ada))?.text ?? '')), await panel(ada));
+    const again = ada.app.waitForEvent('window', { timeout: 20000 });
+    await click(ada, 'Open App');
+    hosted.ada = await again;
+    hosted.ada.on('dialog', (d) => d.accept().catch(() => {}));
+    check('ada: and opening it again takes it out of the panel', await until(async () => (await panel(ada)) === null && /2 playing/.test(await text(ben))), await panel(ada));
     await click(ada, 'Open Files');
     check('ada: Open Files shows the project’s own files', await until(async () => (await ada.win.locator('[role=dialog]').count()) > 0));
     await ada.shot('05d-open-files');

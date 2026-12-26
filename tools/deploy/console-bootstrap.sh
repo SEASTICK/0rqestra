@@ -7,7 +7,7 @@
 # his own computer: it checks the GitHub environments, makes the deploy keys there, pipes each private half straight
 # into its environment secret with gh, deletes them, and prints the commands below with the PUBLIC keys filled in:
 #
-#   curl -fsSLo /root/orq-bootstrap.sh https://raw.githubusercontent.com/SEASTICK/0rqestra/<commit>/tools/deploy/console-bootstrap.sh
+#   curl -fsSLo /root/orq-bootstrap.sh https://raw.githubusercontent.com/0rqestra/0rqestra/<commit>/tools/deploy/console-bootstrap.sh
 #   echo '<sha256>  /root/orq-bootstrap.sh' | sha256sum -c && bash /root/orq-bootstrap.sh <commit> worker '<worker public key>'
 #   ... bash /root/orq-bootstrap.sh <commit> web '<web-staging public key>' '<web-production public key>'
 #
@@ -24,7 +24,7 @@
 # Running it again with new public keys replaces the old ones.
 set -euo pipefail
 umask 077
-REPO="SEASTICK/0rqestra"
+REPO="0rqestra/0rqestra"
 declare -A EXPECTED_IP=([web]=201.79.3.175 [worker]=161.35.194.152)
 METADATA="${ORQ_METADATA_URL:-http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address}"
 # Overridable only for the tests (tools/deploy/console-bootstrap.test.mjs).

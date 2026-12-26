@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, hostedProduct, requestProblem, runtimeLogPanel, shareChoices, sourceNote } from './hosting-ui.mjs';
+import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, hostedProduct, requestProblem, runsElsewhere, runtimeLogPanel, shareChoices, sourceNote, startsByItself, remoteStage } from './hosting-ui.mjs';
 
 const status = (state, extra = {}) => ({ state, version: null, url: null, owned: true, pending: null, lastError: null, versions: [], ...extra });
 const URL = 'https://padel-12345678.sites.test/';
@@ -288,5 +288,62 @@ describe('which files the running version was built from', () => {
 
   it('says nothing about a built version for a project that is not running or stopped', () => {
     for (const s of ['not_deployed', 'queued', 'building', 'starting', 'failed']) expect(sourceNote(status(s, { workspaceVersion: 5 }), live(5)), s).toEqual([]);
+  });
+});
+
+describe('starting a cloud app without a first Deploy', () => {
+  const live = { head: null, sync: { pending: 0, conflicts: 0, files: 3 } };
+  const owner = { wanted: true, shared: { sharedProjectId: 'p', key: 'k' } };
+  it('asks once the files are in the workspace', () => {
+    expect(startsByItself(status('not_deployed'), live, owner)).toBe(true);
+  });
+  it('does not ask for another project, a viewer, unsent or empty files, or after anything was asked', () => {
+    for (const [view, files, opts] of [
+      [status('not_deployed'), live, { ...owner, wanted: false }],
+      [status('not_deployed'), live, { ...owner, canEdit: false }],
+      [status('not_deployed'), live, { ...owner, shared: null }],
+      [status('not_deployed'), null, owner],
+      [status('not_deployed'), { ...live, sync: null }, owner],
+      [status('not_deployed'), { sync: { ...live.sync, files: 0 } }, owner],
+      [status('not_deployed'), { sync: { ...live.sync, pending: 1 } }, owner],
+      [status('not_deployed'), { sync: { ...live.sync, conflicts: 1 } }, owner],
+      [status('not_deployed', { pending: { status: 'queued' } }), live, owner],
+      [status('not_deployed', { lastError: 'No files.' }), live, owner],
+      [status('stopped'), live, owner],
+      [status('failed'), live, owner],
+      [null, live, owner],
+    ]) expect(startsByItself(view, files, opts)).toBe(false);
+  });
+});
+
+describe('what the preview panel shows while Remote is chosen', () => {
+  const inApp = (state, extra = {}) => status(state, { inApp: true, ...extra });
+  it('is the running app, with its version so that a new one is loaded', () => {
+    expect(remoteStage(inApp('running', { version: 4 }))).toMatchObject({ live: true, version: 4 });
+    expect(remoteStage(inApp('updating', { version: 4 }))).toMatchObject({ live: true, version: 4 });
+  });
+  it('says why there is no running app instead of showing the files on this computer', () => {
+    expect(remoteStage(inApp('stopped'))).toEqual({ live: false, version: null, line: 'Stopped' });
+    expect(remoteStage(inApp('failed', { lastError: 'No files.' })).line).toContain('No files.');
+  });
+  it('does not show a paused app, so that looking at the project does not start it', () => {
+    expect(remoteStage(inApp('running', { version: 4, asleep: true }))).toEqual({ live: false, version: null, line: 'Paused to save resources · starts when someone opens it' });
+  });
+  it('keeps the local preview with Local, before a first deploy, and where an app opens in a browser', () => {
+    expect(remoteStage(inApp('running', { version: 1 }), 'local')).toBe(null);
+    expect(remoteStage(inApp('not_deployed'))).toBe(null);
+    expect(remoteStage(status('running', { version: 1 }))).toBe(null);
+    expect(remoteStage(null)).toBe(null);
+  });
+});
+
+describe('an app that cannot run on this computer', () => {
+  it('is a shared node without files here, or an app that is only in the cloud copy', () => {
+    expect(runsElsewhere({ shared: { remoteOnly: true } })).toBe(true);
+    expect(runsElsewhere({ cloudOnly: true, shared: { remoteOnly: false } })).toBe(true);
+    expect(runsElsewhere({ cloudOnly: true })).toBe(true);
+    expect(runsElsewhere({ shared: { remoteOnly: false } })).toBe(false);
+    expect(runsElsewhere({ kind: 'app' })).toBe(false);
+    expect(runsElsewhere(null)).toBe(false);
   });
 });

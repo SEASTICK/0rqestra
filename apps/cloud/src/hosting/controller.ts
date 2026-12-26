@@ -15,6 +15,7 @@ import { isHostingPlan, type HostingPlan } from "./detect";
 import { DEFAULT_RESTART, nextRestart, type RestartPolicy } from "./restart-policy";
 import { boxId, type Builder, type BuildResult } from "./builder";
 import { secretNameOk, buildArgs, buildName, clampLimits, containerName, networkArgs, networkName, PROJECT_ID, serveArgs, type BoxInput, type HostLimits } from "./host-box";
+import { publishStatic } from "./publish";
 
 export type HostState = "not_deployed" | "queued" | "building" | "starting" | "running" | "updating" | "stopped" | "failed";
 
@@ -40,6 +41,24 @@ export interface Live {
   since: number;
 }
 
+// What a running project takes right now, against what it may take. A figure that could not be read is left out, never shown as zero.
+export interface Usage {
+  cpuPercent?: number;
+  memoryMb?: number;
+  memoryLimitMb: number;
+  diskMb: number;
+  diskLimitMb: number;
+}
+
+// One line of `docker stats --format "{{.CPUPerc}};{{.MemUsage}}"`, as "0.07%;12.3MiB / 512MiB".
+export function parseStats(line: string): { cpuPercent?: number; memoryMb?: number } {
+  const [cpu = "", memory = ""] = line.trim().split(";");
+  const c = /^([0-9]+(?:\.[0-9]+)?)%$/.exec(cpu);
+  const m = /^([0-9]+(?:\.[0-9]+)?)\s*(B|KiB|MiB|GiB)\s*\//.exec(memory);
+  const unit = { B: 1 / 1024 / 1024, KiB: 1 / 1024, MiB: 1, GiB: 1024 };
+  return { ...(c ? { cpuPercent: Math.round(Number(c[1])) } : {}), ...(m ? { memoryMb: Math.round(Number(m[1]) * unit[m[2] as keyof typeof unit]) } : {}) };
+}
+
 export interface HostStatus {
   project: string;
   state: HostState;
@@ -47,6 +66,8 @@ export interface HostStatus {
   lastError: string | null;
   versions: number[];
   buildLog: string[];
+  // Stopped for being idle: it starts again by itself when someone opens it (wake).
+  asleep?: boolean;
   // Which attempt the build log is of, and whether that build worked (null: no build has been made).
   build?: { attempt: number; ok: boolean } | null;
 }
@@ -76,6 +97,8 @@ interface Entry {
   crashLog: string[];
   // The last time anyone opened the project (touch), or when it was started.
   lastUsed: number;
+  // Stopped for being idle, not by anyone: a visit starts it again.
+  asleep?: boolean;
 }
 
 export interface HostingOptions {
@@ -107,7 +130,7 @@ export interface HostingOptions {
   keepVersions?: number;
   // When and how often a project that stops on its own is started again (restart-policy.ts).
   restart?: RestartPolicy;
-  // Stop a project nobody has opened for this long (ms). Off when not set. It starts again with start().
+  // Stop a project nobody has used for this long (ms). Off when not set. The next visit starts it again (wake).
   idleStopMs?: number;
   onEvent?: (e: HostEvent) => void;
 }
@@ -149,6 +172,8 @@ export class HostingController {
     return lines.map((l) => this.redact(project, l));
   }
   private readonly busy = new Set<string>();
+  // Wakes under way: every visitor who comes meanwhile waits for the same one.
+  private readonly waking = new Map<string, Promise<boolean>>();
   // Projects being removed for good: nothing new starts for them, and what is under way stops at its next step.
   private readonly leaving = new Set<string>();
   private readonly user: string;
@@ -161,7 +186,7 @@ export class HostingController {
 
   status(project: string): HostStatus {
     const e = this.entries.get(project);
-    return { project, state: e?.state ?? "not_deployed", current: e?.current ?? null, lastError: e?.lastError == null ? null : this.redact(project, e.lastError), versions: (e?.versions ?? []).map((v) => v.version), buildLog: this.redactAll(project, e?.buildLog ?? []), build: e?.lastBuild ?? null };
+    return { project, state: e?.state ?? "not_deployed", current: e?.current ?? null, lastError: e?.lastError == null ? null : this.redact(project, e.lastError), versions: (e?.versions ?? []).map((v) => v.version), buildLog: this.redactAll(project, e?.buildLog ?? []), build: e?.lastBuild ?? null, ...(e?.asleep ? { asleep: true } : {}) };
   }
 
   async deploy(project: string, source: string, plan: HostingPlan, asked?: Partial<HostLimits>): Promise<HostStatus> {
@@ -214,9 +239,40 @@ export class HostingController {
     await this.retire(project, e.current);
     if (e.current) e.lastGood = e.current.version;
     e.current = null;
+    e.asleep = false;
     e.state = "stopped";
     this.emit(project, "stopped", e.lastGood, "Stopped.");
     return this.status(project);
+  }
+
+  // A visit to a project that was paused for being idle: start it. True when it runs. Anything else (stopped by a person, never deployed,
+  // no room on the machine) is left as it is.
+  wake(project: string): Promise<boolean> {
+    let under = this.waking.get(project);
+    if (!under) {
+      const e = this.entries.get(project);
+      if (!e?.asleep || this.busy.has(project) || this.leaving.has(project)) return Promise.resolve(e?.state === "running");
+      under = this.start(project)
+        .then((s) => s.state === "running")
+        .catch((error: unknown) => {
+          if (error instanceof HostingError) return false;
+          throw error;
+        })
+        .finally(() => this.waking.delete(project));
+      this.waking.set(project, under);
+    }
+    return under;
+  }
+
+  // The project's use of the machine now; null when it has no container running.
+  async usage(project: string): Promise<Usage | null> {
+    const e = this.entries.get(project);
+    const c = e?.current;
+    const v = c?.kind === "container" ? e!.versions.find((x) => x.version === c.version) : undefined;
+    if (!e || !c || !v || e.state !== "running") return null;
+    const r = await this.o.docker.run(["stats", "--no-stream", "--format", "{{.CPUPerc}};{{.MemUsage}}", containerName(project, c.version)]);
+    const limit = v.limits.diskMb * 1024 * 1024;
+    return { ...(r.code === 0 ? parseStats(r.stdout) : {}), memoryLimitMb: v.limits.memoryMb, diskMb: Math.ceil((fs.existsSync(v.dir) ? folderBytes(v.dir, limit * 2) : 0) / 1024 / 1024), diskLimitMb: v.limits.diskMb };
   }
 
   // Starts the last version that ran, after a stop.
@@ -236,6 +292,8 @@ export class HostingController {
       e.current = r.live;
       e.lastError = null;
       e.state = "running";
+      e.asleep = false;
+      e.lastUsed = this.now();
       this.emit(project, "started", v!.version, "Started.");
       return this.status(project);
     } finally {
@@ -304,7 +362,7 @@ export class HostingController {
 
   // What must survive a restart of the worker: which versions exist, which one runs, and where. The files are on disk already.
   snapshot(): unknown {
-    return { v: 1, entries: [...this.entries].map(([project, e]) => ({ project, versions: e.versions, current: e.current, lastGood: e.lastGood, lastError: e.lastError, next: e.next })) };
+    return { v: 1, entries: [...this.entries].map(([project, e]) => ({ project, versions: e.versions, current: e.current, lastGood: e.lastGood, lastError: e.lastError, next: e.next, ...(e.asleep ? { asleep: true } : {}) })) };
   }
 
   // Takes a snapshot back after a restart. Anything that does not look exactly like what snapshot() writes, or whose files are
@@ -325,11 +383,17 @@ export class HostingController {
         versions.push({ version: v.version as number, dir, plan: v.plan, limits: clampLimits((v.limits ?? {}) as Partial<HostLimits>) });
       }
       const c = i.current as Record<string, unknown> | null;
-      const live: Live | null = c && versions.some((v) => v.version === c.version) && (c.kind === "container" || c.kind === "files") && typeof c.port === "number"
+      let live: Live | null = c && versions.some((v) => v.version === c.version) && (c.kind === "container" || c.kind === "files") && typeof c.port === "number"
         ? { version: c.version as number, kind: c.kind, address: typeof c.address === "string" && /^[0-9.]{7,15}$/.test(c.address) ? c.address : null, port: c.port, root: typeof c.root === "string" ? c.root : null, since: this.now() }
         : null;
+      // A saved folder to serve is never taken as it was: it is made again, so what an earlier worker served whole is not served again.
+      if (live?.kind === "files") {
+        const running = versions.find((v) => v.version === live!.version)!;
+        const published = publishStatic(running.dir, running.plan.staticDir ?? ".");
+        live = published.ok ? { ...live, root: published.root } : null;
+      }
       const next = Math.max(Number.isInteger(i.next) ? (i.next as number) : 1, ...versions.map((v) => v.version + 1));
-      this.entries.set(i.project, { state: live ? "running" : versions.length ? "stopped" : "not_deployed", versions, current: live, lastGood: live?.version ?? (Number.isInteger(i.lastGood) ? (i.lastGood as number) : null), lastError: null, buildLog: [], next, crashes: [], restartAt: null, crashLog: [], lastUsed: this.now() });
+      this.entries.set(i.project, { state: live ? "running" : versions.length ? "stopped" : "not_deployed", versions, current: live, lastGood: live?.version ?? (Number.isInteger(i.lastGood) ? (i.lastGood as number) : null), lastError: null, buildLog: [], next, crashes: [], restartAt: null, crashLog: [], lastUsed: this.now(), asleep: !live && i.asleep === true });
       n++;
     }
     return n;
@@ -379,7 +443,7 @@ export class HostingController {
       if (!c || c.kind !== "container" || e.state !== "running") continue;
       if (this.o.idleStopMs && this.now() - e.lastUsed > this.o.idleStopMs) {
         await this.stop(project);
-        e.lastError = `Stopped after ${Math.round(this.o.idleStopMs / 60_000)} minutes without visitors. Start it again when you need it.`;
+        e.asleep = true;
         continue;
       }
       const name = containerName(project, c.version);
@@ -527,6 +591,8 @@ export class HostingController {
       e.buildLog = log;
       e.lastBuild = { attempt: version, ok: true };
       e.state = "running";
+      e.asleep = false;
+      e.lastUsed = this.now();
       await this.retire(project, was);
       this.prune(e);
       this.emit(project, "deploy_ok", version, `Version ${version} is running.`);
@@ -559,9 +625,10 @@ export class HostingController {
     const since = this.now();
     e.lastUsed = since;
     if (!v.plan.start) {
-      const root = path.join(v.dir, v.plan.staticDir ?? ".");
-      if (!fs.existsSync(root)) return { ok: false, error: `The folder to serve (${v.plan.staticDir ?? "."}) does not exist. Did the build make it?` };
-      return { ok: true, live: { version: v.version, kind: "files", address: null, port: v.plan.port, root, since } };
+      // Never the version's own folder: only what is approved to be shown (publish.ts).
+      const published = publishStatic(v.dir, v.plan.staticDir ?? ".");
+      if (!published.ok) return published;
+      return { ok: true, live: { version: v.version, kind: "files", address: null, port: v.plan.port, root: published.root, since } };
     }
     if ((await docker.run(["network", "inspect", networkName(project)])).code !== 0) {
       const net = await docker.run(networkArgs(project, this.o.worker));

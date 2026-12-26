@@ -22,6 +22,8 @@ export type StartGate =
   | { kind: "conflict" | "unavailable" | "no_scope"; message: string; conflicts?: { name: string; task: string; branch: string | null; overlaps: { yours: string; theirs: string }[] }[] };
 import { inside } from "./workspace";
 import { workspaceDir } from "../workspace";
+import { refreshRunFolder } from "../workspace/run-folder";
+import { accessService } from "../access/registry";
 import { safeRelativePath } from "./plan";
 import { choosePreviewSource, type Product } from "../preview/products";
 import { rememberPreviewHost } from "../preview/preview-protocol";
@@ -56,6 +58,8 @@ export function registerTeamIpc(
   sharedProducts?: (localProjectId: string, local: Product[]) => Promise<Product[]>,
   // Web search for agents (web-research.ts teamWebSearch), only in projects where the person allowed it.
   webSearch?: (projectId: string) => RunOptions["webSearch"] | null,
+  // This computer's copy of the files a project has in Orqestra Cloud (teams-service ownFolder); null for other projects.
+  ownFolder?: (localProjectId: string) => string | null,
 ): void {
   const base = () => app.getPath("userData");
   const cwd = () => {
@@ -149,6 +153,15 @@ export function registerTeamIpc(
       throw error;
     }
   };
+  // Before a team plans or starts in a cloud project, the shared files are brought into the folder it works in
+  // (workspace/run-folder.ts). Not while a team is working there: its files are its own until it finishes.
+  const fetchShared = (payload: unknown) => {
+    const id = (payload as { projectId?: unknown } | null)?.projectId;
+    if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(id) || service.working(id)) return;
+    const shared = ownFolder?.(id);
+    if (!shared) return;
+    refreshRunFolder({ shared, run: workspaceDir(base(), id, "team-run"), record: path.join(base(), "run-folders", `${id}.json`), delivery: (rel) => accessService()?.deliveryState(id, rel, shared) ?? null });
+  };
   ipcMain.handle("team:metered", (event, value: unknown) => {
     guard(event);
     if (typeof value === "boolean") sharedLimits.setMetered(value);
@@ -160,6 +173,7 @@ export function registerTeamIpc(
   });
   ipcMain.handle("team:preview", (event, payload: unknown) => {
     guard(event);
+    fetchShared(payload);
     return service.preview(service.prepare(payload));
   });
   ipcMain.handle("team:start", async (event, payload: unknown) => {
@@ -169,6 +183,7 @@ export function registerTeamIpc(
       const context = await orchestration?.load(localId);
       if (context?.status === "offline") throw new Error("Refresh the shared project before starting a new team run.");
     }
+    fetchShared(payload);
     const prepared = service.prepare(payload);
     const blocker = service.preview(prepared).find(row => row.problem);
     if (blocker) throw new Error(blocker.problem);
@@ -177,11 +192,13 @@ export function registerTeamIpc(
   // A request the user gives one agent directly, from its panel in the tree (or a quick fix, below).
   ipcMain.handle("team:direct", async (event, payload: unknown) => {
     guard(event);
+    fetchShared(payload);
     return launch(event.sender, service.prepareDirect(payload));
   });
   // Step 5 (Settings → AI → Quick fixes): which Builder would take this message straight away, or null. Starts nothing.
   ipcMain.handle("team:quick-fix", (event, payload: unknown) => {
     guard(event);
+    fetchShared(payload);
     return service.quickFix(payload);
   });
   // Retry one failed or blocked task of a finished run (its run card). Checked first: the run and
@@ -189,6 +206,7 @@ export function registerTeamIpc(
   // { ok: false, reason } with a reason the card can act on; nothing has started then.
   ipcMain.handle("team:retry", async (event, payload: unknown) => {
     guard(event);
+    fetchShared(payload);
     const prepared = service.prepareRetry(payload);
     const sender = event.sender;
     try {
@@ -290,6 +308,7 @@ export function registerTeamIpc(
     guard(event);
     // The plan's phases go to the window on the run channel, under the plan's request id (the tree shows them).
     const sender = event.sender;
+    fetchShared(payload);
     return service.plan(payload, (phase) => {
       const window = getWindow();
       if (window && !window.isDestroyed() && window.webContents === sender && !sender.isDestroyed()) sender.send("team:event", { runId: phase.requestId, event: { type: "plan-phase", ...phase } });

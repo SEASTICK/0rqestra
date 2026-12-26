@@ -33,9 +33,26 @@ export function registerHostingIpc(isTrusted: (event: IpcMainInvokeEvent) => boo
     guard(event);
     return hosting.link(projectId, minutes);
   });
-  ipcMain.handle("hosting:open", (event, projectId: unknown, name: unknown) => {
+  ipcMain.handle("hosting:open", (event, projectId: unknown, name: unknown, another: unknown) => {
     guard(event);
-    return hosting.open(projectId, name);
+    return hosting.open(projectId, name, another);
+  });
+  // The running app inside the app's window, over the preview panel.
+  ipcMain.handle("hosting:panel-show", (event, projectId: unknown, at: unknown) => {
+    guard(event);
+    return hosting.showPanel(projectId, at);
+  });
+  ipcMain.handle("hosting:panel-move", (event, at: unknown) => {
+    guard(event);
+    hosting.movePanel(at);
+  });
+  ipcMain.handle("hosting:panel-reload", (event) => {
+    guard(event);
+    hosting.reloadPanel();
+  });
+  ipcMain.handle("hosting:panel-close", (event) => {
+    guard(event);
+    hosting.closePanel();
   });
   // Logs: the last lines of a build or of the running application, for the owner and the project's editors.
   ipcMain.handle("hosting:logs", (event, projectId: unknown, kind: unknown, shared: unknown) => {
@@ -54,6 +71,22 @@ export function registerHostingIpc(isTrusted: (event: IpcMainInvokeEvent) => boo
   ipcMain.handle("hosting:secret-delete", (event, projectId: unknown, name: unknown, shared: unknown) => {
     guard(event);
     return hosting.deleteSecret(projectId, name, shared);
+  });
+  ipcMain.handle("hosting:testers", (event, projectId: unknown) => {
+    guard(event);
+    return hosting.testers(projectId);
+  });
+  ipcMain.handle("hosting:tester-set", (event, projectId: unknown, userId: unknown, tester: unknown, name: unknown) => {
+    guard(event);
+    return hosting.setTester(projectId, userId, tester, name);
+  });
+  ipcMain.handle("hosting:testing", (event) => {
+    guard(event);
+    return hosting.testing();
+  });
+  ipcMain.handle("hosting:testing-open", (event, ownerId: unknown, projectId: unknown) => {
+    guard(event);
+    return hosting.openTesting(ownerId, projectId);
   });
   ipcMain.handle("hosting:revoke", (event, projectId: unknown) => {
     guard(event);

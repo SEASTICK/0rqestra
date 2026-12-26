@@ -118,7 +118,7 @@ setApprover((request: ApprovalRequest) => {
 });
 teamNow = (projectId) => [teams.service.teamNow(projectId), accessService()?.overview(projectId) ?? null].filter(Boolean).join("\n\n") || null;
 registerFolderIpc(fromPage);
-const access = registerAccessIpc(fromPage, getWindow, { linkFor: (id) => teams.service.linkFor(id), reservedByOthers: (id, paths) => teams.service.reservedByOthers(id, paths) });
+const access = registerAccessIpc(fromPage, getWindow, { linkFor: (id) => teams.service.linkFor(id), ownFolder: (id) => teams.service.ownFolder(id), reservedByOthers: (id, paths) => teams.service.reservedByOthers(id, paths) });
 const workspaces = new Workspaces(app.getPath("userData"), {
   grantedFolders: (id) => access.store.project(id).folders.map((f) => ({ path: f.path, write: f.write })),
   checkoutFor: (id) => teams.service.checkoutFor(id),
@@ -139,7 +139,7 @@ registerDocsIpc(fromPage, getWindow, (id) => {
   const r = workspaces.resolver.resolve(id, "direct");
   return r.source === "app" ? null : r.dir;
 });
-registerTeamIpc(fromPage, getWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration);
+registerTeamIpc(fromPage, getWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration, undefined, undefined, (id) => teams.service.ownFolder(id));
 
 // The updater's channels answer that the web app is always the newest version.
 ipcMain.handle("update:subscribe", () => ({ state: "idle", web: true }));

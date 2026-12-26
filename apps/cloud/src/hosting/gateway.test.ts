@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Tunnel } from "../../../desktop/src/main/hosting/tunnel";
 import { HostingGateway, hostingGrant, safeSetCookie, withoutOurCookie, type AccessDecision, type GatewayEvent } from "./gateway";
 import type { Route } from "./routing";
+import { publishStatic } from "./publish";
 
 // The gateway against real sockets: a real "project" server, a real raw live-connection server and real files. Only the database's
 // answer is scripted (`access`), because that is what hosting_check gives (tested against PostgreSQL in project-hosting.pg.test.ts).
@@ -37,6 +38,8 @@ describe("the Hosting Gateway", () => {
     hits++;
     seen = req.headers;
     seenPath = req.url ?? "";
+    // A response that goes on, like a game's list of events.
+    if (req.url === "/events") return void res.writeHead(200, { "content-type": "text/event-stream" }).write("data: 1\n\n");
     res.setHeader("set-cookie", ["sid=abc; Path=/; Domain=sites.test; HttpOnly", "orq_host=evil; Path=/", "theme=dark"]);
     res.end("hello from the project");
   });
@@ -58,8 +61,17 @@ describe("the Hosting Gateway", () => {
     s.on("error", () => {});
   });
 
+  let woken = 0;
+  let canWake = true;
+  const used: string[] = [];
   const gateway = new HostingGateway({
     routes: () => routes,
+    onUse: (p) => used.push(p),
+    wake: async (p) => {
+      woken++;
+      if (canWake) routes.set(HOST, { project: p, kind: "container", upstream: { host: "127.0.0.1", port: appPort } });
+      return canWake;
+    },
     ownerOf: (p) => (p === "padel" || p === "site" ? OWNER : null),
     keyFor: (owner, project) => (owner === OWNER && (project === "padel-id" || project === "site-id") ? project.slice(0, -3) : null),
     secret: SECRET,
@@ -90,6 +102,17 @@ describe("the Hosting Gateway", () => {
     });
   const cookieOf = (r: { headers: http.IncomingHttpHeaders }) => String(r.headers["set-cookie"]).split(";")[0]!;
   const enter = async (host: string, user: string) => request(host, `/__orq/enter?g=${hostingGrant(SECRET, host, user, now + 60_000)}`);
+  // A response that does not end: its first part, and when the connection it came on is closed.
+  const listen = (options: http.RequestOptions) =>
+    new Promise<{ first: string; closed: Promise<void>; stop: () => void }>((resolve, reject) => {
+      const r = http.request({ path: "/events", ...options }, (res) => {
+        const closed = new Promise<void>((done) => res.once("close", () => done()));
+        res.on("error", () => {});
+        res.once("data", (d: Buffer) => resolve({ first: d.toString(), closed, stop: () => r.destroy() }));
+      });
+      r.on("error", reject);
+      r.end();
+    });
   const connect = (host: string, cookie?: string) =>
     new Promise<{ socket?: net.Socket; status?: number }>((resolve, reject) => {
       const r = http.request({ host: "127.0.0.1", port, path: "/play?room=1", headers: { host, connection: "Upgrade", upgrade: "websocket", ...(cookie ? { cookie } : {}) } });
@@ -139,6 +162,93 @@ describe("the Hosting Gateway", () => {
     expect(r.status).toBe(403);
     expect(hits).toBe(0);
     expect(events.map((e) => e.type)).toEqual(["denied"]);
+  });
+
+  it("starts a paused project for someone who is let in, and for nobody else", async () => {
+    woken = 0;
+    canWake = true;
+    routes.set(HOST, { project: "padel", kind: "asleep" });
+    expect((await request(HOST, "/")).status).toBe(403);
+    expect((await enter(HOST, OTHER)).status).toBe(403);
+    expect(woken).toBe(0);
+    const cookie = cookieOf(await enter(HOST, OWNER));
+    canWake = false;
+    expect(await request(HOST, "/", { cookie })).toMatchObject({ status: 503, body: "The project is paused and could not be started right now.\n" });
+    canWake = true;
+    expect(await request(HOST, "/", { cookie })).toMatchObject({ status: 200, body: "hello from the project" });
+    expect(woken).toBe(2);
+  });
+
+  it("counts an open live connection as use, so it is not paused under the players", async () => {
+    routes.set(HOST, { project: "padel", kind: "container", upstream: { host: "127.0.0.1", port: wsPort } });
+    const open = await connect(HOST, cookieOf(await enter(HOST, OWNER)));
+    used.length = 0;
+    await gateway.sweep();
+    expect(used).toEqual(["padel"]);
+    open.socket!.destroy();
+  });
+
+  it("counts a response that is still coming as use, and cuts it when access ends", async () => {
+    access.users.add(MEMBER);
+    const open = await listen({ host: "127.0.0.1", port, headers: { host: HOST, cookie: cookieOf(await enter(HOST, MEMBER)) } });
+    expect(open.first).toBe("data: 1\n\n");
+    used.length = 0;
+    expect(await gateway.sweep()).toBe(0);
+    expect(used).toEqual(["padel"]);
+    access.users.delete(MEMBER);
+    expect(await gateway.sweep()).toBe(1);
+    await open.closed;
+    expect(events.at(-1)).toMatchObject({ type: "closed" });
+    used.length = 0;
+    expect(await gateway.sweep()).toBe(0);
+    expect(used).toEqual([]);
+  });
+
+  it("forgets a response that finished, or that the person left", async () => {
+    access.pub = true;
+    expect((await request(HOST, "/")).status).toBe(200);
+    used.length = 0;
+    await gateway.sweep();
+    expect(used).toEqual([]);
+    const open = await listen({ host: "127.0.0.1", port, headers: { host: HOST } });
+    open.stop();
+    await open.closed;
+    await new Promise((r) => setTimeout(r, 50));
+    used.length = 0;
+    await gateway.sweep();
+    expect(used).toEqual([]);
+  });
+
+  it("hands a tester only the published files, by no address and no spelling anything else, and nothing once removed", async () => {
+    const version = fs.mkdtempSync(path.join(os.tmpdir(), "orq-version-"));
+    const write = (rel: string, body: string) => (fs.mkdirSync(path.dirname(path.join(version, rel)), { recursive: true }), fs.writeFileSync(path.join(version, rel), body));
+    write("index.html", '<script src="app.js"></script>');
+    write("app.js", "public");
+    for (const rel of [".env", ".git/config", "package.json", "orqestra.json", "server.js", "src/admin.ts", "key.pem"]) write(rel, "PRIVATE");
+    try {
+      const published = publishStatic(version, ".");
+      if (!published.ok) throw new Error(published.error);
+      routes.set(SITE, { project: "site", kind: "files", root: published.root });
+      // Nobody, and a person who was never let in.
+      expect((await request(SITE, "/app.js")).status).toBe(403);
+      expect((await enter(SITE, OTHER)).status).toBe(403);
+      access.users.add(OTHER);
+      const cookie = cookieOf(await enter(SITE, OTHER));
+      expect(await request(SITE, "/app.js", { cookie })).toMatchObject({ status: 200, body: "public" });
+      for (const target of ["/.env", "/.git/config", "/package.json", "/orqestra.json", "/server.js", "/src/admin.ts", "/key.pem", "/.orq-public/index.html",
+        "/../server.js", "/%2e%2e/server.js", "/%2e%2e%2fserver.js", "/..%5cserver.js", "/a/..%2f..%2fserver.js", "/%252e%252e/server.js", "/server.js%00.html", "//etc/passwd"]) {
+        const r = await request(SITE, target, { cookie });
+        expect(`${target} ${r.body.includes("PRIVATE")}`).toBe(`${target} false`);
+        expect([400, 403, 404]).toContain(r.status);
+      }
+      // Removed: the epoch moves, and the same cookie opens nothing.
+      access.users.delete(OTHER);
+      access.epoch += 1;
+      now += 6_000;
+      expect((await request(SITE, "/app.js", { cookie })).status).toBe(403);
+    } finally {
+      fs.rmSync(version, { recursive: true, force: true });
+    }
   });
 
   it("lets a person in with a grant from the backend, as a cookie for this name only", async () => {
@@ -356,6 +466,17 @@ describe("the Hosting Gateway", () => {
     for (let i = 0; i < 52; i++) got.push((await ask("/")).status);
     expect([got.filter((x) => x === 200).length, got.filter((x) => x === 429).length]).toEqual([50, 2]);
     expect((await member(OTHER)("/")).status).toBe(200);
+  });
+
+  it("cuts a response that is still coming to a member's or tester's app when their access ends", async () => {
+    access.users.add(MEMBER);
+    const app: Tunnel = new Tunnel({ send: (b) => setImmediate(() => worker.receive(b)), onEnd: () => undefined });
+    const worker: Tunnel = new Tunnel({ send: (b) => setImmediate(() => app.receive(b)), onStream: (s, header) => gateway.member(s, MEMBER, header), onEnd: () => undefined });
+    const open = await listen({ createConnection: () => app.open(JSON.stringify({ owner: OWNER, project: "padel-id" })), headers: { host: DOOR } });
+    expect(open.first).toBe("data: 1\n\n");
+    access.users.delete(MEMBER);
+    expect(await gateway.sweep()).toBe(1);
+    await open.closed;
   });
 
   it("slows a client that asks too much, per address and name, and writes it down once", async () => {

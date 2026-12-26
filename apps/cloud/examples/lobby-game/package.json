@@ -1,0 +1,6 @@
+{
+  "name": "lobby-game-example",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node server.mjs" }
+}

@@ -313,3 +313,89 @@ describe("computer access in a team run", () => {
     expect(codex.requests[1]).not.toContain("export const app = 1;");
   });
 });
+
+// A project's own 0rqestra workspace (the copy of a cloud project that the app keeps) is where its team
+// works: an agent with no ticks of its own may use it. A folder the user chose themselves still needs ticks.
+describe("the project's own 0rqestra workspace", () => {
+  function owned() {
+    const own = path.join(dir, "mirror");
+    fs.mkdirSync(own, { recursive: true });
+    fs.writeFileSync(path.join(own, "server.mjs"), "export const port = 3000;\n");
+    const store = new AccessStore(path.join(dir, "data"), (projectId) => (projectId === "p1" ? own : null));
+    const service = new AccessService(store, () => workspace);
+    service.grantCheckout("p1", own);
+    return { own, store, service, folder: store.project("p1").folders[0]! };
+  }
+
+  // What may be replaced when the shared files are brought into the run folder again (workspace/run-folder.ts).
+  it("says which delivered files wait for review and which were applied to the shared copy unchanged", async () => {
+    const { own, service } = owned();
+    fs.writeFileSync(path.join(workspace, "game.js"), "game");
+    service.recordFiles("p1", "r1", "t1", "builder", "Bob", ["game.js"]);
+    expect(service.deliveryState("p1", "Game.js", own)).toBe("pending");
+    const review = await service.reviewRun("p1", "r1");
+    await service.applyRun("p1", "r1", review.previewId, ["game.js"]);
+    expect(service.deliveryState("p1", "game.js", own)).toBe("applied");
+    // Applied somewhere else, or changed here since: the run folder keeps its file.
+    expect(service.deliveryState("p1", "game.js", path.join(dir, "elsewhere"))).toBeNull();
+    fs.writeFileSync(path.join(workspace, "game.js"), "changed here");
+    expect(service.deliveryState("p1", "game.js", own)).toBeNull();
+    expect(service.deliveryState("p1", "never.js", own)).toBeNull();
+  });
+
+  it("lets a new agent read it, run approved checks there and have reviewed changes applied, without a tick", async () => {
+    const { own, store, service, folder } = owned();
+    const gate = service.gateFor("p1");
+    expect(gate.folders("new-builder")).toEqual([{ id: folder.id, path: own }]);
+    expect(gate.describe("new-builder")).toContain(`may be applied to ${folder.id}`);
+    expect(gate.read("new-builder", "Bob", `${folder.id}/server.mjs`)).toMatchObject({ ok: true });
+    store.addCommand("p1", { label: "Node", command: `${JSON.stringify(process.execPath)} -e "console.log('ran')"`, folderId: folder.id, cwd: "" });
+    const command = store.project("p1").commands[0]!.id;
+    expect(gate.checks!("new-builder")).toEqual([{ id: command, label: "Node" }]);
+    expect(await gate.check!("new-builder", "Bob", command)).toMatchObject({ ok: true });
+
+    fs.writeFileSync(path.join(workspace, "game.js"), "game");
+    service.recordFiles("p1", "r1", "t1", "new-builder", "Bob", ["game.js"]);
+    const review = await service.reviewRun("p1", "r1");
+    expect(review.files.map((f) => [f.path, f.status])).toEqual([["game.js", "ready"]]);
+    // Nothing is written until the user applies.
+    expect(fs.existsSync(path.join(own, "game.js"))).toBe(false);
+    expect((await service.applyRun("p1", "r1", review.previewId, ["game.js"])).applied).toEqual(["game.js"]);
+    expect(store.view("p1").defaultAccess).toEqual({ read: true, write: true, commands: true });
+  });
+
+  it("gives no such access to a folder the user added", () => {
+    const { own, store, service } = owned();
+    const added = store.addFolder("p1", granted).folders.find((f) => f.path === granted)!;
+    store.setFolderWrite("p1", added.id, true);
+    const gate = service.gateFor("p1");
+    expect(gate.folders("builder").map((f) => f.path)).toEqual([own]);
+    expect(gate.describe("builder")).not.toContain(granted);
+    expect(gate.read("builder", "Bob", `${added.id}/src/app.ts`)).toMatchObject({ ok: false });
+    expect(gate.search!("builder", "Bob", "export const")).toMatchObject({ content: expect.not.stringContaining(added.id) });
+    fs.writeFileSync(path.join(workspace, "a.ts"), "a");
+    service.recordFiles("p1", "r1", "t1", "builder", "Bob", ["a.ts"]);
+    expect(service.previewApply("p1", added.id).items[0]).toMatchObject({ status: "blocked", reason: expect.stringContaining("no write access") });
+  });
+
+  it("keeps an agent out once its ticks are removed, and everyone after Revoke all", () => {
+    const { store, service } = owned();
+    const gate = service.gateFor("p1");
+    store.setAgent("p1", "builder", { read: false, write: false, commands: false });
+    expect(gate.folders("builder")).toEqual([]);
+    expect(gate.folders("tester")).toHaveLength(1);
+    store.revokeAgents("p1");
+    expect(gate.folders("tester")).toEqual([]);
+    expect(gate.folders("hired-later")).toEqual([]);
+    expect(store.view("p1").defaultAccess).toBeNull();
+    store.setAgent("p1", "tester", { read: true });
+    expect(gate.folders("tester")).toHaveLength(1);
+  });
+
+  it("is not assumed for a project that has none", () => {
+    const { store, service } = owned();
+    store.addFolder("p2", granted);
+    expect(service.gateFor("p2").folders("builder")).toEqual([]);
+    expect(store.view("p2").defaultAccess).toBeNull();
+  });
+});

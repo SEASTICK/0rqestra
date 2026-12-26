@@ -57,10 +57,10 @@ driftsättning av Live-servern och webbappen hade krockat. Live-servern använde
    Skriptet skriver ut raden för `WEB_KNOWN_HOSTS`.
 3. Skapa miljöerna i GitHub och lägg in hemligheterna direkt från filerna. De ska aldrig klistras in i chatten:
    ```bash
-   gh secret set WEB_DEPLOY_KEY --env web-staging --repo SEASTICK/0rqestra < web-deploy-staging
+   gh secret set WEB_DEPLOY_KEY --env web-staging --repo 0rqestra/0rqestra < web-deploy-staging
    ```
    ```bash
-   gh secret set WEB_DEPLOY_KEY --env web-production --repo SEASTICK/0rqestra < web-deploy-production
+   gh secret set WEB_DEPLOY_KEY --env web-production --repo 0rqestra/0rqestra < web-deploy-production
    ```
    Sätt `WEB_KNOWN_HOSTS` i båda miljöerna med raden från steg 2. Radera sedan de privata nyckelfilerna.
 4. I GitHub under Settings → Environments → `web-production`:

@@ -49,6 +49,7 @@ export class FakeSupabase {
   // Project invitations (migration …_project_invites.sql); projectInvitesMissing: an older server.
   projectInvites: { id: string; project_id: string; team_id: string; invitee: string; invited_by: string; status: "pending" | "accepted" | "declined" | "revoked" }[] = [];
   projectInvitesMissing = false;
+  projectConfigs: { project_id: string; config: unknown }[] = [];
   // Remote and managed workspaces (migration …_project_workspaces.sql); workspacesMissing: an older server.
   workspaces = new Map<string, { project_id: string; kind: string; endpoint: string | null; quota_bytes: number; retention_days: number; cleanup_at_percent: number; status: string; last_error: string | null }>();
   // Managed workspaces: the storage bucket "workspaces", each path's content, and every stored content.
@@ -723,6 +724,15 @@ export class FakeSupabase {
     if (init.method === "GET" && u.pathname === "/rest/v1/work_briefs") {
       const memberOf = (projectId: string) => this.projects.some((p) => p.id === projectId && isMember(p.team_id));
       return reply(200, this.briefs.filter((b) => memberOf(b.project_id) && ["in_progress", "blocked"].includes(b.status)));
+    }
+    if (u.pathname === "/rest/v1/project_configs") {
+      const memberOf = (id: string) => this.projects.some((p) => p.id === id && isMember(p.team_id));
+      if (init.method === "GET") return reply(200, this.projectConfigs.filter((c) => memberOf(c.project_id)));
+      if (init.method === "POST" && memberOf(String(body.project_id))) {
+        this.projectConfigs.push({ project_id: String(body.project_id), config: body.config });
+        return reply(201, [{ project_id: body.project_id }]);
+      }
+      return pgError(403, "42501", 'new row violates row-level security policy for table "project_configs"');
     }
     if (init.method === "POST" && u.pathname === "/rest/v1/shared_projects") {
       const teamId = String(body.team_id);

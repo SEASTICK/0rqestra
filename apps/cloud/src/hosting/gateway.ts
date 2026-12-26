@@ -58,6 +58,8 @@ export interface GatewayOptions {
   onEvent?: (e: GatewayEvent) => void;
   // Called for every request that is let through, with the project (the controller uses it to see that a project is in use).
   onUse?: (project: string) => void;
+  // Starts a project that was paused for being idle. Asked only for someone who was let in.
+  wake?: (project: string) => Promise<boolean>;
 }
 
 const USER = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -103,6 +105,8 @@ export class HostingGateway {
   private server: http.Server | null = null;
   private readonly decisions = new Map<string, { at: number; d: AccessDecision }>();
   private readonly sockets = new Map<Duplex, { host: string; who: Who; epoch: number }>();
+  // Responses the project is still sending. One may go on for hours (a list of events), so access is looked at again for these too.
+  private readonly streams = new Map<http.ServerResponse, { host: string; who: Who }>();
   private readonly limiter: RateLimiter;
   private readonly noted = new Map<string, number>();
   // The members' streams, answered by a server that listens nowhere.
@@ -141,19 +145,24 @@ export class HostingGateway {
   }
 
   async close(): Promise<void> {
-    for (const s of this.sockets.keys()) s.destroy();
+    for (const s of [...this.sockets.keys(), ...this.streams.keys()]) s.destroy();
     await new Promise<void>((r) => (this.server ? this.server.close(() => r()) : r()));
   }
 
-  // Looks again at every open live connection; closes the ones whose access has ended. Run it every few seconds.
+  // Looks again at every open live connection and every response still coming; closes those whose access has ended. Run it every few seconds.
   async sweep(): Promise<number> {
     let closed = 0;
-    for (const [socket, info] of [...this.sockets]) {
+    for (const [open, info] of [...this.sockets, ...this.streams]) {
       const route = this.o.routes().get(info.host);
       const d = route ? await this.decide(info.host, route, info.who, true) : null;
+      // It may have ended while the database was asked.
+      if (!this.sockets.has(open as Duplex) && !this.streams.has(open as http.ServerResponse)) continue;
+      // What is still open is someone using the project: it must not be paused under them.
+      if (route && d?.allow) this.o.onUse?.(route.project);
       if (!d || !d.allow) {
-        socket.destroy();
-        this.sockets.delete(socket);
+        open.destroy();
+        this.sockets.delete(open as Duplex);
+        this.streams.delete(open as http.ServerResponse);
         closed++;
         this.note(info.host, "closed", "Access ended; the live connection was closed.");
       }
@@ -265,7 +274,18 @@ export class HostingGateway {
       return null;
     }
     this.o.onUse?.(route.project);
-    return { host, route, who, d };
+    // Paused for being idle: started now, for someone who is let in, and the request waits for it.
+    let now = route;
+    if (route.kind === "asleep") {
+      const woke = await this.o.wake?.(route.project).catch(() => false);
+      const next = woke ? this.o.routes().get(host) : undefined;
+      if (!next || next.kind === "asleep") {
+        refuse(503, "The project is paused and could not be started right now.");
+        return null;
+      }
+      now = next;
+    }
+    return { host, route: now, who, d };
   }
 
   // /__orq/enter and /__orq/link: turns a grant or a link into a cookie, then on to the page.
@@ -324,7 +344,7 @@ export class HostingGateway {
       const ok = await this.admit(req, refuse);
       if (!ok) return;
       if (ok.route.kind === "files") return this.serveFile(req, res, ok.route.root, url.pathname);
-      this.forward(req, res, ok.route.upstream, host, `${url.pathname}${url.search}`);
+      if (ok.route.kind === "container") this.forward(req, res, ok.route.upstream, host, `${url.pathname}${url.search}`, ok.who);
     } catch {
       if (!res.headersSent) refuse(500, "Something went wrong.");
       else res.destroy();
@@ -341,7 +361,8 @@ export class HostingGateway {
       return fail(400, "Bad path.");
     }
     if (rel === "" || rel.endsWith("/")) rel += "index.html";
-    if (!safeRelativePath(rel)) return fail(404, "Not found.");
+    // The folder holds only what was approved (publish.ts); a hidden name is refused here as well.
+    if (!safeRelativePath(rel) || rel.split("/").some((part) => part.startsWith(".") && part !== ".well-known")) return fail(404, "Not found.");
     try {
       const file = inside(root, rel);
       const st = fs.lstatSync(file);
@@ -369,7 +390,8 @@ export class HostingGateway {
     return out;
   }
 
-  private forward(req: http.IncomingMessage, res: http.ServerResponse, target: { host: string; port: number }, host: string, pathAndQuery: string): void {
+  private forward(req: http.IncomingMessage, res: http.ServerResponse, target: { host: string; port: number }, host: string, pathAndQuery: string, who: Who): void {
+    this.streams.set(res, { host, who });
     const up = http.request({ host: target.host, port: target.port, method: req.method, path: pathAndQuery, headers: this.upstreamHeaders(req, host, target), timeout: 60_000 }, (r) => {
       const out: http.OutgoingHttpHeaders = { ...r.headers, "x-content-type-options": "nosniff" };
       const cookies = safeSetCookie(r.headers["set-cookie"]);
@@ -384,7 +406,10 @@ export class HostingGateway {
       else res.destroy();
     });
     // One who has left is not waited for: a page that streams would go on for nobody.
-    res.on("close", () => up.destroy());
+    res.on("close", () => {
+      this.streams.delete(res);
+      up.destroy();
+    });
     req.pipe(up);
   }
 
@@ -401,7 +426,7 @@ export class HostingGateway {
       if (perHost >= (this.o.maxSockets ?? 100)) return refuse(503, "Too many live connections to this project.");
       // Only a WebSocket is an upgrade the gateway passes on.
       if (String(req.headers.upgrade ?? "").toLowerCase() !== "websocket") return refuse(400, "Only a WebSocket connection is supported.");
-      const target = ok.route.upstream;
+      const target = (ok.route as Extract<Route, { kind: "container" }>).upstream;
       const url = new URL(req.url ?? "/", "http://gateway");
       const upstream = net.connect({ host: target.host, port: target.port, noDelay: true });
       upstream.setTimeout(30_000);

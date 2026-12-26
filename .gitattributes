@@ -9,6 +9,8 @@ Caddyfile text eol=lf
 # The status key's forced command, its collector and its sudo and sshd rules run on the Linux droplet (and so does the existing deploy command).
 apps/cloud/deploy/orqestra-worker-status-* text eol=lf
 apps/cloud/deploy/orqestra-worker-status.sudoers text eol=lf
+# The Dev worker's deploy command, tool and rules.
+apps/cloud/deploy/orqestra-dev-worker-* text eol=lf
 # The checks of a real deploy and their probe project run on the Linux droplet too.
 tools/hosting-acceptance/real-check.mjs text eol=lf
 tools/hosting-acceptance/fixtures/probe/** text eol=lf

@@ -1,0 +1,112 @@
+#!/bin/bash
+# Trusted root tool for the DEV worker's CI deploy path. Installed as /usr/local/sbin/orqestra-dev-worker-ci (root:root 755)
+# by setup-dev-ci.sh; the Dev deploy user may run it through sudo only in the four forms the sudoers rule lists.
+#   deploy <version> <sha256>   worker.cjs on stdin; checked, installed, the Dev service restarted, restored if it does not come up
+#   rollback                    back to the release before
+#   status                      which Dev release there is and whether the service runs
+#   verify                      the worker signs in and everything that is not a hosting worker's is refused
+# It names no file, folder or service of the Commercial worker. NOTE: the release it installs runs as root with Docker on a
+# machine it shares with the Commercial worker, so whoever may approve a deploy is trusted with the whole machine.
+# Testing: when it does NOT run as root, ORQ_DEV_CI_BIN points at stand-ins for the installer.
+set -euo pipefail
+if [ "$(id -u)" = 0 ]; then
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  BIN=/usr/local/sbin
+  STATE=/var/lib/orqestra-dev-worker-ci
+  BASE=/opt/orqestra-worker-dev
+  ENV_FILE=/etc/orqestra/worker-dev.env
+else
+  BIN="${ORQ_DEV_CI_BIN:?not root: set ORQ_DEV_CI_BIN for a test}"
+  STATE="${ORQ_DEV_CI_STATE:?}"
+  BASE="${ORQ_DEV_WORKER_BASE:?}"
+  ENV_FILE="${ORQ_DEV_WORKER_ENV:-/nonexistent}"
+fi
+SERVICE=orqestra-worker-dev
+# The only settings file this tool accepts: the Dev project and the Dev worker's id. Neither is a secret.
+DEV_PROJECT=https://wlwspolislzdkdqukdfd.supabase.co
+DEV_WORKER=dev-hosting-1
+MAX_BYTES=$((64 * 1024 * 1024))
+TRIES=${ORQ_DEV_CI_TRIES:-30}
+
+setting() { sed -n "s/^$1=//p" "$ENV_FILE" 2>/dev/null | tail -n 1 | tr -d '"'"'"'\r' | sed 's:/*$::'; }
+# Refuses before anything is installed or switched when the machine's Dev settings point anywhere else.
+identity() {
+  [ "$(setting ORQ_SUPABASE_URL)" = "$DEV_PROJECT" ] || { echo "refused: $ENV_FILE is not set to the Dev project" >&2; exit 2; }
+  [ "$(setting ORQ_WORKER_ID)" = "$DEV_WORKER" ] || { echo "refused: $ENV_FILE is not the Dev worker's ($DEV_WORKER)" >&2; exit 2; }
+}
+commercial() { echo "Commercial worker (only asked, never changed): $(systemctl is-active orqestra-worker || true)"; }
+current() { basename "$(readlink "$BASE/current" 2>/dev/null || echo none)"; }
+# Restarts the Dev service and waits for hosting to have started ("ready" is printed before that). The same process has to
+# be alive a while later, or a worker that crashes and is restarted would pass.
+restart() {
+  local since pid
+  since=$(date '+%Y-%m-%d %H:%M:%S')
+  systemctl restart "$SERVICE"
+  for _ in $(seq 1 "$TRIES"); do
+    sleep "${ORQ_DEV_CI_WAIT:-2}"
+    if journalctl -u "$SERVICE" --since "$since" --no-pager | grep ': hosting only' >/dev/null; then
+      pid=$(systemctl show -p MainPID --value "$SERVICE")
+      sleep "${ORQ_DEV_CI_SETTLE:-20}"
+      if systemctl is-active -q "$SERVICE" && [ "$pid" = "$(systemctl show -p MainPID --value "$SERVICE")" ]; then return 0; fi
+      break
+    fi
+  done
+  journalctl -u "$SERVICE" --since "$since" --no-pager | tail -n 30 >&2
+  return 1
+}
+# Installs or switches, restarts, and goes back to what ran before when the new release does not come up.
+activate() {
+  local previous=$1
+  if restart; then
+    # Recorded only now: after a failed release, "rollback" still means the one before the release that runs.
+    if [ "$previous" != none ] && [ "$previous" != "$(current)" ]; then mkdir -p "$STATE"; printf '%s\n' "$previous" > "$STATE/previous"; fi
+    echo "The Dev worker runs $(current). Before it: $previous."; commercial; return 0
+  fi
+  if [ "$previous" != none ] && [ "$previous" != "$(current)" ]; then
+    "$BIN/orqestra-install-dev-release" switch "$previous"
+    restart || { echo "failed: the new release and $previous both did not come up" >&2; exit 1; }
+    echo "failed: the new release did not come up; back on $previous" >&2
+    exit 1
+  fi
+  echo "failed: the release did not come up, and there is no earlier one to go back to" >&2
+  exit 1
+}
+
+case "${1:-}:$#" in
+  deploy:3)
+    version="$2"; sum="$3"
+    [[ "$version" =~ ^gh-[0-9]{8}-[0-9]{6}-[0-9a-f]{7,40}$ ]] || { echo "refused: bad version" >&2; exit 2; }
+    [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || { echo "refused: bad checksum" >&2; exit 2; }
+    mkdir -p "$STATE" && chmod 700 "$STATE"
+    file="$(mktemp "$STATE/worker-XXXXXX.cjs")"
+    trap 'rm -f "$file"' EXIT
+    # At most MAX_BYTES from stdin: a larger upload is refused, never truncated into a release.
+    head -c $((MAX_BYTES + 1)) > "$file"
+    [ "$(wc -c < "$file")" -le "$MAX_BYTES" ] || { echo "refused: upload larger than $MAX_BYTES bytes" >&2; exit 2; }
+    [ -s "$file" ] || { echo "refused: empty upload" >&2; exit 2; }
+    identity
+    previous=$(current)
+    # The installer checks the checksum and that the build has hosting before it switches anything.
+    "$BIN/orqestra-install-dev-release" install "$file" "$sum" "$version"
+    activate "$previous" ;;
+  rollback:1)
+    identity
+    previous=$(cat "$STATE/previous" 2>/dev/null || echo none)
+    [ "$previous" != none ] || { echo "refused: there is no earlier release to go back to" >&2; exit 2; }
+    was=$(current)
+    "$BIN/orqestra-install-dev-release" switch "$previous"
+    activate "$was" ;;
+  status:1)
+    "$BIN/orqestra-install-dev-release" status
+    echo "Service: $(systemctl is-active "$SERVICE" || true), restarts since it was started: $(systemctl show -p NRestarts --value "$SERVICE" || true)"
+    commercial ;;
+  verify:1)
+    identity
+    echo "Dev worker $DEV_WORKER, project $DEV_PROJECT."
+    commercial
+    [ -f "$BASE/current/worker.cjs" ] || { echo "failed: no release installed" >&2; exit 1; }
+    systemctl is-active -q "$SERVICE" || { echo "failed: $SERVICE is not running" >&2; exit 1; }
+    # Prints what is allowed and refused, never a token or a password.
+    ( set -a; [ -f "$ENV_FILE" ] && . "$ENV_FILE"; set +a; exec node "$BASE/current/worker.cjs" --check-auth ) ;;
+  *) echo "usage: orqestra-dev-worker-ci deploy <version> <sha256> | rollback | status | verify" >&2; exit 2 ;;
+esac

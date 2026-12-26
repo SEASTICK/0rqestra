@@ -72,7 +72,7 @@ if (args[0] === 'secret' && args[1] === 'list') {
 if (args[0] === 'secret' && args[1] === 'set') {
   const name = args[2];
   const e = opt('--env');
-  if (!e || opt('--repo') !== 'SEASTICK/0rqestra') fail('fake gh: secret set without --repo/--env', 2);
+  if (!e || opt('--repo') !== '0rqestra/0rqestra') fail('fake gh: secret set without --repo/--env', 2);
   if (args.includes('--body') || args.includes('-b')) fail('fake gh: secret value must come from stdin', 2);
   const value = fs.readFileSync(0, 'utf8');
   if (failures.includes(`secret-set:${e}:${name}`)) fail('HTTP 502: Bad Gateway', 1);

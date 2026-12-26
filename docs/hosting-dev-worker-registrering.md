@@ -49,7 +49,7 @@ Auth-användaren och registreringen **kan** göras härifrån: jag har gjort exa
 3. **Någon med root på maskinen** (inget av detta startar något):
    ```bash
    # 1. På en dator med repot och gh inloggad: hämta CI:s build av committen och kontrollera den
-   gh run download <körningens id> -R SEASTICK/0rqestra -n worker -D dev-worker-artifact
+   gh run download <körningens id> -R 0rqestra/0rqestra -n worker -D dev-worker-artifact
    sha256sum dev-worker-artifact/worker.cjs      # ska vara samma som i bygglogen och som `npm --prefix apps/cloud run build` ger lokalt
    # 2. Kopiera filerna till maskinen
    scp dev-worker-artifact/worker.cjs apps/cloud/deploy/{install-dev-release.sh,setup-dev-worker.sh,verify-hosting.sh,orqestra-worker-dev.service,worker-dev.env.example} root@161.35.194.152:/root/dev-worker/
@@ -210,7 +210,7 @@ Läst och återbyggt 2026-12-23. Det som är återbyggt av mig är återbyggt fr
 | Release | Commit | `worker.cjs` sha256 | Gatewayrättningen | Städning av raderade projekt | Status |
 |---|---|---|---|---|---|
 | `dev-20261223-81db0a3` | `81db0a36` (#303) | `5c98563ebd818111406e53a34b6fd094934fdfaa6c449704c177ba872d78d216` | nej (varje besökare nekas) | nej | ersatt |
-| (bara ett CI-bygge, aldrig installerat) | `91abf4b2` (#405), CI-körning [51288939421](https://github.com/SEASTICK/0rqestra/actions/runs/51288939421), artefakt 17644316303 | `c075d4f92c96580fa03c4dc4e4ccf63b13af81e9867a8c3a312b5122f3ff89c0` | ja (#407) | **nej** | **installeras inte**: den skulle ta bort städningen ur releasen som kör |
+| (bara ett CI-bygge, aldrig installerat) | `91abf4b2` (#405), CI-körning [51288939421](https://github.com/0rqestra/0rqestra/actions/runs/51288939421), artefakt 17644316303 | `c075d4f92c96580fa03c4dc4e4ccf63b13af81e9867a8c3a312b5122f3ff89c0` | ja (#407) | **nej** | **installeras inte**: den skulle ta bort städningen ur releasen som kör |
 | `dev-20261223-b4424f7` | `b4424f71` (grenen `claude/nice-newton-iv5wt8`) | `f51f2141103f1766d89b067a29ca687688c822b947f97d9f56e0516dfb3cf8e5` | ja | ja (`hosting_purge_claim`, `hosting_purge_finish`) | **den som körs** (installerad och Dev-tjänsten omstartad 08:35:30 UTC, enligt Codex) |
 
 - Bygget av `b4424f71` ger exakt `f51f2141…`: det är återbyggt av mig, 360696 byte, och innehåller `projectOf`, `hosting_purge_claim` och `hosting_purge_finish`. Bygget av `91abf4b2` har `projectOf` men ingen städning (`hosting_purge_claim` finns inte i `apps/cloud/src` på #405, #407 eller #408).

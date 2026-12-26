@@ -1,6 +1,9 @@
 // The New project wizard's decisions (NewProject.jsx): the steps, which choices can be made now and why
 // not, when Next is allowed, the summary, and the create plan with Retry / Continue without it. Nothing here
 // talks to the main process, so every rule is unit-tested.
+import { PROJECT_TYPES, PLATFORMS, infrastructureSummary, newConfig, agentContext, readConfig } from '../../../../packages/contracts/src/project-config.ts';
+
+export { PROJECT_TYPES, PLATFORMS, infrastructureSummary };
 
 // `short` names the step in the row of steps above the heading, so the five fit on one line.
 export const STEPS = [
@@ -13,7 +16,7 @@ export const STEPS = [
 // "Add repository" on an existing project: the same repository step, then Create.
 export const REPO_ONLY_STEPS = [STEPS[2], STEPS[4]];
 
-export const NEW_STATE = { name: '', description: '', storage: null, folder: null, endpoint: '', repo: null, existing: null, owner: null, repoName: '', repoNameTouched: false, visibility: null, nameFree: null, invite: false, team: 'none' };
+export const NEW_STATE = { name: '', description: '', storage: null, folder: null, endpoint: '', repo: null, existing: null, owner: null, repoName: '', repoNameTouched: false, visibility: null, nameFree: null, invite: false, team: 'none', type: '', platforms: ['web'] };
 
 // The one-step dialog (Create project): only a name is asked. What is not asked gets the safe choice, the same state
 // the full steps would give for "This computer", "No repository" and "Just the Manager", so what is stored is unchanged.
@@ -86,6 +89,19 @@ export function syncNote(storage) {
   return 'The cloud keeps the working files in sync for invited friends; the repository is where commits are pushed. The .git folder is never synced, so each person commits and pushes from their own copy and the two never write the same files.';
 }
 
+// What the project's configuration says, from the choices here: where the files live decides where it is hosted.
+const HOSTING_FOR = { local: 'local', cloud: 'cloud', server: 'external' };
+// The one line agents get about a project (agentContext), or null for a project made before it had a config.
+export const contextLine = (raw) => (raw ? agentContext(readConfig(raw).config).replaceAll('\n', '; ').slice(0, 300) : null);
+
+export const projectConfig = (s) => newConfig({ type: s.type, platforms: s.platforms, hosting: HOSTING_FOR[s.storage], collaboration: s.invite ? 'team' : 'solo' });
+
+// Ticks or unticks a platform; at least one stays.
+export function togglePlatform(platforms, id) {
+  const next = platforms.includes(id) ? platforms.filter((p) => p !== id) : [...platforms, id];
+  return next.length ? next : platforms;
+}
+
 // Why Next is blocked on this step, or null.
 export function stepProblem(step, s, ctx = {}) {
   if (step === 'name') return s.name.trim() ? null : 'Enter a project name.';
@@ -135,6 +151,11 @@ export function summary(s, ctx = {}) {
   if (!ctx.repoOnly) {
     rows.push(['AI team', s.team === 'starter' ? 'A starting team: Planner, two Builders and a Reviewer.' : 'Just the Manager (add a team any time).']);
     rows.push(['Teammates', s.invite ? 'Open the invite dialog when the project is ready.' : 'No invites now.']);
+    if (s.type) {
+      const config = projectConfig(s);
+      rows.push(['Type', `${PROJECT_TYPES[config.type].label} for ${config.platforms.map((p) => PLATFORMS[p]).join(', ')}`]);
+      rows.push(['What you get', infrastructureSummary(config).join(' ')]);
+    }
   }
   return rows;
 }

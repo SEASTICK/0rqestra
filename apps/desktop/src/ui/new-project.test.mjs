@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { NEW_STATE, REPO_ONLY_STEPS, SAFE_DEFAULTS, STEPS, quickChoices, quickProblem, quickState, canGoNext, createPlan, drive, moveChoice, repoChoices, repoNameFrom, retryFailed, runOutcome, skipFailed, startRun, stepProblem, storageChoices, summary, syncNote } from './new-project.mjs';
+import { NEW_STATE, REPO_ONLY_STEPS, SAFE_DEFAULTS, STEPS, quickChoices, quickProblem, quickState, canGoNext, createPlan, drive, moveChoice, repoChoices, repoNameFrom, retryFailed, runOutcome, skipFailed, startRun, stepProblem, storageChoices, summary, syncNote, projectConfig, togglePlatform } from './new-project.mjs';
 
 const signedIn = { installed: true, signedIn: true };
 const ctx = { teams: 'signed_in', github: signedIn };
@@ -204,5 +204,34 @@ describe('the one-step dialog', () => {
     expect(STEPS.map((x) => x.title)).toEqual(['Name', 'Where your work is saved', 'GitHub (optional)', 'Teammates and AI team', 'Create']);
     const words = [...STEPS.map((x) => x.title), ...repoChoices({ github: signedIn }).flatMap((c) => [c.label, c.detail]), ...summary(quickState('x'), ctx).flat()].join(' ');
     expect(words).not.toMatch(/\b(git init|checkout|remote|repository)\b/i);
+  });
+});
+
+describe('project type and platforms', () => {
+  it('turns the choices into the project configuration, hosted where the files are saved', () => {
+    expect(projectConfig(quickState('x'))).toMatchObject({ type: 'custom', platforms: ['web'], hosting: 'local', collaboration: 'solo' });
+    expect(projectConfig({ ...quickState('x'), type: 'game-lobby', storage: 'cloud', invite: true })).toMatchObject({ hosting: 'cloud', collaboration: 'team', multiplayer: ['identities', 'lobbies', 'realtime'] });
+    expect(projectConfig({ ...quickState('x'), storage: 'server' }).hosting).toBe('external');
+  });
+
+  it('adds what you get to the summary only once a type is chosen, and keeps one platform ticked', () => {
+    const s = { ...quickState('x'), type: 'saas', storage: 'cloud', platforms: ['web', 'ios'] };
+    const rows = Object.fromEntries(summary(s, ctx));
+    expect(rows.Type).toBe('SaaS platform for Web, iOS');
+    expect(rows['What you get']).toMatch(/No database yet.*Mac with Xcode/);
+    expect(summary(quickState('x'), ctx).map(([k]) => k)).not.toContain('Type');
+    expect(togglePlatform(['web'], 'ios')).toEqual(['web', 'ios']);
+    expect(togglePlatform(['web'], 'web')).toEqual(['web']);
+  });
+});
+
+describe('what agents are told about the project', () => {
+  it('is one short line, and nothing for a project without a config', async () => {
+    const { contextLine } = await import('./new-project.mjs');
+    expect(contextLine(undefined)).toBeNull();
+    const line = contextLine({ type: 'game-lobby', platforms: ['web'], hosting: 'cloud' });
+    expect(line).toContain('Multiplayer lobby game');
+    expect(line).not.toContain('\n');
+    expect(line.length).toBeLessThanOrEqual(300);
   });
 });

@@ -58,7 +58,8 @@ jobs:
           set +e; node apps/cloud/dist/worker.cjs; code=$?; set -e
           test "$code" -eq 2
       - run: docker pull node:22-bookworm
-      - run: sudo -E env "PATH=$PATH" npx vitest run apps/cloud/src/run-box.docker.test.ts apps/cloud/src/worker.test.ts
+      # sudo på GitHubs maskiner struntar i -E, så varje inställning skickas med för sig. Utan dem hoppas testerna över tyst.
+      - run: sudo env "PATH=$PATH" ORQ_CLOUD_DOCKER="$ORQ_CLOUD_DOCKER" ORQ_CLOUD_NETWORK="$ORQ_CLOUD_NETWORK" ORQ_CLOUD_ROOT="$ORQ_CLOUD_ROOT" ORQ_CLOUD_RUNTIME="$ORQ_CLOUD_RUNTIME" npx vitest run apps/cloud/src/run-box.docker.test.ts apps/cloud/src/worker.test.ts
         env:
           ORQ_CLOUD_DOCKER: "1"
           ORQ_CLOUD_NETWORK: "1"
@@ -73,7 +74,7 @@ jobs:
           pg_isready -h 127.0.0.1 -t 30
           echo "PG_BIN=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)" >> "$GITHUB_ENV"
       - run: docker pull postgrest/postgrest:v12.2.3
-      - run: sudo -E env "PATH=$PATH" npx vitest run apps/cloud/src/cloud-e2e.pg.test.ts
+      - run: sudo env "PATH=$PATH" ORQ_CLOUD_DOCKER="$ORQ_CLOUD_DOCKER" ORQ_CLOUD_ROOT="$ORQ_CLOUD_ROOT" ORQ_CLOUD_RUNTIME="$ORQ_CLOUD_RUNTIME" PG_BIN="$PG_BIN" PG_HOST="$PG_HOST" PG_PORT="$PG_PORT" npx vitest run apps/cloud/src/cloud-e2e.pg.test.ts
         env:
           ORQ_CLOUD_DOCKER: "1"
           ORQ_CLOUD_ROOT: "1"

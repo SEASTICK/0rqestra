@@ -324,3 +324,74 @@ describe("hosted projects in the window", () => {
     expect((await setup(running()).hosting.view("padel")).inApp).toBe(false);
   });
 });
+
+describe("testers", () => {
+  const ME = "00000000-0000-4000-8000-000000000001";
+  const FRIEND = "00000000-0000-4000-8000-000000000002";
+  const make = (rpc: (fn: string, args: Record<string, unknown>) => unknown, shown: unknown[] = []) =>
+    new Hosting({ rpc: async (fn, args) => rpc(fn, args), select: async () => [{ user_id: FRIEND }, { user_id: "junk" }], open: async () => null, userId: () => ME }, { openExternal: () => undefined, show: async (...a) => void shown.push(a) });
+
+  it("lets the owner add and remove, and lists only real ids", async () => {
+    const calls: unknown[] = [];
+    const h = make((fn, args) => void calls.push([fn, args]));
+    expect(await h.testers("game")).toEqual([FRIEND]);
+    await h.setTester("game", FRIEND, true, "  My\u0007 game ");
+    await h.setTester("game", FRIEND, false);
+    expect(calls).toEqual([["hosting_add_tester", { p_project: "game", p_user: FRIEND, p_name: "My game" }], ["hosting_remove_tester", { p_owner: ME, p_project: "game", p_user: FRIEND }]]);
+    await expect(h.setTester("game", "me", true)).rejects.toThrow("Choose a friend.");
+  });
+
+  it("opens only what the database still lists as theirs to try", async () => {
+    const shown: unknown[] = [];
+    const h = make(() => [{ owner_id: FRIEND, project_id: "game", name: "Game", owner_name: "Sam" }], shown);
+    await h.openTesting(FRIEND, "game");
+    expect(shown).toEqual([[FRIEND, "game", "Game"]]);
+    await expect(h.openTesting(FRIEND, "other")).rejects.toThrow("no longer a tester");
+  });
+
+  it("is quietly absent where the backend has no testers yet", async () => {
+    const h = make(() => { throw new Error("PGRST202: Could not find the function public.hosting_testing"); });
+    expect(await h.testing()).toEqual([]);
+  });
+});
+
+describe("the app shown in the preview panel", () => {
+  const panelSetup = () => {
+    const asked: string[] = [];
+    const panel = {
+      show: async (owner: string, project: string, at: unknown) => void asked.push(`show ${owner} ${project} ${JSON.stringify(at)}`),
+      move: (at: unknown) => void asked.push(`move ${JSON.stringify(at)}`),
+      reload: () => void asked.push("reload"),
+      close: () => void asked.push("close"),
+    };
+    let answer = () => {};
+    const slow = new Promise<void>((done) => (answer = done));
+    const select = async (table: HostingTable) => { await slow; return (running() as Partial<Record<HostingTable, unknown[]>>)[table] ?? []; };
+    const hosting = new Hosting({ rpc: async () => null, select, open: async () => null, userId: () => ME }, { openExternal: () => undefined, panel });
+    return { hosting, asked, answer };
+  };
+  const at = { x: 1.4, y: 2, width: 300, height: 200 };
+
+  it("shows the project of whoever owns it, where the panel was last said to be", async () => {
+    const s = panelSetup();
+    const shown = s.hosting.showPanel("padel", at);
+    s.hosting.movePanel({ x: 5, y: 6, width: 100, height: 90 });
+    s.answer();
+    await shown;
+    expect(s.asked).toEqual(['move {"x":5,"y":6,"width":100,"height":90}', `show ${ME} padel {"x":5,"y":6,"width":100,"height":90}`]);
+  });
+
+  it("stays closed when it was closed while its owner was looked up", async () => {
+    const s = panelSetup();
+    const shown = s.hosting.showPanel("padel", at);
+    s.hosting.closePanel();
+    s.answer();
+    await shown;
+    expect(s.asked).toEqual(["close"]);
+  });
+
+  it("refuses what is no place, and a version with no window of its own", async () => {
+    await expect(panelSetup().hosting.showPanel("padel", { x: -1, y: 0, width: 1, height: 1 })).rejects.toThrow("no place");
+    await expect(setup().hosting.showPanel("padel", at)).rejects.toThrow("cannot show");
+  });
+});

@@ -6,7 +6,7 @@
 .DESCRIPTION
   In this order, stopping at the first problem. Nothing before step 6 creates a key.
     1. Checks that gh, ssh and ssh-keygen exist, and that gh is signed in as SEASTICK with admin
-       rights on SEASTICK/0rqestra.
+       rights on 0rqestra/0rqestra.
     2. Creates or updates the environments live-dev and live-commercial: deploys only from the branch main,
        and live-commercial waits for SEASTICK's approval.
     3. Reads the protection back from GitHub and stops if it is not exactly that (for example because the
@@ -28,7 +28,7 @@
 #>
 [CmdletBinding()]
 param(
-  [string]$Repo = 'SEASTICK/0rqestra',
+  [string]$Repo = '0rqestra/0rqestra',
   [string]$Owner = 'SEASTICK',
   [string]$DropletHost = '201.79.3.175',
   [string]$ExpectedHostKeyFingerprint = 'SHA256:LdkTY/jY6xHkoRldI7tUR+5CYTUzy8PBvsirzfjAUMY',

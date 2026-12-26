@@ -121,7 +121,7 @@ export interface WorkspaceUsageView {
   retentionDays: number | null; cleanupAtPercent: number | null; warning: "high" | "almost_full" | "full" | null; cloudWarning: "almost_full" | "full" | null;
 }
 export interface ProjectWorkspaceView { kind: "managed" | "remote"; endpoint: string | null; quotaBytes: number; retentionDays: number; status: "provisioning" | "ready" | "failed" | "disabled"; lastError: string | null; revoked: string[]; usage: WorkspaceUsageView | null }
-export interface SharedProjectView { id: string; name: string; repo: { owner: string; name: string; key: string } | null; branch: string; repoUrl: string | null; createdBy: string | null; link: LinkView | null; briefs: BriefView[]; reservations: ReservationView[]; registry?: RegistryView[]; workspace?: ProjectWorkspaceView | null; sharedTasks?: SharedTaskView | null;
+export interface SharedProjectView { id: string; name: string; repo: { owner: string; name: string; key: string } | null; branch: string; repoUrl: string | null; createdBy: string | null; link: LinkView | null; briefs: BriefView[]; reservations: ReservationView[]; registry?: RegistryView[]; workspace?: ProjectWorkspaceView | null; config?: Record<string, unknown> | null; sharedTasks?: SharedTaskView | null;
   // Areas: the named parts of the project, and the dots derived from runs, claims and reservations (areas.ts).
   areas?: AreaRecord[]; areaDots?: AreaDots;
   // How Share works for this person in this project (Cloud, or GitHub when there is no Cloud copy), or why it is off. Computed on this computer.
@@ -578,6 +578,7 @@ export class TeamsService {
   private chat: Record<string, TeamChatView> = {};
   private checklist: Record<string, ChecklistView> = {};
   private trees: Record<string, TreeView> = {};
+  private treeSaves = new Map<string, number>(); // how many times I saved my tree, per project
   private checkouts: Record<string, CheckoutStateView> = {};
   private readonly joinStore: JoinStore;
   private readonly joinRuns = new Map<string, Promise<JoinView>>();
@@ -826,7 +827,7 @@ export class TeamsService {
 
   // Hosted projects (main/hosting): requests, access and links through the person's own session, and their status under row-level security.
   hostingRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
-    if (!["hosting_request", "hosting_request_shared", "hosting_set_access", "hosting_create_link", "hosting_revoke_all", "hosting_secret_set", "hosting_secret_delete", "hosting_secrets_list"].includes(fn)) throw new Error("Unknown hosting call.");
+    if (!["hosting_request", "hosting_request_shared", "hosting_set_access", "hosting_create_link", "hosting_revoke_all", "hosting_secret_set", "hosting_secret_delete", "hosting_secrets_list", "hosting_add_tester", "hosting_remove_tester", "hosting_testing"].includes(fn)) throw new Error("Unknown hosting call.");
     return this.call((api, token) => api.rpc(token, fn, args));
   }
 
@@ -860,7 +861,7 @@ export class TeamsService {
   }
 
   hostingSelect(table: string, query: string): Promise<unknown[]> {
-    if (!["hosting_status", "hosted_projects", "hosting_requests", "hosting_logs"].includes(table)) throw new Error("Unknown hosting table.");
+    if (!["hosting_status", "hosted_projects", "hosting_requests", "hosting_logs", "hosting_testers"].includes(table)) throw new Error("Unknown hosting table.");
     return this.call((api, token) => api.select<unknown>(token, table, query));
   }
 
@@ -1910,6 +1911,7 @@ export class TeamsService {
       const reservations = await this.fetchReservations(projectIds);
       const registry = await this.fetchRegistry(projectIds);
       const workspaces = await this.fetchWorkspaces(projectIds);
+      const configs = await this.fetchConfigs(projectIds);
       const sharedTasks = await this.fetchSharedTasks(projectIds);
       const areas = await this.fetchAreas(projectIds);
       const shares = await this.fetchShares(projectIds);
@@ -1932,6 +1934,7 @@ export class TeamsService {
               reservations: reservations.filter((r) => r.project_id === p.id).map(reservationView),
               registry: registry.filter((r) => r.project_id === p.id).map(registryView),
               workspace: workspaces.get(p.id) ?? null,
+              config: configs.get(p.id) ?? null,
               sharedTasks: sharedTasks.get(p.id) ?? null,
               areas: areas.get(p.id) ?? [],
               shares: shares.get(p.id) ?? [],
@@ -2426,6 +2429,19 @@ export class TeamsService {
     return !this.workspacesMissing;
   }
 
+  // What each shared project is (project_configs); nothing from a server without that table.
+  private async fetchConfigs(projectIds: string[]): Promise<Map<string, Record<string, unknown>>> {
+    const out = new Map<string, Record<string, unknown>>();
+    if (!projectIds.length) return out;
+    try {
+      const rows = await this.call((api, token) => api.select<{ project_id: string; config: unknown }>(token, "project_configs", `select=project_id,config&project_id=in.(${projectIds.join(",")})`));
+      for (const r of rows) if (r.config && typeof r.config === "object" && !Array.isArray(r.config)) out.set(r.project_id, r.config as Record<string, unknown>);
+    } catch (error) {
+      if (!(error instanceof SupabaseError && (error.code === "PGRST205" || error.code === "42P01" || error.status === 404))) throw error;
+    }
+    return out;
+  }
+
   private async fetchWorkspaces(projectIds: string[]): Promise<Map<string, ProjectWorkspaceView>> {
     const out = new Map<string, ProjectWorkspaceView>();
     if (!projectIds.length || this.workspacesMissing) return out;
@@ -2514,6 +2530,12 @@ export class TeamsService {
     const link = this.myLinks().find((l) => l.localProjectId === localProjectId && l.path && this.isMirror(l.path));
     const ws = link ? this.sharedProject(link.sharedProjectId)?.project.workspace : null;
     return link && ws ? { sharedProjectId: link.sharedProjectId, kind: ws.kind, endpoint: ws.endpoint, path: link.path } : null;
+  }
+
+  // The folder that holds this computer's copy of the project's own 0rqestra workspace, or null. A folder of
+  // the user's own (a linked checkout) is not one. Computer access gives agents this folder by default.
+  ownFolder(localProjectId: string): string | null {
+    return this.myLinks().find((l) => l.localProjectId === localProjectId && l.path && this.isMirror(l.path))?.path ?? null;
   }
 
   // Owner: the project's files live in a managed workspace (0rqestra Cloud) or on the owner's own
@@ -2742,7 +2764,7 @@ export class TeamsService {
       nameOf: (u) => (u ? names.get(u) ?? null : null),
       syncState: () => {
         const st = this.syncs.get(id)?.status;
-        return st ? { phase: st.phase, pending: st.pending, conflicts: st.conflicts.length, readOnly: st.readOnly, lastSyncAt: st.lastSyncAt } : null;
+        return st ? { phase: st.phase, pending: st.pending, conflicts: st.conflicts.length, readOnly: st.readOnly, lastSyncAt: st.lastSyncAt, files: st.files } : null;
       },
       workLines: () => (this.workLog?.view(id).entries ?? []).filter((e) => e.kind === "agent.activity").slice(-5).map((e) => ({
         text: `${names.get(e.actor ?? "") ?? "A teammate"}: ${String(e.info.action ?? "").replace(/_/g, " ")} ${String(e.info.title ?? "")}`.trim().slice(0, 140),
@@ -2828,6 +2850,8 @@ export class TeamsService {
     if (!ws || ws.status !== "ready" || ws.revoked.includes(this.session?.user.id ?? "")) return link;
     try {
       const folder = this.mirror(link.sharedProjectId).filesDir;
+      // The grant resolves the folder on disk, and a new member has none until the first sync.
+      fs.mkdirSync(folder, { recursive: true });
       this.saveLink(link.localProjectId, link.sharedProjectId, link.teamId, link.repoKey, folder);
       this.deps.grantCheckout?.(link.localProjectId, folder);
       return { ...link, path: folder };
@@ -2933,6 +2957,10 @@ export class TeamsService {
       projectId = row.id;
     } catch (error) {
       throw new Error(friendlyError(error), { cause: error });
+    }
+    // Before the invitations: whoever joins gets it. A server that cannot keep it does not stop the project.
+    if (v.config && typeof v.config === "object" && !Array.isArray(v.config)) {
+      await this.call((api, token) => api.insert(token, "project_configs", { project_id: projectId, config: v.config }, "project_id")).catch(() => undefined);
     }
     this.saveLink(localProjectId, projectId, teamId, "", "");
     await this.load();
@@ -3178,6 +3206,7 @@ export class TeamsService {
     const ids = this.teams.flatMap((t) => t.projects.map((p) => p.id)).filter((id) => !projectId || id === projectId);
     if (!ids.length) return;
     const at = this.now();
+    const saves = new Map(ids.map((id) => [id, this.treeSaves.get(id) ?? 0]));
     let legacy: LegacyTreeRow[] = [];
     try {
       legacy = await this.call((api, token) => api.select<LegacyTreeRow>(token, "project_trees", `select=project_id,tree,version,updated_at&project_id=in.(${ids.join(",")})`));
@@ -3191,6 +3220,11 @@ export class TeamsService {
       for (const id of ids) {
         const members: Record<string, MemberTree> = {};
         for (const r of rows.filter((x) => x.project_id === id)) members[r.user_id] = { graph: treeGraph(r.tree), version: r.version, updatedAt: r.updated_at };
+        // My tree was saved while this was being fetched: the rows are older than what I hold. The window applies what
+        // is here, so putting the old one back would remove the agents just added.
+        const me = this.userId();
+        const mine = this.trees[id]?.members[me];
+        if (mine && (this.treeSaves.get(id) ?? 0) !== saves.get(id)) members[me] = mine;
         this.trees = { ...this.trees, [id]: { members, legacy: legacyOf(legacy, id), at, problem: null, needsUpdate: false } };
       }
     } catch (error) {
@@ -3229,6 +3263,7 @@ export class TeamsService {
     const stored = row.outcome === "saved" ? graph : treeGraph(row.tree);
     const old = this.trees[id] ?? { members: {}, legacy: null, at: null, problem: null, needsUpdate: false };
     this.trees = { ...this.trees, [id]: { ...old, members: { ...old.members, [me]: { graph: stored, version: row.version, updatedAt: row.updated_at } }, at: this.now(), problem: null, needsUpdate: false } };
+    this.treeSaves.set(id, (this.treeSaves.get(id) ?? 0) + 1);
     return { outcome: row.outcome === "saved" ? "saved" : "conflict", version: row.version, graph: stored, view: this.changed() };
   }
 

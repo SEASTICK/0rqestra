@@ -2,7 +2,7 @@
 # worker-remote.sh <deploy|rollback|status|verify> [worker.cjs]
 # Runs one command on the worker machine through the worker deploy key (sshd forces /usr/local/bin/orqestra-worker-ssh).
 # Reads the key and the host key line from KEY and KNOWN_HOSTS, the address from HOST. The key file exists only during
-# the call.
+# the call. DEPLOY_USER picks another restricted user (the Dev worker's: orqworker-dev-deploy).
 set -euo pipefail
 action="${1:?action}"; file="${2:-}"
 case "$action" in deploy|rollback|status|verify) ;; *) echo "unknown action $action" >&2; exit 2 ;; esac
@@ -21,8 +21,8 @@ if [ "$action" = deploy ]; then
   version="gh-$(date -u +%Y%m%d-%H%M%S)-${GITHUB_SHA::12}"
   echo "Release $version ($sum)"
   # shellcheck disable=SC2029
-  ssh "${opts[@]}" "orqworker-deploy@$HOST" "deploy $version $sum" < "$file"
+  ssh "${opts[@]}" "${DEPLOY_USER:-orqworker-deploy}@$HOST" "deploy $version $sum" < "$file"
 else
   # shellcheck disable=SC2029
-  ssh "${opts[@]}" "orqworker-deploy@$HOST" "$action" < /dev/null
+  ssh "${opts[@]}" "${DEPLOY_USER:-orqworker-deploy}@$HOST" "$action" < /dev/null
 fi

@@ -25,7 +25,7 @@
 #>
 [CmdletBinding()]
 param(
-  [string]$Repo = 'SEASTICK/0rqestra',
+  [string]$Repo = '0rqestra/0rqestra',
   [ValidateSet('dev', 'commercial')][string]$Target = 'dev',
   [string]$Environment = '',
   [switch]$NoStart,

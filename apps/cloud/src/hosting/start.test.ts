@@ -21,7 +21,7 @@ describe("hosting settings", () => {
   });
 
   it("reads a domain or an sslip address, with the defaults", () => {
-    expect(readHostingConfig(ON)).toEqual({ config: { gatewayPort: 8830, secret: SECRET, url: { mode: "domain", domain: "sites.test" }, maxProjects: 3, idleMinutes: 0 } });
+    expect(readHostingConfig(ON)).toEqual({ config: { gatewayPort: 8830, secret: SECRET, url: { mode: "domain", domain: "sites.test" }, maxProjects: 3, idleMinutes: 15 } });
     expect(readHostingConfig({ ORQ_HOSTING: "1", ORQ_HOSTING_SECRET: SECRET, ORQ_HOSTING_SSLIP_IP: "161.35.194.152", ORQ_HOSTING_GATEWAY_PORT: "9000", ORQ_HOSTING_MAX_PROJECTS: "5", ORQ_HOSTING_IDLE_MINUTES: "30" }))
       .toEqual({ config: { gatewayPort: 9000, secret: SECRET, url: { mode: "sslip", ip: "161.35.194.152" }, maxProjects: 5, idleMinutes: 30 } });
   });

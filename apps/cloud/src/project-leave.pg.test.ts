@@ -203,11 +203,12 @@ describe.skipIf(!enabled)("leaving a project and handing it over, in PostgreSQL"
   it("can be taken back, both migrations in reverse order, and put on again", async () => {
     const sql = (f: string) => fs.readFileSync(path.resolve("supabase", f), "utf8");
     const names = ["20261223100000_project_leave_and_transfer.sql", "20261223110000_project_deletion.sql"];
+    await db.psql(sql("deploy/rollback-20261224100000_hosting_testers.sql"));
     await db.psql(sql(`deploy/rollback-${names[1]}`));
     await db.psql(sql(`deploy/rollback-${names[0]}`));
     expect(await asUser(A, `with d as (delete from public.shared_projects where id = '${S}' returning 1) select count(*) from d`)).toBe("1");
     expect(await one(`select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where p.proname ~ '(project_deletion|hosting_purge|ownership_offer|hosting_owner_active|member_left)'`)).toBe("0");
-    for (const f of names) await db.psql(sql(`migrations/${f}`));
+    for (const f of [...names, "20261224100000_hosting_testers.sql"]) await db.psql(sql(`migrations/${f}`));
     expect(await fails(asUser(A, `delete from public.teams where id = '${TEAM}'`))).toMatch(/permission denied/);
   });
 });

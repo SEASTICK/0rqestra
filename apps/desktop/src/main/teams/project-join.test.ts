@@ -243,3 +243,42 @@ describe("Accept & Join Project", () => {
     expect(server.members.filter((m) => m.team_id === invite.teamId && m.user_id === bob)).toHaveLength(1);
   });
 });
+
+// The path of a project made as "Orqestra Cloud": no GitHub, the files come with the invitation. Automatic sync is off here, so the test syncs itself.
+describe("Accept & Join a Cloud project", () => {
+  it("gives the invited person the files and later changes without a folder or repository", async () => {
+    const server = new FakeSupabase();
+    const mirrors = (who: string) => ({ workspaceDir: (id: string) => path.join(tmp, `mirror-${who}-${id}`), autoSync: false });
+    const a = computer("ca", server, mirrors("a"));
+    const b = computer("cb", server, mirrors("b"));
+    await signIn(a.service, "ann@example.test");
+    await signIn(b.service, "bob@example.test");
+    const bobId = server.users.get("bob@example.test")!;
+    await a.service.sendFriendRequest("bob_user");
+    await b.service.refreshSocial();
+    await b.service.respondFriend(b.service.view().friends[0]!.requestId, true);
+    await a.service.refreshSocial();
+
+    const config = { version: 1, type: "game-lobby", platforms: ["web"], hosting: "cloud" };
+    const made = await a.service.createWorkspaceProject({ localProjectId: "local-a", name: "Cloud game", kind: "managed", config });
+    const mine = a.service.workspaceFor("local-a")!.path;
+    fs.writeFileSync(path.join(mine, "index.html"), "<h1>one</h1>\n");
+    await a.service.pushWorkspace(made.sharedProjectId);
+    await a.service.startProjectTogether({ friendUserId: bobId, sharedProjectId: made.sharedProjectId });
+    await b.service.refreshSocial();
+    const invite = b.service.view().projectInvites.find((i) => i.direction === "incoming")!;
+
+    const { join } = await b.service.joinProject(invite.id);
+    expect(join).toMatchObject({ state: "joined", sharedProjectId: made.sharedProjectId, role: "member", workspace: { kind: "managed", reused: false } });
+    // What the project is comes with it: the same type and platforms on both computers.
+    expect(b.service.view().teams[0]!.projects[0]!.config).toEqual(config);
+    const theirs = join.workspace!.path!;
+    expect(theirs).not.toBe(mine);
+    expect(text(path.join(theirs, "index.html"))).toBe("<h1>one</h1>\n");
+
+    fs.writeFileSync(path.join(mine, "index.html"), "<h1>two</h1>\n");
+    await a.service.pushWorkspace(made.sharedProjectId);
+    await b.service.syncWorkspace(made.sharedProjectId);
+    expect(text(path.join(theirs, "index.html"))).toBe("<h1>two</h1>\n");
+  });
+});

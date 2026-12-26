@@ -29,6 +29,8 @@ export interface Product {
   // For an app: what kind it is (sandbox/app-kind.ts), and why. The window may choose another.
   appKind?: AppKind;
   appKindReason?: string;
+  // An app that is only in the project's cloud workspace: it runs on Orqestra's servers, never on this computer.
+  cloudOnly?: boolean;
 }
 
 const depth = (file: string) => file.split("/").length;

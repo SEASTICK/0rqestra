@@ -41,7 +41,7 @@ export interface LiveContext {
   syncState?: () => LiveSync | null;
 }
 
-export interface LiveSync { phase: string; pending: number; conflicts: number; readOnly: boolean; lastSyncAt: number | null }
+export interface LiveSync { phase: string; pending: number; conflicts: number; readOnly: boolean; lastSyncAt: number | null; files: number }
 
 export interface LiveServiceDeps {
   context: (sharedProjectId: string) => LiveContext;

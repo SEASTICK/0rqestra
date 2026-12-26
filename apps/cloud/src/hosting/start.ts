@@ -8,7 +8,7 @@
 //   ORQ_HOSTING_RELAY           wss://<live server>/v1/hosting: projects are seen inside the app by their members only, and get no address of their own
 //   ORQ_HOSTING_GATEWAY_PORT    the gateway's port on 127.0.0.1 (default 8830); the reverse proxy sends every hosted name to it
 //   ORQ_HOSTING_MAX_PROJECTS    projects running at once (default 3, at most 10)
-//   ORQ_HOSTING_IDLE_MINUTES    stop a project nobody opened for this long (default 0: never)
+//   ORQ_HOSTING_IDLE_MINUTES    pause a project nobody used for this long; the next visit starts it (default 15, 0: never)
 
 import fs from "node:fs";
 import path from "node:path";
@@ -66,7 +66,7 @@ export function readHostingConfig(env: NodeJS.ProcessEnv): { config: HostingConf
   if (relay && !/^(?:wss:\/\/[a-z0-9.-]+|ws:\/\/127\.0\.0\.1)(?::\d{1,5})?\/v1\/hosting$/.test(relay)) problems.push("ORQ_HOSTING_RELAY");
   const gatewayPort = int("ORQ_HOSTING_GATEWAY_PORT", 8830, 1024, 65535);
   const maxProjects = int("ORQ_HOSTING_MAX_PROJECTS", 3, 1, 10);
-  const idleMinutes = int("ORQ_HOSTING_IDLE_MINUTES", 0, 0, 1440);
+  const idleMinutes = int("ORQ_HOSTING_IDLE_MINUTES", 15, 0, 1440);
   return problems.length ? { problems } : { config: { gatewayPort, secret, url, ...(relay ? { relay } : {}), maxProjects, idleMinutes } };
 }
 
@@ -140,6 +140,7 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
     },
     secret: config.secret,
     onUse: (key) => controller.touch(key),
+    wake: (key) => controller.wake(key),
     onEvent: (e) => log(`hosting gateway ${e.host}: ${e.type}: ${e.detail}`),
   });
   const resumed = await service.resume();

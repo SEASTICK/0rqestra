@@ -48,13 +48,16 @@ export function urlFor(project: string, cfg: UrlConfig): string {
 
 export type Route =
   | { project: string; kind: "container"; upstream: { host: string; port: number } }
-  | { project: string; kind: "files"; root: string };
+  | { project: string; kind: "files"; root: string }
+  // Paused for being idle: the gateway starts it before it forwards anything.
+  | { project: string; kind: "asleep" };
 
 // host -> where the gateway sends the request. Only projects that are running, being updated, or starting again after a crash get a route.
 export function routeTable(statuses: HostStatus[], cfg: UrlConfig): Map<string, Route> {
   const out = new Map<string, Route>();
   for (const s of statuses) {
     const c = s.current;
+    if (s.asleep) out.set(hostFor(s.project, cfg), { project: s.project, kind: "asleep" });
     // A project that stopped on its own and waits to start again keeps its address: a visitor is told it is not answering, not that nothing is here.
     if (!c || (s.state !== "running" && s.state !== "updating" && s.state !== "starting")) continue;
     const host = hostFor(s.project, cfg);

@@ -3,6 +3,7 @@ import { askConfirm } from './Confirm.jsx';
 import { FolderMenu } from './FolderMenu.jsx';
 import { GithubAutonomy } from './GithubAutonomy.jsx';
 import { SharedWorkspace, WorkspaceLocations } from './Workspace.jsx';
+import { accessLevel, agentAccessOf } from './capabilities-ui.mjs';
 
 // Project → Computer access: the folders on this computer that this project's agents may use, what
 // each agent may do there, the checks they may run, and reviewing agent changes before they reach a
@@ -31,7 +32,7 @@ function useAccess(projectId, notify) {
 }
 
 const agentsOf = (project) => (project.graph?.nodes || []).filter((n) => n.role !== 'Manager' && n.agentKey);
-const accessOf = (view, key) => view?.agents?.[key] || { read: false, write: false, commands: false };
+const accessOf = (view, key) => agentAccessOf(view, key) || { read: false, write: false, commands: false };
 
 export function AccessToggles({ access, busy, onChange, name }) {
   const set = (patch) => {
@@ -342,10 +343,11 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLab
           <h3>Agents</h3>
           
           {!agents.length && <p className="agent-muted">No agents yet.</p>}
+          {view.defaultAccess && <p className="agent-muted">Every agent starts with access to this project’s own workspace only. Once you change an agent’s ticks, they apply to every folder listed here.</p>}
           <ul className="cap-list access-agents">
             {agents.map((n) => <li key={n.agentKey}><span><strong>{n.name}</strong><small>{n.role}</small></span><AccessToggles name={n.name} access={accessOf(view, n.agentKey)} busy={busy} onChange={(next) => run((a) => a.setAgent(project.id, n.agentKey, next))}/></li>)}
           </ul>
-          {Object.keys(view.agents).length > 0 && <button type="button" className="button danger-button" disabled={busy} onClick={async () => { if (await askConfirm('Revoke computer access for every agent in this project?\n\nA check that is running stops.', { confirm: 'Revoke all', danger: true })) void run((a) => a.revokeAgents(project.id)); }}>Revoke all agents</button>}
+          {(view.defaultAccess || Object.values(view.agents).some((a) => a.read)) && <button type="button" className="button danger-button" disabled={busy} onClick={async () => { if (await askConfirm('Revoke computer access for every agent in this project?\n\nA check that is running stops.', { confirm: 'Revoke all', danger: true })) void run((a) => a.revokeAgents(project.id)); }}>Revoke all agents</button>}
         </section>
         <section className="access-section">
           <h3>Agents check their own work</h3>
@@ -424,8 +426,7 @@ export function ProjectEnvironment({ project, Icon, onOpen, onShare, onClose, on
   };
   if (!api) return null;
   const folders = view?.folders || [];
-  const agents = Object.values(view?.agents || {});
-  const level = agents.some((a) => a.write) ? 'Can propose changes' : agents.some((a) => a.read) ? 'Read only' : 'No agent has access yet';
+  const level = accessLevel(view);
   return (
     <div className="access-page environment-page">
       <div className="dialog-heading"><h2 id="dialog-title">Environment</h2><button className="icon-button" type="button" aria-label="Close Environment" onClick={onClose}><Icon name="close"/></button></div>

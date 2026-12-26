@@ -58,7 +58,16 @@ contextBridge.exposeInMainWorld("orqestra", {
     },
     access: (projectId: string, access: string, shared?: string) => ipcRenderer.invoke("hosting:access", String(projectId), String(access), shared === undefined ? null : String(shared)),
     link: (projectId: string, minutes: number) => ipcRenderer.invoke("hosting:link", String(projectId), Number(minutes)),
-    open: (projectId: string, name: string) => ipcRenderer.invoke("hosting:open", String(projectId), String(name)),
+    testers: (projectId: string) => ipcRenderer.invoke("hosting:testers", String(projectId)),
+    setTester: (projectId: string, userId: string, tester: boolean, name: string) => ipcRenderer.invoke("hosting:tester-set", String(projectId), String(userId), tester === true, String(name)),
+    testing: () => ipcRenderer.invoke("hosting:testing"),
+    openTesting: (ownerId: string, projectId: string) => ipcRenderer.invoke("hosting:testing-open", String(ownerId), String(projectId)),
+    open: (projectId: string, name: string, ...more: [another?: boolean]) => ipcRenderer.invoke("hosting:open", String(projectId), String(name), ...(more[0] === true ? [true] : [])),
+    // The running app inside this window, over the preview panel; `at` is where, or null while something covers it.
+    panelShow: (projectId: string, at: unknown) => ipcRenderer.invoke("hosting:panel-show", String(projectId), at),
+    panelMove: (at: unknown) => ipcRenderer.invoke("hosting:panel-move", at),
+    panelReload: () => ipcRenderer.invoke("hosting:panel-reload"),
+    panelClose: () => ipcRenderer.invoke("hosting:panel-close"),
     // The last lines of a build, or of the running application (kind: "build" | "runtime").
     logs: (projectId: string, kind: string, shared?: { sharedProjectId: string; key: string } | null) => ipcRenderer.invoke("hosting:logs", String(projectId), String(kind), shared ?? null),
     // A project's secrets: the names only. A value is sent once and never comes back.
@@ -291,7 +300,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     // Phase 4: automatic sync (its state comes with the Teams view), Sync now, conflicts, the work log.
     syncWorkspace: (sharedProjectId: string) => ipcRenderer.invoke("teams:workspace-sync", String(sharedProjectId)),
     resolveWorkspaceConflict: (sharedProjectId: string, conflictId: string, choice: "mine" | "theirs" | "both") => ipcRenderer.invoke("teams:workspace-resolve", String(sharedProjectId), String(conflictId), choice === "theirs" || choice === "both" ? choice : "mine"),
-    createWorkspaceProject: (input: { localProjectId: string; name: string; kind: "managed" | "remote"; endpoint?: string }) => ipcRenderer.invoke("teams:create-workspace-project", { localProjectId: String(input?.localProjectId ?? ""), name: String(input?.name ?? ""), kind: input?.kind === "remote" ? "remote" : "managed", endpoint: typeof input?.endpoint === "string" ? input.endpoint : undefined }),
+    createWorkspaceProject: (input: { localProjectId: string; name: string; kind: "managed" | "remote"; endpoint?: string; config?: object }) => ipcRenderer.invoke("teams:create-workspace-project", { localProjectId: String(input?.localProjectId ?? ""), name: String(input?.name ?? ""), kind: input?.kind === "remote" ? "remote" : "managed", endpoint: typeof input?.endpoint === "string" ? input.endpoint : undefined, config: input?.config }),
     areaNotes: (sharedProjectId: string, key: string, version: number, patch: Record<string, unknown>) => ipcRenderer.invoke("teams:area-notes", String(sharedProjectId), String(key), Number(version), patch ?? {}),
     areaPropose: (localProjectId: string, goal: string, better: boolean, provider: string | null, model: string | null) => ipcRenderer.invoke("teams:area-propose", String(localProjectId), String(goal ?? ""), better === true, provider ? String(provider) : null, model ? String(model) : null),
     areaApprove: (sharedProjectId: string, areas: unknown[]) => ipcRenderer.invoke("teams:area-approve", String(sharedProjectId), Array.isArray(areas) ? areas : []),

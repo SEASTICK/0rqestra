@@ -8,9 +8,11 @@ import { HostedWindows } from "./hosted-windows";
 type Handler = (...a: never[]) => unknown;
 interface FakeSession { partition: string; cookies: { set: (c: { name: string; value: string }) => Promise<void> }; set: Record<string, unknown>[]; handlers: Record<string, Handler> }
 interface FakeWindow extends EventEmitter { options: { webPreferences: Record<string, unknown> }; webContents: EventEmitter & { loaded: string[]; opens: Handler }; destroyed: boolean; focused: number; destroy(): void }
-const made = vi.hoisted(() => ({ windows: [] as unknown[], sessions: [] as unknown[] }));
+const made = vi.hoisted(() => ({ windows: [] as unknown[], sessions: [] as unknown[], views: [] as unknown[] }));
 const windows = made.windows as FakeWindow[];
 const sessions = made.sessions as FakeSession[];
+interface FakeView { options: { webPreferences: Record<string, unknown> }; webContents: EventEmitter & { loaded: string[]; reloads: number; closed: boolean }; bounds: unknown; visible: boolean }
+const views = made.views as FakeView[];
 
 vi.mock("electron", async () => {
   const { EventEmitter: Emitter } = await import("node:events");
@@ -42,14 +44,30 @@ vi.mock("electron", async () => {
       return s;
     },
   };
-  return { BrowserWindow, session };
+  class WebContentsView {
+    visible = true;
+    bounds: unknown = null;
+    webContents = Object.assign(new Emitter(), {
+      loaded: [] as string[],
+      reloads: 0,
+      closed: false,
+      loadURL(url: string) { this.loaded.push(url); return Promise.resolve(); },
+      setWindowOpenHandler() {},
+      reloadIgnoringCache() { this.reloads++; },
+      close() { this.closed = true; },
+    });
+    constructor(readonly options: unknown) { made.views.push(this); }
+    setBounds(bounds: unknown) { this.bounds = bounds; }
+    setVisible(visible: boolean) { this.visible = visible; }
+  }
+  return { BrowserWindow, session, WebContentsView };
 });
 
 const OWNER = "00000000-0000-4000-8000-0000000000aa";
 let user: string | null;
 let hosted: HostedWindows;
 beforeEach(() => {
-  windows.length = sessions.length = 0;
+  windows.length = sessions.length = views.length = 0;
   user = "me";
   hosted = new HostedWindows({ url: "ws://127.0.0.1:9/v1/hosting", getToken: async () => null, userId: () => user, watchMs: 10 });
 });
@@ -84,6 +102,21 @@ describe("the window of a hosted project", () => {
       on.emit(event, e, "Orqestra");
       expect(e.preventDefault, event).toHaveBeenCalledOnce();
     }
+  });
+
+  it("opens more players for testing, each with its own saved data and door, and a number that left is used again", async () => {
+    await hosted.show(OWNER, "game", "Game");
+    await hosted.show(OWNER, "game", "Game", true);
+    await hosted.show(OWNER, "game", "Game", true);
+    expect(windows.map((w) => (w.options as unknown as { title: string }).title)).toEqual(["Game", "Game (player 2)", "Game (player 3)"]);
+    expect(new Set(sessions.map((s) => s.partition)).size).toBe(3);
+    expect(new Set(windows.map((w) => w.webContents.loaded[0])).size).toBe(3);
+    expect(new Set(sessions.map((s) => s.set[0]!.value)).size).toBe(3);
+    windows[1]!.destroy();
+    await hosted.show(OWNER, "game", "Game", true);
+    expect(sessions[3]!.partition).toBe(sessions[1]!.partition);
+    for (let i = 4; i <= 8; i++) await hosted.show(OWNER, "game", "Game", true);
+    await expect(hosted.show(OWNER, "game", "Game", true)).rejects.toThrow("At most 8 players");
   });
 
   it("is one for each project, however often it is opened, with what it saved kept apart", async () => {
@@ -138,5 +171,75 @@ describe("the window of a hosted project", () => {
     await expect.poll(() => sockets.map((s) => s.closed)).toEqual([true, false]);
     expect(await ask(0)).toContain("Sign in");
     expect(sockets).toHaveLength(2);
+  });
+});
+
+describe("the app in the preview panel", () => {
+  const at = { x: 10, y: 20, width: 300, height: 200 };
+  const appWindow = () => {
+    const children: unknown[] = [];
+    return {
+      children, isDestroyed: () => false,
+      webContents: Object.assign(new EventEmitter(), { getZoomFactor: () => 1.5 }),
+      contentView: { addChildView: (v: unknown) => void children.push(v), removeChildView: (v: unknown) => void children.splice(children.indexOf(v), 1) },
+    };
+  };
+  const status = (url: string) => new Promise((done, failed) => http.get(url, (res) => (res.resume(), done(res.statusCode))).on("error", failed));
+
+  it("is a locked page over the panel, scaled with the app's zoom, hidden while covered and gone when closed", async () => {
+    const app = appWindow();
+    await hosted.showPanel(app as never, OWNER, "game", at);
+    const view = views[0]!;
+    expect(view.options.webPreferences).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false, session: sessions[0] });
+    expect(view.options.webPreferences).not.toHaveProperty("preload");
+    expect(app.children).toEqual([view]);
+    expect(view.bounds).toEqual({ x: 15, y: 30, width: 450, height: 300 });
+    const origin = view.webContents.loaded[0]!;
+    expect(hosted.mayGo(view.webContents as unknown as WebContents, "https://example.com/", true)).toBe(false);
+    hosted.movePanel(null);
+    expect(view.visible).toBe(false);
+    hosted.reloadPanel();
+    expect(view.webContents.reloads).toBe(1);
+    hosted.closePanel();
+    expect(app.children).toEqual([]);
+    expect(view.webContents.closed).toBe(true);
+    await expect.poll(() => status(origin).catch(() => "closed")).toBe("closed");
+  });
+
+  it("steps aside while the project's own window is open, with the same way in, and comes back when it closes", async () => {
+    const app = appWindow();
+    await hosted.showPanel(app as never, OWNER, "game", at);
+    const origin = views[0]!.webContents.loaded[0]!;
+    await hosted.show(OWNER, "game", "Game");
+    expect([views[0]!.webContents.closed, app.children.length]).toEqual([true, 0]);
+    expect(windows[0]!.webContents.loaded).toEqual([origin]);
+    await hosted.showPanel(app as never, OWNER, "game", at);
+    expect(views).toHaveLength(1);
+    windows[0]!.destroy();
+    await expect.poll(() => views[1]?.webContents.loaded).toEqual([origin]);
+    expect(app.children).toEqual([views[1]]);
+    expect(sessions).toHaveLength(1);
+    expect(await status(origin)).toBe(403);
+    hosted.closePanel();
+    await expect.poll(() => status(origin).catch(() => "closed")).toBe("closed");
+  });
+
+  it("stays beside an extra player, which has saved data of its own", async () => {
+    const app = appWindow();
+    await hosted.showPanel(app as never, OWNER, "game", at);
+    await hosted.show(OWNER, "game", "Game", true);
+    expect([views[0]!.webContents.closed, app.children.length]).toEqual([false, 1]);
+    expect(sessions[1]!.partition).not.toBe(sessions[0]!.partition);
+  });
+
+  it("goes when the app's window is reloaded or the person signs out", async () => {
+    const app = appWindow();
+    await hosted.showPanel(app as never, OWNER, "game", at);
+    app.webContents.emit("did-navigate");
+    expect(views[0]!.webContents.closed).toBe(true);
+    await hosted.showPanel(app as never, OWNER, "game", at);
+    user = null;
+    await expect.poll(() => views[1]!.webContents.closed).toBe(true);
+    await expect(hosted.showPanel(app as never, OWNER, "game", at)).rejects.toThrow("Sign in");
   });
 });

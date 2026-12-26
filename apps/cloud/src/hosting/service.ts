@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { supabaseHeaders, type SupabaseAuth } from "../queue";
-import { HostingController, HostingError, type HostStatus } from "./controller";
+import { HostingController, HostingError, type HostStatus, type Usage } from "./controller";
 import type { AccessDecision } from "./gateway";
 import { detectHosting } from "./detect";
 import { PROJECT_ID, secretNameOk, type HostLimits } from "./host-box";
@@ -59,6 +59,8 @@ export interface HostingBackend {
   // Saves one log of a project (hosting_log_put): a build attempt's lines, or the running application's last lines. Absent on a backend that keeps none.
   putLog?(worker: string, owner: string, project: string, kind: "build" | "runtime", attempt: number, ok: boolean | null, lines: string[]): Promise<void>;
   claim(worker: string, leaseSeconds: number): Promise<HostingRequest | null>;
+  // Queues a deploy for each hosted project whose files changed and are still (hosting_auto_deploy); absent on a backend that cannot.
+  autoDeploy?(worker: string): Promise<void>;
   finish(request: string, worker: string, status: "done" | "failed", message: string): Promise<boolean>;
   report(owner: string, project: string, status: Record<string, unknown>, url: string | null): Promise<void>;
 }
@@ -79,6 +81,17 @@ export class SupabaseHostingBackend implements HostingBackend {
   }
   async claim(worker: string, leaseSeconds: number) {
     return parseHostingRequest(await this.rpc("hosting_claim", { p_worker: worker, p_lease_seconds: leaseSeconds }));
+  }
+  // A database that does not have the function yet (its migration not applied) is left alone, and not asked again for ten minutes.
+  private noAutoUntil = 0;
+  async autoDeploy(worker: string): Promise<void> {
+    if (Date.now() < this.noAutoUntil) return;
+    try {
+      await this.rpc("hosting_auto_deploy", { p_worker: worker });
+    } catch (e) {
+      if (!(e instanceof Error) || !/failed \(404\)/.test(e.message)) throw e;
+      this.noAutoUntil = Date.now() + 600_000;
+    }
   }
   // The secret values of a project this worker has served (hosting_secrets_for_project): names and values as strings, anything else dropped.
   async secrets(worker: string, owner: string, project: string): Promise<Record<string, string>> {
@@ -196,6 +209,8 @@ const limitsOf = (raw: unknown): Partial<HostLimits> => {
 export class HostingService {
   private readonly keys = new Map<string, { owner: string; project: string }>();
   private readonly reported = new Map<string, string>();
+  // What each running project takes, looked at no more often than every half minute (each look is a write to the database when it moved).
+  private readonly used = new Map<string, { at: number; usage: Usage | null }>();
   // What of each project's logs was last saved, and when, so a log is saved when it changed and a running application's no more often than every ten seconds.
   // Which workspace version each deployed version of a project was built from (the newest few), so the app can say whether the running version
   // is built from the files the members see now. Kept in the saved state, because it is what a restarted worker must still be able to say.
@@ -295,7 +310,7 @@ export class HostingService {
         await now.done.catch(() => undefined);
         await controller.purge(key);
       }
-      for (const m of [this.keys, this.reported, this.built, this.logged]) m.delete(key);
+      for (const m of [this.keys, this.reported, this.built, this.logged, this.used]) m.delete(key);
       this.save();
     } catch (e) {
       error = e instanceof HostingError ? e.message : "Something went wrong on the hosting worker.";
@@ -349,12 +364,14 @@ export class HostingService {
 
   // What the app may see of a project: its state, version, last error and log. Never an address inside the machine.
   private view(s: HostStatus): { status: Record<string, unknown>; url: string | null } {
-    const live = s.current && (s.state === "running" || s.state === "updating");
+    // A paused project is told as running: it can be opened, and opening it starts it.
+    const live = s.asleep || (s.current && (s.state === "running" || s.state === "updating"));
     return {
       status: {
-        state: s.state, version: s.current?.version ?? null, versions: s.versions, lastError: s.lastError, log: s.buildLog.slice(-100), kind: s.current?.kind ?? null,
+        state: s.asleep ? "running" : s.state, ...(s.asleep ? { asleep: true } : {}), version: s.current?.version ?? null, versions: s.versions, lastError: s.lastError, log: s.buildLog.slice(-100), kind: s.current?.kind ?? null,
         // The workspace version the running version was built from (null: it was not built from a shared workspace, or this is not known).
         workspaceVersion: s.current ? this.built.get(s.project)?.get(s.current.version) ?? null : null,
+        ...(this.used.get(s.project)?.usage ? { usage: this.used.get(s.project)!.usage } : {}),
       },
       url: live ? this.o.urlOf(s.project) : null,
     };
@@ -370,7 +387,11 @@ export class HostingService {
   private async report(key: string, force = false): Promise<void> {
     const who = this.keys.get(key);
     if (!who) return;
-    const { status, url } = this.view(this.o.controller.status(key));
+    const now = this.o.controller.status(key);
+    const seen = this.used.get(key);
+    if (now.state !== "running") this.used.delete(key);
+    else if (!seen || force || Date.now() - seen.at >= 30_000) this.used.set(key, { at: Date.now(), usage: await this.o.controller.usage(key).catch(() => null) });
+    const { status, url } = this.view(now);
     const text = JSON.stringify([status, url]);
     if (!force && this.reported.get(key) === text) return;
     this.reported.set(key, text);
@@ -466,6 +487,7 @@ export class HostingService {
         try {
           while (await this.runOnce());
           await this.sync();
+          await this.o.backend.autoDeploy?.(this.o.worker);
           this.save();
         } catch (e) {
           this.o.onError?.("loop", e);

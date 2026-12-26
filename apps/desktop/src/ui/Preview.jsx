@@ -5,7 +5,8 @@ import { OpenAs } from './OpenAs.jsx';
 import { askConfirm } from './Confirm.jsx';
 import { DockerCard, useDocker } from './DockerSetup.jsx';
 import { HostingBar } from './HostingBar.jsx';
-import { hostedProduct } from './hosting-ui.mjs';
+import { HostedStage } from './HostedStage.jsx';
+import { hostedProduct, runsElsewhere } from './hosting-ui.mjs';
 import { previewMenu } from './preview-menu.mjs';
 import { KINDS, KIND_LABEL, METHODS, frameSize, gameEscape, readGameMessage, inContainer, inFrame, nativeHelp, requestProblem, saveKind, savedKind, showBody, syncNativeFullscreen } from './app-run-ui.mjs';
 
@@ -49,12 +50,13 @@ export function ProductNode({ product, host, version, selected, dragging, Icon, 
   const appState = product.kind === 'app' ? product.app?.status?.state || 'stopped' : null;
   const problems = product.problems?.length || 0;
   const empty = !product.files.length;
+  const elsewhere = runsElsewhere(product);
   return <div className={`agent-node product-node ${product.building ? 'product-building' : ''} ${problems ? 'product-has-problems' : ''} ${dragging ? 'product-dragging' : ''} ${selected ? 'node-selected' : ''}`} style={{ left: product.x, top: product.y }} role="button" tabIndex={0} aria-label={`Open the preview of ${product.name}${problems ? `, ${problemCount(problems)}` : ''}`} title="Click to preview · drag to move" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onClick={onOpen} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } }}>
     {product.building && <span className="working-halo" />}
     <span className="node-port top-port" />
     <div className="node-heading"><span className="node-avatar product-avatar"><Icon name={isDoc ? 'edit' : 'globe'} size={18} /></span><div><span className="node-role">Product · {product.kind === 'app' ? 'App' : isDoc ? 'Document' : 'Web'}{product.shared ? ' · Shared' : ''}</span><strong>{product.name}</strong></div></div>
     {isDoc ? <div className={`product-thumb product-doc-thumb ${doc?.text ? '' : 'product-thumb-empty'}`} aria-hidden="true">{doc?.text ? <div className="doc-thumb-page"><Markdown text={doc.text.slice(0, 2500)} streaming={doc.text.length > 2500 || Boolean(product.building)} /></div> : <span>{product.building ? 'The team is writing it' : 'Not written yet'}</span>}</div>
-    : <div className={`product-thumb ${empty || (appState && !url) ? 'product-thumb-empty' : ''}`} aria-hidden="true">{empty ? <span>{product.building ? 'The team is writing the first files' : product.shared?.remoteOnly ? 'Shared app · opens from the project' : 'No files yet'}</span> : appState && !url ? <span>App · {APP_LABEL[appState]}{appState === 'stopped' ? ' — open to start' : '…'}</span> : url && <iframe src={url} title="" tabIndex={-1} sandbox={SANDBOX} referrerPolicy="no-referrer" loading="lazy" />}</div>}
+    : <div className={`product-thumb ${empty || elsewhere || (appState && !url) ? 'product-thumb-empty' : ''}`} aria-hidden="true">{empty || elsewhere ? <span>{elsewhere ? 'Shared app · opens from the project' : product.building ? 'The team is writing the first files' : 'No files yet'}</span> : appState && !url ? <span>App · {APP_LABEL[appState]}{appState === 'stopped' ? ' — open to start' : '…'}</span> : url && <iframe src={url} title="" tabIndex={-1} sandbox={SANDBOX} referrerPolicy="no-referrer" loading="lazy" />}</div>}
     {product.progress?.total > 0 && !product.progress.finished && <div className="product-progress" title={progressText(product.progress)}><i style={{ width: `${progressPercent(product.progress)}%` }} /></div>}
     <div className="node-bottom">{problems > 0 && !product.building
       ? <span className="product-problems"><span className="status-dot" />{problemCount(problems)}</span>
@@ -233,7 +235,7 @@ function DesktopRunning({ product, Icon }) {
     <pre className="app-log" aria-label="App log">{(status.log || []).slice(-60).join('\n') || 'No output yet.'}</pre></div>;
 }
 
-export function ProductPreview({ product, host, version, nameOf, Icon, onTree, onClose, onOpenFolder, onFix, onClearProblems, onEdit, busy, onStartApp, onStopApp, onOpenFiles, canHost = true, notify }) {
+export function ProductPreview({ product, host, version, nameOf, Icon, onTree, onClose, onOpenFolder, onFix, onClearProblems, onEdit, busy, onStartApp, onStopApp, onOpenFiles, canHost = true, startsHosting = false, notify }) {
   const [showLog, setShowLog] = useState(false);
   const [device, setDevice] = useState('desktop');
   const [landscape, setLandscape] = useState(false);
@@ -243,6 +245,8 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
   // Select: the page's own script (main/preview/picker.ts) outlines what the mouse is over and reports a click.
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState(null);
+  // Set by the hosting row while "Remote" is chosen: then this panel shows the app on the server.
+  const [remote, setRemote] = useState(null);
   const frame = useRef(null);
   // Fullscreen for games: the same panel and the same frame fill the screen (the game keeps running), and the
   // chat, the sidebar and the team tree are out of view. The page's script reports Escape and the pointer lock.
@@ -339,21 +343,23 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
     .map((item) => ({ ...item, run: item.width ? () => setDevice(item.width) : actions[item.id] }));
   return <section ref={panel} className={`tree-panel preview-panel ${full ? 'preview-fullscreen' : ''}`} aria-label={`Preview of ${product.name}`}>
     <div className="panel-header">
-      <div className="tree-panel-title"><Icon name={isApp && kind === 'desktop' ? 'desktop' : isApp && kind.startsWith('mobile') ? 'phone' : 'globe'} size={17} /><strong>{product.name}</strong><span className={`count-label ${product.building || appState === 'running' ? 'preview-live' : ''}`}>{isApp ? `${KIND_LABEL[kind]} · ${APP_LABEL[appState]}` : product.building ? 'Building · updates live' : product.entry}</span></div>
+      <div className="tree-panel-title"><Icon name={isApp && kind === 'desktop' ? 'desktop' : isApp && kind.startsWith('mobile') ? 'phone' : 'globe'} size={17} /><strong>{product.name}</strong><span className={`count-label ${product.building || appState === 'running' ? 'preview-live' : ''}`}>{isApp ? remote ? KIND_LABEL[kind] : `${KIND_LABEL[kind]} · ${APP_LABEL[appState]}` : product.building ? 'Building · updates live' : product.entry}</span></div>
       <div className="inline-actions">
         {isApp && <KindPicker kind={kind} reason={product.appKindReason} onKind={changeKind} />}
         {isApp && live && <button className="preview-select" title={kind === 'desktop' ? 'End the app and everything it started' : 'Stop the app and remove its container'} onClick={onStopApp}>Stop</button>}
-        {frameKind && <button className={`preview-select ${picking ? 'is-active' : ''}`} title="Click a part of the page to change it" aria-pressed={picking} disabled={!showFrame} onClick={() => { setPicked(null); setPicking(!picking); }}><Icon name="cursor" size={14} />{picking ? 'Click a part…' : 'Select'}</button>}
+        {frameKind && <button className={`preview-select ${picking ? 'is-active' : ''}`} title="Click a part of the page to change it" aria-pressed={picking} disabled={!showFrame || Boolean(remote)} onClick={() => { setPicked(null); setPicking(!picking); }}><Icon name="cursor" size={14} />{picking ? 'Click a part…' : 'Select'}</button>}
         {frameKind && <button className="icon-button" title="Reload" aria-label="Reload the preview" onClick={reload}><Icon name="refresh" size={15} /></button>}
-        {frameKind && <button className="icon-button" title="Fullscreen: the preview fills the screen. Click a game to capture the mouse; Esc releases it, Esc again leaves" aria-label="Fullscreen preview" disabled={!showFrame} onClick={enterFull}><Icon name="expand" size={15} /></button>}
+        {frameKind && <button className="icon-button" title="Fullscreen: the preview fills the screen. Click a game to capture the mouse; Esc releases it, Esc again leaves" aria-label="Fullscreen preview" disabled={!showFrame || Boolean(remote)} onClick={enterFull}><Icon name="expand" size={15} /></button>}
         <PreviewMore items={more} Icon={Icon} />
         <button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button>
       </div>
     </div>
-    {hosted && <HostingBar {...hosted} name={product.name} Icon={Icon} notify={notify} canEdit={canHost} onOpenFiles={onOpenFiles} />}
-    {isApp && appState === 'running' && inContainer(kind) && <div className="preview-address" aria-label="Address"><span className="status-dot status-dot-live" /><code>localhost:{product.app.status.port ?? ''}</code>{product.appKindReason && <span>{product.appKindReason}</span>}</div>}
-    <div className={`preview-stage ${stageClass}`}>
-      {product.shared?.remoteOnly ? <div className="preview-empty"><Icon name="globe" size={22} /><strong>A shared app</strong><p>Its files are not on this computer. Open it from the hosting row above: it runs on Orqestra’s servers, the same one for everyone in the project.</p></div>
+    {hosted && <HostingBar {...hosted} name={product.name} Icon={Icon} notify={notify} canEdit={canHost} startsItself={startsHosting} onOpenFiles={onOpenFiles} onRemote={setRemote} />}
+    {!remote && isApp && appState === 'running' && inContainer(kind) && <div className="preview-address" aria-label="Address"><span className="status-dot status-dot-live" /><code>localhost:{product.app.status.port ?? ''}</code>{product.appKindReason && <span>{product.appKindReason}</span>}</div>}
+    <div className={`preview-stage ${remote ? 'preview-hosted' : stageClass}`}>
+      {remote?.live ? <HostedStage key={hosted.projectId} projectId={hosted.projectId} version={remote.version} reloads={reloads} />
+        : remote ? <div className="preview-empty"><Icon name="globe" size={22} /><strong>{remote.line}</strong><p>This is the app on Orqestra’s servers. Choose Local to see the copy on this computer.</p></div>
+        : runsElsewhere(product) ? <div className="preview-empty"><Icon name="globe" size={22} /><strong>A shared app</strong><p>Choose Remote in the row above to see it running on Orqestra’s servers, the same one for everyone in the project.</p></div>
         : isApp && appState === 'running' && kind === 'api' ? <ApiStage product={product} />
         : isApp && appState === 'running' && kind === 'desktop' ? <DesktopRunning product={product} Icon={Icon} />
         : isApp && !showFrame ? <AppStage product={product} kind={kind} onStart={start} Icon={Icon} />
@@ -368,7 +374,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
     {isApp && live && showLog && kind !== 'api' && <pre className="app-log app-log-running" aria-label="App log">{(product.app.status.log || []).slice(-60).join('\n') || 'No output yet.'}</pre>}
     {picked && <EditBar key={picked.path + picked.text} picked={picked} busy={busy} onCancel={() => setPicked(null)} onSend={(request) => { onEdit?.(picked, request); setPicked(null); }} />}
     <ProblemsBar problems={product.problems || []} building={product.building} onFix={onFix} onDismiss={onClearProblems} />
-    <div className="tree-footer"><span><span className="status-dot" />{madeByLine(product, nameOf) || 'Files in the project folder'}</span><span>{!isApp ? 'Runs isolated · no internet · no keys' : kind === 'desktop' ? 'Runs on this computer · with your permissions' : inContainer(kind) ? 'Locked container · no keys · your files untouched' : 'Not run by Orqestra'}</span></div>
+    <div className="tree-footer"><span><span className="status-dot" />{remote ? 'On Orqestra’s servers' : madeByLine(product, nameOf) || 'Files in the project folder'}</span><span>{remote ? 'The same for everyone in the project' : !isApp ? 'Runs isolated · no internet · no keys' : kind === 'desktop' ? 'Runs on this computer · with your permissions' : inContainer(kind) ? 'Locked container · no keys · your files untouched' : 'Not run by Orqestra'}</span></div>
   </section>;
 }
 

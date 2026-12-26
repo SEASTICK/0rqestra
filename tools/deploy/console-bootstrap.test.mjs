@@ -60,7 +60,7 @@ beforeEach(() => {
   fs.writeFileSync(path.join(bin, "curl"), `#!/bin/sh
 for a in "$@"; do case "$a" in
   *169.254.169.254*) printf '%s' "$STUB_IP"; exit 0 ;;
-  https://codeload.github.com/SEASTICK/0rqestra/tar.gz/${COMMIT}) cat "$STUB_TAR"; exit 0 ;;
+  https://codeload.github.com/0rqestra/0rqestra/tar.gz/${COMMIT}) cat "$STUB_TAR"; exit 0 ;;
 esac; done
 echo "unexpected curl $*" >&2; exit 22
 `, { mode: 0o755 });

@@ -1,0 +1,19 @@
+#!/bin/bash
+# Forced command for the DEV worker's CI deploy key (user orqworker-dev-deploy). sshd runs it for every connection with that
+# key, whatever the client asked for; the request is only read from SSH_ORIGINAL_COMMAND and must be one of:
+#   deploy gh-<date>-<time>-<commit> <sha256>    (worker.cjs on stdin)
+#   rollback
+#   status
+#   verify
+# Installed as /usr/local/bin/orqestra-dev-worker-ssh (root:root 755) by setup-dev-ci.sh.
+set -euo pipefail
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+read -r -a WORDS <<< "${SSH_ORIGINAL_COMMAND:-}"
+case "${WORDS[0]:-}:${#WORDS[@]}" in
+  deploy:3)
+    [[ "${WORDS[1]}" =~ ^gh-[0-9]{8}-[0-9]{6}-[0-9a-f]{7,40}$ ]] || { echo "refused: bad version" >&2; exit 2; }
+    [[ "${WORDS[2]}" =~ ^[0-9a-f]{64}$ ]] || { echo "refused: bad checksum" >&2; exit 2; }
+    exec sudo -n /usr/local/sbin/orqestra-dev-worker-ci deploy "${WORDS[1]}" "${WORDS[2]}" ;;
+  rollback:1|status:1|verify:1) exec sudo -n /usr/local/sbin/orqestra-dev-worker-ci "${WORDS[0]}" < /dev/null ;;
+  *) echo "refused: allowed commands are 'deploy <version> <sha256>', 'rollback', 'status' and 'verify'" >&2; exit 2 ;;
+esac

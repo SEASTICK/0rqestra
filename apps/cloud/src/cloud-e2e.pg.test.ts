@@ -193,8 +193,7 @@ let modelCalls = 0;
 let testResult = "";
 const hold = { armed: false, reached: null as null | (() => void), release: null as null | (() => void) };
 const tool = (name: string, args: Record<string, unknown>) => ({ name, args });
-function next(agent: string, step: number, messages: Msg[]): { name: string; args: Record<string, unknown> } {
-  const lastTool = [...messages].reverse().find((m) => m.role === "tool");
+function next(agent: string, messages: Msg[]): { name: string; args: Record<string, unknown> } {
   const script: Record<string, (() => { name: string; args: Record<string, unknown> })[]> = {
     Lead: [
       () => tool("write_file", { path: "package.json", content: JSON.stringify({ name: "sum-app", private: true, scripts: { test: "node --test" } }) }),
@@ -202,10 +201,7 @@ function next(agent: string, step: number, messages: Msg[]): { name: string; arg
       () => tool("delegate", { title: "Page", instructions: "Write web/index.html.", role: "Designer", areas: ["web"], need: "light" }),
       () => tool("wait_for_agents", {}),
       () => tool("run_tests", {}),
-      () => {
-        testResult = String(lastTool?.content ?? "");
-        return tool("run_command", { command: "cat /etc/os-release" });
-      },
+      () => tool("run_command", { command: "cat /etc/os-release" }),
       () => tool("finish", { status: "done", summary: "Built and tested." }),
     ],
     "Builder 1": [
@@ -218,8 +214,25 @@ function next(agent: string, step: number, messages: Msg[]): { name: string; arg
       () => tool("finish", { status: "done", summary: "Page written." }),
     ],
   };
+  // The worker may be killed between any two saves of the journal. Do what a real model does with what the resumed run
+  // then says: redo a call that was interrupted or never started, and collect subtasks it is told to collect.
+  const told = String(messages[messages.length - 1]?.content ?? "");
+  if (agent === "Lead" && /These agents of yours go on with their work|collect the remaining subtask results/i.test(told)) return tool("wait_for_agents", {});
+  // How far the script has got: a step is taken when the call it names ran. A collect it was told to make is extra.
   const steps = script[agent] ?? [];
-  return (steps[step] ?? (() => tool("finish", { status: "done", summary: `${agent} done` })))();
+  let done = 0;
+  for (const [i, m] of messages.entries()) {
+    const result = String(messages[i + 1]?.content ?? "");
+    const called = (m.tool_calls?.[0] as { function?: { name?: string } } | undefined)?.function?.name;
+    const step = steps[done]?.();
+    if (m.role !== "assistant" || !step || called !== step.name) continue;
+    // An interrupted delegate may have started its agent all the same: the restart names the agents still at work.
+    const started = called === "delegate" && result.split("go on with their work:")[1]?.includes(`${String(step.args.role)} `);
+    if (!started && /^(Interrupted:|Not run: Orqestra)/.test(result)) continue;
+    if (called === "run_tests") testResult = result;
+    done++;
+  }
+  return (steps[done] ?? (() => tool("finish", { status: "done", summary: `${agent} done` })))();
 }
 const providerFetch: Fetch = async (_url, init) => {
   const body = JSON.parse(String(init.body)) as { messages: Msg[]; stream?: boolean };
@@ -236,7 +249,7 @@ const providerFetch: Fetch = async (_url, init) => {
     });
     return new Response("upstream went away", { status: 502 });
   }
-  const t = next(agent, step, body.messages);
+  const t = next(agent, body.messages);
   const id = `call_${++callNo}`;
   const chunks = [
     { id: "x", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id, type: "function", function: { name: t.name, arguments: JSON.stringify(t.args) } }] } }] },
@@ -523,7 +536,9 @@ describe.skipIf(!enabled)("Cloud Execution end to end (real PostgREST, Postgres,
       const v = await phone.view(runId);
       return v && !["queued", "running", "waiting"].includes(v.run.status) && v.cost ? v : null;
     }, 240_000);
-    expect(done.run.status).toBe("done");
+    // A run that ends otherwise says why: what it told the person, its last steps and what the worker logged.
+    const why = () => JSON.stringify({ summary: done.run.summary, events: done.events.slice(-30), worker: workerLog.join("").slice(-4000) }, null, 1);
+    expect(done.run.status, done.run.status === "done" ? "" : why()).toBe("done");
     expect(done.run.attempt).toBe(2);
     expect(workerLog.join("")).toMatch(/removed what an earlier run of this worker left: 1 containers, 1 networks/);
     expect(done.run.summary).toMatch(/^Built and tested\./);
@@ -540,8 +555,11 @@ describe.skipIf(!enabled)("Cloud Execution end to end (real PostgREST, Postgres,
     // Another person cannot read the files or open the preview, and their own grant is refused by the preview.
     await expect(other.file(runId, "src/sum.js")).rejects.toThrow();
     await expect(device(B).preview(runId, preview!.token!)).rejects.toThrow();
-    const stolen = `https://${preview!.token}.${PREVIEW.domain}/__orq/enter?g=${encodeURIComponent(await pv.grantFor(PREVIEW.secret, preview!.token!, B, Date.now() + 60_000))}`;
-    expect((await openPreview(stolen)).enter).toBe(403);
+    // Who may have a link is the preview function's to decide (above: B gets none). The preview itself takes only what that function
+    // signed: not the owner's grant with another name in it, and not one signed with another key.
+    const enterAs = async (grant: string) => (await openPreview(`https://${preview!.token}.${PREVIEW.domain}/__orq/enter?g=${encodeURIComponent(grant)}`)).enter;
+    expect(await enterAs((await pv.grantFor(PREVIEW.secret, preview!.token!, A, Date.now() + 60_000)).replace(A, B))).toBe(403);
+    expect(await enterAs(await pv.grantFor("x".repeat(40), preview!.token!, B, Date.now() + 60_000))).toBe(403);
     // The project files are kept under the person's own folder in storage, readable by them only.
     expect(Number(await psql(`select count(*) from storage.objects where bucket_id = 'cloud-projects' and name = '${A}/sum/src/sum.js'`))).toBe(1);
     expect(Number(await psql(`select count(*) from storage.objects where bucket_id = 'cloud-projects' and name like '${B}/%'`))).toBe(0);

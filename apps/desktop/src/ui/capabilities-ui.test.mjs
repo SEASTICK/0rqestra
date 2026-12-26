@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { accessText, connectorCatalog, folderTest, providerOf, searchConnectors, searchSkills, skillRows } from './capabilities-ui.mjs';
+import { accessLevel, accessText, agentAccessOf, connectorCatalog, folderTest, providerOf, searchConnectors, searchSkills, skillRows } from './capabilities-ui.mjs';
 
 const library = [
   { id: 's1', name: 'Code review', description: 'Checks pull requests' },
@@ -76,5 +76,34 @@ describe('Add skill in the web app', () => {
     expect(picker).toContain("{!web && <button type=\"button\" className=\"cap-secondary\" disabled={busy} onClick={() => run(async () => stage(await api.chooseSkill('folder')))}>Choose skill folder</button>}");
     expect(picker).toContain("web ? 'No skills are imported yet.' : 'No skills are imported on this computer yet.'");
     expect(picker).toContain("meta: web ? 'Imported earlier' : 'Imported on this computer'");
+  });
+});
+
+describe('access an agent has without ticks of its own', () => {
+  const node = { agentKey: 'builder-1', name: 'Builder', agent: { tool: 'claude' } };
+  const full = { read: true, write: true, commands: true };
+  const none = { read: false, write: false, commands: false };
+  const access = { folders: [{ id: 'f1', path: 'C:/mirror', available: true, write: true }], agents: {}, defaultAccess: full };
+
+  it('is the default of the project’s own workspace, and ticks of its own win, also none', () => {
+    expect(agentAccessOf(access, 'builder-1')).toEqual(full);
+    expect(agentAccessOf({ ...access, agents: { 'builder-1': none } }, 'builder-1')).toEqual(none);
+    expect(agentAccessOf({ folders: [], agents: {} }, 'builder-1')).toBeNull();
+    expect(agentAccessOf(access, undefined)).toBeNull();
+  });
+
+  it('is what the agent editor, its test and the Environment panel show', () => {
+    expect(connectorCatalog({ node, access })[0]).toMatchObject({ attached: true, next: { action: 'manage' } });
+    expect(folderTest(access, 'builder-1')).toMatchObject({ ok: true });
+    expect(accessLevel(access)).toBe('Can propose changes');
+    expect(accessLevel({ agents: { a: { read: true, write: false, commands: false } } })).toBe('Read only');
+    expect(accessLevel({ agents: { a: none } })).toBe('No agent has access yet');
+    expect(accessLevel(null)).toBe('No agent has access yet');
+  });
+
+  it('is used by both screens with tick boxes', () => {
+    for (const file of ['./ComputerAccess.jsx', './Capabilities.jsx']) {
+      expect(readFileSync(new URL(file, import.meta.url), 'utf8')).toContain('agentAccessOf(');
+    }
   });
 });

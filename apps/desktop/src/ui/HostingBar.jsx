@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, requestProblem, runtimeLogPanel, shareChoices, sourceNote } from './hosting-ui.mjs';
+import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, requestProblem, runtimeLogPanel, shareChoices, sourceNote, usageLine, startsByItself, remoteStage } from './hosting-ui.mjs';
 import { askConfirm } from './Confirm.jsx';
+import { friendGroups } from './teams-ui.mjs';
 
 // A project that Orqestra hosts (main/hosting): one row under the preview's header with its state, its address and the controls
 // that make sense right now. The window only asks; the hosting worker does the work and reports back. Hidden when nobody is signed in
@@ -14,7 +15,7 @@ const where_key = (projectId) => `orqestra.hosting.where.${projectId}`;
 // `root`: the folder the product lies in, when it is not the whole project (hosting-ui.mjs, hostedProduct).
 // `onOpenFiles`: opens the shared project's own file view (the same one as the project's header), for a shared app; the row never shows a folder of its own.
 // `name`: what the project is called, for the title of its window.
-export function HostingBar({ projectId, name = '', Icon, notify, shared = null, root = null, canEdit = true, onOpenFiles = null }) {
+export function HostingBar({ projectId, name = '', Icon, notify, shared = null, root = null, canEdit = true, onOpenFiles = null, startsItself = false, onRemote = null }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.hosting : null;
   const [ok, setOk] = useState(false);
   const [view, setView] = useState(null);
@@ -31,6 +32,19 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
   const [secretName, setSecretName] = useState('');
   const [secretValue, setSecretValue] = useState('');
   const [minutes, setMinutes] = useState(1440);
+  // Testers: friends who may open the running app and nothing else. `ids` is null where the backend has no testers yet.
+  const [testers, setTesters] = useState({ ids: [], friends: [] });
+  const loadTesters = async () => {
+    try {
+      const [ids, teams] = await Promise.all([api.testers(projectId), window.orqestra?.teams?.status?.()]);
+      setTesters({ ids, friends: friendGroups(teams).friends });
+    } catch (e) { setError(message(e)); }
+  };
+  const setTester = async (friend, on) => {
+    setWorking(true);
+    try { await api.setTester(projectId, friend.userId, on, name); say(on ? `@${friend.username} can now try it, from their Friends page.` : `@${friend.username} is no longer a tester.`); await loadTesters(); }
+    catch (e) { setError(message(e)); } finally { setWorking(false); }
+  };
   const [where, setWhere] = useState(() => (typeof localStorage !== 'undefined' && localStorage.getItem(where_key(projectId))) === 'local' ? 'local' : 'remote');
   const latest = useRef(null);
   // This computer's live view of the shared project (what it has read of the workspace, and what is not sent yet): read from memory, never from the server.
@@ -93,11 +107,26 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
     return () => { live = false; clearTimeout(timer); };
   }, [api, projectId, panel, loadLog]);
 
+  // The first start of a cloud project's app, asked once while this bar is open; the server's state keeps it from being asked again.
+  const started = useRef(false);
+  useEffect(() => {
+    if (!api || !ok || started.current || !startsByItself(view, files, { wanted: startsItself, canEdit, shared })) return;
+    started.current = true;
+    api.request(projectId, 'deploy', root ? { root } : null, shared)
+      .then(() => { say('Starting it in 0rqestra Cloud.'); return load(); })
+      .catch((e) => setError(message(e)));
+  }, [api, ok, view, files, startsItself, canEdit, shared?.sharedProjectId, shared?.key]);
+
+  // The panel below shows what "Remote" means: the app on the server, not the copy on this computer.
+  const remote = api && ok && projectId ? remoteStage(view, where) : null;
+  useEffect(() => { onRemote?.(remote); }, [Boolean(remote), remote?.live, remote?.version, remote?.line]);
+  useEffect(() => () => onRemote?.(null), []);
+
   if (!api || !projectId || !ok) return null;
 
   const switchWhere = (next) => { setWhere(next); try { localStorage.setItem(where_key(projectId), next); } catch { /* the choice is only a convenience */ } };
   const controls = hostControls(view, { where, canEdit, hasFiles: Boolean(onOpenFiles && shared) });
-  const togglePanel = (name) => { setPanel(panel === name ? null : name); setLogError(''); if (name === 'secrets' && panel !== 'secrets') void loadSecrets(); };
+  const togglePanel = (name) => { setPanel(panel === name ? null : name); setLogError(''); if (name === 'secrets' && panel !== 'secrets') void loadSecrets(); if (name === 'testers' && panel !== 'testers') void loadTesters(); };
   const address = hostAddress(view, view?.url);
   const run = async (action, text) => {
     setWorking(true);
@@ -115,7 +144,7 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
       say(`Link copied. It works for ${LINK_TIMES.find(([x]) => x === m)?.[1] ?? `${m} minutes`}, or until you revoke it.`);
     } catch (e) { setError(message(e)); } finally { setWorking(false); }
   };
-  const open = async () => { setWorking(true); try { await api.open(projectId, name); } catch (e) { setError(message(e)); } finally { setWorking(false); } };
+  const open = async (another) => { setWorking(true); try { await api.open(projectId, name, another); } catch (e) { setError(message(e)); } finally { setWorking(false); } };
   const setAccess = async (choice) => {
     if (choice.id === view?.access) return;
     if (choice.confirm && !(await askConfirm('Make this project public?\n\nAnyone who has its address can open it, without signing in. Only do this for something you are happy to show to everyone.', { confirm: 'Make public', danger: true }))) return;
@@ -167,6 +196,7 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
       <span className={`status-dot ${view?.state === 'running' ? 'status-dot-live' : ''}`} />
       <strong>{view ? hostLine(view) : 'Hosting…'}</strong>
       {(shared && view ? sourceNote(view, files) : []).map((n, i) => <span key={i} className={`hosting-note hosting-source hosting-source-${n.level}`} role={n.level === 'warn' ? 'status' : undefined}>{n.text}</span>)}
+      {where === 'remote' && usageLine(view) && <span className="hosting-note">{usageLine(view)}</span>}
       {waiting && <span className="hosting-note">{view.pending.status === 'queued' ? 'Waiting for the hosting worker' : `${view.pending.action} in progress`}</span>}
       {address && where === 'remote' && <code title={address}>{address.replace(/^https:\/\//, '').replace(/\/$/, '')}</code>}
       <span className="hosting-spacer" />
@@ -184,8 +214,10 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
         {controls.runtimeLog && <button type="button" className={`preview-select ${panel === 'runtime' ? 'is-active' : ''}`} aria-expanded={panel === 'runtime'} onClick={() => togglePanel('runtime')}>Runtime log</button>}
         {controls.secrets && <button type="button" className={`preview-select ${panel === 'secrets' ? 'is-active' : ''}`} aria-expanded={panel === 'secrets'} title="Environment variables the project needs and must not keep in its files" onClick={() => togglePanel('secrets')}>Secrets</button>}
         {controls.share && <button type="button" className={`preview-select ${panel === 'share' ? 'is-active' : ''}`} aria-expanded={panel === 'share'} onClick={() => togglePanel('share')}>Share</button>}
+        {controls.testers && <button type="button" className={`preview-select ${panel === 'testers' ? 'is-active' : ''}`} aria-expanded={panel === 'testers'} title="Friends who may open the running app, and nothing else of the project" onClick={() => togglePanel('testers')}>Testers</button>}
         {controls.copyLink && <button type="button" className="icon-button" disabled={working} title="Copy a link anyone can open" aria-label="Copy link" onClick={copyLink}><Icon name="link" size={14} /></button>}
-        {controls.open && <button type="button" className="preview-select" disabled={working} title={view?.inApp ? 'Open the running app in a window here. Everyone in the project sees the same one' : 'Open the hosted app in your browser'} onClick={open}>Open App</button>}
+        {controls.open && <button type="button" className="preview-select" disabled={working} title={view?.inApp ? 'Open the running app in a window here. Everyone in the project sees the same one' : 'Open the hosted app in your browser'} onClick={() => open(false)}>Open App</button>}
+        {controls.open && view?.inApp && <button type="button" className="preview-select" disabled={working} title="Open one more window as a separate player, with its own cookies and saved data, to test multiplayer. Orqestra still knows every window as you." onClick={() => open(true)}>Add player</button>}
       </>}
     </div>
     {error && <div className="hosting-error" role="alert">{error}</div>}
@@ -197,6 +229,11 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
       <label className="hosting-note">Link lasts <select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>{LINK_TIMES.map(([m, t]) => <option key={m} value={m}>{t}</option>)}</select></label>
       <button type="button" className="preview-select" disabled={working} onClick={copyLink}>Copy link</button>
       <button type="button" className="preview-select" disabled={working} onClick={revoke}>Revoke links</button>
+    </div>}
+    {where === 'remote' && panel === 'testers' && controls.testers && <div className="hosting-share hosting-secrets">
+      <span className="hosting-note">{testers.ids === null ? 'Testers are not switched on for this server yet.' : 'A tester can open and use the running app. Not the files, chats, logs or controls.'}</span>
+      {testers.ids !== null && testers.friends.map((f) => { const on = testers.ids.includes(f.userId); return <span key={f.userId} className="hosting-secret"><code>@{f.username}</code><button type="button" className="preview-select" disabled={working} aria-pressed={on} onClick={() => setTester(f, !on)}>{on ? 'Remove' : 'Invite to test'}</button></span>; })}
+      {testers.ids !== null && testers.friends.length === 0 && <span className="hosting-note">Add a friend first, on the Friends page.</span>}
     </div>}
     {where === 'remote' && panel === 'secrets' && controls.secrets && <div className="hosting-share hosting-secrets">
       <span className="hosting-note">Stored encrypted. A value is never shown again: save the same name to replace it.</span>

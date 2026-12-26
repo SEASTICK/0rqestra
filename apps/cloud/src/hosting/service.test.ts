@@ -131,7 +131,7 @@ describe("the hosting worker's loop", () => {
 
   describe("an app in a folder of its own", () => {
     const start = () => calls.find((a) => a[0] === "run" && !a.includes("--rm"));
-    const onServer = (s: HostingService) => fs.readdirSync(path.join(tmp, "hosting", s.keyOf(OWNER_A, "club"), "v1")).sort();
+    const onServer = (s: HostingService) => fs.readdirSync(path.join(tmp, "hosting", s.keyOf(OWNER_A, "club"), "v1")).filter((n) => n !== ".orq-public").sort();
     const deploy = async (manual?: unknown) => {
       const s = serviceFor();
       backend.add(OWNER_A, "club", "deploy", { manual });

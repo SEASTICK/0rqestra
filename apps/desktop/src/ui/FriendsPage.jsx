@@ -201,6 +201,24 @@ function FriendDetail({ api, friend, view, projects, onCreateProject, onOpenProj
   );
 }
 
+// Apps friends have asked you to try (hosting's Tester role). Nothing is shown when there are none.
+function TestingList({ notify }) {
+  const hosting = typeof window !== 'undefined' ? window.orqestra?.hosting : null;
+  const [rows, setRows] = useState([]);
+  useEffect(() => { hosting?.testing?.().then((r) => setRows(Array.isArray(r) ? r : []), () => {}); }, []);
+  const open = (t) => hosting.openTesting(t.ownerId, t.project).catch((e) => notify?.(String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')));
+  if (!rows.length) return null;
+  return <div className="fr-block">
+    <h3>Apps to try</h3>
+    <ul className="fr-list">
+      {rows.map((t) => <li key={`${t.ownerId}/${t.project}`} className="fr-row fr-row-static">
+        <span className="fr-row-main"><span className="fr-who"><strong>{t.name}</strong><small>from {t.ownerName || 'a friend'}</small></span></span>
+        <span className="fr-row-actions"><button type="button" className="fr-secondary fr-small" onClick={() => open(t)}>Open</button></span>
+      </li>)}
+    </ul>
+  </div>;
+}
+
 export function FriendsPage({ view, onView: setView, onBack, notify, projects = [], onCreateProject, onOpenProject, focus = null }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.teams : null;
   const onView = (v) => { if (v && typeof v === 'object' && v.status) setView(v); };
@@ -315,6 +333,7 @@ export function FriendsPage({ view, onView: setView, onBack, notify, projects = 
                 ))}
               </ul>
             </div>}
+            <TestingList notify={notify}/>
             {empty ? <div className="fr-empty">
               <span className="fr-empty-icon" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-5.5 6.5-5.5s6.5 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.6c2.2.5 3.5 2.2 3.5 5.4"/></svg></span>
               <h2>No friends yet</h2>

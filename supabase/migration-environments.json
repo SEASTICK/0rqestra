@@ -408,6 +408,24 @@
         "dev",
         "commercial"
       ]
+    },
+    "20261224100000_hosting_testers.sql": {
+      "environments": [
+        "dev"
+      ],
+      "reason": "Proposal for Dev first; Commercial needs its own decision after Dev has tried it."
+    },
+    "20261224120000_hosting_auto_deploy.sql": {
+      "environments": [
+        "dev"
+      ],
+      "reason": "Proposal for Dev first; Commercial needs its own decision after Dev has tried it."
+    },
+    "20261225100000_project_configs.sql": {
+      "environments": [
+        "dev"
+      ],
+      "reason": "Proposal for Dev first; Commercial needs its own decision after Dev has tried it."
     }
   }
 }
